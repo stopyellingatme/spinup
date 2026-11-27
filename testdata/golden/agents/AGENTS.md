@@ -64,7 +64,7 @@ Find the row that matches your task. Run its command. Read the page when the com
 | Change a table with a new migration | `spinup g migration <snake_name>`, then `spinup db migrate up` | [generate resource](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-resource.md) |
 | Rebuild the Go server code after an OpenAPI change | `spinup g openapi` | [generate openapi](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-openapi.md) |
 | Rebuild the Go query code after a SQL change | `spinup db sqlc` | [db](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/db.md) |
-| Add a sidecar service in Rust, Python, or Node | `spinup g service <name> --lang rust` | [generate service](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-service.md) |
+| Add a sidecar service in Rust, Python, or Bun | `spinup g service <name> --lang rust` | [generate service](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-service.md) |
 | List the HTTP routes | `spinup routes --json` | [routes](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/routes.md) |
 | Check the migrations for unsafe changes | `spinup db lint` | [db lint](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/db-lint.md) |
 | Fix the doctor checks `openapi-drift` and `sqlc-drift` | `spinup g openapi`, then `spinup db sqlc` | [Doctor checks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/reference/doctor-checks.md) |
