@@ -5,22 +5,3 @@ prompt = "Frontend mode (node: SvelteKit server; embed: a static app served by t
 type = "enum"
 choices = ["node", "embed"]
 default = "node"
-
-
-[[files]]
-path = "api/internal/webdist/embed.go"
-source = "embed/embed.go.tmpl"
-class = "managed"
-when = "frontend_mode == 'embed'"
-
-[[files]]
-path = "api/internal/webdist/stub.go"
-source = "embed/stub.go.tmpl"
-class = "managed"
-when = "frontend_mode == 'embed'"
-
-[[files]]
-path = "api/internal/webdist/.gitignore"
-source = "embed/gitignore"
-class = "managed"
-when = "frontend_mode == 'embed'"

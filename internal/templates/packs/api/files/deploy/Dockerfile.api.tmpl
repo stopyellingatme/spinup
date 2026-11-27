@@ -1,5 +1,6 @@
-[[- $bunEmbed := and (eq (index . "package_manager") "bun") (eq (index . "frontend_mode") "embed") -]]
-[[- if eq (index . "frontend_mode") "embed" -]]
+[[- $spa := and (index . "api_client") (eq (index . "frontend_mode") "embed") -]]
+[[- $bunEmbed := and $spa (eq (index . "package_manager") "bun") -]]
+[[- if $spa -]]
 # Build with the API context and the web context:
 # docker build -f deploy/Dockerfile.api --build-context web=web api
 [[- if $bunEmbed ]]
@@ -45,7 +46,7 @@ RUN --mount=type=bind,from=kit,target=/kit \
 RUN go mod download
 COPY . .
 RUN if [ -f /opt/kit/go.mod ]; then go mod edit -replace=github.com/stopyellingatme/spinup/kit=/opt/kit; fi
-[[- if eq (index . "frontend_mode") "embed" ]]
+[[- if $spa ]]
 # A local web build can leave old assets in the context. The image embeds only the new build.
 RUN rm -rf internal/webdist/dist
 COPY --from=web-build /web/build ./internal/webdist/dist
@@ -53,7 +54,7 @@ COPY --from=web-build /web/build ./internal/webdist/dist
 ARG VERSION=dev
 # The cache mount keeps the Go build cache between image builds (BuildKit).
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build[[ if eq (index . "frontend_mode") "embed" ]] -tags embedweb[[ end ]] -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/api ./cmd/api
+    CGO_ENABLED=0 go build[[ if $spa ]] -tags embedweb[[ end ]] -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/api ./cmd/api
 [[- if has "jobs" .modules ]]
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/worker ./cmd/worker
