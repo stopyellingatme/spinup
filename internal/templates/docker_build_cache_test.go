@@ -13,7 +13,7 @@ func TestDockerBuildCache(t *testing.T) {
 	for _, pm := range []string{"pnpm", "bun"} {
 		t.Run(pm, func(t *testing.T) {
 			tree := testutil.RenderPack(t, []string{"base", "api", "web", "deploy", "jobs"}, map[string]any{
-				"app_name": "todo", "module": "example.com/todo", "modules": "jobs", "package_manager": pm,
+				"app_name": "todo", "module": "example.com/todo", "modules": "jobs", "frontend_mode": "node", "package_manager": pm,
 			})
 			api := readDeployFile(t, tree, "deploy/Dockerfile.api")
 			const compilerMount = "--mount=type=cache,target=/root/.cache/go-build"

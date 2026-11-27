@@ -215,7 +215,7 @@ func TestEmbedAuth(t *testing.T) {
 	t.Run("node", func(t *testing.T) {
 		t.Parallel()
 		tree := testutil.RenderPack(t, []string{"base", "api", "web", "auth"}, map[string]any{
-			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth",
+			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth", "frontend_mode": "node", "package_manager": "pnpm",
 		})
 		for _, name := range nodeFiles {
 			if _, err := fs.Stat(tree, name); err != nil {
@@ -234,7 +234,7 @@ func TestEmbedAuth(t *testing.T) {
 			}
 		}
 		node := testutil.RenderPack(t, []string{"base", "api", "web", "auth", "mail"}, map[string]any{
-			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth,mail",
+			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth,mail", "frontend_mode": "node", "package_manager": "pnpm",
 		})
 		for _, name := range resetNodeFiles {
 			if _, err := fs.Stat(node, name); err != nil {

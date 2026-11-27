@@ -28,7 +28,7 @@ func TestWebShell(t *testing.T) {
 		{
 			name:        "no auth",
 			packs:       []string{"base", "api", "web"},
-			answers:     map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci"},
+			answers:     map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci", "frontend_mode": "node", "package_manager": "pnpm"},
 			present:     []string{"web/src/routes/+error.svelte", "web/src/lib/components/app/field.svelte"},
 			absent:      []string{"web/src/routes/+page.server.ts", "web/src/lib/components/app/user-menu.svelte"},
 			layoutHas:   []string{"<Toaster richColors closeButton />", "const shell = true;"},
@@ -37,14 +37,14 @@ func TestWebShell(t *testing.T) {
 		{
 			name:      "auth",
 			packs:     []string{"base", "api", "web", "auth"},
-			answers:   map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth"},
+			answers:   map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth", "frontend_mode": "node", "package_manager": "pnpm"},
 			present:   []string{"web/src/routes/+error.svelte", "web/src/routes/+page.server.ts", "web/src/lib/components/app/user-menu.svelte"},
 			layoutHas: []string{"<Toaster richColors closeButton />", `<UserMenu email={data.user.email} />`, `href="/login"`, "data.user !== null"},
 		},
 		{
 			name:        "embed",
 			packs:       []string{"base", "api", "web"},
-			answers:     map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci", "frontend_mode": "embed"},
+			answers:     map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci", "frontend_mode": "embed", "package_manager": "bun"},
 			present:     []string{"web/src/routes/+error.svelte", "web/src/routes/+layout.ts"},
 			absent:      []string{"web/src/routes/+page.server.ts", "web/src/routes/+layout.server.ts", "web/src/lib/components/app/user-menu.svelte"},
 			layoutHas:   []string{"<Toaster richColors closeButton />", "<TopBar "},

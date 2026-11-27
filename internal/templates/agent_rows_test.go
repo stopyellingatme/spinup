@@ -106,7 +106,7 @@ func TestAgentRows(t *testing.T) {
 	if !strings.Contains(bunRows, "bun run check") {
 		t.Error("web rows do not use bun")
 	}
-	pnpm := testutil.RenderPack(t, []string{"base", "web"}, agentRowAnswers(""))
+	pnpm := testutil.RenderPack(t, []string{"base", "web"}, agentRowAnswers("pnpm"))
 	pnpmRows := strings.Join(agentRows(t, pnpm), "\n")
 	if !strings.Contains(pnpmRows, "pnpm run check") {
 		t.Error("web rows do not use pnpm by default")
@@ -156,9 +156,10 @@ func renderAgentRows(t *testing.T, packs []string) fs.FS {
 
 func agentRowAnswers(packageManager string) map[string]any {
 	answers := map[string]any{
-		"app_name": "todo",
-		"module":   "example.com/todo",
-		"modules":  "apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,tofu",
+		"app_name":      "todo",
+		"module":        "example.com/todo",
+		"modules":       "apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,tofu",
+		"frontend_mode": "node", "package_manager": "pnpm",
 	}
 	if packageManager != "" {
 		answers["package_manager"] = packageManager
@@ -357,7 +358,7 @@ func TestAgentGuidanceToolOutput(t *testing.T) {
 				}
 				loaded = append(loaded, pack)
 			}
-			answers, err := render.ValidateAnswers(loaded, map[string]any{"app_name": "todo", "module": "example.com/todo", "api_client": client})
+			answers, err := render.ValidateAnswers(loaded, map[string]any{"app_name": "todo", "module": "example.com/todo", "api_client": client, "frontend_mode": "embed", "package_manager": "bun"})
 			if err != nil {
 				t.Fatal(err)
 			}

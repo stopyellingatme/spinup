@@ -18,7 +18,7 @@ var webdistFiles = []string{
 }
 
 func presenceAnswers(extra map[string]any) map[string]any {
-	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy"}
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "frontend_mode": "node", "package_manager": "pnpm"}
 	for key, value := range extra {
 		answers[key] = value
 	}
