@@ -1,9 +1,16 @@
 <script lang="ts">
-	import { enhance, type SubmitFunction } from '$app/forms';
-	import { afterNavigate, goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { invalidate } from '$app/navigation';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import { toast } from 'svelte-sonner';
+	import {
+		ADMIN_APIKEYS_DEP,
+		adminRevokeKey,
+		pendingKey,
+		setPlan,
+		type ApiKey,
+		type ApiKeyErrors
+	} from '#lib/apikeys.js';
+	import { session } from '#lib/session.svelte.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -11,65 +18,112 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import type { ApiKey } from '#lib/server/apikeys.js';
+	import { planSchema, revokeSchema } from './schema';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
-
-	// Show the toast of a redirect once, then remove its flag from the address bar.
-	afterNavigate(({ to }) => {
-		const params = to?.url.searchParams;
-		if (!params || !(params.has('saved') || params.has('revoked'))) return;
-		toast.success(params.has('saved') ? 'Plan saved.' : 'Key revoked.');
-		const url = new URL(to.url);
-		url.searchParams.delete('saved');
-		url.searchParams.delete('revoked');
-		void goto(url, { replace: true, shallow: true, state: page.state });
-	});
+	let { data }: PageProps = $props();
 
 	const admin = $derived(data.admin);
 	const limits = $derived(new Map(admin.plans.map((p) => [p.name, p])));
 
-	// The failed plan form. The API field errors show at their inputs.
-	const failed = $derived(form && 'form' in form ? form.form : undefined);
-	const revokeError = $derived(form && 'revokeError' in form ? form.revokeError : undefined);
-	const emailErrors = $derived(failed?.errors.email?.join(' '));
-	const planErrors = $derived(failed?.errors.plan?.join(' '));
-
-	// Dates show in UTC, so the server render and the browser render are the same.
+	// Dates show in UTC, so every browser shows the same text.
 	function when(value: string | null): string {
 		if (!value) return 'never';
 		const iso = new Date(value).toISOString();
 		return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 	}
 
+	// The forms that wait for the API. A form clears its entry on every outcome.
+	let pending: Record<string, true> = $state({});
+
+	// The plan form. The values stay in component state, so a save keeps them, as in node mode.
+	let email = $state('');
+	let chosen: string | undefined = $state();
+	const plan = $derived(chosen ?? admin.default_plan);
+	let planErrors: Record<string, string> = $state({});
+	let planMessage: string | undefined = $state();
+	const planInputs = ['email', 'plan'];
+	const saving = $derived(pending[pendingKey('plan', email)] === true);
+
+	// failure shows the field errors of the API at their inputs. Any other problem shows above the form.
+	function failure(errors: ApiKeyErrors) {
+		const fields = Object.fromEntries(Object.entries(errors.fields).filter(([field]) => planInputs.includes(field)));
+		planErrors = fields;
+		planMessage =
+			Object.keys(fields).length === 0 ? (errors.form ?? Object.values(errors.fields).join(' ')) : undefined;
+	}
+
+	async function save(event: SubmitEvent) {
+		event.preventDefault();
+		const parsed = planSchema.safeParse({ email, plan });
+		if (!parsed.success) {
+			const fields: Record<string, string> = {};
+			for (const issue of parsed.error.issues) fields[String(issue.path[0])] ??= issue.message;
+			planErrors = fields;
+			planMessage = undefined;
+			return;
+		}
+		// Two quick writes for one account wait for each other: the second one does not start.
+		const id = pendingKey('plan', parsed.data.email);
+		if (pending[id]) return;
+		const started = session.generation;
+		pending[id] = true;
+		try {
+			const result = await setPlan(fetch, parsed.data.email, parsed.data.plan);
+			// A sign-out or a departure started during the call: the answer belongs to the old session.
+			if (started !== session.generation) return;
+			if (!result.ok) {
+				failure(result.errors);
+				return;
+			}
+			planErrors = {};
+			planMessage = undefined;
+			await invalidate(ADMIN_APIKEYS_DEP);
+			toast.success('Plan saved.');
+		} finally {
+			delete pending[id];
+		}
+	}
+
 	// The key that the revoke dialog asks about. It stays set while the dialog closes.
-	let target: { key: ApiKey; email: string } | null = $state(null);
+	let target = $state<{ key: ApiKey; email: string } | null>(null);
 	let confirming = $state(false);
-	let revoking = $state(false);
-	let saving = $state(false);
+	let revokeError: string | undefined = $state();
+	const revoking = $derived(target !== null && pending[pendingKey('adminRevoke', target.key.id)] === true);
 
 	function confirmRevoke(key: ApiKey, email: string) {
 		target = { key, email };
 		confirming = true;
 	}
 
-	const revoke: SubmitFunction = () => {
-		revoking = true;
-		return async ({ update }) => {
-			await update();
-			revoking = false;
+	async function revoke(event: SubmitEvent) {
+		event.preventDefault();
+		if (!target) return;
+		const parsed = revokeSchema.safeParse({ id: target.key.id });
+		if (!parsed.success) {
+			revokeError = 'The key to revoke is not valid. Try: reload the page.';
 			confirming = false;
-		};
-	};
-
-	const save: SubmitFunction = () => {
-		saving = true;
-		return async ({ update }) => {
-			await update({ reset: false });
-			saving = false;
-		};
-	};
+			return;
+		}
+		const id = pendingKey('adminRevoke', parsed.data.id);
+		if (pending[id]) return;
+		const started = session.generation;
+		pending[id] = true;
+		try {
+			const result = await adminRevokeKey(fetch, parsed.data.id);
+			if (started !== session.generation) return;
+			if (!result.ok) {
+				revokeError = result.errors.form ?? Object.values(result.errors.fields).join(' ');
+				return;
+			}
+			revokeError = undefined;
+			await invalidate(ADMIN_APIKEYS_DEP);
+			toast.success('Key revoked.');
+		} finally {
+			delete pending[id];
+			confirming = false;
+		}
+	}
 </script>
 
 <svelte:head>
@@ -120,9 +174,9 @@
 			</Card.Description>
 		</Card.Header>
 		<Card.Content>
-			<form method="POST" action="?/plan" use:enhance={save} class="flex flex-wrap items-start gap-4">
-				{#if failed?.message}
-					<p role="alert" class="text-destructive w-full text-sm">{failed.message}</p>
+			<form method="POST" onsubmit={save} class="flex flex-wrap items-start gap-4">
+				{#if planMessage}
+					<p role="alert" class="text-destructive w-full text-sm">{planMessage}</p>
 				{/if}
 				<div class="grid gap-2">
 					<label for="plan-email" class="text-sm font-medium">Email address</label>
@@ -132,15 +186,15 @@
 						type="email"
 						required
 						list="plan-emails"
-						value={failed?.data.email ?? ''}
-						aria-invalid={emailErrors ? true : undefined}
+						bind:value={email}
+						aria-invalid={planErrors.email ? true : undefined}
 					/>
 					<datalist id="plan-emails">
 						{#each admin.accounts as account (account.user_id)}
 							<option value={account.email}></option>
 						{/each}
 					</datalist>
-					{#if emailErrors}<p class="text-destructive text-sm">{emailErrors}</p>{/if}
+					{#if planErrors.email}<p class="text-destructive text-sm">{planErrors.email}</p>{/if}
 				</div>
 				<div class="grid gap-2">
 					<label for="plan-name" class="text-sm font-medium">Plan</label>
@@ -148,15 +202,16 @@
 						id="plan-name"
 						name="plan"
 						class="border-input dark:bg-input/30 h-8 rounded-lg border bg-transparent px-2.5 text-sm"
-						aria-invalid={planErrors ? true : undefined}
+						onchange={(event) => (chosen = event.currentTarget.value)}
+						aria-invalid={planErrors.plan ? true : undefined}
 					>
-						{#each admin.plans as plan (plan.name)}
-							<option value={plan.name} selected={(failed?.data.plan ?? admin.default_plan) === plan.name}>
-								{plan.name}
+						{#each admin.plans as option (option.name)}
+							<option value={option.name} selected={plan === option.name}>
+								{option.name}
 							</option>
 						{/each}
 					</select>
-					{#if planErrors}<p class="text-destructive text-sm">{planErrors}</p>{/if}
+					{#if planErrors.plan}<p class="text-destructive text-sm">{planErrors.plan}</p>{/if}
 				</div>
 				<div class="pt-6">
 					<Button type="submit" disabled={saving}>
@@ -241,8 +296,7 @@
 
 <AlertDialog.Root bind:open={confirming}>
 	<AlertDialog.Content>
-		<form method="POST" action="?/revoke" use:enhance={revoke} class="grid gap-4">
-			<input type="hidden" name="id" value={target?.key.id} />
+		<form method="POST" onsubmit={revoke} class="grid gap-4">
 			<AlertDialog.Header>
 				<AlertDialog.Title>Revoke this key?</AlertDialog.Title>
 				<AlertDialog.Description>

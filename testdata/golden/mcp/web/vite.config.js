@@ -1,15 +1,18 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
 // SvelteKit 3 has no svelte.config.js. The kit options live in the sveltekit() plugin.
-import adapter from '@sveltejs/adapter-node';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { cp, mkdir, rm } from 'node:fs/promises';
+import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, loadEnv } from 'vite';
 import { configDefaults } from 'vitest/config';
 
 // zod 4 calls `new Function('')` once in the browser to test if it can compile fast parsers. The
-// CSP below blocks eval, so zod falls back to its normal parsers, but the browser still reports a
-// securitypolicyviolation. This plugin sets the `jitless` option of z.config() before zod starts.
-// zod then skips the test. It changes only the browser code. The server keeps the fast parsers.
+// Content-Security-Policy of the Go binary blocks eval, so zod falls back to its normal parsers, but
+// the browser still reports a securitypolicyviolation. This plugin sets the `jitless` option of
+// z.config() before zod starts. zod then skips the test. It changes only the browser code.
 const zodCore = /[\\/]zod[\\/]v4[\\/]core[\\/]core\.js$/;
 /** @type {import('vite').Plugin} */
 const zodJitless = {
@@ -20,55 +23,79 @@ const zodJitless = {
 	}
 };
 
+// buildVersion gives the version name of the build: a hash of the build inputs. The default of
+// SvelteKit is the build time. That value is in index.html, so each build would change the script
+// hash of the Content-Security-Policy, the ETag of the shell, and the Go binary. With this name,
+// two builds of the same inputs give the same files, and a changed input gives a new name.
+/** @param {Record<string, string>} publicEnv */
+function buildVersion(publicEnv) {
+	const hash = createHash('sha256');
+	/** @type {(name: string, content: Uint8Array) => void} */
+	const add = (name, content) => {
+		hash.update(`${name}\0${content.length}\0`).update(content);
+	};
+	/** @type {(dir: string) => void} */
+	const walk = (dir) => {
+		const entries = readdirSync(dir, { withFileTypes: true });
+		for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+			const path = `${dir}/${entry.name}`;
+			if (entry.isDirectory()) walk(path);
+			else if (entry.isFile()) add(path, readFileSync(path));
+		}
+	};
+	for (const dir of ['src', 'static']) {
+		if (existsSync(dir)) walk(dir);
+	}
+	for (const file of ['package.json', 'pnpm-lock.yaml', 'bun.lock', 'vite.config.js']) {
+		if (existsSync(file)) add(file, readFileSync(file));
+	}
+	// A PUBLIC_ value is part of the client code.
+	for (const key of Object.keys(publicEnv).sort()) {
+		add(key, Buffer.from(publicEnv[key]));
+	}
+	return hash.digest('hex').slice(0, 16);
+}
+
 export default defineConfig(({ mode }) => {
 	// The process environment wins over web/.env files.
 	const env = loadEnv(mode, '.', '');
 
-	// PUBLIC_ORIGIN is the one source of the public URL. adapter-node does not read ORIGIN at
-	// run time: the build bakes this value into paths.origin, the CSRF check, and handleFetch.
+	// Vite keeps the same proxy and public origin during development.
 	const origin = env.PUBLIC_ORIGIN || 'http://localhost:5173';
 
 	// API_URL is where the Vite dev server sends /api. The browser stays on one origin, so the
 	// session cookie of the Go API is a first-party cookie.
 	const apiURL = env.API_URL || 'http://localhost:8080';
 
+	const staticAdapter = adapter({ fallback: 'index.html', precompress: true });
+
+	const publicEnv = Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('PUBLIC_')));
+
 	return {
 		plugins: [
 			zodJitless,
 			tailwindcss(),
 			sveltekit({
-				adapter: adapter(),
-				paths: { origin },
-				csrf: { trustedOrigins: [origin] },
-				// The Content-Security-Policy of each page (ADR 0036 section 2). In 'auto' mode, SvelteKit
-				// adds a nonce to script-src for each rendered page, and a hash for a prerendered page.
-				// 'self' in connect-src also covers the WebSocket of Vite HMR on the same host and port.
-				// Inline styles stay allowed: Svelte transitions and the UI components set style attributes.
-				// A page with its own inline script needs nonce="%sveltekit.nonce%".
-				csp: {
-					mode: 'auto',
-					directives: {
-						'default-src': ['self'],
-						'script-src': ['self'],
-						'style-src': ['self', 'unsafe-inline'],
-						'img-src': ['self', 'data:'],
-						'font-src': ['self', 'data:'],
-						'connect-src': ['self'],
-						'object-src': ['none'],
-						'base-uri': ['self'],
-						'form-action': ['self'],
-						'frame-ancestors': ['none']
+				adapter: {
+					...staticAdapter,
+					async adapt(builder) {
+						// precompress writes a .br and a .gz sibling for each file. The Go binary serves them.
+						await staticAdapter.adapt(builder);
+						// Replace the generated assets so old hashes cannot survive a build.
+						const dist = '../api/internal/webdist/dist';
+						await rm(dist, { recursive: true, force: true });
+						await mkdir(dist, { recursive: true });
+						await cp('build', dist, { recursive: true });
 					}
 				},
-				// Spans for handle, load, and form actions. They go nowhere until
-				// src/instrumentation.server.ts starts the SDK (OTEL_EXPORTER_OTLP_ENDPOINT).
-				// SvelteKit 3 runs that file without an opt-in: experimental.instrumentation is gone.
-				// OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG set the sampling ratio at run time.
-				tracing: { server: true }
+				paths: { origin },
+				csrf: { trustedOrigins: [origin] },
+				version: { name: buildVersion({ ...publicEnv, PUBLIC_ORIGIN: origin }) },
+				tracing: { server: false }
 			})
 		],
 		test: {
-			// A fresh app without the auth module has no test files. Do not fail on that.
+			// A fresh app has no test files. Do not fail on that.
 			passWithNoTests: true,
 			exclude: ['e2e/**', ...configDefaults.exclude]
 		},
@@ -81,7 +108,8 @@ export default defineConfig(({ mode }) => {
 		},
 		server: {
 			proxy: {
-				'/api': { target: apiURL, xfwd: true }
+				'/api': { target: apiURL, xfwd: true },
+				'/.well-known': { target: apiURL, xfwd: true }
 			}
 		}
 	};

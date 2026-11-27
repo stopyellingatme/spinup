@@ -1,3 +1,16 @@
+# Build with the API context and the web context:
+# docker build -f deploy/Dockerfile.api --build-context web=web api
+FROM oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895 AS web-build
+# The image links node to bun. Remove the link and its PATH entry.
+RUN rm -f /usr/local/bun-node-fallback-bin/node
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WORKDIR /web
+COPY --from=web package.json bun.lock ./
+RUN bun install --frozen-lockfile --ignore-scripts
+COPY --from=web . .
+# --ignore-scripts skips the prepare script, so run svelte-kit sync before the build.
+RUN bunx --bun --no-install svelte-kit sync && bun --bun run build
+
 # The kit stage is empty. A local kit replace in api/go.mod makes spinup pass the kit
 # directory as the build context kit, which takes the place of this stage:
 # docker build -f deploy/Dockerfile.api --build-context kit=<kit dir> api
@@ -14,10 +27,13 @@ RUN --mount=type=bind,from=kit,target=/kit \
 RUN go mod download
 COPY . .
 RUN if [ -f /opt/kit/go.mod ]; then go mod edit -replace=github.com/stopyellingatme/spinup/kit=/opt/kit; fi
+# A local web build can leave old assets in the context. The image embeds only the new build.
+RUN rm -rf internal/webdist/dist
+COPY --from=web-build /web/build ./internal/webdist/dist
 ARG VERSION=dev
 # The cache mount keeps the Go build cache between image builds (BuildKit).
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/api ./cmd/api
+    CGO_ENABLED=0 go build -tags embedweb -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/api ./cmd/api
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ENV SPINUP_ENV=production

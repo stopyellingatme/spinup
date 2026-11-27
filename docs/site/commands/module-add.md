@@ -30,7 +30,7 @@ spinup module add <name>... [flags]
 | `-C, --dir` | `` | run in this project directory |
 | `--dry-run` | `false` | show changes without writing |
 | `--env` | `` | target environment |
-| `--frontend-mode` | `node` | Frontend mode (node: SvelteKit server; embed: a static app served by the Go binary) |
+| `--frontend-mode` | `embed` | Frontend mode (node: SvelteKit server; embed: a static app served by the Go binary) |
 | `--json` | `false` | write JSON output |
 | `--module` | `` | Go module path |
 | `--monitoring-profile` | `lite` | Monitoring profile |
@@ -38,7 +38,7 @@ spinup module add <name>... [flags]
 | `--no-verify` | `false` | skip verification in the worktree |
 | `--non-interactive` | `false` | never prompt |
 | `--offline` | `false` | never download template versions |
-| `--package-manager` | `pnpm` | JavaScript package manager |
+| `--package-manager` | `bun` | JavaScript package manager |
 | `--shadcn-registry` | `1.7.0` | shadcn-svelte registry version |
 | `--verbose` | `false` | write extra detail |
 | `-y, --yes` | `false` | answer yes to prompts |

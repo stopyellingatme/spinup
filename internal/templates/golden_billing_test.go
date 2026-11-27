@@ -41,7 +41,7 @@ func TestGoldenBilling(t *testing.T) {
 				modules += ",apikeys"
 				prefix = "apikeys"
 			}
-			all := testutil.RenderPack(t, packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": modules})
+			all := testutil.RenderPack(t, packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": modules, "frontend_mode": "node", "package_manager": "pnpm"})
 			for _, path := range paths {
 				data, err := fs.ReadFile(all, path)
 				if err != nil {

@@ -4,4 +4,4 @@ key = "frontend_mode"
 prompt = "Frontend mode (node: SvelteKit server; embed: a static app served by the Go binary)"
 type = "enum"
 choices = ["node", "embed"]
-default = "node"
+default = "embed"

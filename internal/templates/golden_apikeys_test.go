@@ -20,7 +20,7 @@ func TestGoldenApikeys(t *testing.T) {
 	// render selects files of one pack set. The golden tree holds them under prefix.
 	render := func(packs []string, modules string, paths []string, prefix string) func() (fs.FS, error) {
 		return func() (fs.FS, error) {
-			all := testutil.RenderPack(t, packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": modules})
+			all := testutil.RenderPack(t, packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": modules, "frontend_mode": "node", "package_manager": "pnpm"})
 			selected := fstest.MapFS{}
 			for _, path := range paths {
 				data, err := fs.ReadFile(all, path)

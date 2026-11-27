@@ -55,7 +55,7 @@ func renderDeploy(t *testing.T, packs []string, answers map[string]any) (fs.FS, 
 func TestGoldenDeploy(t *testing.T) {
 	t.Parallel()
 	testutil.GoldenSelected(t, "deploy")
-	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy"}
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "frontend_mode": "node", "package_manager": "pnpm"}
 	render := func() (fs.FS, error) {
 		return renderDeploy(t, []string{"base", "api", "web", "deploy"}, answers)
 	}
@@ -82,7 +82,7 @@ func TestGoldenDeploy(t *testing.T) {
 	} {
 		t.Run("postgres-"+tc.version, func(t *testing.T) {
 			t.Parallel()
-			withVersion := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "db_version": tc.version}
+			withVersion := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "frontend_mode": "node", "package_manager": "pnpm", "db_version": tc.version}
 			fsys, err := renderDeploy(t, []string{"base", "api", "web", "deploy"}, withVersion)
 			if err != nil {
 				t.Fatal(err)
@@ -115,7 +115,7 @@ func TestGoldenDeployMonitoring(t *testing.T) {
 		t.Run(profile, func(t *testing.T) {
 			t.Parallel()
 			fsys, err := renderDeploy(t, []string{"base", "api", "web", "deploy", "monitoring"}, map[string]any{
-				"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy,monitoring", "monitoring_profile": profile,
+				"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy,monitoring", "frontend_mode": "node", "package_manager": "pnpm", "monitoring_profile": profile,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -337,7 +337,7 @@ func caddyAdapt(t *testing.T, dir string, web bool) {
 func TestDeployIgnoresUnselectedMonitoring(t *testing.T) {
 	t.Parallel()
 	fsys, err := renderDeploy(t, []string{"base", "api", "web", "deploy"}, map[string]any{
-		"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "monitoring_profile": "full",
+		"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "frontend_mode": "node", "package_manager": "pnpm", "monitoring_profile": "full",
 	})
 	if err != nil {
 		t.Fatal(err)

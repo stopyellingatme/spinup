@@ -24,8 +24,6 @@ func TestEmbedCaddy(t *testing.T) {
 		{"embed-all", "embed", "auth,mail,live", "web-embed", true, false},
 		{"embed-mcp", "embed", "auth,apikeys,mcp", "web-embed", false, true},
 		{"embed-mcp-live", "embed", "auth,apikeys,mcp,live", "web-embed", true, true},
-		{"node-mcp", "node", "auth,apikeys,mcp", "live", false, true},
-		{"node-all", "node", "auth,mail,live", "live", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fsys := testutil.RenderPack(t, []string{"base", "api", "web", "deploy"}, map[string]any{

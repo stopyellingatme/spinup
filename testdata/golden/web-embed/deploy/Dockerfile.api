@@ -1,14 +1,15 @@
 # Build with the API context and the web context:
 # docker build -f deploy/Dockerfile.api --build-context web=web api
-FROM node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS web-build
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN corepack enable
+FROM oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895 AS web-build
+# The image links node to bun. Remove the link and its PATH entry.
+RUN rm -f /usr/local/bun-node-fallback-bin/node
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WORKDIR /web
-COPY --from=web package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile --ignore-scripts
+COPY --from=web package.json bun.lock ./
+RUN bun install --frozen-lockfile --ignore-scripts
 COPY --from=web . .
 # --ignore-scripts skips the prepare script, so run svelte-kit sync before the build.
-RUN pnpm exec svelte-kit sync && pnpm build
+RUN bunx --bun --no-install svelte-kit sync && bun --bun run build
 
 # The kit stage is empty. A local kit replace in api/go.mod makes spinup pass the kit
 # directory as the build context kit, which takes the place of this stage:

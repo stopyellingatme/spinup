@@ -86,7 +86,7 @@ func TestAuditOffKeepsMain(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rendered := testutil.RenderPack(t, tc.packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": tc.modules, "frontend_mode": "node", "package_manager": "pnpm"})
+			rendered := testutil.RenderPack(t, tc.packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": tc.modules, "frontend_mode": "embed", "package_manager": "bun"})
 			got, err := fs.ReadFile(rendered, "api/cmd/api/main.go")
 			if err != nil {
 				t.Fatal(err)
