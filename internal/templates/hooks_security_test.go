@@ -42,9 +42,10 @@ for (const user of [null, { id: 1, email: 'user@example.com' }]) {
 	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The test runs a node-mode hook in Node. M3 deletes it with node mode (ADR 0039 section 12.9).
 	node, err := run.LookPath("node")
 	if err != nil {
-		t.Fatal(err)
+		t.Skip("node is not on PATH: this node-mode test needs Node 24\nTry: put Node 24 on PATH (the Makefile does)")
 	}
 	result, err := (run.OSRunner{}).Run(context.Background(), run.Cmd{Name: node, Args: []string{path}})
 	if err != nil {
@@ -104,9 +105,10 @@ assert.equal(other.headers.get('x-forwarded-for'), '10.9.9.9');
 	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The test runs a node-mode hook in Node. M3 deletes it with node mode (ADR 0039 section 12.9).
 	node, err := run.LookPath("node")
 	if err != nil {
-		t.Fatal(err)
+		t.Skip("node is not on PATH: this node-mode test needs Node 24\nTry: put Node 24 on PATH (the Makefile does)")
 	}
 	for _, tc := range []struct {
 		name string

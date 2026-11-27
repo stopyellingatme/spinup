@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	runexec "github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/gen"
@@ -488,34 +489,13 @@ func TestPageNames(t *testing.T) {
 	}
 }
 
-// skipOrFailInCI skips a test whose tool is missing on a developer machine. When CI is set,
-// a missing tool is a CI setup error, so the test fails and CI stays meaningful.
-func skipOrFailInCI(t *testing.T, reason string) {
-	t.Helper()
-	if os.Getenv("CI") != "" {
-		t.Fatalf("%s\nTry: set up Node 24 in the CI job (scripts/ci/warm-cache.sh needs it)", reason)
-	}
-	t.Skip(reason)
-}
-
-// TestPageSchemaRoundTrip runs schema.ts in Node with the zod version of the web
+// TestPageSchemaRoundTrip runs schema.ts in bun with the zod version of the web
 // pack: the form values of an item pass the schema and convert back to the
-// same API body, and invalid values get their messages.
+// same API body, and invalid values get their messages. It runs with no Node
+// (ADR 0039 section 12.9).
 func TestPageSchemaRoundTrip(t *testing.T) {
 	t.Parallel()
-	node, err := runexec.LookPath("node")
-	if err != nil {
-		skipOrFailInCI(t, "node is not on PATH: put Node 24 on PATH (the Makefile does)")
-	}
-	// The repository wrapper runs the pinned pnpm through corepack. A global pnpm of another
-	// version has no offline metadata for the pinned packages.
-	pnpm, err := filepath.Abs(filepath.Join("..", "..", "..", "scripts", "bin", "pnpm"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runexec.LookPath("corepack"); err != nil {
-		skipOrFailInCI(t, "corepack is not on PATH: put Node 24 on PATH (the Makefile does)")
-	}
+	bun := testutil.RequireBun(t)
 	root := webApp(t)
 	plan := planTodo(t, root, "title:string", "done:bool", "count:int", "size:bigint?", "ratio:float", "price:decimal?",
 		"at:time", "maybe:time?", "day:date", "due:date?", "key:uuid?", "data:json", "meta:json?", "flag:bool?",
@@ -531,19 +511,54 @@ func TestPageSchemaRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(data, &pkg); err != nil || pkg.Dependencies["zod"] == "" {
 		t.Fatalf("web/package.json has no zod: %v", err)
 	}
+	zod := pkg.Dependencies["zod"]
 	dir := t.TempDir()
 	write(t, dir, map[string]string{
-		"package.json": `{"name":"schema-test","private":true,"type":"module","dependencies":{"zod":"` + pkg.Dependencies["zod"] + `"}}`,
+		"package.json": `{"name":"schema-test","private":true,"type":"module","dependencies":{"zod":"` + zod + `"}}`,
+		"bun.lock":     bunWebCheckSchemaLock(t, zod),
 		"schema.ts":    file(t, plan, "schema.ts"),
 		"test.ts":      schemaRoundTrip,
 	})
+	cache := testutil.WarmCache(t, filepath.Join(dir, "bun.lock"), filepath.Join(t.TempDir(), "bun-cache"))
+	noNode := testutil.NoNodeEnv(t, bun, append(os.Environ(), "BUN_INSTALL_CACHE_DIR="+cache))
 	runner := runexec.OSRunner{}
-	if result, err := runner.Run(t.Context(), runexec.Cmd{Name: pnpm, Args: []string{"install", "--offline", "--silent"}, Dir: dir}); err != nil {
-		t.Fatalf("install zod offline: %v\n%s", err, result.Stderr)
+	for _, args := range [][]string{{"install", "--frozen-lockfile", "--offline"}, {"--no-install", "test.ts"}} {
+		result, err := runner.Run(t.Context(), runexec.Cmd{Name: bun, Args: args, Dir: dir, Env: noNode.Env, ReplaceEnv: true, Timeout: 5 * time.Minute})
+		if err != nil {
+			t.Fatalf("bun %s: %v\n%s%s", strings.Join(args, " "), err, result.Stdout, result.Stderr)
+		}
 	}
-	if result, err := runner.Run(t.Context(), runexec.Cmd{Name: node, Args: []string{"test.ts"}, Dir: dir}); err != nil {
-		t.Fatalf("schema round trip: %v\n%s", err, result.Stderr)
+	noNode.AssertNoNodeCalls(t)
+}
+
+// bunWebCheckSchemaLock returns a bun.lock that holds only zod. The package entry is the
+// zod line of the web pack bun.lock, so the test installs the zod version of the pack.
+func bunWebCheckSchemaLock(t *testing.T, zod string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(testutil.RepoRoot(t), "internal", "templates", "packs", "web", "files", "web", "bun.lock"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	entry := regexp.MustCompile(`(?m)^    "zod": \["zod@` + regexp.QuoteMeta(zod) + `".*\],$`).Find(data)
+	if entry == nil {
+		t.Fatalf("the web pack bun.lock has no entry for zod@%s\nTry: refresh internal/templates/packs/web/files/web/bun.lock", zod)
+	}
+	return `{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "schema-test",
+      "dependencies": {
+        "zod": "` + zod + `",
+      },
+    },
+  },
+  "packages": {
+` + string(entry) + `
+  }
+}
+`
 }
 
 const schemaRoundTrip = `import assert from 'node:assert/strict';
