@@ -336,7 +336,7 @@ A comparison with corten (a Rust web framework of a co-worker) on 2026-11-13 gav
 | WP1 | `httpx.AcceptsEncoding`, the default `Cache-Control`, `httpx.PublicCache` | `T ./kit/httpx/... ./kit/apidocs/... ./kit/app/...`, `T ./internal/apicompat/...` | `kit/httpx/{encoding,cache}.go`, `kit/apidocs/apidocs.go`, `kit/app/app.go`, `kit/api/current.txt`, `docs/reference/kit.md` | – |
 | WP2 | `WithSPA`: `.br` and `.gz` siblings, `ETag`, `304`, no copy for each request, script hashes in the CSP | `T ./kit/app/...`, `S embed` | `kit/app/spa.go`, `kit/app/spa_index.go`, `docs/embed.md` | WP1 |
 | WP3 | Allocation budgets and `BenchmarkWriteJSON` | `make perf-gate`, `T ./kit/httpx/... ./kit/app/... ./kit/logx/...` | `kit/{httpx,app,logx}/budget_test.go`, `kit/{httpx,app,logx}/race_test.go`, `kit/{httpx,app,logx}/norace_test.go`, `kit/httpx/bench_test.go` | WP2 |
-| WP4 | The embed build writes precompressed files | `G web-embed`, `S embed` | `internal/templates/packs/web/embed/vite.config.js`, `testdata/golden/web-embed/` | – |
+| WP4 | The embed build writes precompressed files | `G web-embed`, `S embed` | `internal/templates/packs/web/embed/vite.config.js.tmpl`, `testdata/golden/web-embed/` | – |
 | WP5 | Doctor check `web-bundle` | `T ./internal/doctor/webbundle/...`, `make doctest` | `internal/doctor/webbundle/`, `docs/web-bundle.md` | – |
 | WP6 | Perf core: `baseline`, the deterministic class, loadgen `ttfb_ms`, `-header`, `-expect-body` | `T ./scripts/perf/loadgen/...`, `make perf SUITES=cli QUICK=1` † | `scripts/perf/{perf,lib,compare,report}.py`, `scripts/perf/loadgen/` | – |
 | WP7 | The `web` suite and `bundle.py` | `make perf SUITES=web QUICK=1` † | `scripts/perf/suite_web.py`, `scripts/perf/bundle.py` | WP6, WP2, WP4 |

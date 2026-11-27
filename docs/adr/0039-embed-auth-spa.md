@@ -230,7 +230,7 @@ Separate metadata fragments allow a unit to ship the declaration with its source
 
 | Pack source | Output | Class | When | Answers used inside the source |
 | --- | --- | --- | --- | --- |
-| `web/embed/vite.config.js` | `web/vite.config.js` | managed | E | none |
+| `web/embed/vite.config.js.tmpl` | `web/vite.config.js` | managed | E | none |
 | `web/embed/layout.ts.tmpl` replaces `web/embed/layout.ts` | R`+layout.ts` | scaffold | E | modules, for auth |
 | `web/embed/layout.svelte.tmpl` | R`+layout.svelte` | scaffold | E | app_name, modules for auth and flags |
 | `web/embed/routes/+page.ts` | R`+page.ts` | scaffold | EA | none |
@@ -919,7 +919,7 @@ The sync endpoint checks the id prefix and the owner (section 11.4.1). A signed-
 #### 11.4.5 Origin and dev assumptions
 
 - The Stripe success URL is built on the Go side from `PUBLIC_ORIGIN`. In deploy, `PUBLIC_ORIGIN` is the public address, so the return lands on the one Go binary.
-- In dev, `PUBLIC_ORIGIN` defaults to `http://localhost:5173` (`web/embed/vite.config.js`). Vite proxies `/api` to the Go API, and the SPA runs at port 5173. The return from Stripe and the webhook forward work through the proxy.
+- In dev, `PUBLIC_ORIGIN` defaults to `http://localhost:5173` (`web/embed/vite.config.js.tmpl`). Vite proxies `/api` to the Go API, and the SPA runs at port 5173. The return from Stripe and the webhook forward work through the proxy.
 - Webhooks reach the Go API directly at `/api/billing/webhook`. The embed shell does not touch them.
 
 #### 11.4.6 Edge cases
