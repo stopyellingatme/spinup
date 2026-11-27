@@ -67,14 +67,13 @@ func (t Tool) Lockfile() string {
 	return "pnpm-lock.yaml"
 }
 
-// Install installs dependencies. Bun uses its warmed cache for offline installs.
-// Bun has no --offline flag. Frozen installs use the exact cached lockfile packages.
+// Install installs dependencies, with optional frozen and offline flags.
 func (t Tool) Install(frozen, offline bool) exec.Cmd {
 	args := []string{"install"}
 	if frozen {
 		args = append(args, "--frozen-lockfile")
 	}
-	if offline && t.manager == "pnpm" {
+	if offline {
 		args = append(args, "--offline")
 	}
 	return exec.Cmd{Name: t.manager, Args: args}
@@ -82,9 +81,16 @@ func (t Tool) Install(frozen, offline bool) exec.Cmd {
 
 // RefreshLock regenerates the lockfile after an upgrade changes dependencies.
 func (t Tool) RefreshLock() exec.Cmd {
+	return t.RefreshLockWith(false)
+}
+
+// RefreshLockWith regenerates the lockfile, optionally offline for bun.
+func (t Tool) RefreshLockWith(offline bool) exec.Cmd {
 	c := exec.Cmd{Name: t.manager, Args: []string{"install", "--lockfile-only"}}
 	if t.manager == "pnpm" {
 		c.Args = append(c.Args, "--prefer-offline", "--ignore-scripts")
+	} else if offline {
+		c.Args = append(c.Args, "--offline")
 	}
 	return c
 }
@@ -93,7 +99,7 @@ func (t Tool) RefreshLock() exec.Cmd {
 func (t Tool) Run(script string, args ...string) exec.Cmd {
 	argv := []string{script}
 	if t.manager == "bun" {
-		argv = []string{"run", script}
+		argv = []string{"--bun", "run", script}
 	}
 	return exec.Cmd{Name: t.manager, Args: append(argv, args...)}
 }
@@ -101,7 +107,7 @@ func (t Tool) Run(script string, args ...string) exec.Cmd {
 // Exec runs an installed binary without downloading a missing package.
 func (t Tool) Exec(binary string, args ...string) exec.Cmd {
 	if t.manager == "bun" {
-		return exec.Cmd{Name: "bunx", Args: append([]string{"--no-install", binary}, args...)}
+		return exec.Cmd{Name: "bunx", Args: append([]string{"--bun", "--no-install", binary}, args...)}
 	}
 	return exec.Cmd{Name: t.manager, Args: append([]string{"exec", binary}, args...)}
 }
@@ -109,14 +115,12 @@ func (t Tool) Exec(binary string, args ...string) exec.Cmd {
 // Dlx runs a package executable, downloading it when necessary.
 func (t Tool) Dlx(pkg string, args ...string) exec.Cmd {
 	if t.manager == "bun" {
-		return exec.Cmd{Name: "bunx", Args: append([]string{pkg}, args...)}
+		return exec.Cmd{Name: "bunx", Args: append([]string{"--bun", pkg}, args...)}
 	}
 	return exec.Cmd{Name: t.manager, Args: append([]string{"dlx", pkg}, args...)}
 }
 
-// InWeb runs a command with the working directory web/. Corepack picks the
-// package manager version from the package.json of the working directory, so
-// a run from the project root would ignore the packageManager pin of web/.
+// InWeb runs a command in web/, where the lockfile is.
 func (t Tool) InWeb(root string, c exec.Cmd) exec.Cmd {
 	c.Dir = filepath.Join(root, "web")
 	return c

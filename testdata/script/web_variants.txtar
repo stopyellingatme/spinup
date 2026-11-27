@@ -19,9 +19,9 @@ exec spinup g resource todo title:string
 exec spinup g client
 exists web/src/lib/api/schema.d.ts
 exec spinup g component dialog --dry-run
-stdout 'bunx shadcn-svelte@'
+stdout 'bunx --bun shadcn-svelte@'
 exec spinup g page about
-stdout 'bun run check'
+stdout 'bun --bun run check'
 cd web
 exec bun run check
 stdout '(?i)\b0 errors\b'

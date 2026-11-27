@@ -321,3 +321,15 @@ func TestRoleWithoutLoadDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+func TestBunNextStep(t *testing.T) {
+	lock := webLock()
+	lock.Answers = map[string]any{"package_manager": "bun"}
+	out, err := plan(t.Context(), gen.Input{Lock: lock, Args: []string{"about"}, Flags: flags(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out.Next, []string{"cd web && bun --bun run check"}) {
+		t.Fatalf("next = %v", out.Next)
+	}
+}

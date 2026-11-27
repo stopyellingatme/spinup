@@ -113,7 +113,7 @@ func TestEmbedLocal(t *testing.T) {
 			webDir := filepath.Join(root, "web")
 			if tc.manager == "bun" {
 				installArgs = []string{"install", "--frozen-lockfile"}
-				webArgs = []string{"run", "build"}
+				webArgs = []string{"--bun", "run", "build"}
 			}
 			goArgs := []string{"build", "-tags", "embedweb", "-trimpath", "-ldflags", "-X main.version=v1", "-o", "bin/api", "./cmd/api"}
 			runner := &embedRunner{}
