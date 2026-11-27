@@ -1,0 +1,42 @@
+# The pages of embed mode (ADR 0039, section 11.4). The browser calls the billing endpoints of the Go
+# API on the same origin. Node mode keeps the form actions in pack.toml. An alternate path expression
+# keeps the metadata key of each page unique, because the node page has the same output path.
+
+# The browser helpers of the billing endpoints, and their tests.
+[[files]]
+path = "web/src/lib/billing.ts"
+source = "embed/lib/billing.ts"
+class = "managed"
+when = "frontend_mode == 'embed'"
+
+[[files]]
+path = "web/src/lib/billing.test.ts"
+source = "embed/lib/billing.test.ts"
+class = "managed"
+when = "frontend_mode == 'embed'"
+
+# The public pricing page. A signed-in user starts Stripe Checkout from it.
+[[files]]
+path = "web/src/routes/pricing/+page.ts"
+source = "embed/routes/pricing/+page.ts"
+class = "scaffold"
+when = "frontend_mode == 'embed'"
+
+[[files]]
+path = '[[ "web/src/routes/pricing/+page.svelte" ]]'
+source = "embed/routes/pricing/+page.svelte"
+class = "scaffold"
+when = "frontend_mode == 'embed'"
+
+# The billing page of each user. It syncs the Checkout session when Stripe returns.
+[[files]]
+path = "web/src/routes/settings/billing/+page.ts"
+source = "embed/routes/settings/billing/+page.ts"
+class = "scaffold"
+when = "frontend_mode == 'embed'"
+
+[[files]]
+path = '[[ "web/src/routes/settings/billing/+page.svelte" ]]'
+source = "embed/routes/settings/billing/+page.svelte"
+class = "scaffold"
+when = "frontend_mode == 'embed'"
