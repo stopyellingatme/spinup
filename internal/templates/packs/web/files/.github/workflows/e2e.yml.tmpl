@@ -1,3 +1,4 @@
+[[- $bunEmbed := and (eq (index . "package_manager") "bun") (eq (index . "frontend_mode") "embed") -]]
 # Managed by spinup. Add extensions in a separate workflow file.
 name: End-to-end tests
 
@@ -52,7 +53,11 @@ jobs:
         with:
           go-version-file: api/go.mod
           cache-dependency-path: api/go.sum
-[[- if eq (index . "package_manager") "bun" ]]
+[[- if $bunEmbed ]]
+      - uses: [[ uses "oven-sh/setup-bun" ]]
+        with:
+          bun-version: [[ npm "bun" ]]
+[[- else if eq (index . "package_manager") "bun" ]]
       - uses: [[ uses "actions/setup-node" ]]
         with:
           node-version: '[[ printf "%.2s" (index .Stack.Images "node").Tag ]]'
@@ -73,7 +78,10 @@ jobs:
         working-directory: web
         run: |
           set -euo pipefail
-[[- if eq (index . "package_manager") "bun" ]]
+[[- if $bunEmbed ]]
+          bun install --frozen-lockfile
+          bunx --bun --no-install playwright install --with-deps chromium
+[[- else if eq (index . "package_manager") "bun" ]]
           bun install --frozen-lockfile
           bunx --no-install playwright install --with-deps chromium
 [[- else ]]
@@ -89,7 +97,9 @@ jobs:
         working-directory: web
         run: |
           set -euo pipefail
-[[- if eq (index . "package_manager") "bun" ]]
+[[- if $bunEmbed ]]
+          bun --bun run build
+[[- else if eq (index . "package_manager") "bun" ]]
           bun run build
 [[- else ]]
           pnpm build
@@ -125,7 +135,9 @@ jobs:
             fi
           done
           cd web
-[[- if eq (index . "package_manager") "bun" ]]
+[[- if $bunEmbed ]]
+          bun --bun run test:e2e
+[[- else if eq (index . "package_manager") "bun" ]]
           bun run test:e2e
 [[- else ]]
           pnpm test:e2e

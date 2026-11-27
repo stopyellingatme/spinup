@@ -1,3 +1,4 @@
+[[- $bunEmbed := and (eq (index . "package_manager") "bun") (eq (index . "frontend_mode") "embed") -]]
 # Managed by spinup. Regenerated on upgrade.
 # Add extensions in a separate workflow file.
 name: CI
@@ -64,7 +65,11 @@ jobs:
       - uses: [[ uses "actions/checkout" ]]
         with:
           persist-credentials: false
-[[- if eq (index . "package_manager") "bun" ]]
+[[- if $bunEmbed ]]
+      - uses: [[ uses "oven-sh/setup-bun" ]]
+        with:
+          bun-version: [[ npm "bun" ]]
+[[- else if eq (index . "package_manager") "bun" ]]
       - uses: [[ uses "actions/setup-node" ]]
         with:
           node-version: '[[ printf "%.2s" (index .Stack.Images "node").Tag ]]'
@@ -95,7 +100,12 @@ jobs:
             echo "The app has no generated OpenAPI bundle yet. The client check does not apply."
             exit 0
           fi
-[[- if eq (index . "package_manager") "bun" ]]
+[[- if $bunEmbed ]]
+          bun --bun run gen:client
+[[- if eq .api_client "heyapi" ]]
+          bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts
+[[- end ]]
+[[- else if eq (index . "package_manager") "bun" ]]
           bun run gen:client
 [[- if eq .api_client "heyapi" ]]
           bun x --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts
@@ -112,7 +122,11 @@ jobs:
           fi
       - run: |
           set -euo pipefail
-[[- if eq (index . "package_manager") "bun" ]]
+[[- if $bunEmbed ]]
+          bun --bun run check
+          # A new app has no unit tests. Playwright runs in its own workflow.
+          bun --bun run test --passWithNoTests
+[[- else if eq (index . "package_manager") "bun" ]]
           bun run check
           # A new app has no unit tests. Playwright runs in its own workflow.
           bun run test --passWithNoTests
@@ -141,6 +155,11 @@ jobs:
             api/go.sum
             api/tools.sum
 [[- if index . "shadcn_registry" ]]
+[[- if $bunEmbed ]]
+      - uses: [[ uses "oven-sh/setup-bun" ]]
+        with:
+          bun-version: [[ npm "bun" ]]
+[[- else ]]
       - uses: [[ uses "actions/setup-node" ]]
         with:
           node-version: '[[ printf "%.2s" (index .Stack.Images "node").Tag ]]'
@@ -152,6 +171,7 @@ jobs:
       - uses: [[ uses "pnpm/action-setup" ]]
         with:
           package_json_file: web/package.json
+[[- end ]]
 [[- end ]]
 [[- end ]]
       - uses: ./.github/actions/setup-spinup

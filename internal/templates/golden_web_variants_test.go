@@ -57,8 +57,17 @@ func TestGoldenWebVariants(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if pm == "bun" && (!strings.Contains(string(data), "npm install --global bun@"+stackversions.MustLoad().NPM["bun"]) || strings.Contains(string(data), "pnpm")) {
-							t.Fatalf("bun workflow %s:\n%s", path, data)
+						if pm == "bun" {
+							want := "npm install --global bun@" + stackversions.MustLoad().NPM["bun"]
+							if mode == "embed" {
+								want = "oven-sh/setup-bun"
+								if strings.Contains(string(data), "setup-node") {
+									t.Fatalf("bun embed workflow %s uses setup-node:\n%s", path, data)
+								}
+							}
+							if !strings.Contains(string(data), want) || strings.Contains(string(data), "pnpm") {
+								t.Fatalf("bun workflow %s:\n%s", path, data)
+							}
 						}
 					}
 					client, err := fs.ReadFile(tree, "web/src/lib/api/client.ts")
