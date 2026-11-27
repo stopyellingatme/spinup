@@ -1,5 +1,20 @@
 package modules
 
+import "strings"
+
+// BillingNextStepsFor returns the manual billing wiring for the frontend mode of the lock.
+func BillingNextStepsFor(frontendMode any) string {
+	if frontendMode == "embed" {
+		return strings.NewReplacer(
+			"Next: link the user menu to /settings/billing and the public navigation to /pricing.",
+			"Next: link the public navigation to /pricing. The user menu of the root layout has the Billing link.",
+			"Next: load GET /api/me/billing in the root layout for signed-in users.",
+			"Next: in web/src/routes/+layout.ts, check that the load calls loadBilling from #lib/billing.js for a signed-in user and returns it as billing.",
+		).Replace(BillingNextSteps())
+	}
+	return BillingNextSteps()
+}
+
 // BillingNextSteps returns the manual billing wiring for an existing app.
 func BillingNextSteps() string {
 	return `Next: declare plans in spinup.toml, for example:

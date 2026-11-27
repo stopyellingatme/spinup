@@ -535,7 +535,7 @@ func TestCIWorkflowSelection(t *testing.T) {
 	}
 }
 
-// TestEmbedModules checks the module policy of embed mode at creation (ADR 0039, section 10.4).
+// TestEmbedModules checks the module policy of embed mode at creation (ADR 0039, section 11.9.4).
 func TestEmbedModules(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -548,10 +548,10 @@ func TestEmbedModules(t *testing.T) {
 		{name: "flags with auth", modules: "auth,flags", want: []string{"web/src/lib/flags-admin.ts", "web/src/routes/admin/flags/+page.ts"}},
 		{name: "live with auth", modules: "auth,live", want: []string{"web/src/lib/live.svelte.ts", "api/internal/live/live.go"}},
 		{name: "live alone", modules: "live", err: `pack "live" requires missing pack "auth"`},
-		{name: "apikeys", modules: "auth,apikeys", err: "cannot use apikeys in embed mode: the API key pages require a SvelteKit server\nTry: use --frontend-mode node for apikeys"},
-		{name: "billing", modules: "auth,jobs,billing", err: "cannot use billing in embed mode: the billing pages require a SvelteKit server\nTry: use --frontend-mode node for billing"},
-		{name: "audit", modules: "audit", err: "cannot use audit in embed mode: the history pages require a SvelteKit server\nTry: use --frontend-mode node for audit"},
-		{name: "mcp before apikeys", modules: "mcp", err: "cannot use mcp in embed mode: the module requires apikeys\nTry: use --frontend-mode node for mcp"},
+		{name: "apikeys", modules: "auth,apikeys", want: []string{"web/src/routes/settings/api-keys/+page.ts", "web/src/routes/admin/apikeys/+page.ts"}},
+		{name: "billing", modules: "auth,jobs,billing", want: []string{"web/src/routes/pricing/+page.ts", "web/src/routes/settings/billing/+page.ts"}},
+		{name: "audit", modules: "auth,audit", want: []string{"api/db/kit/00006_audit_events.sql", "web/src/lib/components/app/history-list.svelte"}},
+		{name: "mcp before apikeys", modules: "mcp,auth,apikeys", want: []string{"api/internal/mcp/server.go", "api/internal/mcp/tools_gen.go", "api/internal/mcp/whoami.go", "web/src/routes/settings/api-keys/+page.ts"}},
 		{name: "api-only", modules: "", apiOnly: true, err: "cannot embed a frontend with --api-only: the web pack is absent\nTry: remove --api-only, or use --frontend-mode node"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -569,6 +569,9 @@ func TestEmbedModules(t *testing.T) {
 			paths := map[string]bool{}
 			for _, file := range result.Plan.Files {
 				paths[file.Path] = true
+				if strings.HasSuffix(file.Path, "+page.server.ts") {
+					t.Errorf("embed plan holds the node page %s", file.Path)
+				}
 			}
 			for _, path := range tc.want {
 				if !paths[path] {
@@ -581,22 +584,6 @@ func TestEmbedModules(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestCheckEmbedModules(t *testing.T) {
-	t.Parallel()
-	if err := CheckEmbedModules("node", []string{"mcp", "apikeys", "billing", "audit"}, nil); err != nil {
-		t.Fatalf("node mode: %v", err)
-	}
-	if err := CheckEmbedModules("embed", []string{"auth", "flags", "live", "jobs", "mail", "ci", "deploy"}, []string{"base", "api", "web"}); err != nil {
-		t.Fatalf("allowed modules: %v", err)
-	}
-	if err := CheckEmbedModules("embed", []string{"mcp"}, []string{"apikeys", "mcp"}); err == nil || !strings.HasPrefix(err.Error(), "cannot use mcp ") {
-		t.Fatalf("requested first: %v", err)
-	}
-	if err := CheckEmbedModules("embed", []string{"jobs"}, []string{"audit"}); err == nil || !strings.HasPrefix(err.Error(), "cannot use audit ") {
-		t.Fatalf("resolved: %v", err)
 	}
 }
 

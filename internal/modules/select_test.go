@@ -91,12 +91,12 @@ func TestSelect(t *testing.T) {
 		{name: "embed flags adds auth", frontendMode: "embed", names: []string{"flags"}, web: true, wantAdded: []string{"auth", "flags"}, wantRequired: []string{"auth"}, wantPacks: []string{"base", "api", "web", "auth", "flags"}},
 		{name: "embed live adds auth", frontendMode: "embed", names: []string{"live"}, web: true, wantAdded: []string{"auth", "live"}, wantRequired: []string{"auth"}, wantPacks: []string{"base", "api", "web", "auth", "live"}},
 		{name: "embed flags and live with auth", frontendMode: "embed", modules: []string{"auth"}, names: []string{"live", "flags"}, web: true, wantAdded: []string{"flags", "live"}, wantPacks: []string{"base", "api", "web", "auth", "flags", "live"}},
-		{name: "embed apikeys refused", frontendMode: "embed", names: []string{"apikeys"}, web: true, wantError: "cannot use apikeys in embed mode: the API key pages require a SvelteKit server\nTry: use --frontend-mode node for apikeys"},
-		{name: "embed billing refused", frontendMode: "embed", names: []string{"billing"}, web: true, wantError: "cannot use billing in embed mode: the billing pages require a SvelteKit server\nTry: use --frontend-mode node for billing"},
-		{name: "embed audit refused", frontendMode: "embed", names: []string{"audit"}, web: true, wantError: "cannot use audit in embed mode: the history pages require a SvelteKit server\nTry: use --frontend-mode node for audit"},
-		{name: "embed mcp refused by name", frontendMode: "embed", names: []string{"mcp"}, web: true, wantError: "cannot use mcp in embed mode: the module requires apikeys\nTry: use --frontend-mode node for mcp"},
-		{name: "embed requested name before dependency", frontendMode: "embed", modules: []string{"auth"}, names: []string{"jobs", "mcp"}, web: true, wantError: "cannot use mcp in embed mode"},
-		{name: "embed refused locked pack", frontendMode: "embed", modules: []string{"auth", "audit"}, names: []string{"jobs"}, web: true, wantError: "cannot use audit in embed mode"},
+		{name: "embed apikeys allowed", frontendMode: "embed", names: []string{"apikeys"}, web: true, wantAdded: []string{"apikeys", "auth"}, wantRequired: []string{"auth"}},
+		{name: "embed billing allowed", frontendMode: "embed", names: []string{"billing"}, web: true, wantAdded: []string{"auth", "billing", "jobs"}, wantRequired: []string{"auth", "jobs"}},
+		{name: "embed audit allowed", frontendMode: "embed", names: []string{"audit"}, web: true, wantAdded: []string{"audit", "auth"}, wantRequired: []string{"auth"}},
+		{name: "embed mcp adds apikeys", frontendMode: "embed", names: []string{"mcp"}, web: true, wantAdded: []string{"apikeys", "auth", "mcp"}, wantRequired: []string{"apikeys", "auth"}},
+		{name: "embed multiple requests", frontendMode: "embed", modules: []string{"auth"}, names: []string{"jobs", "mcp"}, web: true, wantAdded: []string{"apikeys", "jobs", "mcp"}, wantRequired: []string{"apikeys"}},
+		{name: "embed locked audit", frontendMode: "embed", modules: []string{"auth", "audit"}, names: []string{"jobs"}, web: true, wantAdded: []string{"jobs"}},
 		{name: "node apikeys allowed", frontendMode: "node", modules: []string{"auth"}, names: []string{"mcp"}, web: true, wantAdded: []string{"apikeys", "mcp"}, wantRequired: []string{"apikeys"}},
 		{name: "embed jobs allowed", frontendMode: "embed", names: []string{"jobs"}, web: true, wantAdded: []string{"jobs"}},
 		{name: "node auth allowed", frontendMode: "node", names: []string{"auth"}, web: true, wantAdded: []string{"auth"}},
@@ -185,17 +185,23 @@ func TestSelectLockedQuestions(t *testing.T) {
 	}
 }
 
-// TestSelectEmbedOldArchive refuses to add auth to an embed app when the locked auth pack predates
-// the browser pages. A new CLI never renders an old node sign-in page into an embed app.
+// TestSelectEmbedOldArchive rejects new modules whose locked packs lack browser pages.
 func TestSelectEmbedOldArchive(t *testing.T) {
 	t.Parallel()
 	old := fstest.MapFS{
-		"base/pack.toml":      {Data: []byte("name='base'\n")},
-		"api/pack.toml":       {Data: []byte("name='api'\n")},
-		"web/pack.toml":       {Data: []byte("name='web'\nrequires=['api']\n")},
-		"auth/pack.toml":      {Data: []byte("name='auth'\nrequires=['web']\n[[files]]\npath='web/src/routes/login/+page.server.ts'\nsource='files/login.ts'\nclass='scaffold'\n")},
-		"auth/files/login.ts": {Data: []byte("export {};\n")},
-		"flags/pack.toml":     {Data: []byte("name='flags'\nrequires=['auth']\n")},
+		"base/pack.toml":           {Data: []byte("name='base'\n")},
+		"api/pack.toml":            {Data: []byte("name='api'\n")},
+		"web/pack.toml":            {Data: []byte("name='web'\nrequires=['api']\n")},
+		"auth/pack.toml":           {Data: []byte("name='auth'\nrequires=['web']\n[[files]]\npath='web/src/routes/login/+page.server.ts'\nsource='files/login.ts'\nclass='scaffold'\n")},
+		"auth/files/login.ts":      {Data: []byte("export {};\n")},
+		"flags/pack.toml":          {Data: []byte("name='flags'\nrequires=['auth']\n")},
+		"apikeys/pack.toml":        {Data: []byte("name='apikeys'\nrequires=['auth']\n[[files]]\npath='web/src/routes/settings/api-keys/+page.server.ts'\nsource='files/keys.ts'\nclass='scaffold'\n")},
+		"apikeys/files/keys.ts":    {Data: []byte("export {};\n")},
+		"billing/pack.toml":        {Data: []byte("name='billing'\nrequires=['auth','jobs']\n[[files]]\npath='web/src/routes/settings/billing/+page.server.ts'\nsource='files/billing.ts'\nclass='scaffold'\n")},
+		"billing/files/billing.ts": {Data: []byte("export {};\n")},
+		"jobs/pack.toml":           {Data: []byte("name='jobs'\nrequires=['api']\n")},
+		"mcp/pack.toml":            {Data: []byte("name='mcp'\nrequires=['auth','apikeys']\n")},
+		"audit/pack.toml":          {Data: []byte("name='audit'\nrequires=['auth']\n")},
 	}
 	current := fstest.MapFS{}
 	for name, file := range old {
@@ -203,33 +209,56 @@ func TestSelectEmbedOldArchive(t *testing.T) {
 	}
 	current["auth/pack.toml"] = &fstest.MapFile{Data: []byte("name='auth'\nrequires=['web']\n[[files]]\npath='web/src/routes/login/+page.ts'\nsource='embed/routes/login/+page.ts'\nclass='scaffold'\nwhen=\"frontend_mode == 'embed'\"\n")}
 	current["auth/embed/routes/login/+page.ts"] = &fstest.MapFile{Data: []byte("export {};\n")}
-	const want = "cannot add auth in embed mode: the locked templates lack the browser auth pages\nTry: run spinup upgrade, then repeat the module addition"
+	current["apikeys/pack.toml"] = &fstest.MapFile{Data: []byte("name='apikeys'\nrequires=['auth']\n[[files]]\npath='web/src/routes/settings/api-keys/+page.ts'\nsource='embed/routes/settings/api-keys/+page.ts'\nclass='scaffold'\nwhen=\"frontend_mode == 'embed'\"\n")}
+	current["apikeys/embed/routes/settings/api-keys/+page.ts"] = &fstest.MapFile{Data: []byte("export {};\n")}
+	current["billing/pack.toml"] = &fstest.MapFile{Data: []byte("name='billing'\nrequires=['auth','jobs']\n[[files]]\npath='web/src/routes/settings/billing/+page.ts'\nsource='embed/routes/settings/billing/+page.ts'\nclass='scaffold'\nwhen=\"frontend_mode == 'embed'\"\n")}
+	current["billing/embed/routes/settings/billing/+page.ts"] = &fstest.MapFile{Data: []byte("export {};\n")}
 	for _, tc := range []struct {
-		name  string
-		mode  string
-		fsys  fstest.MapFS
-		names []string
-		err   bool
+		name, mode string
+		fsys       fstest.MapFS
+		names      []string
+		locked     []string
+		errModule  string
 	}{
-		{"direct", "embed", old, []string{"auth"}, true},
-		{"transitive", "embed", old, []string{"flags"}, true},
-		{"current archive", "embed", current, []string{"flags"}, false},
-		{"node mode", "node", old, []string{"auth"}, false},
+		{name: "old auth", mode: "embed", fsys: old, names: []string{"auth"}, errModule: "auth"},
+		{name: "old auth through flags", mode: "embed", fsys: old, names: []string{"flags"}, errModule: "auth"},
+		{name: "old apikeys", mode: "embed", fsys: old, names: []string{"apikeys"}, locked: []string{"auth"}, errModule: "apikeys"},
+		{name: "old billing", mode: "embed", fsys: old, names: []string{"billing"}, locked: []string{"auth"}, errModule: "billing"},
+		{name: "old apikeys through mcp", mode: "embed", fsys: old, names: []string{"mcp"}, locked: []string{"auth"}, errModule: "apikeys"},
+		{name: "current auth", mode: "embed", fsys: current, names: []string{"auth"}},
+		{name: "current flags", mode: "embed", fsys: current, names: []string{"flags"}},
+		{name: "current apikeys", mode: "embed", fsys: current, names: []string{"apikeys"}},
+		{name: "current billing", mode: "embed", fsys: current, names: []string{"billing"}},
+		{name: "current mcp", mode: "embed", fsys: current, names: []string{"mcp"}},
+		{name: "node auth", mode: "node", fsys: old, names: []string{"auth"}},
+		{name: "node apikeys", mode: "node", fsys: old, names: []string{"apikeys"}},
+		{name: "node billing", mode: "node", fsys: old, names: []string{"billing"}},
+		{name: "node mcp", mode: "node", fsys: old, names: []string{"mcp"}},
+		{name: "locked auth", mode: "embed", fsys: old, names: []string{"flags"}, locked: []string{"auth"}},
+		{name: "locked apikeys", mode: "embed", fsys: old, names: []string{"mcp"}, locked: []string{"auth", "apikeys"}},
+		{name: "locked billing", mode: "embed", fsys: old, names: []string{"billing"}, locked: []string{"auth", "billing", "jobs"}},
+		{name: "audit needs no marker", mode: "embed", fsys: old, names: []string{"audit"}, locked: []string{"auth"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			lock := manifest.New()
-			lock.Packs = []string{"base", "api", "web"}
+			lock.Packs = append([]string{"base", "api", "web"}, tc.locked...)
 			lock.Answers = map[string]any{"frontend_mode": tc.mode}
 			got, err := Select(context.Background(), SelectOptions{Config: &project.Config{}, Lock: lock, FS: tc.fsys, Names: tc.names})
-			if tc.err {
+			if tc.errModule != "" {
+				want := "cannot add " + tc.errModule + " in embed mode: the locked templates lack the browser " + tc.errModule + " pages\nTry: run spinup upgrade, then repeat the module addition"
 				if err == nil || err.Error() != want {
 					t.Fatalf("error=%v", err)
 				}
 				return
 			}
-			if err != nil || !slices.Contains(got.Added, "auth") {
+			if err != nil {
 				t.Fatalf("selection=%+v error=%v", got, err)
+			}
+			for _, name := range tc.names {
+				if !slices.Contains(got.Packs, name) {
+					t.Errorf("selection lacks %s: %+v", name, got)
+				}
 			}
 		})
 	}

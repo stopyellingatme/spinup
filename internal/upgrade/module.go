@@ -120,7 +120,7 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 	if _, err := r.preview(ctx, lock, versions, o.Options, change); err != nil {
 		return err
 	}
-	// Embed mode reads flags and live data in the browser, so its web advice differs (ADR 0039, section 10.7).
+	// Embed mode needs browser advice for flags, billing, and live data (ADR 0039, section 11.9.3).
 	mode := lock.Answers["frontend_mode"]
 	if slices.Contains(selection.Added, "audit") {
 		// main.go is a scaffold file, so the owner wires the audit module by hand (ADR 0025).
@@ -139,7 +139,7 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 		}
 	}
 	if slices.Contains(selection.Added, "billing") {
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.BillingNextSteps(), "<module>", cfg.App.Module)); err != nil {
+		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.BillingNextStepsFor(mode), "<module>", cfg.App.Module)); err != nil {
 			return err
 		}
 	}
