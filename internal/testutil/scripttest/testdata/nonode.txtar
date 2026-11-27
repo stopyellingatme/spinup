@@ -1,0 +1,34 @@
+# The no-node harness: bun runs, node is the spy, and nonode-check reads the spy log.
+[!bun] skip 'no bun at or above the floor'
+
+# bunwarm copies the cache of a lockfile and blocks the network.
+bunwarm $SPINUP_REPO/internal/gen/service/templates/bun/bun.lock
+exists $WORK/bun-cache
+exec sh -c 'echo "$HTTPS_PROXY $BUN_INSTALL_CACHE_DIR"'
+stdout '^http://127.0.0.1:9 .*bun-cache$'
+
+nonode
+exec bun --version
+stdout '^\d+\.\d+\.\d+'
+exec sh -c 'command -v node'
+stdout '\.nonode/bin/node$'
+exec sh -c 'command -v sh'
+
+# No node call happened yet, so the check passes.
+nonode-check
+
+# An offline install from the copy works with no node.
+cp $SPINUP_REPO/internal/gen/service/templates/bun/package.json app/package.json
+cp $SPINUP_REPO/internal/gen/service/templates/bun/bun.lock app/bun.lock
+cd app
+exec bun install --frozen-lockfile --offline
+exists node_modules/hono/package.json
+cd $WORK
+nonode-check
+
+# A node call reaches the spy, which fails with exit code 127 and writes the log.
+! exec node --version
+! nonode-check
+grep 'node --version' .nonode/spy.log
+
+-- app/.keep --

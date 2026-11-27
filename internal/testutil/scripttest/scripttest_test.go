@@ -73,44 +73,55 @@ func TestScripts(t *testing.T) {
 	if len(caches) != 2 {
 		t.Fatalf("go env printed %q, want two lines", out)
 	}
+	// Find bun once, in the test process, for [bun] and nonode (ADR 0039 section 12.11.2).
+	bun := findScriptBun(t)
+	cmds := map[string]func(ts *testscript.TestScript, neg bool, args []string){
+		// dofake start runs the DigitalOcean API fake and points the CLI at it.
+		"dofake": func(ts *testscript.TestScript, neg bool, args []string) {
+			if neg || len(args) != 1 || args[0] != "start" {
+				ts.Fatalf("usage: dofake start")
+			}
+			srv := dofake.New(dofake.Options{ClientID: "spinup-test-client", StaticTokens: []string{"static-test-token"}})
+			url := srv.Start()
+			ts.Defer(srv.Close)
+			ts.Setenv("SPINUP_DO_API_BASE", url)
+			ts.Setenv("SPINUP_DO_OAUTH_BASE", url)
+			ts.Setenv("SPINUP_DO_CLIENT_ID", "spinup-test-client")
+			ts.Setenv("SPINUP_CREDENTIALS_DIR", ts.MkAbs("creds"))
+			ts.Setenv("SPINUP_BROWSER", "curl -fsSL")
+		},
+		// stripefake runs the in-memory Stripe fake of the kit (ADR 0032 §5). See the package doc.
+		"stripefake": stripeFakeCmd,
+		"mkversion": func(ts *testscript.TestScript, neg bool, args []string) {
+			if neg || len(args) < 1 || len(args) > 2 {
+				ts.Fatalf("usage: mkversion <version> [overlay-dir]")
+			}
+			if err := makeVersion(root, ts.MkAbs("templates"), args[0], overlayArg(ts, args)); err != nil {
+				ts.Fatalf("mkversion: %v", err)
+			}
+		},
+	}
+	for name, cmd := range bunCmds(bun) {
+		cmds[name] = cmd
+	}
 	testscript.Run(t, testscript.Params{
 		Files: files,
 		// [env:NAME] is true when the environment variable NAME is set and not empty.
+		// [bun] is true when a bun at or above the floor exists.
 		Condition: func(cond string) (bool, error) {
+			if cond == "bun" {
+				return bunCondition(bun)
+			}
 			name, ok := strings.CutPrefix(cond, "env:")
 			if !ok || name == "" {
 				return false, fmt.Errorf("unknown condition %q\nTry: use [env:NAME] or a built-in condition", cond)
 			}
 			return os.Getenv(name) != "", nil
 		},
-		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
-			// dofake start runs the DigitalOcean API fake and points the CLI at it.
-			"dofake": func(ts *testscript.TestScript, neg bool, args []string) {
-				if neg || len(args) != 1 || args[0] != "start" {
-					ts.Fatalf("usage: dofake start")
-				}
-				srv := dofake.New(dofake.Options{ClientID: "spinup-test-client", StaticTokens: []string{"static-test-token"}})
-				url := srv.Start()
-				ts.Defer(srv.Close)
-				ts.Setenv("SPINUP_DO_API_BASE", url)
-				ts.Setenv("SPINUP_DO_OAUTH_BASE", url)
-				ts.Setenv("SPINUP_DO_CLIENT_ID", "spinup-test-client")
-				ts.Setenv("SPINUP_CREDENTIALS_DIR", ts.MkAbs("creds"))
-				ts.Setenv("SPINUP_BROWSER", "curl -fsSL")
-			},
-			// stripefake runs the in-memory Stripe fake of the kit (ADR 0032 §5). See the package doc.
-			"stripefake": stripeFakeCmd,
-			"mkversion": func(ts *testscript.TestScript, neg bool, args []string) {
-				if neg || len(args) < 1 || len(args) > 2 {
-					ts.Fatalf("usage: mkversion <version> [overlay-dir]")
-				}
-				if err := makeVersion(root, ts.MkAbs("templates"), args[0], overlayArg(ts, args)); err != nil {
-					ts.Fatalf("mkversion: %v", err)
-				}
-			},
-		},
+		Cmds: cmds,
 		Setup: func(env *testscript.Env) error {
 			env.Values[stripeKey{}] = &stripeState{}
+			env.Values[noNodeKey{}] = &noNodeState{}
 			// Scripts have their own HOME, so give git an identity for commits.
 			for key, value := range map[string]string{
 				"GIT_AUTHOR_NAME": "spinup test", "GIT_AUTHOR_EMAIL": "test@example.com",
@@ -152,6 +163,110 @@ func TestScripts(t *testing.T) {
 			return nil
 		},
 	})
+}
+
+// noNodeKey is the testscript value key of the no-node state of one script.
+type noNodeKey struct{}
+
+// noNodeState holds the spy of one script after nonode. Setup stores one for each script.
+type noNodeState struct{ env *testutil.NoNode }
+
+// scriptBun is the bun that FindBun found in the test process, or "" when there is none.
+type scriptBun string
+
+// findScriptBun finds bun once in the test process. The script environment has HOME=$WORK,
+// so a lookup in a script would miss $HOME/.spinup-ci/bin.
+func findScriptBun(t *testing.T) scriptBun {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	path, ok := testutil.FindBun(t)
+	if !ok {
+		return ""
+	}
+	return scriptBun(path)
+}
+
+// bunCondition is [bun]. With CI set (not on Windows), a missing bun is an error, so a CI job
+// never skips a bun script by accident (ADR 0039 ruling 12.14.9).
+func bunCondition(bun scriptBun) (bool, error) {
+	if bun != "" {
+		return true, nil
+	}
+	if os.Getenv("CI") != "" && runtime.GOOS != "windows" {
+		floor, err := testutil.BunFloor()
+		if err != nil {
+			return false, err
+		}
+		return false, fmt.Errorf("condition [bun]: no bun %s or later was found in SPINUP_BUN, PATH, or $HOME/.spinup-ci/bin, and CI is set\nTry: run scripts/ci/install-tools.sh bun", floor)
+	}
+	return false, nil
+}
+
+// bunCmds returns the script commands bunwarm, nonode, and nonode-check (ADR 0039 section
+// 12.11.2). bunwarm and nonode change the environment of the rest of the script.
+func bunCmds(bun scriptBun) map[string]func(ts *testscript.TestScript, neg bool, args []string) {
+	return map[string]func(ts *testscript.TestScript, neg bool, args []string){
+		// bunwarm <lockfile> copies the cache entries of lockfile to $WORK/bun-cache, selects
+		// the copy, and blocks the network by proxy.
+		"bunwarm": func(ts *testscript.TestScript, neg bool, args []string) {
+			if neg || len(args) != 1 {
+				ts.Fatalf("usage: bunwarm <lockfile>")
+			}
+			dst := filepath.Join(ts.Getenv("WORK"), "bun-cache")
+			if err := testutil.CopyBunCache(ts.MkAbs(args[0]), dst); err != nil {
+				ts.Fatalf("bunwarm: %v", err)
+			}
+			ts.Setenv("BUN_INSTALL_CACHE_DIR", dst)
+			for key, value := range testutil.ProxyBlock() {
+				ts.Setenv(key, value)
+			}
+		},
+		// nonode puts the spy node and the shadow PATH first for the rest of the script.
+		"nonode": func(ts *testscript.TestScript, neg bool, args []string) {
+			if neg || len(args) != 0 {
+				ts.Fatalf("usage: nonode")
+			}
+			if bun == "" {
+				ts.Fatalf("nonode: no bun at or above the floor was found\nTry: start the script with [!bun] skip, or run scripts/ci/install-tools.sh bun")
+			}
+			state, _ := ts.Value(noNodeKey{}).(*noNodeState)
+			if state == nil || state.env != nil {
+				ts.Fatalf("nonode: the script already ran nonode\nTry: run nonode once, after bunwarm")
+			}
+			base := []string{"PATH=" + ts.Getenv("PATH"), "BUN_INSTALL_CACHE_DIR=" + ts.Getenv("BUN_INSTALL_CACHE_DIR")}
+			n, err := testutil.BuildNoNode(ts.MkAbs(filepath.Join(ts.Getenv("WORK"), ".nonode")), string(bun), base)
+			if err != nil {
+				ts.Fatalf("nonode: %v", err)
+			}
+			for _, entry := range n.Env {
+				key, value, _ := strings.Cut(entry, "=")
+				ts.Setenv(key, value)
+			}
+			state.env = &n
+		},
+		// nonode-check fails when the spy log has content. "! nonode-check" fails when it is empty.
+		"nonode-check": func(ts *testscript.TestScript, neg bool, args []string) {
+			if len(args) != 0 {
+				ts.Fatalf("usage: nonode-check")
+			}
+			state, _ := ts.Value(noNodeKey{}).(*noNodeState)
+			if state == nil || state.env == nil {
+				ts.Fatalf("nonode-check: the script did not run nonode\nTry: run nonode before nonode-check")
+			}
+			calls, err := state.env.Calls()
+			if err != nil {
+				ts.Fatalf("nonode-check: %v", err)
+			}
+			switch {
+			case neg && calls == "":
+				ts.Fatalf("nonode-check: the spy log is empty, want a node call")
+			case !neg && calls != "":
+				ts.Fatalf("nonode-check: a blocked tool was called:\n%s\nTry: run each JavaScript tool as bun --bun or bunx --bun", calls)
+			}
+		},
+	}
 }
 
 func overlayArg(ts *testscript.TestScript, args []string) string {
