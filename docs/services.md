@@ -7,7 +7,7 @@ nav_order: 9
 # Sidecar services
 
 A sidecar service is a small program in its own container, next to your Go API.
-Write it in Rust, Python, or Node when Go is not the right tool.
+Write it in Rust, Python, or Bun when Go is not the right tool.
 The API and the jobs worker call it over HTTP on the private `app` network.
 Browsers cannot reach it, unless you give it a [public route](#let-browsers-call-a-service).
 
@@ -60,14 +60,14 @@ A service adds a container to build, a network call, and one more thing to deplo
 
 ## Add a service
 
-Run `spinup g service <name> --lang rust|python|node` from the application root.
+Run `spinup g service <name> --lang rust|python|bun` from the application root.
 The name starts with a lowercase letter and has up to 20 lowercase letters or digits, such as `ocr`.
 
 | Language | Example | Built on |
 | --- | --- | --- |
 | Rust | `spinup g service ocr --lang rust` | axum on tokio |
 | Python | `spinup g service stats --lang python` | FastAPI on uvicorn, with uv |
-| Node | `spinup g service pages --lang node` | Hono on Node 24, with pnpm |
+| Bun | `spinup g service pages --lang bun` | Hono on Bun, with the `oven/bun` slim image |
 | Python, PDF reports | `spinup g service reports --lang python --kind pdf` | WeasyPrint. See [PDF reports](pdf-reports.md). |
 
 Each template has a Dockerfile, locked dependencies, a test, a README, and `openapi.yaml`.
@@ -83,7 +83,7 @@ update spinup.toml (scaffold)
 ```
 
 All files are `scaffold` files, so you own them after the first run.
-Only `rust`, `python`, and `node` are built in. For another language, use a [plugin template](#plugin-templates).
+Only `rust`, `python`, and `bun` are built in. For another language, use a [plugin template](#plugin-templates).
 
 The other flags of `spinup g service` set the ports and the client:
 
@@ -280,7 +280,7 @@ The VM needs an NVIDIA driver and the NVIDIA container toolkit. spinup does not 
 
 If the monitoring module is on, a deployed service gets the OpenTelemetry variables `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` (`<app>-<name>`), and `OTEL_RESOURCE_ATTRIBUTES`.
 The Rust and Python templates send traces. A service span is a child of the span of the Go client call.
-The Node template sends no traces. Add an OpenTelemetry SDK to use the variables.
+The Bun template sends no traces. Add an OpenTelemetry SDK to use the variables.
 With the `lite` monitoring profile, traces are dropped. Use the `full` profile to see them in Tempo.
 See [Monitoring](monitoring.md).
 
@@ -340,11 +340,11 @@ If you change `health`, change the healthcheck code in the same way.
 | --- | --- | --- |
 | Rust | `/service healthcheck` | `src/main.rs` |
 | Python | `/app/.venv/bin/python -m service.healthcheck` | `service/healthcheck.py` |
-| Node | `/usr/local/bin/node /app/src/healthcheck.ts` | `src/healthcheck.ts` |
+| Bun | `/usr/local/bin/bun /app/src/healthcheck.ts` | `src/healthcheck.ts` |
 
-The Node template is TypeScript on Hono with no build step.
-Node 24 removes the types when it runs `node src/main.ts`.
-Run the type check with `pnpm run typecheck`, and the tests with `node --test`.
+The Bun template is TypeScript on Hono with no build step.
+Bun runs the service with `bun src/main.ts`.
+Run the type check with `bun --bun run typecheck`, and the tests with `bun test`.
 The Rust telemetry code is in `src/telemetry.rs`, and the Python code is in `service/telemetry.py`.
 An existing service keeps its files when you upgrade, because `services/<name>/` is scaffold output.
 

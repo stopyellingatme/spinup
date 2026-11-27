@@ -43,7 +43,7 @@ You want every step with its output? Read [Your first app](get-started/first-app
 | Deploy | Docker Compose on a VM, Caddy for HTTPS, and a zero-downtime switch between two copies of the app |
 | Monitoring | OpenTelemetry in the app, with Grafana for logs, metrics, and traces |
 | Modules | Sign-in with roles, mail, jobs, audit trail, secrets, backups, monitoring, and OpenTofu, each added when you need it |
-| Sidecar services | Rust, Python, or Node next to the API, and PDF reports |
+| Sidecar services | Rust, Python, or Bun next to the API, and PDF reports |
 | Upgrades | `spinup upgrade` brings new template versions into your app and keeps your edits |
 
 ## I want to ...
@@ -62,7 +62,7 @@ You want every step with its output? Read [Your first app](get-started/first-app
 | Send an email | [Mail](mail.md) |
 | Run a background job | [Background jobs](build/jobs.md) |
 | Make a PDF report | [PDF reports](pdf-reports.md) |
-| Add a service in Rust, Python, or Node | [Sidecar services](services.md) |
+| Add a service in Rust, Python, or Bun | [Sidecar services](services.md) |
 | Deploy to a new DigitalOcean droplet | [Deploy to DigitalOcean](deploy-digitalocean.md) |
 | Deploy to my own server | [Deploy to your own server](deploy.md) |
 | See logs, metrics, and traces | [Monitoring](monitoring.md) |

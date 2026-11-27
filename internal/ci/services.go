@@ -21,7 +21,7 @@ import (
 type MatrixEntry struct {
 	// Name is the name declared in spinup.toml.
 	Name string `json:"name"`
-	// Lang is rust, python, node, or none.
+	// Lang is rust, python, bun, node, or none.
 	Lang string `json:"lang"`
 }
 
@@ -39,10 +39,11 @@ var serviceLanguages = []struct {
 }{
 	{"rust", []string{"Cargo.toml"}},
 	{"python", []string{"pyproject.toml", "uv.lock"}},
+	{"bun", []string{"package.json", "bun.lock"}},
 	{"node", []string{"package.json"}},
 }
 
-// DetectLang returns rust, python, node, or none from the manifests in dir.
+// DetectLang returns rust, python, bun, node, or none from the manifests in dir.
 // Missing manifests and directories do not identify a language.
 func DetectLang(dir string) string {
 	for _, language := range serviceLanguages {
@@ -72,9 +73,15 @@ func Matrix(root string) (MatrixDoc, error) {
 		if err := services.ValidName(service.Name); err != nil {
 			return MatrixDoc{}, &ui.Error{What: "Cannot list services", Why: err.Error(), Try: "correct the service name in spinup.toml", Err: err}
 		}
+		dir := filepath.Join(root, filepath.FromSlash(services.ContextDir(service.Name)))
+		_, bunErr := os.Stat(filepath.Join(dir, "bun.lock"))
+		_, pnpmErr := os.Stat(filepath.Join(dir, "pnpm-lock.yaml"))
+		if bunErr == nil && pnpmErr == nil {
+			return MatrixDoc{}, &ui.Error{What: "Cannot list services", Why: fmt.Sprintf("service %q has both bun.lock and pnpm-lock.yaml", service.Name), Try: "remove one lockfile"}
+		}
 		doc.Include = append(doc.Include, MatrixEntry{
 			Name: service.Name,
-			Lang: DetectLang(filepath.Join(root, filepath.FromSlash(services.ContextDir(service.Name)))),
+			Lang: DetectLang(dir),
 		})
 	}
 	return doc, nil
@@ -116,7 +123,7 @@ func DetectVariant(dir string) string {
 }
 
 // TestDockerfile renders a test image from the supplied stack pins without reading files.
-// Node checks for the optional typecheck script inside the image.
+// Bun and Node check for the optional typecheck script inside the image.
 func TestDockerfile(lang string, stack *stackversions.Stack) (string, error) {
 	return TestDockerfileFor(lang, "", stack)
 }
@@ -137,10 +144,12 @@ func TestDockerfileFor(lang, variant string, stack *stackversions.Stack) (string
 		images = []string{"rust"}
 	case "python":
 		images = []string{"python", "uv"}
+	case "bun":
+		images = []string{"oven-bun-slim"}
 	case "node":
 		images = []string{"node"}
 	default:
-		return "", &ui.Error{What: "Cannot render service tests", Why: fmt.Sprintf("language %q has no test Dockerfile", lang), Try: "use rust, python, or node"}
+		return "", &ui.Error{What: "Cannot render service tests", Why: fmt.Sprintf("language %q has no test Dockerfile", lang), Try: "use rust, python, bun, or node"}
 	}
 	refs := make([]string, 0, len(images))
 	for _, name := range images {
@@ -159,6 +168,14 @@ func TestDockerfileFor(lang, variant string, stack *stackversions.Stack) (string
 			apt = "RUN apt-get update && apt-get install -y --no-install-recommends " + pdfPackages + " && rm -rf /var/lib/apt/lists/*\n"
 		}
 		return fmt.Sprintf("FROM %s\n%sCOPY --from=%s /uv /bin/uv\nWORKDIR /app\nCOPY . .\nRUN uv sync --locked\nRUN uv run python -m pytest\n", refs[0], apt, refs[1]), nil
+	case "bun":
+		return fmt.Sprintf(`FROM %s
+WORKDIR /app
+COPY . .
+RUN bun install --frozen-lockfile
+RUN bun test
+RUN if bun -e 'process.exit(Object.hasOwn(require("./package.json").scripts ?? {}, "typecheck") ? 0 : 1)'; then bun --bun run typecheck; fi
+`, refs[0]), nil
 	default: // node
 		pnpm := stack.NPM["pnpm"]
 		if pnpm == "" {

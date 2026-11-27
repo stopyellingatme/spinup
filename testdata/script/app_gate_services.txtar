@@ -1,5 +1,5 @@
 # App gate: sidecar services (ADR 0022 §2). A full app with the jobs module gets Rust, Python, and
-# Node services and their Go clients. The API builds. All service images build, run, and answer
+# Bun services and their Go clients. The API builds. All service images build, run, and answer
 # /healthz and POST /v1/sum, and the healthcheck command of each image passes.
 # The image builds need Docker and the network (crates.io, PyPI, and the pinned base images).
 [!exec:docker] skip 'docker is required for the service images'
@@ -18,14 +18,16 @@ exec spinup g service rs --lang rust
 exists services/rs/Dockerfile services/rs/Cargo.lock services/rs/openapi.yaml
 exec spinup g service py --lang python
 exists services/py/Dockerfile services/py/uv.lock services/py/openapi.yaml
-exec spinup g service nd --lang node
-exists services/nd/Dockerfile services/nd/pnpm-lock.yaml services/nd/openapi.yaml
+exec spinup g service nd --lang bun
+exists services/nd/Dockerfile services/nd/bun.lock services/nd/openapi.yaml
+grep '^FROM oven/bun:.*-slim@sha256:' services/nd/Dockerfile
+grep '^RUN rm -f /usr/local/bun-node-fallback-bin/node$' services/nd/Dockerfile
 grep '^name = "rs"$' spinup.toml
 grep '^name = "py"$' spinup.toml
 grep '^name = "nd"$' spinup.toml
 grep '^healthcheck = \["/service", "healthcheck"\]$' spinup.toml
 grep '^healthcheck = \["/app/.venv/bin/python", "-m", "service.healthcheck"\]$' spinup.toml
-grep '^healthcheck = \["/usr/local/bin/node", "/app/src/healthcheck.ts"\]$' spinup.toml
+grep '^healthcheck = \["/usr/local/bin/bun", "/app/src/healthcheck.ts"\]$' spinup.toml
 
 # The Go clients of all services, then the API with the clients and the jobs worker.
 exec spinup g client
@@ -49,7 +51,7 @@ exec spinup ci test-service rs
 exec spinup ci test-service py
 exec spinup ci test-service nd
 exec spinup ci services --json
-stdout '^\{"include":\[\{"name":"rs","lang":"rust"\},\{"name":"py","lang":"python"\},\{"name":"nd","lang":"node"\}\]\}$'
+stdout '^\{"include":\[\{"name":"rs","lang":"rust"\},\{"name":"py","lang":"python"\},\{"name":"nd","lang":"bun"\}\]\}$'
 
 -- images.sh --
 # images.sh builds the rs, py, and nd images with spinup build, runs each one, and checks /healthz,
@@ -106,4 +108,4 @@ check() {
 
 check rs /service healthcheck
 check py /app/.venv/bin/python -m service.healthcheck
-check nd /usr/local/bin/node /app/src/healthcheck.ts
+check nd /usr/local/bin/bun /app/src/healthcheck.ts

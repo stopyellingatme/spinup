@@ -6,7 +6,7 @@ parent: Command guides
 # generate service — add a sidecar service
 
 A sidecar service is a small program in its own container, next to your Go API.
-`spinup g service <name> --lang rust|python|node` creates one from a template.
+`spinup g service <name> --lang rust|python|bun` creates one from a template.
 Use it when another language fits the job better, such as Python for data work.
 
 ```console
@@ -36,13 +36,15 @@ It keeps the rest of your `spinup.toml` as it was.
 Then run `spinup g client` to get a Go client for the API of the service, and `spinup dev` to start everything.
 [Sidecar services](../services.md) explains how the API calls the service.
 
+`--lang node` was removed. Use `--lang bun` instead.
+
 ## Choose a language
 
 | Flag value | Template | Example |
 | --- | --- | --- |
 | `--lang rust` | axum on tokio | `spinup g service ocr --lang rust` |
 | `--lang python` | FastAPI with uv | `spinup g service stats --lang python` |
-| `--lang node` | Hono on Node 24, in TypeScript with no build step | `spinup g service pages --lang node` |
+| `--lang bun` | Hono on Bun, in TypeScript with no build step | `spinup g service pages --lang bun` |
 | `--lang <plugin>/<template>` | A template from a plugin | `spinup g service ocr --lang acme/ocr` |
 
 All three built-in templates have `GET /healthz` and `POST /v1/sum`.
@@ -109,7 +111,7 @@ The prefix must not be, or sit under, `/api`, `/_app`, `/healthz`, `/readyz`, `/
 `--auth` without `--public` is an error, because a private service has no route to protect.
 
 ```console
-$ spinup g service files --lang node --public /svc/files | tail -n 2
+$ spinup g service files --lang bun --public /svc/files | tail -n 2
 Next: spinup g client
 Next: spinup dev
 $ tail -n 8 spinup.toml
@@ -120,7 +122,7 @@ dev_port = 8103
 health = "/healthz"
 public = "/svc/files"
 openapi = "openapi.yaml"
-healthcheck = ["/usr/local/bin/node", "/app/src/healthcheck.ts"]
+healthcheck = ["/usr/local/bin/bun", "/app/src/healthcheck.ts"]
 ```
 
 The rules for public routes are in [Sidecar services](../services.md#let-browsers-call-a-service).
@@ -148,7 +150,7 @@ See [PDF reports](../pdf-reports.md) for the renderer.
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `--lang is required` | Add `--lang rust`, `--lang python`, or `--lang node`. |
+| `--lang is required` | Add `--lang rust`, `--lang python`, or `--lang bun`. |
 | `auth is set, but the service has no public route` | Add `--public`, or drop `--auth`. |
 | `--auth session needs the auth module` | Run `spinup module add auth`, or use `--auth none`. |
 | `--kind pdf needs --lang python` | Use the Python template for PDF reports. |

@@ -30,7 +30,8 @@ func TestDetectLang(t *testing.T) {
 		{"python", []string{"pyproject.toml", "uv.lock"}, "python"},
 		{"python without lock", []string{"pyproject.toml"}, "none"},
 		{"lock without python", []string{"uv.lock"}, "none"},
-		{"node", []string{"package.json"}, "node"},
+		{"node", []string{"package.json", "pnpm-lock.yaml"}, "node"},
+		{"bun precedence", []string{"package.json", "bun.lock", "pnpm-lock.yaml"}, "bun"},
 		{"rust precedence", []string{"Cargo.toml", "pyproject.toml", "uv.lock", "package.json"}, "rust"},
 		{"python precedence", []string{"pyproject.toml", "uv.lock", "package.json"}, "python"},
 		{"incomplete python and node", []string{"pyproject.toml", "package.json"}, "node"},
@@ -505,4 +506,36 @@ func TestRunPDFServiceTests(t *testing.T) {
 	if out.String() != want || !strings.Contains(want, pdfAptLine) {
 		t.Fatalf("dry run = %q, want %q", out.String(), want)
 	}
+}
+
+func TestBunServiceDockerfile(t *testing.T) {
+	stack := stackversions.MustLoad()
+	got, err := ci.TestDockerfile("bun", stack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "FROM " + stack.Images["oven-bun-slim"].Ref() + `
+WORKDIR /app
+COPY . .
+RUN bun install --frozen-lockfile
+RUN bun test
+RUN if bun -e 'process.exit(Object.hasOwn(require("./package.json").scripts ?? {}, "typecheck") ? 0 : 1)'; then bun --bun run typecheck; fi
+`
+	if got != want {
+		t.Fatalf("Dockerfile = %q, want %q", got, want)
+	}
+	for _, forbidden := range []string{"node", "corepack", "pnpm", "npm"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("Dockerfile contains %q", forbidden)
+		}
+	}
+}
+
+func TestServiceMatrixRejectsBothLocks(t *testing.T) {
+	root := serviceProject(t, serviceTable("mixed", 8101))
+	for _, name := range []string{"package.json", "bun.lock", "pnpm-lock.yaml"} {
+		writeServiceFile(t, filepath.Join(root, "services", "mixed", name), "")
+	}
+	_, err := ci.Matrix(root)
+	assertServiceError(t, err, "bun.lock")
 }
