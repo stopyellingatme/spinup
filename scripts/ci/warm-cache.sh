@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fill the Go module cache, the pnpm store, and the bun cache for the tests.
-# Usage: scripts/ci/warm-cache.sh [go] [node]    (default: both)
+# Usage: scripts/ci/warm-cache.sh [go] [node] [bun]    (default: all three)
 #
 # Some tests build or install a generated app with GOPROXY=off or "pnpm install --offline".
 # They need every module and package of the generated app in the local caches first.
@@ -99,7 +99,7 @@ warm_bun() {
     cp "$(dirname "$lock")/package.json" "$lock" "$copy/"
     echo "warm-cache: bun cache for ${lock#"$root"/}"
     (cd "$copy" && bun install --frozen-lockfile --ignore-scripts --silent)
-  done < <(find "$root/testdata/golden" -name bun.lock -not -path '*/node_modules/*' | sort)
+  done < <(find "$root/testdata/golden" "$root/internal/gen/service/templates" -name bun.lock -not -path '*/node_modules/*' | sort)
 }
 
 warm_node() {
@@ -119,16 +119,16 @@ warm_node() {
     warm_pnpm_lock "$(dirname "$lock")"
   done < <(find "$root/testdata/golden" -name pnpm-lock.yaml -not -path '*/node_modules/*' | sort)
   warm_pnpm_metadata
-  warm_bun
 }
 
 targets=("$@")
-[[ ${#targets[@]} -gt 0 ]] || targets=(go node)
+[[ ${#targets[@]} -gt 0 ]] || targets=(go node bun)
 for target in "${targets[@]}"; do
   case "$target" in
     go) warm_go ;;
     node) warm_node ;;
-    *) die "unknown target $target" "pass go, node, or nothing" ;;
+    bun) warm_bun ;;
+    *) die "unknown target $target" "pass go, node, bun, or nothing" ;;
   esac
 done
 
