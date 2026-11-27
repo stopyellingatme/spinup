@@ -627,3 +627,14 @@ func TestDevBuildWithoutKitReplaceWarns(t *testing.T) {
 		t.Fatalf("release build: %q", w)
 	}
 }
+
+func TestBunWebNextSteps(t *testing.T) {
+	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo", "package_manager": "bun", "frontend_mode": "embed"}}
+	result, err := Generate(t.Context(), o, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if steps := nextSteps(result, o.Name); !slices.Contains(steps, "cd web && bun install") {
+		t.Fatalf("next steps = %q", steps)
+	}
+}

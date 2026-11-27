@@ -281,7 +281,7 @@ func TestBunDev(t *testing.T) {
 		}
 		if c.Name == "bun" && slices.Contains(c.Args, "dev") {
 			found = true
-			if c.Dir != filepath.Join(root, "web") || !reflect.DeepEqual(c.Args, []string{"run", "dev", "--port", "5173", "--strictPort"}) {
+			if c.Dir != filepath.Join(root, "web") || !reflect.DeepEqual(c.Args, []string{"--bun", "run", "dev", "--port", "5173", "--strictPort"}) {
 				t.Fatalf("dev command = %+v", c)
 			}
 		}

@@ -183,7 +183,7 @@ func TestVariants(t *testing.T) {
 				execPrefix := []string{"exec"}
 				if pm == "bun" {
 					name = "bunx"
-					execPrefix = []string{"--no-install"}
+					execPrefix = []string{"--bun", "--no-install"}
 				}
 				if api == "heyapi" {
 					fake.Expect(name, append(append([]string{}, execPrefix...), "openapi-ts", "--input", "../api/openapi/bundle.gen.yaml", "--output", "src/lib/api/client")...)
@@ -206,7 +206,7 @@ func TestVariants(t *testing.T) {
 				}
 				want := "cd web && pnpm check"
 				if pm == "bun" {
-					want = "cd web && bun run check"
+					want = "cd web && bun --bun run check"
 				}
 				if out.Next[0] != want {
 					t.Fatalf("next = %v", out.Next)
