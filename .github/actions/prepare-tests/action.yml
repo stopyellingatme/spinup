@@ -9,8 +9,8 @@ inputs:
     description: Space separated tools for scripts/ci/install-tools.sh.
     default: actionlint shellcheck bun
   warm:
-    description: Targets for scripts/ci/warm-cache.sh (go, node, or both).
-    default: go node
+    description: Targets for scripts/ci/warm-cache.sh (go, node, bun, or a subset).
+    default: go node bun
 
 runs:
   using: composite
@@ -34,12 +34,12 @@ runs:
           ~/Library/Caches/pnpm
           ~/.bun/install/cache
           ~/.cache/node/corepack
-        key: tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('testdata/golden/**/pnpm-lock.yaml', 'testdata/golden/**/bun.lock', 'scripts/ci/warm-cache.sh', 'internal/stackversions/stackversions.yaml') }}
+        key: tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('testdata/golden/**/pnpm-lock.yaml', 'testdata/golden/**/bun.lock', 'internal/gen/service/templates/bun/bun.lock', 'scripts/ci/warm-cache.sh', 'internal/stackversions/stackversions.yaml') }}
         restore-keys: |
           tests-${{ runner.os }}-${{ runner.arch }}-
     - name: Fill the module, pnpm, and bun caches
       shell: bash
       env:
         WARM: ${{ inputs.warm }}
-      # WARM holds the words go and node. The shell splits it into words on purpose.
+      # WARM holds the words go, node, and bun. The shell splits it into words on purpose.
       run: scripts/ci/warm-cache.sh $WARM
