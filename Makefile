@@ -8,7 +8,7 @@ SHELL := /bin/bash
 export GOTOOLCHAIN := local
 # Node 24 from Homebrew. The interactive shell "node" is an nvm function that does not work here.
 # scripts/bin holds pnpm (through corepack, pinned in stackversions.yaml).
-export PATH := $(CURDIR)/scripts/bin:/opt/homebrew/opt/node@24/bin:$(PATH)
+export PATH := $(HOME)/.spinup-ci/bin:$(CURDIR)/scripts/bin:/opt/homebrew/opt/node@24/bin:$(PATH)
 
 MODULES := . ./kit ./plugin-sdk
 PKGS ?= ./...
