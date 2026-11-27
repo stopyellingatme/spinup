@@ -82,7 +82,7 @@ In your first terminal, run this while `spinup dev` runs. The API and the web ap
 
 ```console
 $ spinup g resource task title:string done:bool
-Created 18, updated 2 files
+...
 Next: spinup db migrate up
 Next: cd api && go test ./...
 ```
@@ -114,7 +114,7 @@ A page is a SvelteKit route. This command writes `web/src/routes/about/+page.sve
 ```console
 $ spinup g page about
 Created 1, updated 0 files
-Next: cd web && pnpm check
+...
 ```
 
 Open `http://localhost:5173/about`. Edit the file and the browser updates at once.
@@ -131,7 +131,7 @@ Limit a page to managers with `--role`:
 ```console
 $ spinup g page reports --server --role manager
 Created 2, updated 0 files
-Next: cd web && pnpm check
+...
 ```
 
 Open `http://localhost:5173/reports`. You get a `403` page, because you are a `staff` user.

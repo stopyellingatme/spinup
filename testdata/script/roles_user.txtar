@@ -1,6 +1,6 @@
 # The generated API exposes the operator command only with the auth module.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --module example.com/demo --modules auth --no-git --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --module example.com/demo --modules auth --no-git --non-interactive
 cd demo
 [env:DATABASE_URL] exec spinup db migrate up
 cd api

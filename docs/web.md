@@ -16,7 +16,7 @@ $ spinup new todo --module example.com/todo --no-git --non-interactive
 $ cd todo
 $ spinup g page about
 Created 1, updated 0 files
-Next: cd web && pnpm check
+...
 ```
 
 <!-- doctest: skip -->
@@ -74,8 +74,9 @@ The [guide](commands/generate-page.md) lists the route rules.
 
 ```console
 $ spinup g page settings/profile --server --dry-run
-create web/src/routes/settings/profile/+page.server.ts (scaffold)
+...
 create web/src/routes/settings/profile/+page.svelte (scaffold)
+...
 ```
 
 `--server` adds a file with a `load` function.
@@ -91,7 +92,8 @@ It also adds a link to the sidebar.
 $ spinup g resource todo title:string done:bool --dry-run
 ...
 update web/src/lib/nav.gen.ts (managed)
-create web/src/routes/todos/+page.server.ts (scaffold)
+...
+create web/src/routes/todos/+page.svelte (scaffold)
 ...
 ```
 

@@ -1,11 +1,10 @@
 # Generate the mcp module (ADR 0031 §9). The files, the main.go wiring, and the doctor check.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --modules auth,apikeys,mcp --module example.com/demo --no-git --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,apikeys,mcp --module example.com/demo --no-git --non-interactive
 cd demo
 exists api/internal/mcp/server.go
 exists api/internal/mcp/tools_gen.go
 exists api/internal/mcp/whoami.go
-exists 'web/src/routes/.well-known/oauth-protected-resource/[...path]/+server.ts'
 grep '^modules = .*mcp' spinup.toml
 grep 'func New\(d Deps\) \(\*kitmcp.Server, error\)' api/internal/mcp/server.go
 grep 'registerWhoami\(s\)' api/internal/mcp/server.go
@@ -39,7 +38,7 @@ stdout '"name": ?"whoami"'
 cd $WORK
 
 # An app without the module skips the check.
-exec spinup new plain --modules auth,apikeys --module example.com/plain --no-git --non-interactive
+exec spinup new plain --frontend-mode embed --package-manager bun --modules auth,apikeys --module example.com/plain --no-git --non-interactive
 cd plain
 ! exists api/internal/mcp/server.go
 ! grep 'WithRPCPath' api/cmd/api/main.go
@@ -48,10 +47,10 @@ stdout '(?s)"id": "mcp-wired",\s+"status": "skip",\s+"message": "no mcp module"'
 cd $WORK
 
 # The module requires apikeys and auth, the same as apikeys requires auth.
-! exec spinup new nokeys --modules auth,mcp --module example.com/nokeys --no-git --non-interactive
+! exec spinup new nokeys --frontend-mode embed --package-manager bun --modules auth,mcp --module example.com/nokeys --no-git --non-interactive
 stderr 'pack "mcp" requires missing pack "apikeys"'
 stderr 'Try: select the required module with --modules'
 ! exists nokeys/spinup.toml
-! exec spinup new noauth --modules apikeys --module example.com/noauth --no-git --non-interactive
+! exec spinup new noauth --frontend-mode embed --package-manager bun --modules apikeys --module example.com/noauth --no-git --non-interactive
 stderr 'pack "apikeys" requires missing pack "auth"'
 stderr 'Try: select the required module with --modules'

@@ -1,6 +1,6 @@
 # A flag declaration that is not generated yet shows as drift in the doctor, and spinup g flags fixes it.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --modules auth,flags --module example.com/demo --no-git --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,flags --module example.com/demo --no-git --non-interactive
 cd demo
 
 # The new app has the default files, so the checks pass.

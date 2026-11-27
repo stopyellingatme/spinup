@@ -1,5 +1,5 @@
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --modules auth,jobs,billing --module example.com/demo --no-git --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,jobs,billing --module example.com/demo --no-git --non-interactive
 cd demo
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "billing-drift",\s+"status": "ok"'

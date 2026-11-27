@@ -1,7 +1,7 @@
 # The kit auth rate limit (ADR 0016): each client has its own budget for the login route.
 # The API runs with a small budget. The curl peer is loopback, so X-Forwarded-For names the client.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new todo --module example.com/todo --modules ci,auth --no-git --non-interactive
+exec spinup new todo --frontend-mode embed --package-manager bun --module example.com/todo --modules ci,auth --no-git --non-interactive
 stdout 'from packs base, api, ci, web, auth'
 cd todo
 

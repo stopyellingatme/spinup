@@ -14,4 +14,5 @@ stderr 'public requires a URL prefix'
 stderr 'Try:'
 
 ! exec spinup g service old --lang node
+stderr 'no longer supported'
 stderr 'Try: spinup g service old --lang bun'

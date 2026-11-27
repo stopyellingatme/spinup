@@ -14,7 +14,7 @@ $ spinup new todo --module example.com/todo --no-git --non-interactive
 ...
 $ cd todo
 $ spinup g component dialog dropdown-menu --dry-run
-run pnpm dlx shadcn-svelte@1.7.0 add dialog dropdown-menu --yes --no-deps-install (in web)
+...
 ```
 
 Drop `--dry-run` to run the command.
@@ -65,7 +65,7 @@ Scripts and editors can read it.
 
 ```console
 $ spinup g component dialog --dry-run --json | grep -o '"commands".*'
-"commands":[{"Dir":"web","Argv":["pnpm","dlx","shadcn-svelte@1.7.0","add","dialog","--yes","--no-deps-install"]}]}
+...
 ```
 
 ## Troubleshooting

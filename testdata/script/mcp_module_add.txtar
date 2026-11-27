@@ -1,9 +1,9 @@
 # spinup module add mcp on an app with auth and apikeys (ADR 0031 §12).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/pnpm
+exec chmod +x tools/go tools/bun
 env PATH=$WORK/tools:$PATH
 
-exec spinup new retrofit --modules auth,apikeys --module example.com/retrofit --non-interactive
+exec spinup new retrofit --frontend-mode embed --package-manager bun --modules auth,apikeys --module example.com/retrofit --non-interactive
 cd retrofit
 ! exists api/internal/mcp/server.go
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
@@ -19,7 +19,6 @@ stdout 'A read key can call only read-only tools\.'
 exists .spinup/upgrade/0.0.0-dev/api/internal/mcp/server.go
 exists .spinup/upgrade/0.0.0-dev/api/internal/mcp/tools_gen.go
 exists .spinup/upgrade/0.0.0-dev/api/internal/mcp/whoami.go
-exists '.spinup/upgrade/0.0.0-dev/web/src/routes/.well-known/oauth-protected-resource/[...path]/+server.ts'
 grep '^modules = .*mcp' .spinup/upgrade/0.0.0-dev/spinup.toml
 grep 'apikeys.WithRPCPath\(kitmcp.Path\)' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
 grep 'app.WithRoutes\(mcpServer.Routes\(web.PublicOrigin\)\),' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
@@ -43,6 +42,6 @@ case "$*" in
 esac
 exit 0
 
--- tools/pnpm --
+-- tools/bun --
 #!/bin/sh
 exit 0

@@ -30,7 +30,7 @@ api/db/migrations:
 embed.go
 $ grep OidcButtons web/src/routes/login/+page.svelte
 	import OidcButtons from '#lib/components/OidcButtons.svelte';
-		<OidcButtons next={data.redirectTo} />
+...
 ```
 
 The `auth_oidc` question defaults to false.

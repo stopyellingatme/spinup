@@ -3,7 +3,7 @@ env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 mkversion 0.1.0-alpha.418
 mkversion 0.1.0-alpha.419
 env SPINUP_TEMPLATES_DIR=$WORK/templates
-exec spinup new demo --module example.com/demo --modules ci,auth --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --module example.com/demo --modules ci,auth --non-interactive
 cd demo
 # Recreate the legacy layout and lock from the previous template version.
 exec go run ../legacy.go

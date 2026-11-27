@@ -1,6 +1,6 @@
 # Generate the flags module and compile its operator command without a database.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --modules auth,flags --module example.com/demo --no-git --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,flags --module example.com/demo --no-git --non-interactive
 cd demo
 exists api/db/kit/00008_feature_flags.sql
 exists api/internal/roles/roles.gen.go

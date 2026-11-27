@@ -1,12 +1,12 @@
 # Generate the apikeys module and compile its operator command without a database.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --modules auth,apikeys --module example.com/demo --no-git --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,apikeys --module example.com/demo --no-git --non-interactive
 cd demo
 exists api/db/kit/00009_api_keys.sql
 exists api/internal/roles/roles.gen.go
 exists api/internal/apikeys/apikeys.gen.go
 exists web/src/lib/apikeys.gen.ts
-exists web/src/lib/server/apikeys.ts
+exists web/src/lib/apikeys.ts
 exists web/src/routes/settings/api-keys/+page.svelte
 exists web/src/routes/admin/apikeys/+page.svelte
 grep 'Prefix: +"key",' api/internal/apikeys/apikeys.gen.go

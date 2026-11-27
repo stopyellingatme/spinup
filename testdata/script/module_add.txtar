@@ -1,13 +1,13 @@
 # Keep this command test offline. Tool shims record the phase commands.
 # Package tests exercise the planner, Git worktrees, lock, conflicts, and recovery.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/pnpm
+exec chmod +x tools/go tools/bun
 env PATH=$WORK/tools:$PATH
 env MODULE_TOOL_LOG=$WORK/tool-calls.txt
 mkversion 0.0.1
 env SPINUP_TEMPLATES_DIR=$WORK/templates
 
-exec spinup new demo --modules ci,deploy --module example.com/demo --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --modules ci,deploy --module example.com/demo --non-interactive
 cd demo
 exec spinup module list
 stdout 'monitoring +off +deploy'
@@ -46,7 +46,7 @@ grep '^go mod edit -json$' $MODULE_TOOL_LOG
 grep '^go build ./...' $MODULE_TOOL_LOG
 grep '^go vet ./...' $MODULE_TOOL_LOG
 grep '^go test ./...' $MODULE_TOOL_LOG
-grep '^pnpm install --lockfile-only' $MODULE_TOOL_LOG
+grep '^bun install --lockfile-only' $MODULE_TOOL_LOG
 
 # Merge the reviewed result. Repeating an enabled module creates no new worktree.
 exec git merge spinup/module-monitoring
@@ -71,7 +71,7 @@ grep '"monitoring_profile": "lite"' .spinup/upgrade/0.0.0-dev/spinup.lock
 
 # Embed mode adds apikeys with the browser key pages and no server pages (ADR 0039 section 11).
 cd $WORK
-exec spinup new embedded --frontend-mode embed --modules ci --module example.com/embedded --non-interactive
+exec spinup new embedded --frontend-mode embed --package-manager bun --modules ci --module example.com/embedded --non-interactive
 cd embedded
 cp spinup.lock $WORK/embed.lock
 cp spinup.toml $WORK/embed.toml
@@ -126,7 +126,7 @@ case "$*" in
 esac
 exit 0
 
--- tools/pnpm --
+-- tools/bun --
 #!/bin/sh
-printf 'pnpm %s\n' "$*" >> "$MODULE_TOOL_LOG"
+printf 'bun %s\n' "$*" >> "$MODULE_TOOL_LOG"
 exit 0

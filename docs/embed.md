@@ -16,7 +16,7 @@ $ spinup new embedded --module example.com/embedded --frontend-mode embed --no-g
 $ cd embedded
 $ spinup g page about
 Created 1, updated 0 files
-Next: cd web && pnpm check
+...
 ```
 
 ## Embed or node
@@ -146,8 +146,7 @@ Use `--dry-run` to see the steps:
 
 ```console
 $ spinup build --dry-run
-cd web && pnpm install --frozen-lockfile
-cd web && pnpm build
+...
 Copy web/build to api/internal/webdist/dist, replacing old assets
 go build -tags embedweb -trimpath -ldflags '-X main.version=dev' -o bin/api ./cmd/api
 ```

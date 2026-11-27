@@ -2,7 +2,7 @@
 # and promtool accepts the generated alert rule.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 [!exec:promtool] skip 'promtool is required'
-exec spinup new demo --module example.com/demo --modules deploy,monitoring --no-git --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --module example.com/demo --modules deploy,monitoring --no-git --non-interactive
 cd demo
 
 exec spinup g dashboard service-health --panel 'Request rate=sum(rate(http_server_request_duration_seconds_count[5m]))'
