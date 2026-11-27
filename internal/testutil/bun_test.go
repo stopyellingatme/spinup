@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -358,6 +360,205 @@ func TestLockPackagesRealLock(t *testing.T) {
 	want := "@types/bun@1.4.2 @types/node@26.6.11 bun-types@1.4.2 hono@4.13.18 typescript@6.0.3 undici-types@8.9.0"
 	if got != want {
 		t.Fatalf("lockPackages = %q, want %q", got, want)
+	}
+}
+
+// TestCopyBunCacheKinds covers the entries that bun caches on a host and the entries that it
+// never caches (ADR 0039 section 12.11). It needs no bun and no network.
+func TestCopyBunCacheKinds(t *testing.T) {
+	host := bunOS(runtime.GOOS)
+	cpu := bunCPU(runtime.GOARCH)
+	type entry struct {
+		key, spec, meta string
+	}
+	cases := []struct {
+		name    string
+		entries []entry
+		cache   []string // directories of the source cache
+		copied  []string // directories that the copy must hold
+		absent  []string // directories that the copy must not hold
+		wantErr string   // a part of the error, or empty
+	}{
+		{
+			name:    "plain",
+			entries: []entry{{"hono", "hono@4.13.18", `{}`}},
+			cache:   []string{"hono@4.13.18@@@1", "hono@4.13.1@@@1"},
+			copied:  []string{"hono@4.13.18@@@1"},
+			absent:  []string{"hono@4.13.1@@@1"},
+		},
+		{
+			name:    "scoped",
+			entries: []entry{{"@types/bun", "@types/bun@1.4.2", `{ "dependencies": { "bun-types": "1.4.2" } }`}},
+			cache:   []string{"@types/bun@1.4.2@@@1"},
+			copied:  []string{"@types/bun@1.4.2@@@1"},
+		},
+		{
+			name: "host platform",
+			entries: []entry{
+				{"@x/bin-host", "@x/bin-host@1.0.0", `{ "os": "` + host + `", "cpu": ["` + cpu + `"] }`},
+				{"@x/bin-not-other", "@x/bin-not-other@1.0.0", `{ "os": ["!plan9"] }`},
+			},
+			cache:  []string{"@x/bin-host@1.0.0@@@1", "@x/bin-not-other@1.0.0@@@1"},
+			copied: []string{"@x/bin-host@1.0.0@@@1", "@x/bin-not-other@1.0.0@@@1"},
+		},
+		{
+			name: "other platform is skipped",
+			entries: []entry{
+				{"hono", "hono@4.13.18", `{}`},
+				{"@x/bin-plan9", "@x/bin-plan9@1.0.0", `{ "os": "plan9", "cpu": "` + cpu + `" }`},
+				{"@x/bin-cpu", "@x/bin-cpu@1.0.0", `{ "os": "` + host + `", "cpu": ["mips", "s390x"] }`},
+				{"@x/bin-wasm", "@x/bin-wasm@1.0.0", `{ "dependencies": { "tslib": "^2.8.1" }, "cpu": "none" }`},
+				{"@x/bin-not-host", "@x/bin-not-host@1.0.0", `{ "os": ["!` + host + `"] }`},
+			},
+			cache:  []string{"hono@4.13.18@@@1"},
+			copied: []string{"hono@4.13.18@@@1"},
+		},
+		{
+			name: "bundled is skipped",
+			entries: []entry{
+				{"hono", "hono@4.13.18", `{}`},
+				{"@x/bin-wasm/@emnapi/core", "@emnapi/core@1.11.3", `{ "dependencies": { "tslib": "^2.4.0" }, "bundled": true }`},
+			},
+			cache:  []string{"hono@4.13.18@@@1"},
+			copied: []string{"hono@4.13.18@@@1"},
+			absent: []string{"@emnapi"},
+		},
+		{
+			name:    "prerelease by its hash",
+			entries: []entry{{"@polka/url", "@polka/url@1.0.0-next.29", `{}`}},
+			cache: []string{
+				"@polka/url@1.0.0-1d148b7bc578d274@@@1",
+				"@polka/url@1.0.0-" + fmt.Sprintf("%016x", wyhash11([]byte("next.28"))) + "@@@1",
+				"@polka/url@1.0.0@@@1",
+			},
+			copied: []string{"@polka/url@1.0.0-1d148b7bc578d274@@@1"},
+			absent: []string{
+				"@polka/url@1.0.0-" + fmt.Sprintf("%016x", wyhash11([]byte("next.28"))) + "@@@1",
+				"@polka/url@1.0.0@@@1",
+			},
+		},
+		{
+			name:    "prerelease missing",
+			entries: []entry{{"@polka/url", "@polka/url@1.0.0-next.29", `{}`}},
+			cache:   []string{"@polka/url@1.0.0@@@1"},
+			wantErr: "no entry for @polka/url@1.0.0-next.29 (want the directory @polka/url@1.0.0-1d148b7bc578d274@@*)",
+		},
+		{
+			name: "missing host entry",
+			entries: []entry{
+				{"hono", "hono@4.13.18", `{}`},
+				{"@x/bin-host", "@x/bin-host@1.0.0", `{ "os": "` + host + `" }`},
+			},
+			cache:   []string{"hono@4.13.18@@@1"},
+			wantErr: "no entry for @x/bin-host@1.0.0",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source := t.TempDir()
+			t.Setenv("BUN_INSTALL_CACHE_DIR", source)
+			for _, dir := range tc.cache {
+				path := filepath.Join(source, filepath.FromSlash(dir), "package.json")
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(`{}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var lines []string
+			for _, e := range tc.entries {
+				lines = append(lines, fmt.Sprintf("    %q: [%q, \"\", %s, \"sha512-x\"],\n", e.key, e.spec, e.meta))
+			}
+			lock := filepath.Join(t.TempDir(), "bun.lock")
+			text := "{\n  \"lockfileVersion\": 1,\n  \"packages\": {\n" + strings.Join(lines, "\n") + "  }\n}\n"
+			if err := os.WriteFile(lock, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dst := filepath.Join(t.TempDir(), "bun-cache")
+			err := CopyBunCache(lock, dst)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "\nTry: run bun install once with the network") {
+					t.Fatalf("CopyBunCache error = %v, want %q and a Try line", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CopyBunCache: %v", err)
+			}
+			for _, dir := range tc.copied {
+				if _, err := os.Stat(filepath.Join(dst, filepath.FromSlash(dir), "package.json")); err != nil {
+					t.Errorf("copy has no %s: %v", dir, err)
+				}
+			}
+			for _, dir := range tc.absent {
+				if _, err := os.Lstat(filepath.Join(dst, filepath.FromSlash(dir))); !os.IsNotExist(err) {
+					t.Errorf("copy has %s (%v)", dir, err)
+				}
+			}
+		})
+	}
+}
+
+// TestWyhash11 checks the hash against the names of a real bun cache.
+func TestWyhash11(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  uint64
+	}{
+		{"next.29", 0x1d148b7bc578d274},                 // @polka/url@1.0.0-next.29
+		{"dev.20251116-b39e144322", 0xa740d1eaf6d63926}, // onnxruntime-common@1.24.0-dev.20251116-b39e144322
+		{"dev.20260416-b7804b056c", 0xa20c877a59c393f9}, // onnxruntime-web@1.26.0-dev.20260416-b7804b056c
+	} {
+		if got := wyhash11([]byte(tc.input)); got != tc.want {
+			t.Errorf("wyhash11(%q) = %016x, want %016x", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestCacheDirPrefixes(t *testing.T) {
+	for _, tc := range []struct {
+		base, version string
+		want          string
+	}{
+		{"hono", "4.13.18", "hono@4.13.18@@"},
+		{"url", "1.0.0-next.29", "url@1.0.0-1d148b7bc578d274@@"},
+		{"x", "1.0.0+build", fmt.Sprintf("x@1.0.0+%016X@@", wyhash11([]byte("build")))},
+	} {
+		if got := cacheDirPrefixes(tc.base, tc.version); got[0] != tc.want {
+			t.Errorf("cacheDirPrefixes(%q, %q) = %q, want %q first", tc.base, tc.version, got, tc.want)
+		}
+	}
+}
+
+// TestLockPackagesWebLock reads the full web pack lockfile for two hosts.
+func TestLockPackagesWebLock(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(RepoRoot(t), "internal", "templates", "packs", "web", "files", "web", "bun.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	darwin := lockPackagesFor(data, "darwin", "arm64")
+	linux := lockPackagesFor(data, "linux", "x64")
+	for _, tc := range []struct {
+		spec          string
+		darwin, linux bool
+	}{
+		{"@polka/url@1.0.0-next.29", true, true},
+		{"@emnapi/core@1.11.3", false, false},
+		{"@tailwindcss/oxide-wasm32-wasi@4.3.3", false, false},
+		{"@rolldown/binding-darwin-arm64@1.2.14", true, false},
+		{"@rolldown/binding-linux-x64-gnu@1.2.14", false, true},
+		{"@rolldown/binding-openharmony-arm64@1.2.14", false, false},
+	} {
+		if got := slices.Contains(darwin, tc.spec); got != tc.darwin {
+			t.Errorf("darwin arm64 has %s = %v, want %v", tc.spec, got, tc.darwin)
+		}
+		if got := slices.Contains(linux, tc.spec); got != tc.linux {
+			t.Errorf("linux x64 has %s = %v, want %v", tc.spec, got, tc.linux)
+		}
+	}
+	if !slices.IsSorted(darwin) || len(darwin) < 100 {
+		t.Errorf("lockPackagesFor darwin: %d specs, sorted=%v", len(darwin), slices.IsSorted(darwin))
 	}
 }
 
