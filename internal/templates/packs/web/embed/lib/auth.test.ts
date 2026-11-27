@@ -219,7 +219,9 @@ describe('the guards on a session that is not verified', () => {
 describe('postAuth', () => {
 	it('posts JSON to the same origin and reports success', async () => {
 		let seen: Request | undefined;
+		let seenInit: RequestInit | undefined;
 		const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+			seenInit = init;
 			seen = new Request(new URL(String(input), 'https://app.example.com'), init);
 			return response(200);
 		};
@@ -230,7 +232,7 @@ describe('postAuth', () => {
 		expect(result).toEqual({ ok: true });
 		expect(seen?.url).toBe('https://app.example.com/api/auth/login');
 		expect(seen?.method).toBe('POST');
-		expect(seen?.credentials).toBe('same-origin');
+		expect(seenInit?.credentials).toBe('same-origin');
 		expect(seen?.headers.get('content-type')).toBe('application/json');
 		expect(await seen?.json()).toEqual({ email: 'a@example.com', password: 'secret secret' });
 	});

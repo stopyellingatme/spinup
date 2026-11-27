@@ -105,6 +105,25 @@ It also shows that a call of `node` reaches the spy and makes `! nonode-check` p
 go test -race -run TestNoNodeScript ./internal/testutil/scripttest/
 ```
 
+## Tests that spawned Node
+
+The rule: a test that needs a JavaScript tool runs it under bun with the no-node environment.
+These four tests spawned Node before. Section 12.9 of [ADR 0039](../adr/0039-embed-auth-spa.md) lists the fixes.
+
+| Test | What it does now |
+| --- | --- |
+| `TestPageSchemaRoundTrip` in `internal/gen/resource` | Installs zod offline with a minimal `bun.lock`, then runs `bun --no-install test.ts`. It ends with `AssertNoNodeCalls`. |
+| `TestEmbedWebCheckBun` in `internal/templates` | Renders a bun embed app. Then it runs `bun install --frozen-lockfile --offline`, `bun --bun run check`, and `bun --bun run test`. It ends with `AssertNoNodeCalls`. |
+| `TestWebResponseSecurity` and `TestWebHandleFetch` in `internal/templates` | These node-mode tests skip when `node` is missing. M3 deletes them. |
+| The `postAuth` case of `web/src/lib/auth.test.ts` (embed pack) | Asserts the `credentials` of the fetch init. The bun `Request` ignores that init field. |
+
+`TestEmbedWebCheckBun` runs only when you set `SPINUP_WEB_CHECK=1`.
+`SPINUP_WEB_CHECK_MODULES` selects the module packs. The default is `ci,auth`.
+
+```sh
+SPINUP_WEB_CHECK=1 SPINUP_WEB_CHECK_MODULES=ci,auth go test -race -run TestEmbedWebCheckBun ./internal/templates/
+```
+
 ## See also
 
 - [Script test isolation](script-test-isolation.md)
