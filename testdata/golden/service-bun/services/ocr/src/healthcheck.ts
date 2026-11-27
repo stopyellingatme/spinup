@@ -1,4 +1,4 @@
-export async function probe(port: number, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+export async function probe(port: number, fetchImpl: (input: string, init: RequestInit) => Promise<Response> = fetch): Promise<boolean> {
   try {
     const response = await fetchImpl(`http://127.0.0.1:${port}/healthz`, {
       signal: AbortSignal.timeout(3_000),

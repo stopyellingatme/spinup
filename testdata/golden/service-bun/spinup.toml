@@ -14,4 +14,4 @@ port = 8080
 dev_port = 8101
 health = "/healthz"
 openapi = "openapi.yaml"
-healthcheck = ["/usr/local/bin/node", "/app/src/healthcheck.ts"]
+healthcheck = ["/usr/local/bin/bun", "/app/src/healthcheck.ts"]
