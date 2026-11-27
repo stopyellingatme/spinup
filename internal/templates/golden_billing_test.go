@@ -24,6 +24,10 @@ func TestGoldenBilling(t *testing.T) {
 		"web/src/lib/components/app/user-menu.svelte", "web/src/routes/+layout.server.ts",
 	}
 	for _, file := range pack.Files {
+		// The embed entries render only in embed mode (ADR 0039, section 11.4). This render is node mode.
+		if file.When == "frontend_mode == 'embed'" {
+			continue
+		}
 		paths = append(paths, file.Path)
 	}
 	render := func() (fs.FS, error) {
