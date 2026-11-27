@@ -1,0 +1,166 @@
+# App gate: embed mode with the modules apikeys, billing, audit, and mcp (ADR 0039 section 11.13.4).
+# One Go binary with the build tag embedweb serves the browser pages and the API. The in-memory
+# Stripe fake stands in for Stripe. The gate needs a database, psql, curl, pnpm, and node.
+[!env:DATABASE_URL] skip 'DATABASE_URL is empty: export it to run this gate'
+[!exec:curl] skip 'curl is required to call the API'
+[!exec:psql] skip 'psql is required by the database steps of the gate'
+[!exec:pnpm] skip 'pnpm is required: put scripts/bin on PATH'
+[!exec:node] skip 'Node 24 is required on PATH'
+
+# Step 1: the app has the embed pages of the modules and none of the node server files.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec spinup new gateembed --frontend-mode embed --modules ci,auth,jobs,apikeys,billing,audit,mcp,deploy --module example.com/gateembed --no-git --non-interactive
+cd gateembed
+exists web/src/lib/apikeys.ts web/src/lib/billing.ts
+exists web/src/routes/settings/api-keys/+page.ts web/src/routes/settings/api-keys/+page.svelte
+exists web/src/routes/admin/apikeys/+page.ts web/src/routes/admin/apikeys/+page.svelte
+exists web/src/routes/pricing/+page.ts web/src/routes/pricing/+page.svelte
+exists web/src/routes/settings/billing/+page.ts web/src/routes/settings/billing/+page.svelte
+! exists web/src/lib/server/apikeys.ts web/src/lib/server/billing.ts web/src/hooks.server.ts
+! exists web/src/routes/settings/api-keys/+page.server.ts web/src/routes/admin/apikeys/+page.server.ts
+! exists web/src/routes/pricing/+page.server.ts web/src/routes/settings/billing/+page.server.ts
+! exists web/src/routes/.well-known deploy/Dockerfile.web
+grep 'handle /api/mcp \{' deploy/Caddyfile
+grep 'flush_interval -1' deploy/Caddyfile
+exec sh $WORK/no-template.sh
+
+# Step 2: declare the roles, the apikeys plans, and the billing plans. Then generate the files and
+# an audited resource. The history page of embed mode has a browser load and no server load.
+exec sh -c 'cat "$WORK/declaration.toml" >> spinup.toml'
+exec spinup g roles
+exec spinup g apikeys
+exec spinup g billing
+exec spinup g resource note body:text --audit
+exists web/src/routes/notes/[id]/history/+page.ts web/src/routes/notes/[id]/history/+page.svelte
+! exists web/src/routes/notes/[id]/history/+page.server.ts
+exec sh $WORK/no-template.sh
+
+# Step 3: check, test, and build the web app. The build reaches the embed directory of the API.
+# PUBLIC_ORIGIN is part of the client build and the origin of the API.
+env PUBLIC_ORIGIN=http://127.0.0.1:38478
+cd web
+exec sh $WORK/pnpm.sh install --frozen-lockfile --offline
+exec sh $WORK/pnpm.sh run check
+stdout '(?i)\b0 errors\b'
+exec sh $WORK/pnpm.sh run test
+exec sh $WORK/pnpm.sh run build
+cd ..
+exists api/internal/webdist/dist/index.html
+cd api
+exec go build -tags embedweb -o $WORK/gate-api ./cmd/api
+cd ..
+
+# Step 4: start the Stripe fake and the API. The command sets STRIPE_API_BASE, STRIPE_SECRET_KEY,
+# and STRIPE_WEBHOOK_SECRET, which the binary loads at start.
+stripefake start whsec_gate http://127.0.0.1:38478/api/billing/webhook
+exec spinup db migrate up
+exec spinup db migrate status
+! stdout '^pending'
+cd api
+env PORT=38478
+exec $WORK/gate-api &server&
+exec curl -sS --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors -o health.json -w '%{http_code}' http://127.0.0.1:38478/healthz
+stdout '^200$'
+exec curl -sS -c ada.jar -o register.json -w '%{http_code}' -H 'Content-Type: application/json' -d '{"email":"ada@example.com","password":"gate password 1"}' http://127.0.0.1:38478/api/auth/register
+stdout '^201$'
+
+# Each page path gets the SPA shell. The guards of the pages run in the browser.
+exec sh $WORK/shell.sh /settings/api-keys /pricing /settings/billing /admin/apikeys
+
+# The Go mux answers the MCP metadata, not the SPA fallback.
+exec curl -sS -D meta.headers -o meta.json -w '%{http_code}' http://127.0.0.1:38478/.well-known/oauth-protected-resource/api/mcp
+stdout '^200$'
+grep '(?i)^content-type: application/json' meta.headers
+grep '"resource":"http://127.0.0.1:38478/api/mcp"' meta.json
+
+# The key routes need a session.
+exec curl -sS -o keys.json -w '%{http_code}' http://127.0.0.1:38478/api/me/keys
+stdout '^401$'
+
+# Step 5: the billing flow with the fake. The sync route calls Sync inline, so no worker runs.
+exec curl -sS -b ada.jar -o checkout.json -w '%{http_code}' -H 'Content-Type: application/json' -d '{"price":"pro_monthly"}' http://127.0.0.1:38478/api/me/billing/checkout
+stdout '^200$'
+grep '"url":"https://checkout.stripe.fake/c/pay/cs_test_1"' checkout.json
+stripefake complete cs_test_1
+stdout '^sub_1$'
+exec curl -sS -b ada.jar -o sync.json -w '%{http_code}' -H 'Content-Type: application/json' -d '{"session_id":"cs_test_1"}' http://127.0.0.1:38478/api/me/billing/sync
+stdout '^200$'
+grep '"plan":"pro"' sync.json
+exec curl -sS -b ada.jar http://127.0.0.1:38478/api/me/billing
+stdout '"plan":"pro"'
+kill server
+cd ..
+
+# Step 6: the doctor finds the wiring of each module.
+exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
+stdout '(?s)"id": "apikeys-wired",\s+"status": "ok"'
+stdout '(?s)"id": "billing-wired",\s+"status": "ok"'
+stdout '(?s)"id": "audit-wired",\s+"status": "ok"'
+stdout '(?s)"id": "mcp-wired",\s+"status": "ok"'
+
+-- declaration.toml --
+
+[auth]
+roles = ["admin", "member", "pro"]
+admin_role = "admin"
+default_role = "member"
+
+[apikeys]
+prefix = "gate"
+default_plan = "free"
+
+[apikeys.plans.free]
+per_minute = 60
+per_day = 1000
+
+[apikeys.plans.pro]
+per_minute = 600
+per_day = 100000
+
+[billing]
+default_plan = "free"
+
+[[billing.plans]]
+name = "free"
+features = ["basic"]
+apikeys_plan = "free"
+
+[[billing.plans]]
+name = "pro"
+prices = ["pro_monthly", "pro_metered"]
+features = ["basic", "export"]
+apikeys_plan = "pro"
+role = "pro"
+meter = "api_calls"
+
+-- password.txt --
+gate password 1
+-- poll.sh --
+# Read GET /api/me/billing with the cookie jar $1 until the body matches $2. Thirty tries.
+for i in $(seq 1 30); do
+  body=$(curl -sS -b "$1" http://127.0.0.1:38478/api/me/billing)
+  case "$body" in *"$2"*) exit 0 ;; esac
+  sleep 1
+done
+echo "the billing summary did not match $2: $body"
+exit 1
+-- pnpm.sh --
+# Scripts get their own HOME, but corepack keeps the pinned pnpm, and pnpm keeps the offline
+# store, under the real home directory of the user.
+HOME=$(eval echo "~$(id -un)")
+export HOME
+exec pnpm "$@"
+-- no-template.sh --
+# No template expression stays in the rendered tree. The installed packages are not part of it.
+if grep -rlF '[[ .' --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.svelte-kit .; then
+  echo "a rendered file holds a template expression"
+  exit 1
+fi
+exit 0
+-- shell.sh --
+# GET each path. Each one must answer 200 with the HTML of the SPA shell.
+for path in "$@"; do
+  code=$(curl -sS -D page.headers -o page.html -w '%{http_code}' "http://127.0.0.1:38478$path")
+  [ "$code" = 200 ] || { echo "GET $path answered $code"; exit 1; }
+  grep -qi '^content-type: text/html' page.headers || { echo "GET $path is not text/html"; cat page.headers; exit 1; }
+done
