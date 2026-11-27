@@ -202,10 +202,19 @@ Set `APIKEYS_FLUSH` lower, down to `1s`, for a tighter day limit. See [App binar
 
 On the first page, a form makes a key from a name, a scope, and an expiry.
 The page shows the token one time with the text `Copy this key now. You cannot see it again.`
-A revoke asks for a confirmation. Both pages work without JavaScript.
+A revoke asks for a confirmation.
 
 On the second page, an administrator sets the plan of a user and revokes any key.
 The user menu has the links `API keys` and, for the administrator, `API plans`.
+
+Both frontend modes have the two pages.
+In node mode, the SvelteKit server calls the API, and the pages work without JavaScript.
+In [embed mode](../embed.md), the pages call the API from the browser on the same origin.
+The Go API checks the session and the admin role on each call.
+
+The token rule is the same in the two modes. In embed mode, the token lives only in the state of the page.
+It never goes into the address, a browser storage, a toast, or a log.
+The page removes the token when you leave the page, when the session changes, and when you make another key.
 
 ## The operator command
 
