@@ -5,20 +5,20 @@
   "type": "module",
   "packageManager": "bun@1.4.2",
   "engines": {
-    "node": ">=24"
+    "bun": ">=1.4.2"
   },
   "imports": {
     "#lib/*": "./src/lib/*"
   },
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build",
-    "preview": "vite preview",
-    "prepare": "svelte-kit sync",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run",
-    "test:e2e": "playwright test",
-    "gen:client": "openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts"
+    "dev": "bun --bun vite dev",
+    "build": "bun --bun vite build",
+    "preview": "bun --bun vite preview",
+    "prepare": "bun --bun svelte-kit sync",
+    "check": "bun --bun svelte-kit sync && bun --bun svelte-check --tsconfig ./tsconfig.json",
+    "test": "bun --bun vitest run",
+    "test:e2e": "bun --bun playwright test",
+    "gen:client": "bun --bun openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts"
   },
   "dependencies": {
     "@opentelemetry/api": "1.9.1",

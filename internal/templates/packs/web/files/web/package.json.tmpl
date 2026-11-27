@@ -1,3 +1,4 @@
+[[- $bunEmbed := and (eq (index . "package_manager") "bun") (eq (index . "frontend_mode") "embed") -]]
 {
   "name": "[[ .app_name ]]-web",
   "private": true,
@@ -5,12 +6,30 @@
   "type": "module",
   "packageManager": "[[ .package_manager ]]@[[ npm .package_manager ]]",
   "engines": {
+[[- if $bunEmbed ]]
+    "bun": ">=[[ npm "bun" ]]"
+[[- else ]]
     "node": ">=24"
+[[- end ]]
   },
   "imports": {
     "#lib/*": "./src/lib/*"
   },
   "scripts": {
+[[- if $bunEmbed ]]
+    "dev": "bun --bun vite dev",
+    "build": "bun --bun vite build",
+    "preview": "bun --bun vite preview",
+    "prepare": "bun --bun svelte-kit sync",
+    "check": "bun --bun svelte-kit sync && bun --bun svelte-check --tsconfig ./tsconfig.json",
+    "test": "bun --bun vitest run",
+    "test:e2e": "bun --bun playwright test",
+[[- if eq .api_client "heyapi" ]]
+    "gen:client": "bun --bun openapi-ts --input ../api/openapi/bundle.gen.yaml --output src/lib/api/client"
+[[- else ]]
+    "gen:client": "bun --bun openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts"
+[[- end ]]
+[[- else ]]
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
@@ -22,6 +41,7 @@
     "gen:client": "openapi-ts --input ../api/openapi/bundle.gen.yaml --output src/lib/api/client"
 [[- else ]]
     "gen:client": "openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts"
+[[- end ]]
 [[- end ]]
   },
   "dependencies": {

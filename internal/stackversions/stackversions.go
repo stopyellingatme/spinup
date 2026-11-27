@@ -81,6 +81,8 @@ type Stack struct {
 	Crates         map[string]string `yaml:"crates"`
 	PythonPackages map[string]string `yaml:"python_packages"`
 	NodePackages   map[string]string `yaml:"node_packages"`
+	// BunPackages pins the bun service template (ADR 0039 section 12).
+	BunPackages map[string]string `yaml:"bun_packages"`
 	// PythonPDFPackages pins the packages that the PDF variant of the Python service
 	// template adds to PythonPackages (ADR 0026).
 	PythonPDFPackages map[string]string `yaml:"python_pdf_packages"`
@@ -151,6 +153,7 @@ func (s *Stack) Validate() error {
 	problems = append(problems, validateVersions("python_packages", s.PythonPackages)...)
 	problems = append(problems, validateVersions("python_pdf_packages", s.PythonPDFPackages)...)
 	problems = append(problems, validateVersions("node_packages", s.NodePackages)...)
+	problems = append(problems, validateVersions("bun_packages", s.BunPackages)...)
 
 	for _, name := range sortedKeys(s.Images) {
 		image := s.Images[name]
