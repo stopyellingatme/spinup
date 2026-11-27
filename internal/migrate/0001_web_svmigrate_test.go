@@ -89,7 +89,7 @@ func TestSvMigrateMajorBump(t *testing.T) {
 		t.Fatalf("runner calls = %d, want 2 (Apply runs twice)", len(runner.calls))
 	}
 	for _, call := range runner.calls {
-		want := []string{"dlx", "sv@1.1.1", "migrate", "sveltekit-3"}
+		want := []string{"dlx", "sv@1.1.1", "migrate", "sveltekit-3", "--tasks", "all", "--confirm", "--no-git-check", "--no-install"}
 		if call.Name != "pnpm" || !slices.Equal(call.Args, want) || filepath.Base(call.Dir) != "web" {
 			t.Errorf("command = %s in %s, want pnpm %s in web/", call.String(), call.Dir, strings.Join(want, " "))
 		}
@@ -189,15 +189,19 @@ func TestBunSvMigrate(t *testing.T) {
 	t.Parallel()
 	root := kit2Tree(t)
 	var fake exec.Fake
-	fake.Expect("bunx", "sv@1.1.1", "migrate", "sveltekit-3")
+	want := []string{"--bun", "sv@1.1.1", "migrate", "sveltekit-3", "--tasks", "all", "--confirm", "--no-git-check", "--no-install"}
+	fake.Expect("bunx", want...)
 	m := migrate.SvMigrateWith(stack("2.49.0"), stack("3.0.1"))
 	c := &migrate.Ctx{Root: root, Answers: map[string]any{"package_manager": "bun"}, Runner: &fake}
 	changes, err := m.Plan(c)
-	if err != nil || len(changes) != 1 || !strings.Contains(changes[0].Desc, "bunx sv@1.1.1") {
+	if err != nil || len(changes) != 1 || !strings.Contains(changes[0].Desc, "bunx "+strings.Join(want, " ")) {
 		t.Fatalf("plan = %v, %v", changes, err)
 	}
 	if err := m.Apply(c); err != nil {
 		t.Fatal(err)
 	}
 	fake.AssertDone(t)
+	if calls := fake.Calls(); len(calls) != 1 || !slices.Equal(calls[0].Args, want) || calls[0].Dir != filepath.Join(root, "web") {
+		t.Fatalf("commands = %+v", calls)
+	}
 }

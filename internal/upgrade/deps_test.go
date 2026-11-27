@@ -260,11 +260,16 @@ func TestDepsRefreshesWebLockfile(t *testing.T) {
 
 func TestBunLockRefresh(t *testing.T) {
 	t.Parallel()
-	for _, conflict := range []bool{false, true} {
-		t.Run(fmt.Sprint(conflict), func(t *testing.T) {
+	for _, tc := range []struct {
+		conflict, offline bool
+	}{
+		{}, {offline: true}, {conflict: true}, {conflict: true, offline: true},
+	} {
+		t.Run(fmt.Sprintf("conflict=%t/offline=%t", tc.conflict, tc.offline), func(t *testing.T) {
 			t.Parallel()
 			s := phaseStep(t)
 			s.Answers = map[string]any{"package_manager": "bun"}
+			s.Options.Offline = tc.offline
 			dir := filepath.Join(s.Worktree, "web")
 			if err := os.MkdirAll(dir, 0755); err != nil {
 				t.Fatal(err)
@@ -275,20 +280,28 @@ func TestBunLockRefresh(t *testing.T) {
 			var out bytes.Buffer
 			s.Out = &out
 			fake := s.Runner.(*exec.Fake)
-			if conflict {
+			if tc.conflict {
 				s.Plan = &Plan{Files: []FileDecision{{Path: "web/package.json", Action: ActionConflict}}}
 			} else {
-				fake.Expect("bun", "install", "--lockfile-only")
+				args := []string{"install", "--lockfile-only"}
+				if tc.offline {
+					args = append(args, "--offline")
+				}
+				fake.Expect("bun", args...)
 			}
 			if err := webDeps(t.Context(), s); err != nil {
 				t.Fatal(err)
 			}
 			fake.AssertDone(t)
-			if conflict && (!strings.Contains(out.String(), "web/bun.lock") || !strings.Contains(out.String(), "bun install")) {
+			if tc.conflict && (!strings.Contains(out.String(), "web/bun.lock") || !strings.Contains(out.String(), "bun install")) {
 				t.Fatal(out.String())
 			}
 			for _, c := range fake.Calls() {
-				if c.Dir != dir || len(c.Args) != 2 {
+				want := []string{"install", "--lockfile-only"}
+				if tc.offline {
+					want = append(want, "--offline")
+				}
+				if c.Dir != dir || !reflect.DeepEqual(c.Args, want) {
 					t.Fatalf("command = %+v", c)
 				}
 			}

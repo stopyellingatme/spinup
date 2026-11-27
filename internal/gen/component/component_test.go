@@ -28,6 +28,7 @@ func TestPlan(t *testing.T) {
 	}{
 		{"lock answer", map[string]any{"shadcn_registry": "1.8.0"}, "shadcn-svelte@1.8.0"},
 		{"default", nil, "shadcn-svelte@1.7.0"},
+		{"pnpm lock", map[string]any{"package_manager": "pnpm"}, "shadcn-svelte@1.7.0"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -79,8 +80,8 @@ func TestBunComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"bunx", "shadcn-svelte@1.7.0", "add", "dialog", "--yes", "--no-deps-install"}
-	if !reflect.DeepEqual(out.Commands[0].Argv, want) || out.Next[0] != "cd web && bun install" || out.Next[1] != "cd web && bun run check" {
+	want := []string{"bunx", "--bun", "shadcn-svelte@1.7.0", "add", "dialog", "--yes", "--no-deps-install"}
+	if !reflect.DeepEqual(out.Commands[0].Argv, want) || out.Next[0] != "cd web && bun install" || out.Next[1] != "cd web && bun --bun run check" {
 		t.Fatalf("output = %+v", out)
 	}
 }
