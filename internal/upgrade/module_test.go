@@ -281,8 +281,7 @@ func TestModuleRepairsDisabledConfig(t *testing.T) {
 	}
 }
 
-// TestModuleEmbedAdvice selects the web advice of flags and live from the locked frontend mode
-// (ADR 0039, section 10.7). Node mode keeps the bytes of FlagsNextSteps and LiveNextSteps.
+// TestModuleEmbedAdvice selects advice for flags, live, and billing from the locked frontend mode.
 func TestModuleEmbedAdvice(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"node", "embed"} {
@@ -295,6 +294,8 @@ func TestModuleEmbedAdvice(t *testing.T) {
 			fsys["flags/flags.go"] = &fstest.MapFile{Data: []byte("package flags\n")}
 			fsys["live/pack.toml"] = &fstest.MapFile{Data: []byte("name='live'\nrequires=['api']\n[[files]]\npath='api/internal/live/live.go'\nsource='live.go'\nclass='scaffold'\n")}
 			fsys["live/live.go"] = &fstest.MapFile{Data: []byte("package live\n")}
+			fsys["billing/pack.toml"] = &fstest.MapFile{Data: []byte("name='billing'\nrequires=['api']\n[[files]]\npath='web/src/routes/settings/billing/+page.ts'\nsource='embed/routes/settings/billing/+page.ts'\nclass='scaffold'\n")}
+			fsys["billing/embed/routes/settings/billing/+page.ts"] = &fstest.MapFile{Data: []byte("export {};\n")}
 			lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
 			if err != nil {
 				t.Fatal(err)
@@ -304,21 +305,28 @@ func TestModuleEmbedAdvice(t *testing.T) {
 				t.Fatal(err)
 			}
 			testGit(t, root, "commit", "-am", "frontend mode")
-			if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"flags", "live"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
+			if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"flags", "live", "billing"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
 				t.Fatal(err)
 			}
 			out := r.Out.(*bytes.Buffer).String()
 			flags := strings.ReplaceAll(modules.FlagsNextStepsFor(mode), "<module>", "example.com/demo")
 			live := strings.ReplaceAll(modules.LiveNextStepsFor(mode), "<module>", "example.com/demo")
-			if !strings.Contains(out, flags) || !strings.Contains(out, live) {
+			billing := strings.ReplaceAll(modules.BillingNextStepsFor(mode), "<module>", "example.com/demo")
+			if !strings.Contains(out, flags) || !strings.Contains(out, live) || !strings.Contains(out, billing) {
 				t.Fatalf("output=%s", out)
 			}
 			embed := strings.Contains(out, "liveRefresh('<feed>', { invalidate: RESOURCE_DEP })") && !strings.Contains(out, "hooks.server.ts")
 			if embed != (mode == "embed") {
 				t.Fatalf("mode %s: output=%s", mode, out)
 			}
+			if strings.Contains(out, "loadBilling from #lib/billing.js") != (mode == "embed") {
+				t.Fatalf("mode %s: billing output=%s", mode, out)
+			}
 			if mode == "node" && (flags != strings.ReplaceAll(modules.FlagsNextSteps(), "<module>", "example.com/demo") || live != strings.ReplaceAll(modules.LiveNextSteps(), "<module>", "example.com/demo")) {
 				t.Fatal("node advice changed")
+			}
+			if mode == "node" && billing != strings.ReplaceAll(modules.BillingNextSteps(), "<module>", "example.com/demo") {
+				t.Fatal("node billing advice changed")
 			}
 		})
 	}
