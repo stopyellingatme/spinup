@@ -29,13 +29,26 @@ func write(t *testing.T, root, path, data string) {
 
 func fixture(t *testing.T) string {
 	t.Helper()
+	return fixtureWithMode(t, "")
+}
+
+func fixtureWithMode(t *testing.T, mode string) string {
+	t.Helper()
 	root := t.TempDir()
-	app := testutil.RenderPack(t, []string{"base", "api", "web", "auth", "audit"}, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": []string{"auth", "audit"}})
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": []string{"auth", "audit"}}
+	if mode != "" {
+		answers["frontend_mode"] = mode
+	}
+	app := testutil.RenderPack(t, []string{"base", "api", "web", "auth", "audit"}, answers)
 	if err := os.CopyFS(root, app); err != nil {
 		t.Fatal(err)
 	}
 	lock := manifest.New()
 	lock.Packs = []string{"base", "api", "auth", "audit"}
+	if mode != "" {
+		lock.Packs = append(lock.Packs, "web")
+		lock.Answers["frontend_mode"] = mode
+	}
 	if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 		t.Fatal(err)
 	}
@@ -223,25 +236,29 @@ END $$;`)
 	}
 }
 
-// TestAuditEmbed refuses spinup g audit in embed mode (ADR 0039, section 10.4), with no partial plan.
+// TestAuditEmbed checks browser history and missing-module errors in embed mode.
 func TestAuditEmbed(t *testing.T) {
 	t.Parallel()
-	const auditErr = "cannot use audit in embed mode: the history pages require a SvelteKit server\nTry: use --frontend-mode node for audit"
-	const historyErr = "cannot generate history pages in embed mode: the history page requires a SvelteKit server\nTry: use an app with --frontend-mode node"
+	const missingModule = "cannot audit the table because the audit module is missing\nTry: spinup module add audit"
 	for _, tc := range []struct {
-		name  string
-		packs []string
-		args  []string
-		want  string
+		name          string
+		packs         []string
+		args          []string
+		want          string
+		legacy, pages bool
 	}{
-		{name: "missing module", packs: []string{"base", "api", "web", "auth"}, want: auditErr},
-		{name: "missing module api-only", packs: []string{"base", "api", "web", "auth"}, args: []string{"--api-only"}, want: auditErr},
-		{name: "legacy lock with pages", packs: []string{"base", "api", "web", "auth", "audit"}, want: historyErr},
-		{name: "legacy lock api-only", packs: []string{"base", "api", "web", "auth", "audit"}, args: []string{"--api-only"}},
+		{name: "plain embed lock", packs: []string{"base", "api", "web", "auth", "audit"}, pages: true},
+		{name: "missing module", packs: []string{"base", "api", "web", "auth"}, want: missingModule},
+		{name: "missing module api-only", packs: []string{"base", "api", "web", "auth"}, args: []string{"--api-only"}, want: missingModule},
+		{name: "legacy lock with pages", packs: []string{"base", "api", "web", "auth", "audit"}, legacy: true, pages: true},
+		{name: "legacy lock api-only", packs: []string{"base", "api", "web", "auth", "audit"}, args: []string{"--api-only"}, legacy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := fixture(t)
+			root := fixtureWithMode(t, "embed")
+			if tc.legacy {
+				root = fixture(t)
+			}
 			lock := manifest.New()
 			lock.Packs = tc.packs
 			lock.Answers = map[string]any{"frontend_mode": "embed"}
@@ -258,9 +275,12 @@ func TestAuditEmbed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, f := range out.Plan.Files {
-				if strings.Contains(f.Path, "/history/") {
-					t.Fatalf("embed plan holds the history page %s", f.Path)
+			if _, ok := out.Plan.Get("api/internal/handlers/notes_history.go"); !ok {
+				t.Fatal("history handler is missing")
+			}
+			for _, path := range []string{"+page.ts", "+page.svelte", "+page.server.ts"} {
+				if _, ok := out.Plan.Get("web/src/routes/notes/[id]/history/" + path); ok != (tc.pages && path != "+page.server.ts") {
+					t.Errorf("history %s present = %v, pages = %v", path, ok, tc.pages)
 				}
 			}
 		})

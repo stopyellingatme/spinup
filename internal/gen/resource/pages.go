@@ -33,7 +33,7 @@ var legacyPageFiles = []string{"form.ts"}
 // ones, each one time (ADR 0039 §10.5).
 func pageDestroyPaths(name fields.Name) []string {
 	paths := pagePaths(name)
-	paths = append(paths, pagesDir(name)+"/[id]/history/+page.server.ts", pagesDir(name)+"/[id]/history/+page.svelte")
+	paths = append(paths, pagesDir(name)+"/[id]/history/+page.server.ts", pagesDir(name)+"/[id]/history/+page.ts", pagesDir(name)+"/[id]/history/+page.svelte")
 	for _, f := range legacyPageFiles {
 		paths = append(paths, pagesDir(name)+"/"+f)
 	}
@@ -141,12 +141,6 @@ func planPages(_ context.Context, spec Spec) (vfs.Plan, []gen.PostStep, error) {
 	files := pageFiles
 	if lock.Answers["frontend_mode"] == "embed" {
 		files = embedPageFiles
-		if spec.Audit.On {
-			// History pages need a SvelteKit server. planHistoryPages gives the error.
-			if _, err := planHistoryPages(spec); err != nil {
-				return vfs.Plan{}, nil, err
-			}
-		}
 	}
 	if err := checkPageInputs(spec.Root, spec.Audit.On); err != nil {
 		return vfs.Plan{}, nil, err

@@ -34,6 +34,9 @@ Next: add a History button that links to /work-orders/{id}/history on the detail
 ```
 
 Without `--api-only`, the command also writes the history page in `web/`.
+Embed mode supports this command and `spinup g resource --audit`.
+In embed mode, the history page is a browser page that reads the Go API.
+The browser load checks the session and the required roles before it reads history.
 The three `Next:` lines are your to-do list: apply the migration, wrap the writes, and link the page.
 
 ## What it writes
@@ -45,6 +48,10 @@ The three `Next:` lines are your to-do list: apply the migration, wrap the write
 | `api/openapi/paths/<plural>_history.yaml` | The route `GET /api/<plural>/{id}/history`. |
 | `api/openapi/schemas/audit_event.yaml` | The event schema. The first audited resource writes it. |
 | `web/src/routes/<plural-kebab>/[id]/history/` | The history page, in kebab case such as `work-orders`. Skipped with `--api-only`. |
+
+Embed mode writes `+page.ts` and `+page.svelte` in the history directory.
+Node mode writes `+page.server.ts` and `+page.svelte` there.
+Both modes use the same view with links for the newest and older events.
 
 The command stops if the table already has an audit trigger.
 You can pass a resource name (`work_order`) or a table name (`work_orders`).
