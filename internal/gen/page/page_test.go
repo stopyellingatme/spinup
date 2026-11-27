@@ -152,8 +152,8 @@ func TestEmbedPage(t *testing.T) {
 	}{
 		{name: "plain", absent: []string{"+page.ts"}},
 		{name: "load", args: []string{"--server"}, want: []string{"export const load: PageLoad = () => {", "return { title: 'Pricing plans' };"}, absent: []string{"requireUser", "parent()"}},
-		{name: "auth", auth: true, args: []string{"--server"}, want: []string{"import { requireUser } from '#lib/auth';", "const { user } = await parent();", "requireUser(user, url);"}, absent: []string{"requireRole"}},
-		{name: "role", auth: true, args: []string{"--server", "--role", "manager,staff"}, want: []string{"import { requireRole } from '#lib/auth';", "const { user } = await parent();", "requireRole(user, url, 'manager', 'staff');"}, absent: []string{"requireUser"}},
+		{name: "auth", auth: true, args: []string{"--server"}, want: []string{"import { requireUser } from '#lib/auth.js';", "const { user } = await parent();", "requireUser(user, url);"}, absent: []string{"requireRole"}},
+		{name: "role", auth: true, args: []string{"--server", "--role", "manager,staff"}, want: []string{"import { requireRole } from '#lib/auth.js';", "const { user } = await parent();", "requireRole(user, url, 'manager', 'staff');"}, absent: []string{"requireUser"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -235,7 +235,7 @@ func pageLoadTS(name string, auth bool, roles []string) []byte {
 				guardArgs += ", '" + role + "'"
 			}
 		}
-		imports = "import { " + guardName + " } from '#lib/auth';\n"
+		imports = "import { " + guardName + " } from '#lib/auth.js';\n"
 		args = "async ({ parent, url })"
 		guard = "\tconst { user } = await parent();\n\t" + guardName + "(" + guardArgs + ");\n"
 	} else {
