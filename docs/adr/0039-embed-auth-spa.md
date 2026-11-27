@@ -1312,3 +1312,524 @@ Each has a recommendation. The units follow the recommendation until the owner a
 - "Add a Billing link only as a deliberate embed addition": not needed, see above.
 - "Option B for the vite proxy (keep it unconditional and refresh two trees)": rejected for option A (a conditional template), because option A keeps every existing golden tree byte-identical and needs no refresh.
 - "Move the embed render and svelte-check into one main-loop step": rejected for unit M1.0, which gives each pack lane a runnable offline check. The main loop still runs the full list once (section 11.17 item 7).
+
+## 12. Bun without Node, step 1: the toolchain and the sidecar (M2 contract)
+
+This section is the contract of milestone M2. It follows section 11 (M1). M2 starts after M1 has merged.
+Every unit reads sections 12.1, 12.2, and 12.14 first. Then it reads the sections that its row names in section 12.18.
+
+### 12.1 Scope and non-goals
+
+Owner decisions (decisions.md):
+- Bun everywhere. Embed is the only mode in the end.
+- The Node sidecar becomes a bun sidecar. `--lang node` fails with a Try line that names `--lang bun`.
+- Existing apps get a codemod and a manual guide. These belong to M3.
+- The project is pre-v1. A hard cut is fine. There is no compat ceremony.
+
+M2 does these things:
+1. It makes every `spinup` call of a JavaScript tool run under the bun runtime and never under Node, for an app with `package_manager = bun`.
+2. It lets a bun embed app install, check, test, build, and run with no `node`, `npm`, `npx`, `corepack`, or `pnpm` on `PATH`.
+3. It replaces the Node sidecar template with a bun sidecar template.
+4. It moves the generated app files (`Dockerfile.api`, workflows) of a bun embed app to bun.
+5. It adds the test harness that proves "no Node": a `PATH` with bun and no node, and a spy `node` that fails.
+6. It moves the CI tooling of this repository to a pinned bun.
+
+The word "bun embed app" means an app with `package_manager = bun` and `frontend_mode = embed`. This is the only app that runs with no Node. A node-mode app with bun still needs Node for the adapter-node server (ruling 12.14.8).
+
+M2 does not do the things of section 12.17.
+- In M2, node mode, pnpm, and `frontend_mode = node` still exist.
+- Where a golden tree covers a node-mode or pnpm app, the bytes stay the same. Section 12.15 step 7 lists the only exceptions.
+
+### 12.2 The runtime rule
+
+#### 12.2.1 The leak and the rule
+
+Bun runs a package script under the Node that it finds on `PATH`, unless the script says `bun --bun`.
+These facts were measured with bun 1.4.2 and a Node 24 on `PATH`:
+
+| Case | Runs under bun? |
+|---|---|
+| `bun run <script>` where the script calls `vite` | No. It uses Node. |
+| `bun --bun run <script>` | Yes. |
+| `bunx <pkg>` | No. It uses Node. |
+| `bunx --bun <pkg>` | Yes. |
+| `BUN_OPTIONS=--bun` and `bun run` or `bunx` | Yes. |
+| `BUN_OPTIONS=--bun` and the `prepare` script of `bun install` | No. It uses Node. |
+| `bunfig.toml` with `[run] bun = true` and `bun install` or `bunx` | No. |
+| A script that says `bun --bun <bin>` and runs as the install `prepare` script | Yes. |
+| A script that says `bun --bun <bin>` when `bun` is not on `PATH` | Yes. Bun adds itself to the script `PATH`. |
+
+The rule has two parts:
+1. Every `spinup` call of a bun tool carries `--bun` in its argv (section 12.2.2). This holds for every app with `package_manager = bun`, in both frontend modes.
+2. Every script of a generated bun embed `package.json` that starts a binary of `node_modules/.bin` says `bun --bun <binary>` (section 12.6.1).
+
+Part 2 is the stronger part. It also covers `bun install` (the `prepare` script), a developer who types `bun run check`, and CI.
+
+Vite under bun binds `localhost` (`::1` only). A probe of the dev server uses the host name `localhost`, never `127.0.0.1`. `internal/devloop` already uses `localhost`. The e2e launcher serves the embed build through the Go binary, so it does not probe Vite.
+
+#### 12.2.2 The argv of `internal/webtool`
+
+`Tool` keeps its methods. `internal/webtool` is the only place that builds a bun argv. For the manager `pnpm`, every method keeps its argv.
+
+| Method | pnpm argv (unchanged) | bun argv after M2 |
+|---|---|---|
+| `Install(frozen, offline)` | `pnpm install [--frozen-lockfile] [--offline]` | `bun install [--frozen-lockfile] [--offline]` |
+| `RefreshLock()` | `pnpm install --lockfile-only --prefer-offline --ignore-scripts` | `bun install --lockfile-only` (unchanged method, online) |
+| `RefreshLockWith(offline bool)` (new) | the same as `RefreshLock()` | `bun install --lockfile-only [--offline]` |
+| `Run(script, args...)` | `pnpm <script> <args>` | `bun --bun run <script> <args>` |
+| `Exec(binary, args...)` | `pnpm exec <binary> <args>` | `bunx --bun --no-install <binary> <args>` |
+| `Dlx(pkg, args...)` | `pnpm dlx <pkg> <args>` | `bunx --bun <pkg> <args>` |
+| `Client(output)` | by `Exec` | `bunx --bun --no-install openapi-ts --input ../api/openapi/bundle.gen.yaml --output <output>` for heyapi, else `Schema` |
+| `Schema(output)` | by `Exec` | `bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o <output>` |
+
+Rulings:
+- `Install` never adds `--ignore-scripts`. The lifecycle scripts of third-party packages are outside the rule. The no-node gate (section 12.13) proves that they work.
+- `Install` for bun adds `--offline` when `offline` is true. Bun 1.4.2 has this flag. The old comment "Bun has no --offline flag" is wrong. Replace it.
+- `RefreshLock()` stays so that no caller breaks in the same merge as the argv change. `RefreshLockWith` is new. M2.2 moves the one caller (`internal/upgrade/deps.go`) to it.
+- The `InWeb` comment names corepack. Replace the comment with the true reason: the argv runs in `web/`, where the lockfile is.
+- `webtool_test.go` pins every argv in a table for both managers.
+- The `--bun` argv applies to a node-mode app with bun too. Bun is the runtime of the tool. The node-mode server still needs Node.
+
+#### 12.2.3 The argv of each call site
+
+All call sites use `webtool`. No call site builds a bun argv by hand.
+
+| Call site | Call | Bun argv |
+|---|---|---|
+| `internal/devloop/run.go` (install, near line 131) | `Install(true, false)` | `bun install --frozen-lockfile` |
+| `internal/devloop/run.go` (dev server, near line 204) | `Run("dev", "--port", N, "--strictPort")` | `bun --bun run dev --port N --strictPort` |
+| `internal/build/local.go` (near line 97) | `Install(true, false)`, `Run("build")` | `bun install --frozen-lockfile`, `bun --bun run build` |
+| `internal/build/embed_test.go` (near lines 113 to 116) | the test pins the old argv `run build` | the test pins `--bun run build` |
+| `internal/gen/client/client.go` | `Install`, `Client`, `Schema`, the `Run("check")` next step | as the table of 12.2.2 |
+| `internal/gen/page/page.go` (near line 145) | the next step `Run("check")` | `bun --bun run check` |
+| `internal/gen/newapp/apply.go` (near line 76) | the next step `Install(true, false)` | `bun install --frozen-lockfile` |
+| `internal/gen/component/component.go` (`plan`) | `Dlx("shadcn-svelte@<pin>", ...)` | `bunx --bun shadcn-svelte@<pin> ...` |
+| `internal/doctor/clientdrift/clientdrift.go` (near line 64) | `Client(<abs output>)` | `bunx --bun --no-install openapi-ts ...` or `openapi-typescript ...` |
+| `internal/migrate/0001_web_svmigrate.go` | `Dlx("sv@<pin>", "migrate", ...)` | `bunx --bun sv@<pin> migrate sveltekit-<major> --tasks all --confirm --no-git-check --no-install` |
+| `internal/upgrade/deps.go` (near line 44) | `RefreshLockWith(s.Options.Offline)` | `bun install --lockfile-only [--offline]` |
+| `internal/doctor/quick/quick.go` (near line 137) | `Name()` and `bun --version` | no `webtool` argv change (section 12.8) |
+| `internal/doctor/webbundle/webbundle.go` | `BuildDir`, `ClientDir` | no argv, no change |
+
+Facts that the review checked:
+- `component.go` already reads the lock in `plan` (`webtool.FromLock(in.Lock)`, near line 70). Only the exported `Command()` (near line 41) calls `webtool.For(nil)`, and nothing calls `Command()`. M2.2 deletes `Command()` and keeps `componentCommand`. This is a cleanup. It does not change the real path.
+- Codemod 0001 runs with no TTY and does nothing without the four flags `--tasks all --confirm --no-git-check --no-install`. Add them. The code comment that says a second run does the work is false. Fix it. The codemod stays dormant until SvelteKit 4.
+
+### 12.3 The bunfig decision
+
+There is no `web/bunfig.toml`. Reasons:
+- `[run] bun = true` covers neither `bun install` nor `bunx` (section 12.2.1).
+- The script-level `bun --bun` is stronger and covers every entry point.
+- A new generated file would need a file class, a codemod, and a golden for no gain.
+
+A test of M2.3 asserts that no `bunfig.toml` is rendered.
+
+### 12.4 Offline installs and the version floor
+
+#### 12.4.1 Offline installs
+
+Bun 1.4.2 has `bun install --offline`. The host bun 1.3.9 has not. The tests need 1.4.2.
+
+- `bun install --frozen-lockfile --offline` works from a warm cache (`BUN_INSTALL_CACHE_DIR`).
+- `bun install --lockfile-only --offline` needs the `*.npm` manifest files in the cache. A cache that holds only tarballs is not enough.
+- The tests copy the cache and never write to the shared cache. They block the network with `HTTPS_PROXY` and `HTTP_PROXY` set to `http://127.0.0.1:9`. A bogus registry URL makes the warm cache miss, so do not use one.
+- The default backend (clonefile on macOS, hardlink on Linux) is fine for a private cache. `--backend=copyfile` is needed only for the shared cache.
+- The callers of `Install` in `spinup` pass `offline=false` in M2. The proxy block in the harness proves that the install uses only the cache. A test (not the CLI) may pass `--offline` because it runs bun by itself.
+- The harness reads the source cache from the environment of the test process: `os.Getenv("BUN_INSTALL_CACHE_DIR")`, else `os.UserHomeDir()/.bun/install/cache`. A script environment has `HOME=$WORK`, so the harness never reads the script environment for this. The harness finds bun once in the test process and passes the absolute path.
+
+#### 12.4.2 The floor
+
+The floor of the bun version equals the `npm.bun` pin of `stackversions.yaml` (1.4.2 in M2).
+- The harness `FindBun` accepts only a bun at or above the floor (section 12.11.1). The tests need `--offline`.
+- The doctor check `pnpm` for a bun app gives a warning (not a failure) when `bun --version` is below the floor. It fails only when bun is missing. Reason: M2 uses no flag that 1.3.9 lacks, so a developer with an older bun still has a working app, and `spinup dev` must not stop.
+- The Try line of the warning is `bun upgrade` or `curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2"`. The text uses the pin, not a literal.
+- `scripts/tools-check.sh` gets the line `need bun 1.4.2 "bun --version"` (main loop, section 12.15).
+
+#### 12.4.3 The bun binary on the host
+
+The host bun is 1.3.9 at `~/.bun/bin`. The main loop puts bun 1.4.2 in `$HOME/.spinup-ci/bin` with `scripts/ci/install-tools.sh bun` (M2.9 rewrites `install_bun`). The harness finds it there.
+
+### 12.5 What bun does not match (carried from the spike)
+
+- A bun build is not byte-equal to a Node build (898216 bytes against 897417 bytes). Brotli output matches. Gzip output differs. Bun builds are stable between bun runs.
+- `bun test` is not a drop-in for `vitest`. The generated apps keep `vitest` and run it as `bun --bun vitest run`.
+- Bun reports 0-based columns. Do not parse columns from bun or Playwright output.
+- `bun install` does not change `bun.lock` when only `scripts` or `engines` change. The main loop checks this with `bun install --frozen-lockfile` after the `package.json.tmpl` change.
+
+### 12.6 The generated app files
+
+#### 12.6.1 `web/package.json.tmpl` (main loop only)
+
+The template is a shared file. The main loop makes the change of section 12.15 step 4. The change applies only to a bun embed app. The condition is the variable `$bunEmbed`:
+
+```
+[[- $bunEmbed := and (eq (index . "package_manager") "bun") (eq (index . "frontend_mode") "embed") -]]
+```
+
+This line is the first line of the file. The pnpm render and the node-mode render (with bun too) keep their bytes.
+
+The new `engines` block:
+
+```
+  "engines": {
+[[- if $bunEmbed ]]
+    "bun": ">=[[ npm "bun" ]]"
+[[- else ]]
+    "node": ">=24"
+[[- end ]]
+  },
+```
+
+The new `scripts` block (the `else` branch holds the old lines, byte for byte, including the `gen:client` condition on `api_client`):
+
+```
+  "scripts": {
+[[- if $bunEmbed ]]
+    "dev": "bun --bun vite dev",
+    "build": "bun --bun vite build",
+    "preview": "bun --bun vite preview",
+    "prepare": "bun --bun svelte-kit sync",
+    "check": "bun --bun svelte-kit sync && bun --bun svelte-check --tsconfig ./tsconfig.json",
+    "test": "bun --bun vitest run",
+    "test:e2e": "bun --bun playwright test",
+[[- if eq .api_client "heyapi" ]]
+    "gen:client": "bun --bun openapi-ts --input ../api/openapi/bundle.gen.yaml --output src/lib/api/client"
+[[- else ]]
+    "gen:client": "bun --bun openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts"
+[[- end ]]
+[[- else ]]
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "prepare": "svelte-kit sync",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+[[- if eq .api_client "heyapi" ]]
+    "gen:client": "openapi-ts --input ../api/openapi/bundle.gen.yaml --output src/lib/api/client"
+[[- else ]]
+    "gen:client": "openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts"
+[[- end ]]
+[[- end ]]
+  },
+```
+
+`packageManager` stays `bun@<pin>`. The `overrides` block stays.
+
+#### 12.6.2 Files that M2.3 owns
+
+Every change below applies only to a bun embed app. The `Dockerfile.api` web stage exists only in embed mode already.
+
+| File | Change for a bun embed app |
+|---|---|
+| `api/files/deploy/Dockerfile.api.tmpl` | The web stage uses the `oven-bun` image with its digest (`[[ image "oven-bun" ]]`). Then `RUN rm -f /usr/local/bun-node-fallback-bin/node`, the reset of `PATH`, `bun install --frozen-lockfile --ignore-scripts`, and `bunx --bun --no-install svelte-kit sync && bun --bun run build`. The pnpm branch keeps the node image. The node-mode bun app has no web stage here. |
+| `ci/files/.github/workflows/ci.yml.tmpl` | The web job and the spinup job: `uses "oven-sh/setup-bun"` with `bun-version: [[ npm "bun" ]]` replaces `setup-node` and `npm install --global bun@`. The commands carry `--bun`. |
+| `ci/files/.github/workflows/upgrade-check.yml.tmpl` | The same replacement. `bun x --no-install openapi-typescript` becomes `bunx --bun --no-install openapi-typescript`. |
+| `web/files/.github/workflows/e2e.yml.tmpl` | The same replacement. `bunx --bun --no-install playwright install --with-deps chromium` and `bun --bun run test:e2e`. |
+
+The condition of the three workflows is `and (eq (index . "package_manager") "bun") (eq (index . "frontend_mode") "embed")`. A node-mode bun app keeps `setup-node` and `npm install --global bun@`, because its e2e job runs `node build` and its web image runs on Node.
+
+The agent rows need no change. The text `[[ .package_manager ]] run check` already gives `bun run check`, and the script of a bun embed app is `bun --bun ...`.
+
+Rules:
+- A bun embed render has no `setup-node`, no `npm install`, no `corepack`, no `pnpm` word, and no command word `node`. The exception is the line `rm -f /usr/local/bun-node-fallback-bin/node` of the Dockerfile. Comment lines and dependency names (`@sveltejs/adapter-node`, `@opentelemetry/sdk-node`) are outside the rule.
+- The pnpm render and the node-mode render keep their bytes.
+- `TestCIWorkflowRegressions` renders with the default answers (pnpm). It does not change. A new test of M2.3 requires `setup-bun` for the bun embed render.
+- `internal/templates/golden_web_variants_test.go` (near lines 60 to 63) asserts `npm install --global bun@` for every bun variant today. After M2.3 it asserts `oven-sh/setup-bun` for the embed variants and keeps the old assertion for the node variants.
+- `uses` pins in templates are checked at render time by the template function `uses` (`internal/render/functions.go`). `TestWorkflowActionPins` (package `internal/stackversions`) checks the pins of the workflows of this repository. It skips every line that holds `[[`.
+- The golden tree `bun-embed` (new, test `TestGoldenBunEmbed`) covers `Dockerfile.api`, `ci.yml`, `e2e.yml`, and `upgrade-check.yml` of a bun embed app. The existing `web-variants` trees hold only `ci.yml`, `e2e.yml`, and `package.json`.
+
+### 12.7 New pins (main loop only)
+
+`internal/stackversions/stackversions.yaml` is the only source of versions.
+
+| Key | Value |
+|---|---|
+| `images.oven-bun` | `{ image: oven/bun, tag: "1.4.2", digest: "sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895" }` (the index digest) |
+| `images.oven-bun-slim` | `{ image: oven/bun, tag: "1.4.2-slim", digest: "sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61" }` |
+| `actions.oven-sh/setup-bun` | `{ tag: v2.2.0, sha: 0c5077e51419868618aeaa5fe8019c62421857d6 }` (a lightweight tag that points to a commit) |
+| `bun_packages` | `hono: "4.13.18"`, `"@types/bun": "1.4.2"` (new top-level key) |
+
+Rules:
+- Do not name an image key `bun`. `scripts/ci/install-tools.sh` reads the first line that starts with `bun:`.
+- The file loads with `KnownFields(true)`. A new top-level key needs the Go field `BunPackages map[string]string` with the tag `yaml:"bun_packages"` and a `validateVersions("bun_packages", ...)` call in `internal/stackversions/stackversions.go`.
+- `node_packages` stays until M3. `scripts/bump-services.sh` still reports it (M2.10 keeps the report rows).
+- `npm.bun` is already `1.4.2`. Do not change it.
+
+### 12.8 Doctor
+
+Only `node-version` fails with no Node (`internal/doctor/quick/quick.go`, near lines 26 and 113 to 124).
+
+- `node-version`: the check skips for a bun embed app and for any bun app (the lock answers `package_manager == "bun"`, or `web/bun.lock` exists). The skip text says "bun app: Node is not needed". A pnpm app keeps the check. (A node-mode bun app that runs the adapter-node server needs Node. It gets the skip too, because the check cannot tell the reason. M3 removes node mode.)
+- `pnpm`: the ID stays `pnpm` in M2. For a bun app, the check runs `bun --version`. It fails when bun is missing (the old message). It returns `doctor.Warn` when the version is below the floor (section 12.4.2), with a message that says what is old and why it matters, and the Try line. For a pnpm app, the check keeps its behavior. M3 renames the ID.
+- `client-drift`: it already uses `Tool.Client`. After M2.1 it runs `bunx --bun --no-install ...`. The check needs no Node.
+- The doctor tests prove "no Node" with a `PATH` that has no `node` and a fake runner. The quick check for a bun app returns no failure for `node-version`.
+
+### 12.9 The spike fixes
+
+| Fix | File | Rule |
+|---|---|---|
+| auth test | `internal/templates/packs/web/embed/lib/auth.test.ts` (near line 233) | Assert the `credentials` of the fetch init (`seenInit?.credentials`). The bun `Request` ignores the credentials init. The file renders in the golden tree `web-embed-auth` (pnpm). This one change of a pnpm tree is allowed (section 12.15 step 7). |
+| page schema round trip | `internal/gen/resource/pages_test.go` (`TestPageSchemaRoundTrip`, near lines 504 to 605) | Remove `node`, `corepack`, and `scripts/bin/pnpm`. Write a minimal `bun.lock` that holds the `zod` entry of the web pack `bun.lock` (zod 4.6.6). Run `bun install --frozen-lockfile --offline` with a private cache copy. Run `bun --no-install test.ts`. Do not rely on auto-install. Skip when no bun at or above the floor exists. |
+| hooks security test | `internal/templates/hooks_security_test.go` (near lines 45 and 107) | Skip when `node` is missing. The test calls `t.Fatal` today. M3 deletes the test. |
+| embed web check | `internal/templates/embed_webcheck_test.go` and a new bun file | Add a bun variant: install with `bun install --frozen-lockfile --offline`, then `bun --bun run check` and `bun --bun run test`. Use the no-node environment. Keep the pnpm variant. |
+| shadcn component | `internal/gen/component/component.go` | See section 12.2.3 and the open decision 12.16.1. |
+| sv migrate | `internal/migrate/0001_web_svmigrate.go` | See section 12.2.3. |
+
+The doctest harness (`internal/doctest/doctest_test.go`, near lines 147 to 154) passes `COREPACK_HOME`. It stays in M2. M3 removes it.
+
+### 12.10 The bun sidecar template
+
+#### 12.10.1 Template files
+
+The new tree is `internal/gen/service/templates/bun/`. It comes from the spike port at `spike/edges/e1/bun` in the run directory. The old tree `templates/node/` is deleted. M2.5 deletes every file except `package.json` and `pnpm-lock.yaml`. The main loop deletes those two shared files in the merge commit of M2.5 (section 12.15 step 8).
+
+| File | Rule |
+|---|---|
+| `package.json` and `bun.lock` | Shared. The main loop creates both (section 12.15 step 5). `package.json`: `packageManager` `bun@1.4.2`, scripts `start` = `bun src/main.ts`, `test` = `bun test`, `typecheck` = `bun --bun tsc --noEmit`, dependencies `hono` 4.13.18, dev dependencies `@types/bun` 1.4.2 and `typescript` 6.0.3. |
+| `tsconfig.json` | `module` `Preserve`, `moduleResolution` `bundler`, `types` `["bun"]`, `erasableSyntaxOnly`. |
+| `src/main.ts.tmpl` | `Bun.serve`. On `SIGTERM` and `SIGINT`: `await server.stop()`, then exit. |
+| `src/app.ts` | The routes of the node template. The fix: `context.text("ok", 200)`. |
+| `src/healthcheck.ts` | The type of the fetch parameter is `(input: string, init: RequestInit) => Promise<Response>`. |
+| `tests/app.test.ts`, `openapi.yaml`, `.dockerignore` | Byte-equal to the node template. |
+| `README.md.tmpl` | The node text with bun commands. |
+| `Dockerfile.tmpl` | The `deps` stage: `FROM` the `oven-bun-slim` image, then `bun install --frozen-lockfile --production --ignore-scripts`. The final stage: `rm -f /usr/local/bun-node-fallback-bin/node`, the reset of `PATH`, `ENV BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`, `USER bun` (uid 1000), `CMD ["bun","src/main.ts"]`. The reference is `spike/edges/e1/bun/Dockerfile`. The container run was never verified. The M2 gate runs it. |
+
+#### 12.10.2 The registry
+
+In `internal/gen/service/service.go`:
+- The valid languages are `rust`, `python`, `bun`, and the plugin form `<plugin>/<template>`.
+- The error of a missing or unknown language is `cannot generate service: --lang is required and must be rust, python, or bun, got "<value>"` with the Try line `spinup g service <name> --lang rust`.
+- `--lang node` fails with: `cannot generate service: --lang node is no longer supported\nTry: spinup g service <name> --lang bun`.
+- The healthcheck of `bun` is `["/usr/local/bin/bun", "/app/src/healthcheck.ts"]`.
+- The template data names the `oven-bun-slim` image (`BunImage`). The data of the node image is removed. (The key `node` of `images` stays in `stackversions.yaml` until M3, because the app Dockerfile and the CI jobs still use it.)
+- `--kind pdf` still needs `--lang python`. The test table of `pdf_test.go` uses `bun` where it used `node`.
+- Plugin service templates are unchanged.
+- The usage string, the `Example`, and the page `docs/site/commands/generate-service.md` (generated by `spinup docs reference`) name `rust|python|bun|<plugin>/<template>`. `internal/cli/docs_test.go` fails when the page is stale, so M2.5 regenerates it.
+- The row of `internal/templates/packs/api/fragments/agents-rows.md.tmpl` says "Add a sidecar service in Rust, Python, or Bun". M2.5 owns the file.
+
+#### 12.10.3 `spinup ci test-service` and `spinup ci services`
+
+In `internal/ci/services.go`:
+- `serviceLanguages` (near line 36) gets the entry `{"bun", []string{"package.json", "bun.lock"}}` before the `node` entry. `DetectLang` then returns `bun`, and the matrix holds `"lang":"bun"`. The `node` entry stays as the legacy language of existing apps (ruling 12.14.4).
+- `TestDockerfileFor(lang, variant, stack)` gets `case "bun": images = []string{"oven-bun-slim"}` and a `case "bun"` arm in the text switch. The default error says `use rust, python, bun, or node`. For a bun service, it writes: `FROM` the `oven-bun-slim` image, `bun install --frozen-lockfile`, `bun test`, and the type check (read the `typecheck` script with `bun -e`, then run `bun --bun run typecheck`).
+- The `node` arm (corepack, pnpm, `node -e`) stays unchanged.
+- A service with both `bun.lock` and `pnpm-lock.yaml` is an error. This is checked in `DetectLang`'s caller (`Matrix`).
+- Existing apps with a Node service keep working in M2. M3 adds the codemod.
+
+#### 12.10.4 The bump scripts (M2.10)
+
+`scripts/bump-services.sh` and `testdata/script/bump_services.txtar` copy `templates/node/package.json` and `pnpm-lock.yaml`. After M2.5 these files are gone, so M2.10 changes both:
+- The lock step refreshes `templates/bun/bun.lock` with `bun install --lockfile-only` in the `oven-bun-slim` container (the way the rust and python lock steps use their images). With `BUMP_SERVICES_FRESH=1` it removes the old `bun.lock` first.
+- The report reads `bun_packages` too. The rows of `node_packages` and of the `node` image stay (M3 removes them).
+- The final message says `refreshed Cargo.lock, uv.lock (python and python-pdf), and bun.lock`.
+- `docs/contributing/stack-bumps.md` names `bun/bun.lock` and `make golden PACK=service-bun`.
+
+### 12.11 Test harnesses
+
+#### 12.11.1 The shared helper `internal/testutil/bun.go` (M2.0)
+
+| Function | Rule |
+|---|---|
+| `FindBun(t) (path string, ok bool)` | Order: the env `SPINUP_BUN` (a file or a directory), then every `bun` on `PATH` with a version at or above the floor, then `$HOME/.spinup-ci/bin/bun`. The floor is read from `stackversions` (`npm.bun`). |
+| `RequireBun(t) string` | Calls `FindBun`. If bun is missing, it skips the test. When `CI` is set, it fails instead. On Windows it always skips. |
+| `WarmCache(t, lockfile, dst) string` | Copies the packages that `lockfile` names from the source cache (section 12.4.1) to `dst`. It returns `dst`. It fails with a Try line if a package is missing (the source cache is cold). |
+| `NoNodeEnv(t, bun, base []string) NoNode` | Builds the environment of a no-node run (below). |
+
+`NoNodeEnv` returns a `NoNode` value. It holds the env list and the path of the spy log.
+- It builds a new directory `bin/` with a spy `node` that appends its argv to the log and exits 127.
+- It builds a shadow directory. For each `PATH` directory that holds `node`, `nodejs`, `npm`, `npx`, `corepack`, `pnpm`, `pnpx`, `yarn`, or `yarnpkg`, the shadow gets a symlink to every other executable of that directory (so `go`, `gofmt`, `git`, `psql`, `python3`, `docker`, `make`, and every other tool stay). The `PATH` directories that hold none of these names stay in `PATH` as they are. The shadow replaces the stripped directories at the same place in the order.
+- It links `bun` and `bunx` from the chosen bun. It puts `bin/` first on `PATH`.
+- It sets `BUN_INSTALL_CACHE_DIR`, `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY=` as section 12.4.1 says.
+- The log is empty at the end of a passing test. `NoNode.AssertNoNodeCalls(t)` checks it.
+- A test runs `sh -c 'command -v go gofmt git'` under the env and finds each tool that the original `PATH` has. This catches a missing link (the CLI runs `gofmt` by name in the post-steps of `spinup g resource` and `spinup g page`).
+
+Windows: `internal/testutil` is not in `scripts/ci/windows-excluded.txt`, so the `windows` job compiles and tests it. The file `bun.go` compiles for Windows (use `filepath` and `os.PathListSeparator`). `bun_test.go` has the build tag `//go:build !windows` because it uses shell spies and symlinks.
+
+#### 12.11.2 The scripttest commands (M2.0)
+
+`internal/testutil/scripttest/scripttest_test.go` gets four additions. The pnpm seed (`SPINUP_PNPM_HOME`, `SPINUP_PNPM_STORE`, `COREPACK_HOME`, near lines 123 to 132 and 213 to 254) stays.
+- `[bun]`: a condition. It is true when `FindBun` finds a bun at or above the floor.
+- `bunwarm <lockfile>`: copies the cache of `lockfile` to `$WORK/bun-cache`, sets `BUN_INSTALL_CACHE_DIR` in the script environment, and blocks the network by proxy. It is the Go form of the `cache.ts` logic of `web_variants.txtar`. It reads the source cache as section 12.4.1 says.
+- `nonode`: installs the spy and the shadow `PATH` of `NoNodeEnv` for the rest of the script.
+- `nonode-check`: fails when the spy log is not empty.
+
+#### 12.11.3 The scripts (M2.7)
+
+A script that runs a bun embed app follows this order: `[!bun] skip`, `bunwarm`, `nonode`, the commands, `nonode-check`. The new script `testdata/script/embed_bun_nonode.txtar` is the one fast proof of "no Node" for the CLI path: `spinup new`, `g resource`, `g page`, `g client`, `build --dry-run`, and the doctor, then the bun check and test of the app. The script `testdata/script/app_gate_bun.txtar` (new, `SPINUP_APP_GATE=1`) runs a real `spinup build` of a bun embed app under the same harness.
+
+The existing scripts `web_variants.txtar` and `embed.txtar` stay in the fast checks. Their assertions follow the argv changes:
+- `web_variants.txtar` line 24 (`stdout 'bun run check'`) becomes `stdout 'bun --bun run check'` (M2.1). Line 22 (`stdout 'bunx shadcn-svelte@'`) becomes `stdout 'bunx --bun shadcn-svelte@'` (M2.2). The script has node-mode bun apps, so it cannot use `nonode`.
+- `embed.txtar` (near lines 5 to 14) follows the M2.3 render: the app `embeddedbun` (embed with bun) asserts `oven-sh/setup-bun` and the new Dockerfile lines. The app `nodebun` keeps the old assertions.
+
+#### 12.11.4 The e2e launcher (M2.8)
+
+`testdata/e2e/web/run.sh` gets a bun branch. M1.8 also edits this file, so M2 starts after M1 has merged.
+- `E2E_PACKAGE_MANAGER=bun` selects it. The default stays `pnpm` in M2.
+- The bun branch needs `E2E_FRONTEND_MODE=embed`. With `node` it fails with a Try line.
+- `nonode_enter` runs before `spinup new`, so the CLI calls are covered. `spinup new` gets `--package-manager bun --frontend-mode embed`. The bun branch does not put `node@24` or `scripts/bin` (pnpm) on `PATH` (line 36 of `run.sh`).
+- It mirrors `scripts/p3-e2e.sh` of the spike: `bun install --frozen-lockfile --offline`, `bun --bun run check`, `bun --bun run test`, `bun --bun run build`, then `bunx --bun --no-install playwright test`.
+- `--list` also sets `E2E_FRONTEND_MODE=embed`. Without it the list shows 16 tests. With it the list shows 45.
+- The script filters `node`, `npm`, `npx`, `corepack`, and `pnpm` out of `PATH` with the shadow-directory method of section 12.11.1 and puts a spy `node` first. It fails at the end when the spy log has content. The filter code is in a new file `testdata/e2e/web/nonode.sh` that `run.sh` sources.
+- It sets `PLAYWRIGHT_BROWSERS_PATH` (default `$HOME/.cache/ms-playwright`, or the macOS default of Playwright).
+- The nightly workflow gets a bun job (M2.8 owns `nightly.yml`).
+
+### 12.12 CI of this repository
+
+The six required job names of `ci.yml` stay: `lint`, `actionlint`, `test`, `windows`, `upgrade`, `test-macos` (ADR 0040). No unit edits `ci.yml`.
+
+The action `prepare-tests` already installs bun (the input `tools` defaults to `actionlint shellcheck bun`) and caches `~/.bun/install/cache`. `scripts/ci/warm-cache.sh` already has `warm_bun`, and `warm_node` calls it. M2.9 changes only these things:
+
+| File | Change |
+|---|---|
+| `scripts/ci/install-tools.sh` | Rewrite `install_bun` (near lines 107 to 114). It downloads `bun-<os>-<arch>.zip` from the GitHub release `bun-v<pin>`, verifies it against `SHASUMS256.txt` of the same release (as `install_actionlint` does), and creates a `bunx` symlink. It no longer uses `npm`. |
+| `scripts/ci/warm-cache.sh` | Remove the call `warm_bun` from `warm_node`. Add the target `bun` (it runs `warm_bun`). `warm_bun` warms from `testdata/golden/**/bun.lock` and from `internal/gen/service/templates/bun/bun.lock`. The default targets are `go node bun`. The usage text and the error text name `bun`. |
+| `.github/actions/prepare-tests/action.yml` | The input `warm` defaults to `go node bun`, and its description names `bun`. The cache key hashes `internal/gen/service/templates/bun/bun.lock` too. Keep `setup-node` and the pnpm and corepack caches (the pnpm scripts still run in M2). |
+| `.github/workflows/nightly.yml` | M2.8 owns it: a job `e2e-bun` with `E2E_PACKAGE_MANAGER=bun` and `E2E_FRONTEND_MODE=embed`, `oven-sh/setup-bun`, and no setup-node. |
+
+`canary-sveltekit.yml`, `canary-pins.yml`, `bump.yml`, `Dockerfile.ci` (`FROM node:24` with corepack, a published image), and the perf suites `scripts/perf/suite_web.py` and `suite_dev.py` stay unchanged in M2. M3 handles them.
+
+### 12.13 The M2 gate (main loop)
+
+The gate runs after the last unit has merged, in this order. It needs Docker, Postgres, a browser, and the network.
+
+1. `make build lint test golden script doctest` with the host `PATH` and bun 1.4.2. Then `git status --short testdata/golden` shows no change (the goldens were refreshed after each merge).
+2. The bun scripts with the no-node harness: `make script RUN='embed_bun_nonode'` ends with an empty spy log (the script calls `nonode-check`). Also run `make script RUN='web_variants'` and `RUN='embed'` (they keep Node on `PATH` by design, because of the node-mode apps). The scripts `gen_page`, `gen_audit`, `new_web`, and `embed_resource` use pnpm. They are not part of the no-node claim.
+3. The e2e on bun with Node removed from `PATH`: `E2E_PACKAGE_MANAGER=bun E2E_FRONTEND_MODE=embed make e2e`. The run lists 45 tests.
+4. The spike gate scripts that did not run in the spike. The scripts are in the run directory (`spike/playwright/scripts/`):
+   - `p3-compare.sh`: 45 specs against Node and `--repeat-each=3`.
+   - `p5-container.sh`: the Linux container run.
+   - The Linux run of the full suite in a container.
+5. `make e2e` with `E2E_FRONTEND_MODE=embed` and pnpm (the old path), and `make e2e` with `E2E_FRONTEND_MODE=node`. Both stay green.
+6. The bun embed app gate: `make app-gate` (it runs `app_gate_bun.txtar`, which generates an embed app with bun, builds it, and tests it, with the spy).
+7. A Linux build of the new `Dockerfile.api` for a bun embed app: `docker build` with the generated file. The run proves that the image holds no `node` (`docker run --rm --entrypoint sh <image> -c 'command -v node'` fails).
+8. The bun sidecar image: `spinup g service probe --lang bun`, `docker build`, run, request `/healthz`, stop with `SIGTERM`, and check a clean exit. Then `spinup ci test-service probe`.
+9. `make vuln` and `make tools-check`.
+
+If a step fails, the main loop fixes the owner unit or opens a follow-up. The gate does not pass with a skipped step.
+
+### 12.14 Rulings
+
+1. `webtool` is the only builder of a bun argv. A call site never builds one (section 12.2.3).
+2. `--bun` goes in the argv and in the scripts. `BUN_OPTIONS` and `bunfig.toml` are not used (section 12.3).
+3. `Install` adds no `--ignore-scripts` (section 12.2.2).
+4. The legacy node arm of `spinup ci test-service` stays in M2. M3 removes it.
+5. The doctor check ID `pnpm` stays in M2 (section 12.8).
+6. `compat.json` and the `Compatibility.Node` field of `internal/docsite` do not change in M2. M3 swaps `node` for `bun` in one release-asset change.
+7. The Go tests that pin node mode (`embed_session_test`, `embed_caddy_test`, the deploy fixtures, and so on) stay unchanged in M2. M3 handles them.
+8. Node mode and pnpm keep their golden bytes. A unit that changes a node-mode or pnpm golden tree has a bug. The exceptions are listed in section 12.15 step 7 (the `auth.test.ts` fix and the agent row).
+9. A test that needs bun skips when no bun at or above the floor exists. With `CI` set, it fails instead (not on Windows).
+10. No unit adds a dependency. If a module or package is missing, the unit reports `blocked: <name>`.
+11. Every change of a template file for a bun app is keyed on bun AND embed. A node-mode bun app keeps its bytes.
+12. A new helper function in a package that other M2 units also edit has a unit prefix in its name (`bunNoNode...` for M2.3, `bunWebCheck...` for M2.4, `installTools...` for M2.9). This avoids name clashes in a merge.
+13. A docs page that a unit edits keeps its front matter `title` and `description`. Only M2.0 adds a page, and it also regenerates `docs/llms.txt`.
+
+### 12.15 Main loop changes (shared files and generated files)
+
+The main loop does these. No unit does them. The order matters.
+
+Before the first unit starts (the pre-seed commit):
+1. `internal/stackversions/stackversions.yaml`: add the two image lines of section 12.7 after the `uv:` line (key names `oven-bun` and `oven-bun-slim`, in the sidecar block of `images`). Add the action line `oven-sh/setup-bun` after the line `actions/setup-node`. Add the top-level block after the `node_packages` block:
+   ```
+   bun_packages:   # the bun service template (ADR 0039 section 12); templates/bun/package.json pins these exactly
+     hono: "4.13.18"
+     "@types/bun": "1.4.2"
+   ```
+   In `internal/stackversions/stackversions.go` add the field `BunPackages map[string]string \`yaml:"bun_packages"\`` after `NodePackages` and the line `problems = append(problems, validateVersions("bun_packages", s.BunPackages)...)` after the line of `node_packages`. Keep every other key.
+2. Put bun 1.4.2 on the host: `SPINUP_CI_PREFIX=$HOME/.spinup-ci scripts/ci/install-tools.sh bun`. (This works with the old `install_bun` too, because it installs the `npm.bun` pin. M2.9 replaces the method.) Check `~/.spinup-ci/bin/bun --version` prints `1.4.2`.
+3. `scripts/tools-check.sh`: after the line `need node 24.0.0  "node --version"` add `need bun 1.4.2 "bun --version"`. After the line `set -euo pipefail` add `export PATH="$HOME/.spinup-ci/bin:$PATH"`.
+4. `internal/templates/packs/web/files/web/package.json.tmpl`: the change of section 12.6.1. Then:
+   - Render a bun embed app and run `bun install --frozen-lockfile` in `web/` to prove that `bun.lock` does not change.
+   - Refresh the digest: `SPINUP_GOLDEN_UPDATE=1 go test ./internal/templates -run PacksDigest`, and set the new `REVIEW` to `none`.
+   - Refresh the goldens: `make golden PACK=web-variants UPDATE=1`. Only `testdata/golden/web-variants/embed-bun-heyapi/web/package.json` and `.../embed-bun-openapi-fetch/web/package.json` may change. Commit all in the pre-seed commit.
+5. Create `internal/gen/service/templates/bun/package.json` (section 12.10.1) and `bun.lock` (copy `package.json` to a scratch directory, run `~/.spinup-ci/bin/bun install --lockfile-only` with the network, then copy `bun.lock` back). Both are shared files. Create them before M2.5 starts.
+
+After each merge:
+6. Refresh `internal/templates/packs.digest` with `SPINUP_GOLDEN_UPDATE=1 go test ./internal/templates -run PacksDigest`. Replace each `REVIEW` with `none`. Reason: the changes are in conditional files of a bun embed app, in a test file, or in a text row that the 3-way merge handles. M3 adds the codemod. Also run `SPINUP_GOLDEN_UPDATE=1 go test ./internal/cli -run LLMS` and commit `docs/llms.txt` if it changed.
+7. Refresh the goldens with `make golden UPDATE=1` and check `git status --short testdata/golden`. Only these changes are allowed, each after the merge that causes it:
+   - After M2.3: `web-variants/embed-bun-heyapi` and `web-variants/embed-bun-openapi-fetch` (files `.github/workflows/ci.yml` and `.github/workflows/e2e.yml`), and the new tree `bun-embed` (test `TestGoldenBunEmbed`).
+   - After M2.4: `web-embed-auth/web/src/lib/auth.test.ts` only. This is a pnpm tree. The change is the credentials fix and applies to both managers.
+   - After M2.5: the six files `AGENTS.md` of the trees `agents`, `api`, `live`, `mcp`, `web-embed-auth`, and `web-embed-modules` (the text "Rust, Python, or Bun"), the new tree `service-bun`, and the deleted tree `service-node` (step 8).
+   Any other change, and any change of a `node-*` or `embed-pnpm-*` or `node-bun-*` tree, is a bug. Stop and report it.
+8. In the merge commit of M2.5: `git rm internal/gen/service/templates/node/package.json internal/gen/service/templates/node/pnpm-lock.yaml` (the unit deleted the other files of that directory). Then `git rm -r testdata/golden/service-node` and run `SPINUP_GOLDEN_UPDATE=1 SPINUP_GOLDEN_PACK=service-bun go test ./internal/gen/service -run TestGoldenService`. The trees `service-python` and `service-rust` must not change. Merge M2.6 and M2.10 right after M2.5, because `testdata/script/*` and `scripts/bump-services.sh` still name the Node template until then.
+9. `CLAUDE.md`: add a line that points to ADR 0039 section 12 (bun without Node) after the line of the embed ADR. Add the line `bun_packages` to the list of the stack pins if the file has one.
+10. Copy this section into `docs/adr/0039-embed-auth-spa.md` as section 12.
+11. After M3 (not M2): remove `node_packages`, `images.node`, and the Node service files.
+
+### 12.16 Open decisions
+
+Each has a recommendation. The units follow the recommendation until the owner answers.
+
+1. `spinup g component` and an existing component. `shadcn-svelte` prompts when a file exists. With no TTY it exits 0 and adds nothing (the command already passes `--yes`). The generator returns `gen.Command{Dir, Argv}` only, and the command runs later in `internal/gen/run`. A check after the command needs a new field in the shared contract file `internal/gen/contract.go` and an edit of `internal/gen/run`. Recommendation: do nothing in M2 and keep the behavior. Track it as a follow-up: add `Creates []string` to `gen.Command` and check it in the runner.
+2. The legacy node arm of `spinup ci test-service`. Recommendation: keep it in M2 and remove it in M3 with the codemod.
+3. The default frontend mode of `spinup new --package-manager bun` stays `node` in M2 (`internal/gen/newapp/newapp.go`, near line 129). M3 makes embed the only mode.
+4. Do Playwright columns matter? Bun reports 0-based columns. Recommendation: no. No test parses columns.
+
+### 12.17 What stays out of M2
+
+These belong to M3:
+- The removal of node mode, pnpm, and the web container (`frontend_mode`, `package_manager`, the questions and flags), and the default of `spinup new`.
+- The codemod for existing apps, the manual guide, and the migration of the dogfood app `todo`.
+- The rewrite of the docs that name Node, pnpm, or corepack, except the pages that the units of this section name (`docs/index.md` still says "You need Go, Node, and Docker").
+- The rename of the doctor check ID `pnpm`.
+- The `compat.json` swap of `node` for `bun`.
+- The removal of the legacy node arm of `ci test-service`, of `node_packages`, and of `images.node`.
+- The removal of Node and corepack from `Dockerfile.ci`.
+- The new perf baseline and the perf suites.
+- The removal of the trace e2e suite, the dind web path, and the deploy web container.
+- A change to `kit/`, to the vendored Scalar bundle, or to a lockfile of a pack.
+- The `existence check` of `spinup g component` (open decision 12.16.1).
+
+### 12.18 Owners of the sections
+
+| Section | Owner unit |
+|---|---|
+| 12.2.2 (the `webtool` argv) and the rows of 12.2.3 for devloop, build, `embed_test.go`, client, page, newapp | M2.1 |
+| 12.2.3 rows for component, clientdrift, sv migrate, upgrade deps | M2.2 |
+| 12.8 (doctor) | M2.2 |
+| 12.3 (bunfig) | M2.3 (the test that no `bunfig.toml` renders) |
+| 12.6.2 (generated files) | M2.3 |
+| 12.6.1 (`package.json.tmpl`) | main loop |
+| 12.9 (spike fixes) | M2.4 |
+| 12.10.1 and 12.10.2 (template, registry, agent row, site page) | M2.5 |
+| 12.10.3 (ci services) and the service scripts and docs | M2.6 |
+| 12.10.4 (bump scripts) | M2.10 |
+| 12.11.1 and 12.11.2 (helper, scripttest commands) | M2.0 |
+| 12.11.3 (scripts) | M2.1 and M2.2 (the two assertion lines), M2.3 (`embed.txtar`), M2.7 (the new scripts) |
+| 12.11.4 (the e2e launcher) and `nightly.yml` | M2.8 |
+| 12.12 (CI of this repository) and 12.4.3 | M2.9 |
+| 12.4.1, 12.4.2 | M2.0 (helper), M2.2 (doctor), M2.9 (install script) |
+| 12.7, 12.13, 12.15 | main loop |
+| 12.1, 12.5, 12.14, 12.16, 12.17 | reference only, no unit owns them |
+
+### 12.19 Unit graph and lanes
+
+At most two lanes run at once (the machine is shared). The waves:
+
+| Wave | Units | Needs the main loop steps |
+|---|---|---|
+| 1 | M2.0, M2.1 | 1 to 4 |
+| 2 | M2.2, M2.5 | 1, 5 |
+| 3 | M2.3, M2.4 | 1, 4 |
+| 4 | M2.6, M2.10 | 8 (right after M2.5) |
+| 5 | M2.7, M2.9 | 1 to 3 |
+| 6 | M2.8 | 1 to 4, 7 |
+
+Dependencies:
+- M2.2 after M2.1.
+- M2.4 after M2.0.
+- M2.6 after M2.5. M2.10 after M2.5.
+- M2.7 after M2.0, M2.1, M2.2, M2.3, and M2.4 (M2.4 and M2.7 both append to `docs/contributing/testing-bun.md`).
+- M2.8 after M2.1 and M2.2 (the launcher runs `spinup new`, `g resource`, and `g flags`).
+- M2.3 and M2.5 need the pins of step 1. M2.3 needs step 4.
+- M2.9 has no unit dependency.
+
+File-set disjointness (parallel pairs): M2.0 and M2.1, M2.2 and M2.5, M2.3 and M2.4, M2.6 and M2.10, M2.7 and M2.9, and M2.9 with anything share no file. Files that two units both edit are always ordered by a dependency edge: `testdata/script/web_variants.txtar` (M2.1, then M2.2) and `docs/contributing/testing-bun.md` (M2.0, then M2.4, then M2.7).
+
+### Rejected review findings
+
+- "Add `internal/build/local.go` to M2.1": `local.go` builds no argv by hand (it calls `webtool`). Only `embed_test.go` pins the argv, and M2.1 now owns it.
+- "Windows: add `testutil` to `windows-excluded.txt`": that file is not in a unit file set, and the exclusion would hide the Windows compile check. The build tag on `bun_test.go` is the smaller change.
+- "Let the lane write the golden tree `service-bun` or add `gen.Command.Creates`": a unit may not write `testdata/golden/**` or `internal/gen/contract.go`. The `service-bun` tree is a main loop step, and the lane check skips that one subtest.
+- "Fail the doctor check below bun 1.4.2": rejected in favor of a warning (section 12.4.2). M2 uses no flag that 1.3.9 lacks.
+- "Run the Vite dev server probes on `127.0.0.1`": no test probes Vite. The e2e launcher serves the Go binary. Section 12.2.1 only states the `localhost` rule.
+- "Edit the agent rows (`AGENTS.md.tmpl`, the web `agents-rows`) in M2.3": the rows already render `bun run check`. M2.3 does not edit them.
