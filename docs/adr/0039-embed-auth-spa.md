@@ -1440,7 +1440,7 @@ Bun 1.4.2 has `bun install --offline`. The host bun 1.3.9 has not. The tests nee
 
 The floor of the bun version equals the `npm.bun` pin of `stackversions.yaml` (1.4.2 in M2).
 - The harness `FindBun` accepts only a bun at or above the floor (section 12.11.1). The tests need `--offline`.
-- The doctor check `pnpm` for a bun app gives a warning (not a failure) when `bun --version` is below the floor. It fails only when bun is missing. Reason: M2 uses no flag that 1.3.9 lacks, so a developer with an older bun still has a working app, and `spinup dev` must not stop.
+- The doctor check `pnpm` for a bun app fails when `bun --version` is below the floor or when bun is missing. Ruling of the build: with bun 1.3.9, `bun --bun vite build` ends with exit code 0 after "Analysing routes" and writes no `build/index.html` (measured in `testdata/script/web_variants.txtar` during the merge of M2.1). A silent empty build is worse than a stopped `spinup dev`, so the floor is a failure.
 - The Try line of the warning is `bun upgrade` or `curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2"`. The text uses the pin, not a literal.
 - `scripts/tools-check.sh` gets the line `need bun 1.4.2 "bun --version"` (main loop, section 12.15).
 
@@ -1830,6 +1830,6 @@ File-set disjointness (parallel pairs): M2.0 and M2.1, M2.2 and M2.5, M2.3 and M
 - "Add `internal/build/local.go` to M2.1": `local.go` builds no argv by hand (it calls `webtool`). Only `embed_test.go` pins the argv, and M2.1 now owns it.
 - "Windows: add `testutil` to `windows-excluded.txt`": that file is not in a unit file set, and the exclusion would hide the Windows compile check. The build tag on `bun_test.go` is the smaller change.
 - "Let the lane write the golden tree `service-bun` or add `gen.Command.Creates`": a unit may not write `testdata/golden/**` or `internal/gen/contract.go`. The `service-bun` tree is a main loop step, and the lane check skips that one subtest.
-- "Fail the doctor check below bun 1.4.2": rejected in favor of a warning (section 12.4.2). M2 uses no flag that 1.3.9 lacks.
+- "Fail the doctor check below bun 1.4.2": first rejected in favor of a warning, then accepted by the ruling of the build in section 12.4.2 (bun 1.3.9 gives a silent empty build with `--bun`).
 - "Run the Vite dev server probes on `127.0.0.1`": no test probes Vite. The e2e launcher serves the Go binary. Section 12.2.1 only states the `localhost` rule.
 - "Edit the agent rows (`AGENTS.md.tmpl`, the web `agents-rows`) in M2.3": the rows already render `bun run check`. M2.3 does not edit them.
