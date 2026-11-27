@@ -124,6 +124,34 @@ These four tests spawned Node before. Section 12.9 of [ADR 0039](../adr/0039-emb
 SPINUP_WEB_CHECK=1 SPINUP_WEB_CHECK_MODULES=ci,auth go test -race -run TestEmbedWebCheckBun ./internal/templates/
 ```
 
+## Scripts
+
+A script that runs a bun embed app uses this order: `[!bun] skip`, `bunwarm`, `nonode`, the commands, and `nonode-check`.
+Section 12.11.3 of [ADR 0039](../adr/0039-embed-auth-spa.md) gives the rule.
+
+Two scripts prove that the CLI path of a bun embed app calls no Node:
+
+| Script | What it does |
+| --- | --- |
+| `testdata/script/embed_bun_nonode.txtar` | The fast proof. It runs `spinup new`, `g resource`, `g page`, `g client`, `g component --dry-run`, `build --dry-run`, and `doctor --quick`. Then it runs `bun --bun run check` and `bun --bun run test` in `web/`. |
+| `testdata/script/app_gate_bun.txtar` | The app gate. It runs a real `spinup build`, and then it checks for `api/bin/api` and `api/internal/webdist/dist/index.html`. It runs no Docker. |
+
+The fast script is part of `make script`:
+
+```sh
+make script RUN='embed_bun_nonode'
+```
+
+The app gate script runs only when you set `SPINUP_APP_GATE=1`:
+
+<!-- doctest: skip -->
+```sh
+SPINUP_APP_GATE=1 make script RUN='app_gate_bun'
+```
+
+The scripts `web_variants.txtar` and `embed.txtar` hold node-mode apps.
+They keep Node on `PATH`, so they cannot use `nonode`.
+
 ## See also
 
 - [Script test isolation](script-test-isolation.md)

@@ -1,0 +1,15 @@
+# App gate: a bun embed app builds for real with no Node on PATH (ADR 0039 section 12.11.3).
+# The script runs no Docker. The M2 gate builds the image by hand (section 12.13 item 7).
+[!bun] skip 'bun 1.4.2 is required: run scripts/ci/install-tools.sh bun'
+[!exec:go] skip 'go is required on PATH'
+bunwarm $SPINUP_REPO/internal/templates/packs/web/files/web/bun.lock
+nonode
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec spinup new gatebun --module example.com/gatebun --frontend-mode embed --package-manager bun --no-git --non-interactive
+cd gatebun
+exec spinup g resource todo title:string
+# A real local build: bun install, bun --bun run build, then go build -tags embedweb.
+exec spinup build
+# spinup build runs go build in api/, so the binary is api/bin/api.
+exists api/bin/api api/internal/webdist/dist/index.html
+nonode-check
