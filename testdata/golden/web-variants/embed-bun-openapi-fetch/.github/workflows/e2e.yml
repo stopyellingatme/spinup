@@ -46,18 +46,15 @@ jobs:
         with:
           go-version-file: api/go.mod
           cache-dependency-path: api/go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: '24'
-      - run: |
-          set -euo pipefail
-          npm install --global bun@1.4.2
+          bun-version: 1.4.2
       - name: Install the web dependencies and Chromium
         working-directory: web
         run: |
           set -euo pipefail
           bun install --frozen-lockfile
-          bunx --no-install playwright install --with-deps chromium
+          bunx --bun --no-install playwright install --with-deps chromium
       - name: Migrate the database
         working-directory: api
         run: |
@@ -67,7 +64,7 @@ jobs:
         working-directory: web
         run: |
           set -euo pipefail
-          bun run build
+          bun --bun run build
       - name: Start the API and the web app, then run Playwright
         shell: bash
         run: |
@@ -91,7 +88,7 @@ jobs:
             fi
           done
           cd web
-          bun run test:e2e
+          bun --bun run test:e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
