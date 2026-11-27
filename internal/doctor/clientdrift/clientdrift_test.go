@@ -193,7 +193,7 @@ func TestHeyAPIDrift(t *testing.T) {
 				name, prefix := "pnpm", []string{"exec"}
 				if pm == "bun" {
 					name = "bunx"
-					prefix = []string{"--no-install"}
+					prefix = []string{"--bun", "--no-install"}
 				}
 				runner.fake.Expect(name, append(append([]string{}, prefix...), "openapi-ts")...)
 				runner.fake.Expect(name, append(append([]string{}, prefix...), "openapi-typescript")...)
@@ -208,6 +208,14 @@ func TestHeyAPIDrift(t *testing.T) {
 				runner.fake.AssertDone(t)
 				for _, call := range runner.fake.Calls() {
 					output := call.Args[len(call.Args)-1]
+					args := []string{"openapi-ts", "--input", "../api/openapi/bundle.gen.yaml", "--output", output}
+					if filepath.Base(output) == "schema.d.ts" {
+						args = []string{"openapi-typescript", "../api/openapi/bundle.gen.yaml", "-o", output}
+					}
+					want := append(append([]string{}, prefix...), args...)
+					if call.Name != name || !reflect.DeepEqual(call.Args, want) || call.Dir != filepath.Join(root, "web") {
+						t.Fatalf("command = %+v, want %s %v in web/", call, name, want)
+					}
 					if !filepath.IsAbs(output) {
 						t.Fatalf("output is relative: %s", output)
 					}

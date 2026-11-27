@@ -14,9 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stopyellingatme/spinup/internal/compat"
 	"github.com/stopyellingatme/spinup/internal/doctor"
 	"github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/manifest"
+	"github.com/stopyellingatme/spinup/internal/stackversions"
 	"github.com/stopyellingatme/spinup/internal/webtool"
 )
 
@@ -114,6 +116,10 @@ func nodeVersion(ctx context.Context, c *doctor.Context) doctor.Result {
 	if !web(c) {
 		return skip()
 	}
+	lock, _ := manifest.Load(filepath.Join(c.Root, "spinup.lock"))
+	if bunApp(c.Root, lock) {
+		return doctor.Result{Status: doctor.Skip, Message: "bun app: Node is not needed"}
+	}
 	if _, result := runner(c); result.Status == doctor.Fail {
 		return result
 	}
@@ -123,6 +129,15 @@ func nodeVersion(ctx context.Context, c *doctor.Context) doctor.Result {
 	}
 	return doctor.Result{Status: doctor.OK, Message: output}
 }
+
+func bunApp(root string, lock *manifest.Lock) bool {
+	if webtool.FromLock(lock).Name() == "bun" {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(root, "web", "bun.lock"))
+	return err == nil
+}
+
 func pnpm(ctx context.Context, c *doctor.Context) doctor.Result {
 	if !web(c) {
 		return skip()
@@ -135,6 +150,9 @@ func pnpm(ctx context.Context, c *doctor.Context) doctor.Result {
 		return fail("cannot read spinup.lock", "repair spinup.lock and repeat spinup doctor")
 	}
 	name := webtool.FromLock(lock).Name()
+	if bunApp(c.Root, lock) {
+		name = "bun"
+	}
 	// Corepack picks the version from the package.json of the working directory.
 	// Ask from web/ so the answer is the version that spinup dev uses.
 	output, err := commandIn(ctx, c, filepath.Join(c.Root, "web"), name, "--version")
@@ -147,6 +165,21 @@ func pnpm(ctx context.Context, c *doctor.Context) doctor.Result {
 			hint = "install bun and add it to PATH"
 		}
 		return fail(name+" is not available on PATH", hint)
+	}
+	if name == "bun" {
+		pin := stackversions.MustLoad().NPM["bun"]
+		floor, err := compat.ParseVersion(pin)
+		if err != nil {
+			return fail(fmt.Sprintf("cannot read the bun version floor: %v", err), "reinstall spinup and repeat spinup doctor")
+		}
+		hint := `bun upgrade or curl -fsSL https://bun.sh/install | bash -s "bun-v` + pin + `"`
+		found, err := compat.ParseVersion(output)
+		if err != nil {
+			return fail(fmt.Sprintf("cannot read bun version %q: %v. The required floor is %s", output, err, pin), hint)
+		}
+		if found.Compare(floor) < 0 {
+			return fail(fmt.Sprintf("bun %s is below the required floor %s. Older bun versions can produce an incomplete build", output, pin), hint)
+		}
 	}
 	if name == "pnpm" {
 		if pin := packageManagerPin(c.Root, "pnpm"); pin != "" && output != pin {

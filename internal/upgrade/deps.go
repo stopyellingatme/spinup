@@ -24,6 +24,7 @@ func phaseDeps(ctx context.Context, s *Step) error {
 
 // webDeps refreshes the package manager lockfile from the upgraded web/package.json. The lockfile is a
 // seed file that upgrades never merge, so the dependency step regenerates it (ADR 0008).
+// An offline bun refresh needs the *.npm manifests in the bun cache.
 func webDeps(ctx context.Context, s *Step) error {
 	_, err := os.Stat(filepath.Join(s.Worktree, "web", "package.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -41,7 +42,7 @@ func webDeps(ctx context.Context, s *Step) error {
 		_, _ = fmt.Fprintf(s.Out, "Skipped %s: web/package.json has conflicts. Resolve them, then run %s install in web/.\n", lockfile, tool.Name())
 		return nil
 	}
-	command := tool.RefreshLock()
+	command := tool.RefreshLockWith(s.Options.Offline)
 	command.Dir = filepath.Join(s.Worktree, "web")
 	result, err := s.Runner.Run(ctx, command)
 	if err == nil && result.ExitCode != 0 {

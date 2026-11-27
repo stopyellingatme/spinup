@@ -3,9 +3,9 @@ package quick
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +13,7 @@ import (
 	"github.com/stopyellingatme/spinup/internal/doctor"
 	"github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/manifest"
+	"github.com/stopyellingatme/spinup/internal/stackversions"
 )
 
 func TestToolChecks(t *testing.T) {
@@ -178,34 +179,127 @@ func TestRegisteredQuickChecks(t *testing.T) {
 	}
 }
 
-func TestBunPackageManager(t *testing.T) {
-	t.Parallel()
-	for _, absent := range []bool{false, true} {
-		t.Run(fmt.Sprint(absent), func(t *testing.T) {
-			t.Parallel()
+func TestNodeVersionWithoutNode(t *testing.T) {
+	for _, tc := range []struct {
+		name, manager string
+		lockfile      bool
+	}{
+		{name: "bun answer", manager: "bun"},
+		{name: "bun lockfile", lockfile: true},
+		{name: "pnpm answer with bun lockfile", manager: "pnpm", lockfile: true},
+		{name: "pnpm needs Node", manager: "pnpm"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", t.TempDir())
+			if _, err := osexec.LookPath("node"); !errors.Is(err, osexec.ErrNotFound) {
+				t.Fatalf("node lookup = %v, want not found", err)
+			}
 			root := t.TempDir()
 			if err := os.Mkdir(filepath.Join(root, "web"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			lock := manifest.New()
-			lock.Packs = []string{"web"}
-			lock.Answers["package_manager"] = "bun"
-			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
-				t.Fatal(err)
+			if tc.manager != "" {
+				lock := manifest.New()
+				lock.Packs = []string{"web"}
+				lock.Answers["package_manager"] = tc.manager
+				if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.lockfile {
+				if err := os.WriteFile(filepath.Join(root, "web/bun.lock"), []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "web/package.json"), []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var fake exec.Fake
-			e := fake.Expect("bun", "--version").Return("1.3.9", "", 0)
-			if absent {
-				e.Fail(errors.New("not installed"))
+			bun := tc.manager == "bun" || tc.lockfile
+			if !bun {
+				fake.Expect("node", "--version").Fail(&exec.NotFoundError{Name: "node"})
 			}
-			got := pnpm(t.Context(), &doctor.Context{Root: root, Deps: map[string]any{"runner": &fake}})
-			if absent && (got.Status != doctor.Fail || !strings.Contains(got.Message, "bun")) {
-				t.Fatalf("result = %+v", got)
-			}
-			if !absent && (got.Status != doctor.OK || got.Message != "bun 1.3.9") {
+			got := nodeVersion(t.Context(), &doctor.Context{Root: root, Deps: map[string]any{"runner": &fake}})
+			if bun {
+				if got.Status != doctor.Skip || got.Message != "bun app: Node is not needed" || len(fake.Calls()) != 0 {
+					t.Fatalf("result = %+v, calls = %+v", got, fake.Calls())
+				}
+			} else if got.Status != doctor.Fail || got.Try == "" {
 				t.Fatalf("result = %+v", got)
 			}
 			fake.AssertDone(t)
+		})
+	}
+}
+
+func TestBunPackageManagerWithoutNode(t *testing.T) {
+	pin := stackversions.MustLoad().NPM["bun"]
+	hint := `bun upgrade or curl -fsSL https://bun.sh/install | bash -s "bun-v` + pin + `"`
+	for _, tc := range []struct {
+		name, output string
+		absent       bool
+		lockfile     bool
+		want         doctor.Status
+	}{
+		{name: "old", output: "1.3.9", want: doctor.Fail},
+		{name: "old patch", output: "1.4.1", want: doctor.Fail},
+		{name: "floor", output: "1.4.2", want: doctor.OK},
+		{name: "pin", output: pin, want: doctor.OK},
+		{name: "newer", output: "2.0.0", want: doctor.OK},
+		{name: "prerelease", output: "1.4.2-canary.1", want: doctor.Fail},
+		{name: "malformed", output: "unknown", want: doctor.Fail},
+		{name: "missing", absent: true, want: doctor.Fail},
+		{name: "lockfile only", output: pin, lockfile: true, want: doctor.OK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", t.TempDir())
+			root := t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, "web"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.lockfile {
+				if err := os.WriteFile(filepath.Join(root, "web/bun.lock"), []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "web/package.json"), []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				lock := manifest.New()
+				lock.Packs = []string{"web"}
+				lock.Answers["package_manager"] = "bun"
+				if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var fake exec.Fake
+			e := fake.Expect("bun", "--version").Return(tc.output+"\n", "", 0)
+			if tc.absent {
+				e.Fail(&exec.NotFoundError{Name: "bun"})
+			}
+			got := pnpm(t.Context(), &doctor.Context{Root: root, Deps: map[string]any{"runner": &fake}})
+			if got.Status != tc.want {
+				t.Fatalf("result = %+v, want %s", got, tc.want)
+			}
+			switch {
+			case tc.absent:
+				if got.Message != "bun is not available on PATH" || got.Try != "install bun and add it to PATH" {
+					t.Fatalf("result = %+v", got)
+				}
+			case tc.want == doctor.Fail:
+				if !strings.Contains(got.Message, tc.output) || !strings.Contains(got.Message, pin) || got.Try != hint {
+					t.Fatalf("result = %+v", got)
+				}
+			default:
+				if got.Message != "bun "+tc.output || got.Try != "" {
+					t.Fatalf("result = %+v", got)
+				}
+			}
+			fake.AssertDone(t)
+			calls := fake.Calls()
+			if len(calls) != 1 || calls[0].Name != "bun" || calls[0].Dir != filepath.Join(root, "web") {
+				t.Fatalf("calls = %+v, want only bun --version in web/", calls)
+			}
 		})
 	}
 }
@@ -263,7 +357,7 @@ func TestBunSkipsPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := &exec.Fake{}
-	fake.Expect("bun", "--version").Return("1.2.0", "", 0)
+	fake.Expect("bun", "--version").Return(stackversions.MustLoad().NPM["bun"], "", 0)
 	if result := pnpm(context.Background(), &doctor.Context{Root: root, Deps: map[string]any{"runner": fake}}); result.Status != doctor.OK {
 		t.Fatalf("result: %+v", result)
 	}
