@@ -1,6 +1,6 @@
 # The doctor check billing-wired finds a main file or a Compose file that lost a line (ADR 0032 §15.6).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --modules auth,jobs,deploy,apikeys,billing --module example.com/demo --no-git --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,jobs,deploy,apikeys,billing --module example.com/demo --no-git --non-interactive
 cd demo
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "billing-wired",\s+"status": "ok"'
@@ -50,14 +50,14 @@ stdout '(?s)"id": "billing-wired",\s+"status": "ok"'
 
 # With the audit module, the kit migration attaches the triggers, so the check stays ok.
 cd $WORK
-exec spinup new audited --modules auth,jobs,audit,billing --module example.com/audited --no-git --non-interactive
+exec spinup new audited --frontend-mode embed --package-manager bun --modules auth,jobs,audit,billing --module example.com/audited --no-git --non-interactive
 cd audited
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "billing-wired",\s+"status": "ok"'
 
 # An app without the module skips the check.
 cd $WORK
-exec spinup new plain --modules auth --module example.com/plain --no-git --non-interactive
+exec spinup new plain --frontend-mode embed --package-manager bun --modules auth --module example.com/plain --no-git --non-interactive
 cd plain
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "billing-wired",\s+"status": "skip"'

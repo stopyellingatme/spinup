@@ -5,7 +5,7 @@
 [!exec:psql] skip 'psql is required to write rows outside the API'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gateaudit --modules auth,audit --module example.com/gateaudit --no-git --non-interactive
+exec spinup new gateaudit --frontend-mode embed --package-manager bun --modules auth,audit --module example.com/gateaudit --no-git --non-interactive
 cd gateaudit
 exists api/db/kit/00006_audit_events.sql
 

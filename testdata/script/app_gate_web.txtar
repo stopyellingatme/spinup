@@ -1,43 +1,49 @@
-# App gate: a generated web app installs offline, type-checks, builds, and serves health checks.
-[!exec:pnpm] skip 'pnpm is required: put scripts/bin on PATH'
-[!exec:node] skip 'Node 24 is required on PATH'
+# App gate: a generated embed bun app installs offline, type-checks, builds with no Node, and the
+# Go binary serves the static build and the health check.
+[!bun] skip 'no bun at or above the floor'
 [!exec:curl] skip 'curl is required to poll the health endpoints'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gateweb --module example.com/gateweb --no-git --non-interactive
-cd gateweb/web
-exec sh $WORK/pnpm.sh install --frozen-lockfile --offline
-exec sh $WORK/pnpm.sh check
+exec spinup new gateweb --module example.com/gateweb --frontend-mode embed --package-manager bun --no-git --non-interactive
+cd gateweb
+bunwarm web/bun.lock
+nonode
+cd web
+exec bun install --frozen-lockfile --offline
+exec bun --bun run check
 stdout '(?i)\b0 errors\b'
-exec sh $WORK/pnpm.sh build
-exists build/index.js
+exec bun --bun run build
+exists build/index.html ../api/internal/webdist/dist/index.html
+! exists build/index.js
+nonode-check
 
-# The Node server answers without the Go API: an unreachable API means no user, not an error.
+# The Go binary serves the SPA and the health check. An unused database URL is enough.
+cd ../api
+exec go build -tags embedweb -o bin/api ./cmd/api
+env no_proxy=127.0.0.1
+env NO_PROXY=127.0.0.1
+env DATABASE_URL=postgres://unused:unused@127.0.0.1:1/unused?sslmode=disable
+env SPINUP_ENV=production
 env PORT=38427
-env API_URL=http://127.0.0.1:38428
-exec node build &web&
+exec ./bin/api &api&
 exec curl -sS --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors -o health.json -w '%{http_code}' http://127.0.0.1:38427/healthz
 stdout '^200$'
 grep '"status":\s*"ok"' health.json
-exec curl -sS -o home.html -w '%{http_code}' -H 'Cookie: session=gate' http://127.0.0.1:38427/
+exec curl -sS -o home.html -w '%{http_code}' http://127.0.0.1:38427/
 stdout '^200$'
-grep 'Welcome to gateweb' home.html
-# Without the auth module the shell has no sign-in link (ADR 0015 §3), and it links to the API reference.
-! grep 'Sign in' home.html
-grep 'href="/api/docs"' home.html
-# adapter-node shuts down cleanly on SIGINT.
-kill -INT web
-wait web
+grep 'import\("/_app/immutable/entry/start\.' home.html
+kill -INT api
+wait api
+nonode-check
 
-# The image builds from the pinned Node base. The build needs Docker and the npm registry.
-[!exec:docker] skip 'docker is required for the web image build'
+# The API image builds the web stage on the pinned bun base. The build needs Docker and the npm
+# registry, so the proxy block of bunwarm goes.
+[!exec:docker] skip 'docker is required for the image build'
 cd ..
-exec docker build -q -f deploy/Dockerfile.web --build-arg PUBLIC_ORIGIN=http://localhost:3000 -t spinup-gateweb:gate web
-exec docker image rm spinup-gateweb:gate
-
--- pnpm.sh --
-# Scripts get their own HOME, but corepack keeps the pinned pnpm, and pnpm keeps the offline
-# store, under the real home directory of the user.
-HOME=$(eval echo "~$(id -un)")
-export HOME
-exec pnpm "$@"
+env HTTPS_PROXY=
+env HTTP_PROXY=
+env https_proxy=
+env http_proxy=
+exec spinup build --image
+stdout 'gateweb-api:dev'
+exec docker image rm gateweb-api:dev

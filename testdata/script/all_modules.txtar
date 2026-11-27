@@ -5,7 +5,7 @@
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 
 # Every module accepted by spinup new. Dependencies are present in this list.
-exec spinup new allmodules --modules apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,tofu --module example.com/allmodules --no-git --non-interactive
+exec spinup new allmodules --frontend-mode embed --package-manager bun --modules apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,tofu --module example.com/allmodules --no-git --non-interactive
 cd allmodules
 cd api
 exec go build ./...
@@ -23,7 +23,7 @@ stdout '(?s)"id": "live-wired",\s+"status": "ok"'
 cd $WORK
 
 # Start with only the core packs. Each add leaves a clean merge commit before the next add.
-exec spinup new modulechain --modules '' --module example.com/modulechain --non-interactive
+exec spinup new modulechain --frontend-mode embed --package-manager bun --modules '' --module example.com/modulechain --non-interactive
 cd modulechain
 exec spinup module add auth --yes --non-interactive
 exec git merge spinup/module-auth

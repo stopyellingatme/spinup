@@ -1,32 +1,38 @@
 # App gate: the live module (ADR 0033 section 17.5). An app with auth and live builds, migrates,
 # and serves. A real server answers the snapshot, the stream, resume, the patches of a POST, a
 # PUT, and a DELETE, the 401, the owner scope, the per-user limit, the reset, the Caddy route,
-# the Vite dev proxy, and the drain on SIGTERM. The gate needs a database, curl, pnpm, and node.
+# the Vite dev proxy, and the drain on SIGTERM. The gate needs a database, curl, and bun.
 [!env:DATABASE_URL] skip 'DATABASE_URL is empty: export it to run this gate'
 [!exec:curl] skip 'curl is required to call the API'
-[!exec:pnpm] skip 'pnpm is required: put scripts/bin on PATH'
-[!exec:node] skip 'Node 24 is required on PATH'
+[!bun] skip 'no bun at or above the floor'
 [!exec:perl] skip 'perl is required to time the shutdown'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 # The deploy module brings the production Caddyfile.
-exec spinup new gatelive --modules auth,deploy,live --module example.com/gatelive --no-git --non-interactive
+exec spinup new gatelive --frontend-mode embed --package-manager bun --modules auth,deploy,live --module example.com/gatelive --no-git --non-interactive
 cd gatelive
 exec spinup g resource Note body:text --live
 exists api/internal/live/notes.go
 grep 'registerNotesFeed\(mux, h, d\)' api/internal/live/feeds_gen.go
-grep 'liveRefresh\(.notes.\);' web/src/routes/notes/+page.svelte
+grep 'liveRefresh\(.notes., \{ invalidate: RESOURCE_DEP \}\);' web/src/routes/notes/+page.svelte
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "live-wired",\s+"status": "ok"'
 
 # Type-check the web app: the generated page and the helper. Then run the vitest tests of the helper.
+# The web tools run under bun with a warm cache and no Node. The proxy block of bunwarm
+# stops the network, so local calls skip the proxy.
+bunwarm web/bun.lock
+nonode
+env no_proxy=127.0.0.1,localhost
+env NO_PROXY=127.0.0.1,localhost
 cd web
-exec sh $WORK/pnpm.sh install --frozen-lockfile --offline
-exec sh $WORK/pnpm.sh check
+exec bun install --frozen-lockfile --offline
+exec bun --bun run check
 stdout '(?i)\b0 errors\b'
-exec sh $WORK/pnpm.sh test
+exec bun --bun run test
 stdout 'live\.core\.test\.ts'
 cd ..
+nonode-check
 
 # Build, vet, and test the API. The handler test counts the outbox rows.
 cd api
@@ -182,7 +188,7 @@ cd api
 # Claim b of ADR 0033: the Vite dev proxy does not buffer the stream. A frame arrives within 2 s.
 cd ../web
 env API_URL=http://127.0.0.1:38471
-exec node node_modules/vite/bin/vite.js dev --host 127.0.0.1 --port 38472 --strictPort &vite&
+exec bun --bun node_modules/vite/bin/vite.js dev --host 127.0.0.1 --port 38472 --strictPort &vite&
 exec curl -sS --retry 60 --retry-delay 1 --retry-connrefused --retry-all-errors -o /dev/null -w '%{http_code}' http://127.0.0.1:38472/api/live/notes -b ../api/ada.jar
 stdout '^200$'
 exec curl -sS -N --max-time 60 -o ../api/vite.out -b ../api/ada.jar http://127.0.0.1:38472/api/live/notes/live &vs&
@@ -311,9 +317,3 @@ reverse_proxy {
 reverse_proxy 127.0.0.1:38471 {
 	{block}
 }
--- pnpm.sh --
-# Scripts get their own HOME, but corepack keeps the pinned pnpm, and pnpm keeps the offline
-# store, under the real home directory of the user.
-HOME=$(eval echo "~$(id -un)")
-export HOME
-exec pnpm "$@"

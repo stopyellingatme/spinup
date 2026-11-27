@@ -1,15 +1,14 @@
 # App gate: embed mode with the modules apikeys, billing, audit, and mcp (ADR 0039 section 11.13.4).
 # One Go binary with the build tag embedweb serves the browser pages and the API. The in-memory
-# Stripe fake stands in for Stripe. The gate needs a database, psql, curl, pnpm, and node.
+# Stripe fake stands in for Stripe. The gate needs a database, psql, curl, and bun.
 [!env:DATABASE_URL] skip 'DATABASE_URL is empty: export it to run this gate'
 [!exec:curl] skip 'curl is required to call the API'
 [!exec:psql] skip 'psql is required by the database steps of the gate'
-[!exec:pnpm] skip 'pnpm is required: put scripts/bin on PATH'
-[!exec:node] skip 'Node 24 is required on PATH'
+[!bun] skip 'no bun at or above the floor'
 
 # Step 1: the app has the embed pages of the modules and none of the node server files.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gateembed --frontend-mode embed --modules ci,auth,jobs,apikeys,billing,audit,mcp,deploy --module example.com/gateembed --no-git --non-interactive
+exec spinup new gateembed --frontend-mode embed --package-manager bun --modules ci,auth,jobs,apikeys,billing,audit,mcp,deploy --module example.com/gateembed --no-git --non-interactive
 cd gateembed
 exists web/src/lib/apikeys.ts web/src/lib/billing.ts
 exists web/src/routes/settings/api-keys/+page.ts web/src/routes/settings/api-keys/+page.svelte
@@ -38,13 +37,20 @@ exec sh $WORK/no-template.sh
 # Step 3: check, test, and build the web app. The build reaches the embed directory of the API.
 # PUBLIC_ORIGIN is part of the client build and the origin of the API.
 env PUBLIC_ORIGIN=http://127.0.0.1:38478
+# The web tools run under bun with a warm cache and no Node. The proxy block of bunwarm
+# stops the network, so local calls skip the proxy.
+bunwarm web/bun.lock
+nonode
+env no_proxy=127.0.0.1,localhost
+env NO_PROXY=127.0.0.1,localhost
 cd web
-exec sh $WORK/pnpm.sh install --frozen-lockfile --offline
-exec sh $WORK/pnpm.sh run check
+exec bun install --frozen-lockfile --offline
+exec bun --bun run check
 stdout '(?i)\b0 errors\b'
-exec sh $WORK/pnpm.sh run test
-exec sh $WORK/pnpm.sh run build
+exec bun --bun run test
+exec bun --bun run build
 cd ..
+nonode-check
 exists api/internal/webdist/dist/index.html
 cd api
 exec go build -tags embedweb -o $WORK/gate-api ./cmd/api
@@ -144,12 +150,6 @@ for i in $(seq 1 30); do
 done
 echo "the billing summary did not match $2: $body"
 exit 1
--- pnpm.sh --
-# Scripts get their own HOME, but corepack keeps the pinned pnpm, and pnpm keeps the offline
-# store, under the real home directory of the user.
-HOME=$(eval echo "~$(id -un)")
-export HOME
-exec pnpm "$@"
 -- no-template.sh --
 # No template expression stays in the rendered tree. The installed packages are not part of it.
 if grep -rlF '[[ .' --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.svelte-kit .; then

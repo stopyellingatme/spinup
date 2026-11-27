@@ -88,8 +88,9 @@ See [db](commands/db.md) and [generate resource](commands/generate-resource.md).
 
 ```console
 $ spinup g page reports --server --dry-run
-create web/src/routes/reports/+page.server.ts (scaffold)
+...
 create web/src/routes/reports/+page.svelte (scaffold)
+...
 ```
 
 `--server` also writes a `load` function that runs on the server. See [generate page](commands/generate-page.md) and [The web app](web.md).

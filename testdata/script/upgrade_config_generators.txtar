@@ -2,7 +2,7 @@
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 mkversion 0.0.1 overlay
 env SPINUP_TEMPLATES_DIR=$WORK/templates
-exec spinup new demo --modules auth,jobs,billing,apikeys,flags,mcp --module example.com/demo --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,jobs,billing,apikeys,flags,mcp --module example.com/demo --non-interactive
 cd demo
 exec sh -c 'cat ../declarations.toml >> spinup.toml'
 exec spinup g billing

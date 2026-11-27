@@ -4,15 +4,23 @@
 # The image builds need Docker and the network (crates.io, PyPI, and the pinned base images).
 [!exec:docker] skip 'docker is required for the service images'
 [!exec:curl] skip 'curl is required to call the services'
-[!exec:pnpm] skip 'pnpm is required: put scripts/bin on PATH'
-[!exec:node] skip 'Node 24 is required on PATH'
+[!bun] skip 'no bun at or above the floor'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gatesvc --module example.com/gatesvc --modules ci,deploy,jobs --no-git --non-interactive
+exec spinup new gatesvc --frontend-mode embed --package-manager bun --module example.com/gatesvc --modules ci,deploy,jobs --no-git --non-interactive
 cd gatesvc
 exists api/cmd/worker/main.go
 # spinup g client also generates the TypeScript client, so the web packages come first.
-exec pnpm --dir web install --frozen-lockfile --offline
+# bunwarm blocks the network by proxy. The image builds need the network, so the block goes
+# after the install.
+bunwarm web/bun.lock
+cd web
+exec bun install --frozen-lockfile --offline
+cd ..
+env HTTPS_PROXY=
+env HTTP_PROXY=
+env https_proxy=
+env http_proxy=
 
 exec spinup g service rs --lang rust
 exists services/rs/Dockerfile services/rs/Cargo.lock services/rs/openapi.yaml

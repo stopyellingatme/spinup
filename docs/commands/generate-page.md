@@ -17,7 +17,7 @@ $ spinup new todo --module example.com/todo --modules ci,auth --no-git --non-int
 $ cd todo
 $ spinup g page about
 Created 1, updated 0 files
-Next: cd web && pnpm check
+...
 ```
 
 The page is now at `/about`.
@@ -33,8 +33,9 @@ Embed mode writes `+page.ts`, which runs in the browser.
 
 ```console
 $ spinup g page settings/profile --server --dry-run
-create web/src/routes/settings/profile/+page.server.ts (scaffold)
+...
 create web/src/routes/settings/profile/+page.svelte (scaffold)
+...
 ```
 
 The page title comes from the last part of the route.
@@ -86,10 +87,11 @@ The Go API must check the role of each data endpoint, because a visitor can call
 
 ```console
 $ spinup g page reports --server --role manager --dry-run
-create web/src/routes/reports/+page.server.ts (scaffold)
+...
 create web/src/routes/reports/+page.svelte (scaffold)
+...
 $ spinup g page reports --role manager
-Error: generator "page" failed: cannot generate a role-guarded page without --server, because only a server load can guard a page
+...
   Try: add --server
 [exit 1]
 ```
@@ -105,15 +107,17 @@ Pass `--api-only` to the resource to skip them.
 ```console
 $ spinup g resource todo title:string done:bool --dry-run | grep web/
 update web/src/lib/nav.gen.ts (managed)
-create web/src/routes/todos/+page.server.ts (scaffold)
+...
 create web/src/routes/todos/+page.svelte (scaffold)
-create web/src/routes/todos/[id]/+page.server.ts (scaffold)
+...
 create web/src/routes/todos/[id]/+page.svelte (scaffold)
-create web/src/routes/todos/[id]/edit/+page.server.ts (scaffold)
+...
 create web/src/routes/todos/[id]/edit/+page.svelte (scaffold)
+...
 create web/src/routes/todos/fields.svelte (scaffold)
-create web/src/routes/todos/new/+page.server.ts (scaffold)
+...
 create web/src/routes/todos/new/+page.svelte (scaffold)
+...
 create web/src/routes/todos/schema.ts (scaffold)
 ```
 

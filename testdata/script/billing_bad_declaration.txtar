@@ -1,6 +1,6 @@
 # A bad [billing] declaration fails with the rule and a Try line. No file changes (ADR 0032 §3.2).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --modules auth,jobs,billing --module example.com/demo --no-git --non-interactive
+exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,jobs,billing --module example.com/demo --no-git --non-interactive
 cd demo
 exec cp spinup.toml $WORK/original.toml
 exec cp api/internal/billing/billing.gen.go $WORK/original.gen.go
@@ -40,7 +40,7 @@ stdout '(?s)"id": "billing-drift",\s+"status": "warn"'
 
 # An app without the module cannot generate billing.
 cd $WORK
-exec spinup new plain --modules auth --module example.com/plain --no-git --non-interactive
+exec spinup new plain --frontend-mode embed --package-manager bun --modules auth --module example.com/plain --no-git --non-interactive
 cd plain
 ! exec spinup g billing
 stderr 'the app has no billing module'
