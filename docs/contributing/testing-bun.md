@@ -1,0 +1,112 @@
+---
+title: Testing with bun
+parent: Contributing
+nav_order: 20
+---
+
+# Testing with bun
+
+A bun embed app must install, check, test, and build with no Node on `PATH`.
+This page tells you how to write a test that needs bun, and how to prove that the test called no Node.
+The contract is section 12.11 of [ADR 0039](../adr/0039-embed-auth-spa.md).
+
+```sh
+go test -race -run 'Bun|NoNode|WarmCache' ./internal/testutil/...
+```
+
+## Find bun
+
+The tests need a bun at or above the floor.
+The floor is the `npm.bun` pin of `internal/stackversions/stackversions.yaml`.
+Older versions of bun have no `bun install --offline`.
+
+The helper `testutil.FindBun` looks for bun in this order:
+
+1. The env `SPINUP_BUN`. It can name the bun file, or a directory that holds `bun`.
+2. Each `bun` on `PATH`.
+3. `$HOME/.spinup-ci/bin/bun`.
+
+The helper skips a bun below the floor and tries the next one.
+To put a bun at the floor in `$HOME/.spinup-ci/bin`, run this command:
+
+```sh
+scripts/ci/install-tools.sh bun
+```
+
+## Write a Go test that needs bun
+
+Start the test with `testutil.RequireBun`.
+If no bun is found, the test skips.
+If the env `CI` is set, the test fails instead.
+On Windows the test always skips.
+
+```go
+func TestSomethingWithBun(t *testing.T) {
+	bun := testutil.RequireBun(t)
+	cache := testutil.WarmCache(t, filepath.Join(app, "web", "bun.lock"), filepath.Join(t.TempDir(), "bun-cache"))
+	n := testutil.NoNodeEnv(t, bun, append(os.Environ(), "BUN_INSTALL_CACHE_DIR="+cache))
+	// Run each command with Env: n.Env and ReplaceEnv: true through internal/exec.
+	n.AssertNoNodeCalls(t)
+}
+```
+
+`WarmCache` copies the packages of a `bun.lock` file into a new cache directory.
+It also copies the `*.npm` manifest files of these packages.
+The source is `BUN_INSTALL_CACHE_DIR` of the test process, else `~/.bun/install/cache`.
+The helper never writes to the source cache.
+If a package is missing, the helper fails and names the package.
+Then run `bun install` once with the network in a directory that holds the lockfile.
+
+## Prove no Node
+
+`NoNodeEnv` builds the environment of a run with no Node:
+
+- A new `bin/` directory comes first on `PATH`. It holds links to `bun` and `bunx`.
+- `bin/` also holds a spy for each blocked name: `node`, `nodejs`, `npm`, `npx`, `corepack`, `pnpm`, `pnpx`, `yarn`, and `yarnpkg`.
+- A spy appends its call to `spy.log` and exits with code 127.
+- A shadow directory replaces each `PATH` directory that holds a blocked name.
+- The shadow links every other executable of that directory, so `go`, `gofmt`, and `git` stay.
+- `HTTPS_PROXY` and `HTTP_PROXY` point at `http://127.0.0.1:9`, so bun cannot reach the network.
+
+At the end of the test, `AssertNoNodeCalls` fails when the spy log is not empty.
+Do not block the network with a bogus registry URL.
+A bogus registry makes bun miss the warm cache.
+
+## Write a script that needs bun
+
+The testscript harness has one condition and three commands for bun:
+
+| Name | What it does |
+| --- | --- |
+| `[bun]` | A condition. It is true when a bun at or above the floor exists. With `CI` set, a missing bun is an error. |
+| `bunwarm <lockfile>` | Copies the cache of the lockfile to `$WORK/bun-cache`, selects it, and blocks the network. |
+| `nonode` | Puts the spy and the shadow `PATH` in place for the rest of the script. |
+| `nonode-check` | Fails when the spy log has content. `! nonode-check` fails when the log is empty. |
+
+The harness finds bun once, in the test process.
+A script has `HOME=$WORK`, so a lookup in the script would not find `$HOME/.spinup-ci/bin`.
+
+Use this order in a script:
+
+```text
+[!bun] skip 'no bun at or above the floor'
+bunwarm web/bun.lock
+nonode
+cd web
+exec bun install --frozen-lockfile --offline
+exec bun --bun run check
+nonode-check
+```
+
+The script `internal/testutil/scripttest/testdata/nonode.txtar` is the proof of the harness.
+It also shows that a call of `node` reaches the spy and makes `! nonode-check` pass.
+
+```sh
+go test -race -run TestNoNodeScript ./internal/testutil/scripttest/
+```
+
+## See also
+
+- [Script test isolation](script-test-isolation.md)
+- [Browser end-to-end suite](e2e.md)
+- [Contributing](index.md)

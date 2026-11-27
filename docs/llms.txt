@@ -157,3 +157,4 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Performance loop](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/performance.md): The performance loop measures spinup and a generated app, and it finds regressions.
 - [CI workflows and their cost](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/ci.md): This page tells you which GitHub Actions workflows run, when they run, and how they keep runner minutes low.
 - [Repository rules](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/repository-rules.md): This page describes the rules that GitHub enforces on the spinup repository.
+- [Testing with bun](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/testing-bun.md): A bun embed app must install, check, test, and build with no Node on `PATH`.
