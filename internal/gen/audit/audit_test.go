@@ -35,7 +35,7 @@ func fixture(t *testing.T) string {
 func fixtureWithMode(t *testing.T, mode string) string {
 	t.Helper()
 	root := t.TempDir()
-	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": []string{"auth", "audit"}}
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": []string{"auth", "audit"}, "frontend_mode": "node", "package_manager": "pnpm"}
 	if mode != "" {
 		answers["frontend_mode"] = mode
 	}
@@ -45,6 +45,8 @@ func fixtureWithMode(t *testing.T, mode string) string {
 	}
 	lock := manifest.New()
 	lock.Packs = []string{"base", "api", "auth", "audit"}
+	lock.Answers["frontend_mode"] = "node"
+	lock.Answers["package_manager"] = "pnpm"
 	if mode != "" {
 		lock.Packs = append(lock.Packs, "web")
 		lock.Answers["frontend_mode"] = mode

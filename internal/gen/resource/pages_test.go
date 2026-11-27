@@ -35,7 +35,7 @@ func authApp(t *testing.T) string {
 func renderApp(t *testing.T, packs, modules []string) string {
 	t.Helper()
 	dir := t.TempDir()
-	answers := map[string]any{"app_name": "todo", "module": "example.com/todo"}
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "frontend_mode": "node", "package_manager": "pnpm"}
 	if modules != nil {
 		answers["modules"] = modules
 	}
@@ -50,6 +50,8 @@ func writeLock(t *testing.T, root string, packs []string) {
 	t.Helper()
 	lock := manifest.New()
 	lock.Packs = packs
+	lock.Answers["frontend_mode"] = "node"
+	lock.Answers["package_manager"] = "pnpm"
 	if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 		t.Fatal(err)
 	}

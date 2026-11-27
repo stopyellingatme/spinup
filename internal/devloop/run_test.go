@@ -53,6 +53,8 @@ func (f *stackFake) Run(ctx context.Context, c exec.Cmd) (exec.Result, error) {
 		output = "v24.21.0"
 	case "pnpm":
 		output = "12.11.2"
+	case "bun":
+		output = "1.4.2"
 	case "git":
 		output = "git version 2.50.0"
 	}
@@ -91,6 +93,8 @@ func devProject(t *testing.T, web bool) string {
 	writeInput(t, root, ".env", "PORT=8080\n")
 	lock := manifest.New()
 	lock.Packs = []string{"base", "api"}
+	lock.Answers["frontend_mode"] = "node"
+	lock.Answers["package_manager"] = "pnpm"
 	if web {
 		lock.Packs = append(lock.Packs, "web")
 	}
