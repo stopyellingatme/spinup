@@ -1441,7 +1441,7 @@ Bun 1.4.2 has `bun install --offline`. The host bun 1.3.9 has not. The tests nee
 The floor of the bun version equals the `npm.bun` pin of `stackversions.yaml` (1.4.2 in M2).
 - The harness `FindBun` accepts only a bun at or above the floor (section 12.11.1). The tests need `--offline`.
 - The doctor check `pnpm` for a bun app fails when `bun --version` is below the floor or when bun is missing. Ruling of the build: with bun 1.3.9, `bun --bun vite build` ends with exit code 0 after "Analysing routes" and writes no `build/index.html` (measured in `testdata/script/web_variants.txtar` during the merge of M2.1). A silent empty build is worse than a stopped `spinup dev`, so the floor is a failure.
-- The Try line of the warning is `bun upgrade` or `curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2"`. The text uses the pin, not a literal.
+- The Try line of the failure is `bun upgrade` or `curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2"`. The text uses the pin, not a literal.
 - `scripts/tools-check.sh` gets the line `need bun 1.4.2 "bun --version"` (main loop, section 12.15).
 
 #### 12.4.3 The bun binary on the host
@@ -1560,7 +1560,7 @@ Rules:
 Only `node-version` fails with no Node (`internal/doctor/quick/quick.go`, near lines 26 and 113 to 124).
 
 - `node-version`: the check skips for a bun embed app and for any bun app (the lock answers `package_manager == "bun"`, or `web/bun.lock` exists). The skip text says "bun app: Node is not needed". A pnpm app keeps the check. (A node-mode bun app that runs the adapter-node server needs Node. It gets the skip too, because the check cannot tell the reason. M3 removes node mode.)
-- `pnpm`: the ID stays `pnpm` in M2. For a bun app, the check runs `bun --version`. It fails when bun is missing (the old message). It returns `doctor.Warn` when the version is below the floor (section 12.4.2), with a message that says what is old and why it matters, and the Try line. For a pnpm app, the check keeps its behavior. M3 renames the ID.
+- `pnpm`: the ID stays `pnpm` in M2. For a bun app, the check runs `bun --version`. It fails when bun is missing (the old message). It fails when the version is below the floor (section 12.4.2), with a message that says what is old and why it matters, and the Try line. For a pnpm app, the check keeps its behavior. M3 renames the ID.
 - `client-drift`: it already uses `Tool.Client`. After M2.1 it runs `bunx --bun --no-install ...`. The check needs no Node.
 - The doctor tests prove "no Node" with a `PATH` that has no `node` and a fake runner. The quick check for a bun app returns no failure for `node-version`.
 
