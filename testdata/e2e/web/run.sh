@@ -10,10 +10,17 @@
 #   section 11.13): the modules ci, auth, jobs, apikeys, billing, audit, and mcp, the todo resource
 #   with --audit, the specs of tests/modules, and the budget file perf/budgets-embed-modules.json.
 #   The default (empty) is the main fixture of the mode.
-# Set E2E_ONLINE=1 to install packages from the network (CI). The default is the offline store.
+# Set E2E_PACKAGE_MANAGER=pnpm (the default) or bun (ADR 0039 section 12.11.4). bun needs
+#   E2E_FRONTEND_MODE=embed. The bun branch runs with no Node: nonode.sh hides node, npm, npx,
+#   corepack, pnpm, and yarn on PATH, puts a spy node first, and fails the run when the spy was called.
+# Set E2E_ONLINE=1 to install packages from the network (CI). The default is the offline store
+#   (pnpm) or the bun cache (bun, BUN_INSTALL_CACHE_DIR or ~/.bun/install/cache).
 # Set E2E_INSTALL_BROWSER=1 to install the requested Playwright browsers (needs the network).
 # Set E2E_KEEP=1 to keep the work directory.
-# Needs: DATABASE_URL (a disposable database; run.sh empties its public schema when psql exists), Go, Node 24, pnpm, and python3.
+# PLAYWRIGHT_BROWSERS_PATH defaults to the browser cache of Playwright for the host system.
+# PGCONNECT_TIMEOUT defaults to 10 seconds, so a database server that does not answer stops the run.
+# Needs: DATABASE_URL (a disposable database; run.sh empties its public schema when psql exists), Go, and python3.
+#   pnpm needs Node 24 and pnpm. bun needs bun 1.4.2 or newer (SPINUP_BUN, PATH, or ~/.spinup-ci/bin).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,6 +55,25 @@ case "$fixture" in
 esac
 export E2E_FIXTURE="$fixture"
 
+pm="${E2E_PACKAGE_MANAGER:-pnpm}"
+case "$pm" in
+  pnpm) ;;
+  bun)
+    # The Node server of node mode needs Node, so only an embed app runs with bun alone.
+    if [[ "$mode" != embed ]]; then
+      echo "run.sh: E2E_PACKAGE_MANAGER=bun needs embed mode, but E2E_FRONTEND_MODE is $mode." >&2
+      echo "  Try: E2E_PACKAGE_MANAGER=bun E2E_FRONTEND_MODE=embed $0" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "run.sh: E2E_PACKAGE_MANAGER=$pm is not known: the launcher supports pnpm and bun." >&2
+    echo "  Try: E2E_PACKAGE_MANAGER=pnpm $0, or E2E_PACKAGE_MANAGER=bun E2E_FRONTEND_MODE=embed $0" >&2
+    exit 1
+    ;;
+esac
+export E2E_PACKAGE_MANAGER="$pm"
+
 if [[ -z "${DATABASE_URL:-}" ]]; then
   echo "run.sh: DATABASE_URL is not set." >&2
   echo "  Try: DATABASE_URL=postgres://user:pass@127.0.0.1:5432/e2e?sslmode=disable $0" >&2
@@ -55,10 +81,26 @@ if [[ -z "${DATABASE_URL:-}" ]]; then
 fi
 
 export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
-export PATH="$repo/scripts/bin:/opt/homebrew/opt/node@24/bin:$PATH"
+# The bun branch adds no Node and no pnpm to PATH. nonode_enter (below) hides the ones that exist.
+if [[ "$pm" == pnpm ]]; then
+  export PATH="$repo/scripts/bin:/opt/homebrew/opt/node@24/bin:$PATH"
+fi
+# A known browser directory: the default of Playwright for the host system.
+if [[ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then
+  if [[ "$(uname -s)" == Darwin ]]; then
+    export PLAYWRIGHT_BROWSERS_PATH="$HOME/Library/Caches/ms-playwright"
+  else
+    export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+  fi
+fi
+# psql and the migrations read this, so a server that accepts the connection and never answers
+# stops the run at the database step.
+export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-10}"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/spinup-e2e.XXXXXX")"
 pids=()
+# nonode_done is set when the bun branch has run its final nonode_check.
+nonode_done=""
 cleanup() {
   local status=$?
   for pid in ${pids[@]+"${pids[@]}"}; do
@@ -67,11 +109,16 @@ cleanup() {
   for pid in ${pids[@]+"${pids[@]}"}; do
     wait "$pid" 2>/dev/null || true
   done
+  # A failed bun run also checks the spy log, so the report shows a Node call that came first.
+  if [[ "$pm" == bun && -n "${NONODE_LOG:-}" && -z "$nonode_done" ]] && declare -F nonode_check >/dev/null; then
+    nonode_check || status=1
+  fi
   if [[ $status -ne 0 ]]; then
     echo "run.sh: failed. Logs are in $work/logs" >&2
   elif [[ -z "${E2E_KEEP:-}" ]]; then
     rm -rf "$work"
   fi
+  exit "$status"
 }
 trap cleanup EXIT
 mkdir -p "$work/logs"
@@ -108,6 +155,13 @@ for _ in range(100):
 sys.exit(1)' "$@" || fail "no free loopback port was found." "stop some local servers and run the launcher again"
 }
 
+# finish_nonode runs the final no-node check of the bun branch. A call of a spy fails the run.
+finish_nonode() {
+  [[ "$pm" == bun ]] || return 0
+  nonode_done=1
+  nonode_check || exit 1
+}
+
 wait_for() {
   local url=$1 name=$2
   for _ in $(seq 1 120); do
@@ -119,7 +173,15 @@ wait_for() {
   return 1
 }
 
-echo "==> build the CLI (mode $mode)"
+if [[ "$pm" == bun ]]; then
+  # Before the first build, so the CLI build, spinup new, and every generator run with no Node.
+  echo "==> hide Node from PATH (bun)"
+  # shellcheck source=testdata/e2e/web/nonode.sh
+  source "$here/nonode.sh"
+  nonode_enter "$work/nonode"
+fi
+
+echo "==> build the CLI (mode $mode, $pm)"
 run_logged cli-build "go build of the CLI" bash -c "cd '$repo' && go build -o '$work/spinup' ./cmd/spinup"
 
 echo "==> generate the app"
@@ -137,6 +199,9 @@ elif [[ "$mode" == embed ]]; then
 else
   modules=(--modules 'ci,auth')
   resource_flags=()
+fi
+if [[ "$pm" == bun ]]; then
+  modules+=(--package-manager bun)
 fi
 SPINUP_KIT_REPLACE="$repo/kit" run_logged new "spinup new" \
   ./spinup new demo --module example.com/demo "${modules[@]}" --no-git --non-interactive
@@ -168,8 +233,10 @@ ENV
 # The test database must be empty, or a table from an earlier run would hide a migration change.
 if command -v psql >/dev/null 2>&1; then
   echo "==> reset the test database"
-  run_logged reset "the reset of the test database" psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q \
-    -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public' \
+    >"$work/logs/reset.log" 2>&1 ||
+    fail "the reset of the test database failed (mode $mode): the server of DATABASE_URL did not answer within $PGCONNECT_TIMEOUT seconds, or it refused the reset." \
+      "check the server with pg_isready -d \"\$DATABASE_URL\", then read $work/logs/reset.log"
 fi
 
 if [[ "$fixture" == modules ]]; then
@@ -252,16 +319,26 @@ fi
 offline=(--offline)
 if [[ -n "${E2E_ONLINE:-}" ]]; then offline=(); fi
 
+# The JavaScript commands of each package manager. bun runs every tool with --bun, so a Node on
+# PATH can never take the runtime (ADR 0039 section 12.2).
+if [[ "$pm" == bun ]]; then
+  js_run=(bun --bun run)
+  playwright=(bunx --bun --no-install playwright)
+else
+  js_run=(pnpm run)
+  playwright=(pnpm exec playwright)
+fi
+
 if [[ "$mode" == embed ]]; then
-  echo "==> install, check, test, and build the web app"
+  echo "==> install, check, test, and build the web app ($pm)"
   cd web
-  run_logged pnpm-install "pnpm install" pnpm install --frozen-lockfile ${offline[@]+"${offline[@]}"}
-  run_logged pnpm-check "pnpm run check" pnpm run check
-  run_logged pnpm-test "pnpm run test" pnpm run test
+  run_logged "$pm-install" "$pm install" "$pm" install --frozen-lockfile ${offline[@]+"${offline[@]}"}
+  run_logged "$pm-check" "${js_run[*]} check" "${js_run[@]}" check
+  run_logged "$pm-test" "${js_run[*]} test" "${js_run[@]}" test
   # PUBLIC_ORIGIN is part of the client build. The adapter copies web/build to api/internal/webdist/dist.
-  PUBLIC_ORIGIN="$origin" run_logged pnpm-build "pnpm run build" pnpm run build
+  PUBLIC_ORIGIN="$origin" run_logged "$pm-build" "${js_run[*]} build" "${js_run[@]}" build
   [[ -f ../api/internal/webdist/dist/index.html ]] ||
-    fail "the web build did not reach api/internal/webdist/dist." "check the adapter in web/vite.config.js and read $work/logs/pnpm-build.log"
+    fail "the web build did not reach api/internal/webdist/dist." "check the adapter in web/vite.config.js and read $work/logs/$pm-build.log"
   echo "==> build the API with the embedded web app"
   run_logged api-build "go build -tags embedweb of the API" \
     bash -c "cd ../api && go build -tags embedweb -o ../api.bin ./cmd/api"
@@ -296,8 +373,8 @@ if [[ -n "${E2E_INSTALL_BROWSER:-}" ]]; then
   if [[ "${E2E_BROWSERS:-}" == "all" ]]; then
     browsers=(chromium firefox webkit)
   fi
-  echo "==> install ${browsers[*]}"
-  pnpm exec playwright install --with-deps "${browsers[@]}"
+  echo "==> install ${browsers[*]} in $PLAYWRIGHT_BROWSERS_PATH"
+  "${playwright[@]}" install --with-deps "${browsers[@]}"
 fi
 
 echo "==> copy the tests"
@@ -307,7 +384,10 @@ cp -R "$here/tests" e2e/
 
 if [[ "${1:-}" == "--list" ]]; then
   shift
-  pnpm exec playwright test --config e2e/playwright.config.ts --list "$@"
+  # The config selects the specs of the mode and the fixture, so the list needs both variables.
+  E2E_FRONTEND_MODE="$mode" E2E_FIXTURE="$fixture" \
+    "${playwright[@]}" test --config e2e/playwright.config.ts --list "$@"
+  finish_nonode
   exit 0
 fi
 
@@ -358,9 +438,12 @@ echo "==> run Playwright (mode $mode${fixture:+, fixture $fixture})"
 # directly. In embed mode the binary serves /api on the page origin.
 E2E_FRONTEND_MODE="$mode" E2E_FIXTURE="$fixture" E2E_BASE_URL="$origin" E2E_API_URL="$api_url" E2E_ADMIN_EMAIL="${admin_email:-}" \
   E2E_SMTP_PORT="${smtp_port:-}" \
-  pnpm exec playwright test --config e2e/playwright.config.ts "$@"
+  "${playwright[@]}" test --config e2e/playwright.config.ts "$@"
 
 # The generated app's own smoke test (web/playwright.config.ts, web/e2e/smoke.spec.ts), the
 # suite that its e2e.yml runs in CI. Its config reads PUBLIC_ORIGIN.
 echo "==> run the app's own Playwright smoke test"
-PUBLIC_ORIGIN="$origin" pnpm exec playwright test e2e/smoke.spec.ts
+PUBLIC_ORIGIN="$origin" "${playwright[@]}" test e2e/smoke.spec.ts
+
+# The proof of the bun branch: no spy was called in the whole run.
+finish_nonode
