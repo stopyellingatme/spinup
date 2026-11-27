@@ -146,7 +146,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Release spinup](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/release.md): A CLI release and its kit tag identify the same commit.
 - [v1.0 checklist](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/v1-checklist.md): This page lists what must be true before spinup v1.0, and how to check each item.
 - [Upgrade matrix](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/upgrade-matrix.md): This page has two jobs.
-- [Bump the sidecar pins](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/stack-bumps.md): The sidecar service templates pin their images, crates, Python packages, and Node packages.
+- [Bump the sidecar pins](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/stack-bumps.md): The sidecar service templates pin their images, crates, Python packages, Node packages, and Bun packages.
 - [Docker-in-Docker deploy suite](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/dind.md): The suite checks `spinup deploy` and `spinup rollback` against a generated app on a containerized VM.
 - [Disaster-recovery drill](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/dr-drill.md): The drill proves that a backup can replace a lost server.
 - [Browser end-to-end suite](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/e2e.md): The suite checks that a user of a generated app can register, log in, keep the session across server-side rendering, use a resource, and log out.
