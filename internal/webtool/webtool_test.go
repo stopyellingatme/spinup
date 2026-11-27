@@ -23,7 +23,11 @@ func TestCommands(t *testing.T) {
 		{"bun", "heyapi", []string{"bun install --frozen-lockfile --offline", "bun install", "bun install --lockfile-only", "bun install --lockfile-only --offline", "bun install --lockfile-only", "bun --bun run check --flag", "bunx --bun --no-install vite --flag", "bunx --bun sv@1.0.0 --flag", "bunx --bun --no-install openapi-ts --input ../api/openapi/bundle.gen.yaml --output output", "bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o output"}},
 	} {
 		t.Run(tc.manager+"/"+tc.client, func(t *testing.T) {
-			tool := For(map[string]any{"package_manager": tc.manager, "api_client": tc.client})
+			mode := "embed"
+			if tc.manager == "pnpm" {
+				mode = "node"
+			}
+			tool := For(map[string]any{"frontend_mode": mode, "package_manager": tc.manager, "api_client": tc.client})
 			cmds := []string{tool.Install(true, true).String(), tool.Install(false, false).String(), tool.RefreshLock().String(), tool.RefreshLockWith(true).String(), tool.RefreshLockWith(false).String(), tool.Run("check", "--flag").String(), tool.Exec("vite", "--flag").String(), tool.Dlx("sv@1.0.0", "--flag").String(), tool.Client("output").String(), tool.Schema("output").String()}
 			if !reflect.DeepEqual(cmds, tc.want) {
 				t.Errorf("commands = %q, want %q", cmds, tc.want)

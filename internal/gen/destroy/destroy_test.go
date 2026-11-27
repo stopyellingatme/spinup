@@ -282,7 +282,10 @@ func TestBuildPageFamilies(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			lock := manifest.New()
+			lock.Answers["frontend_mode"] = "node"
+			lock.Answers["package_manager"] = "pnpm"
 			if tc.embed {
+				lock.Answers["package_manager"] = "bun"
 				lock.Answers["frontend_mode"] = "embed"
 			}
 			for path, template := range tc.files {

@@ -112,10 +112,10 @@ func TestConsoleDefaultSelection(t *testing.T) {
 		answers map[string]any
 		want    []string
 	}{
-		{"node default", false, nil, []string{"ci", "deploy", "console"}},
-		{"embed default", false, map[string]any{"frontend_mode": "embed"}, []string{"ci", "deploy", "console"}},
+		{"node default", false, map[string]any{"frontend_mode": "node", "package_manager": "pnpm"}, []string{"ci", "deploy", "console"}},
+		{"embed default", false, map[string]any{"frontend_mode": "embed", "package_manager": "bun"}, []string{"ci", "deploy", "console"}},
 		{"API default", true, nil, []string{"ci", "deploy", "console"}},
-		{"explicit omission", false, map[string]any{"modules": "ci,deploy"}, []string{"ci", "deploy"}},
+		{"explicit omission", false, map[string]any{"modules": "ci,deploy", "frontend_mode": "embed", "package_manager": "bun"}, []string{"ci", "deploy"}},
 		{"API explicit console", true, map[string]any{"modules": "deploy,console"}, []string{"deploy", "console"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -158,7 +158,7 @@ func TestConsoleDefaultSelection(t *testing.T) {
 
 func TestApplyPrintsWebNextSteps(t *testing.T) {
 	t.Parallel()
-	o := Options{Name: "todo", Dir: t.TempDir(), NoGit: true, Answers: map[string]any{"module": "example.com/todo"}}
+	o := Options{Name: "todo", Dir: t.TempDir(), NoGit: true, Answers: map[string]any{"module": "example.com/todo", "frontend_mode": "embed", "package_manager": "bun"}}
 	result, err := Generate(t.Context(), o, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestApplyPrintsWebNextSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"cd web && pnpm install",
+		"cd web && bun install",
 		"App      http://localhost:5173",
 		"API      http://localhost:8080",
 		"Mailpit  http://localhost:8025",
@@ -181,13 +181,13 @@ func TestApplyPrintsWebNextSteps(t *testing.T) {
 
 func TestNextStepsIncludeWebInstallForEmbed(t *testing.T) {
 	t.Parallel()
-	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo", "frontend_mode": "embed"}}
+	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo", "frontend_mode": "embed", "package_manager": "bun"}}
 	result, err := Generate(t.Context(), o, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	steps := nextSteps(result, o.Name)
-	if !slices.Contains(steps, "cd web && pnpm install") {
+	if !slices.Contains(steps, "cd web && bun install") {
 		t.Fatalf("embed next steps omit web dependencies: %q", steps)
 	}
 }
@@ -231,7 +231,7 @@ func TestQuestionsAndPrompt(t *testing.T) {
 func TestModuleQuestionsOnlyForSelectedPacks(t *testing.T) {
 	t.Parallel()
 	p := &fakePrompter{answers: map[string]any{"modules": "deploy,monitoring", "monitoring_profile": "full"}}
-	o := Options{Name: "todo", Dir: t.TempDir(), Interactive: true, Answers: map[string]any{"module": "example.com/todo"}}
+	o := Options{Name: "todo", Dir: t.TempDir(), Interactive: true, Answers: map[string]any{"module": "example.com/todo", "frontend_mode": "embed", "package_manager": "bun"}}
 	result, err := Generate(context.Background(), o, p)
 	if err != nil {
 		t.Fatal(err)
@@ -463,9 +463,14 @@ func TestGenerateDropsUnselectedAnswers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			answers := map[string]any{"module": "example.com/todo", "modules": tc.modules, tc.dropped: tc.value}
+			if !tc.apiOnly {
+				answers["frontend_mode"] = "embed"
+				answers["package_manager"] = "bun"
+			}
 			result, err := Generate(context.Background(), Options{
 				Name: "todo", Dir: t.TempDir(), APIOnly: tc.apiOnly,
-				Answers: map[string]any{"module": "example.com/todo", "modules": tc.modules, tc.dropped: tc.value},
+				Answers: answers,
 			}, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -506,9 +511,14 @@ func TestCIWorkflowSelection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			answers := map[string]any{"module": "example.com/todo", "modules": tc.modules}
+			if !tc.apiOnly {
+				answers["frontend_mode"] = "embed"
+				answers["package_manager"] = "bun"
+			}
 			result, err := Generate(context.Background(), Options{
 				Name: "todo", Dir: t.TempDir(), APIOnly: tc.apiOnly,
-				Answers: map[string]any{"module": "example.com/todo", "modules": tc.modules},
+				Answers: answers,
 			}, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -556,7 +566,7 @@ func TestEmbedModules(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result, err := Generate(t.Context(), Options{Name: "demo", Dir: t.TempDir(), APIOnly: tc.apiOnly, Answers: map[string]any{"module": "example.com/demo", "modules": tc.modules, "frontend_mode": "embed"}}, nil)
+			result, err := Generate(t.Context(), Options{Name: "demo", Dir: t.TempDir(), APIOnly: tc.apiOnly, Answers: map[string]any{"module": "example.com/demo", "modules": tc.modules, "frontend_mode": "embed", "package_manager": "bun"}}, nil)
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "Try:") {
 					t.Fatalf("Generate error = %v, want %q", err, tc.err)

@@ -26,9 +26,9 @@ func TestPlan(t *testing.T) {
 		answers map[string]any
 		want    string
 	}{
-		{"lock answer", map[string]any{"shadcn_registry": "1.8.0"}, "shadcn-svelte@1.8.0"},
-		{"default", nil, "shadcn-svelte@1.7.0"},
-		{"pnpm lock", map[string]any{"package_manager": "pnpm"}, "shadcn-svelte@1.7.0"},
+		{"lock answer", map[string]any{"frontend_mode": "embed", "package_manager": "bun", "shadcn_registry": "1.8.0"}, "shadcn-svelte@1.8.0"},
+		{"default", map[string]any{"frontend_mode": "embed", "package_manager": "bun"}, "shadcn-svelte@1.7.0"},
+		{"pnpm lock", map[string]any{"frontend_mode": "node", "package_manager": "pnpm"}, "shadcn-svelte@1.7.0"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -37,7 +37,11 @@ func TestPlan(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := []gen.Command{{Dir: "web", Argv: []string{"pnpm", "dlx", tc.want, "add", "dialog", "dropdown-menu", "--yes", "--no-deps-install"}}}
+			argv := []string{"bunx", "--bun", tc.want, "add", "dialog", "dropdown-menu", "--yes", "--no-deps-install"}
+			if tc.answers["package_manager"] == "pnpm" {
+				argv = []string{"pnpm", "dlx", tc.want, "add", "dialog", "dropdown-menu", "--yes", "--no-deps-install"}
+			}
+			want := []gen.Command{{Dir: "web", Argv: argv}}
 			if !reflect.DeepEqual(out.Commands, want) {
 				t.Fatalf("commands %+v", out.Commands)
 			}
@@ -76,7 +80,7 @@ func TestPlanRefusals(t *testing.T) {
 
 func TestBunComponent(t *testing.T) {
 	t.Parallel()
-	out, err := plan(t.Context(), gen.Input{Lock: lock(web, map[string]any{"package_manager": "bun"}), Args: []string{"dialog"}})
+	out, err := plan(t.Context(), gen.Input{Lock: lock(web, map[string]any{"frontend_mode": "embed", "package_manager": "bun"}), Args: []string{"dialog"}})
 	if err != nil {
 		t.Fatal(err)
 	}
