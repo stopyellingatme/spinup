@@ -172,7 +172,7 @@ func TestKindErrors(t *testing.T) {
 		{"unknown kind", []string{"reports", "--lang", "python", "--kind", "word"}, "--kind must be service or pdf"},
 		{"empty kind", []string{"reports", "--lang", "python", "--kind="}, "--kind must be service or pdf"},
 		{"rust", []string{"reports", "--lang", "rust", "--kind", "pdf"}, "--kind pdf needs --lang python"},
-		{"node", []string{"reports", "--lang", "node", "--kind", "pdf"}, "--kind pdf needs --lang python"},
+		{"bun", []string{"reports", "--lang", "bun", "--kind", "pdf"}, "--kind pdf needs --lang python"},
 		{"plugin", []string{"reports", "--lang", "acme/report", "--kind", "pdf"}, "--kind pdf needs --lang python"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

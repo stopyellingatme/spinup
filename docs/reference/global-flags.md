@@ -86,7 +86,7 @@ spinup decides that there is no terminal in any of these cases:
 ```console
 $ cd todo
 $ spinup g service ocr
-Error: generator "service" failed: cannot generate service: --lang is required and must be rust, python, or node, got ""
+Error: generator "service" failed: cannot generate service: --lang is required and must be rust, python, or bun, got ""
   Try: spinup g service ocr --lang rust
 [exit 1]
 ```

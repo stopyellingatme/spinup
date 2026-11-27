@@ -74,7 +74,7 @@ func TestPlan(t *testing.T) {
 	}{
 		{"rust", []string{"--lang", "rust"}, 8080, 8101, false, []string{"/service", "healthcheck"}},
 		{"python", []string{"--lang", "python"}, 8080, 8101, false, []string{"/app/.venv/bin/python", "-m", "service.healthcheck"}},
-		{"node", []string{"--lang", "node"}, 8080, 8101, false, []string{"/usr/local/bin/node", "/app/src/healthcheck.ts"}},
+		{"bun", []string{"--lang", "bun"}, 8080, 8101, false, []string{"/usr/local/bin/bun", "/app/src/healthcheck.ts"}},
 		{"custom ports", []string{"--lang", "rust", "--port", "9000", "--dev-port", "8200"}, 9000, 8200, false, []string{"/service", "healthcheck"}},
 		{"no OpenAPI", []string{"--lang", "python", "--no-openapi"}, 8080, 8101, true, []string{"/app/.venv/bin/python", "-m", "service.healthcheck"}},
 	} {
@@ -187,12 +187,12 @@ func TestErrors(t *testing.T) {
 		{name: "extra name", args: []string{"ocr", "more", "--lang", "rust"}, want: "expected one name"},
 		{name: "reserved", args: []string{"api", "--lang", "rust"}, want: "reserved"},
 		{name: "invalid", args: []string{"../ocr", "--lang", "rust"}, want: "must match"},
-		{name: "unsupported", args: []string{"ocr", "--lang", "go"}, want: "rust, python, or node"},
+		{name: "unsupported", args: []string{"ocr", "--lang", "go"}, want: "rust, python, or bun"},
 		{name: "plugin validates public before resolving", args: []string{"ocr", "--lang", "missing/template", "--public", "svc/ocr"}, want: "must be a path"},
 		{name: "plugin validates auth before resolving", args: []string{"ocr", "--lang", "missing/template", "--public", "/svc/ocr", "--auth", "session"}, want: "needs the auth module"},
-		{name: "empty public", args: []string{"ocr", "--lang", "node", "--public="}, want: "--public requires"},
-		{name: "bad public", args: []string{"ocr", "--lang", "node", "--public", "svc/ocr"}, want: "must be a path"},
-		{name: "session needs auth", args: []string{"ocr", "--lang", "node", "--public", "/svc/ocr", "--auth", "session"}, want: "needs the auth module"},
+		{name: "empty public", args: []string{"ocr", "--lang", "bun", "--public="}, want: "--public requires"},
+		{name: "bad public", args: []string{"ocr", "--lang", "bun", "--public", "svc/ocr"}, want: "must be a path"},
+		{name: "session needs auth", args: []string{"ocr", "--lang", "bun", "--public", "/svc/ocr", "--auth", "session"}, want: "needs the auth module"},
 		{name: "empty language", args: []string{"ocr", "--lang="}, want: "--lang"},
 		{name: "invalid port", args: []string{"ocr", "--lang", "rust", "--port", "0"}, want: "port 0"},
 		{name: "large port", args: []string{"ocr", "--lang", "rust", "--port", "65536"}, want: "65536"},
@@ -234,9 +234,23 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+func TestNodeLanguageRemoved(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"ocr", "--lang", "node"},
+		{"ocr", "--lang", "node", "--kind", "pdf"},
+	} {
+		out, err := generator(t).Run(t.Context(), input(t, config, args...))
+		want := "cannot generate service: --lang node is no longer supported\nTry: spinup g service ocr --lang bun"
+		if out != nil || err == nil || err.Error() != want {
+			t.Fatalf("args %v: out = %v, error = %v, want %q", args, out, err, want)
+		}
+	}
+}
+
 func TestGoldenService(t *testing.T) {
 	t.Parallel()
-	for _, lang := range []string{"rust", "python", "node"} {
+	for _, lang := range []string{"rust", "python", "bun"} {
 		t.Run(lang, func(t *testing.T) {
 			t.Parallel()
 			testutil.GoldenSelected(t, "service-"+lang)
@@ -260,7 +274,7 @@ func TestGoldenService(t *testing.T) {
 
 func TestPublicService(t *testing.T) {
 	t.Parallel()
-	in := input(t, config, "ocr", "--lang", "node", "--public", "/svc/ocr", "--auth", "none")
+	in := input(t, config, "ocr", "--lang", "bun", "--public", "/svc/ocr", "--auth", "none")
 	out, err := generator(t).Run(t.Context(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +285,7 @@ func TestPublicService(t *testing.T) {
 	}
 	for _, want := range []string{
 		"health = \"/healthz\"\npublic = \"/svc/ocr\"\nauth = \"none\"\nopenapi",
-		"healthcheck = [\"/usr/local/bin/node\", \"/app/src/healthcheck.ts\"]\n",
+		"healthcheck = [\"/usr/local/bin/bun\", \"/app/src/healthcheck.ts\"]\n",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("spinup.toml does not contain %q:\n%s", want, data)
@@ -282,7 +296,7 @@ func TestPublicService(t *testing.T) {
 func TestPublicServiceSessionAuth(t *testing.T) {
 	t.Parallel()
 	withAuth := "modules = [\"auth\"]\n\n" + config
-	in := input(t, withAuth, "ocr", "--lang", "node", "--public", "/svc/ocr", "--auth", "session")
+	in := input(t, withAuth, "ocr", "--lang", "bun", "--public", "/svc/ocr", "--auth", "session")
 	if _, err := generator(t).Run(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 
 export const app = new Hono();
 
-app.get("/healthz", (context) => context.text("ok"));
+app.get("/healthz", (context) => context.text("ok", 200));
 
 app.post("/v1/sum", async (context) => {
   let body: unknown;
