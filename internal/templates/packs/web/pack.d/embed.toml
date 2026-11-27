@@ -2,7 +2,7 @@
 
 [[files]]
 path = '[[ "web/vite.config.js" ]]'
-source = "embed/vite.config.js"
+source = "embed/vite.config.js.tmpl"
 class = "managed"
 when = "frontend_mode == 'embed'"
 

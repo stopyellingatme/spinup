@@ -108,7 +108,8 @@ export default defineConfig(({ mode }) => {
 		},
 		server: {
 			proxy: {
-				'/api': { target: apiURL, xfwd: true }
+				'/api': { target: apiURL, xfwd: true }[[- if has "mcp" .modules ]],
+				'/.well-known': { target: apiURL, xfwd: true }[[- end ]]
 			}
 		}
 	};
