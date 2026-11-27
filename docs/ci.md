@@ -145,20 +145,28 @@ An existing app gets the job through the three-way merge of `ci.yml`.
 The `web` job and the `e2e` job cache the pnpm store when the app uses pnpm.
 The cache key comes from `web/pnpm-lock.yaml`.
 
+A bun embed app uses `oven-sh/setup-bun` in `ci.yml`, `e2e.yml`, and `upgrade-check.yml`.
+Its web build, checks, and tests use bun and need no Node.
+Its `Dockerfile.api` builds the web app with the pinned `oven/bun` image.
+A node-mode bun app still installs Node with `actions/setup-node` because its web server uses Node.
+
 `e2e.yml` runs when a pull request is opened, updated, reopened, or marked ready for review.
 A draft pull request skips `e2e`.
 A pull request that changes only `*.md` files or files in `docs/` also skips `e2e`.
 Do not make `e2e` a required check.
 A workflow that a path filter skips leaves a required check pending, and the pull request cannot merge.
 
-The web job installs the dependencies and runs `gen:client` before it runs `pnpm check` and `pnpm test`.
+The web job installs the dependencies and runs `gen:client` before the checks and unit tests.
+For a bun embed app, it runs `bun --bun run check` and `bun --bun run test`.
+For a pnpm app, it runs `pnpm check` and `pnpm test`.
 For the heyapi client, it also writes `src/lib/api/schema.d.ts`.
 The job fails when `src/lib/api` changes.
 Run `spinup g client` to update the client.
 The step does nothing for a new app that has no `api/openapi/bundle.gen.yaml` yet.
 An app with no unit tests passes.
 A failed Playwright run uploads `web/playwright-report/` for seven days.
-The workflows take the Go version from `api/go.mod` and the Node major from the spinup stack.
+The workflows take the Go version from `api/go.mod`.
+They take the bun version or the Node major from the spinup stack.
 
 The `spinup doctor` step checks three generated outputs.
 `openapi-drift` checks the OpenAPI bundle and Go API code.

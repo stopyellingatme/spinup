@@ -1,10 +1,14 @@
+[[- $bunEmbed := and (eq (index . "package_manager") "bun") (eq (index . "frontend_mode") "embed") -]]
 [[- if eq (index . "frontend_mode") "embed" -]]
 # Build with the API context and the web context:
 # docker build -f deploy/Dockerfile.api --build-context web=web api
-FROM [[ image "node" ]] AS web-build
-[[- if eq (index . "package_manager") "bun" ]]
-RUN npm install --global bun@[[ npm "bun" ]]
+[[- if $bunEmbed ]]
+FROM [[ image "oven-bun" ]] AS web-build
+# The image links node to bun. Remove the link and its PATH entry.
+RUN rm -f /usr/local/bun-node-fallback-bin/node
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 [[- else ]]
+FROM [[ image "node" ]] AS web-build
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 [[- end ]]
@@ -18,8 +22,8 @@ RUN pnpm install --frozen-lockfile --ignore-scripts
 [[- end ]]
 COPY --from=web . .
 # --ignore-scripts skips the prepare script, so run svelte-kit sync before the build.
-[[- if eq (index . "package_manager") "bun" ]]
-RUN bunx --no-install svelte-kit sync && bun run build
+[[- if $bunEmbed ]]
+RUN bunx --bun --no-install svelte-kit sync && bun --bun run build
 [[- else ]]
 RUN pnpm exec svelte-kit sync && pnpm build
 [[- end ]]
