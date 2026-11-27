@@ -1,61 +1,99 @@
-# Embed mode holds auth, flags, and live. It refuses apikeys, billing, audit, and mcp,
-# each with its own error, before any write (ADR 0039, section 10.4).
+# Embed mode holds auth, flags, live, apikeys, billing, audit, and mcp. Each module
+# renders browser pages and no SvelteKit server files (ADR 0039, section 11).
 # Tool shims keep the module verification offline.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec chmod +x tools/go tools/pnpm
 env PATH=$WORK/tools:$PATH
 env MODULE_TOOL_LOG=$WORK/tool-calls.txt
 
-# spinup new refuses the four modules and writes no directory.
-! exec spinup new a1 --frontend-mode embed --modules auth,apikeys --module example.com/a1 --no-git --non-interactive
-stderr 'cannot use apikeys in embed mode: the API key pages require a SvelteKit server'
-stderr 'Try: use --frontend-mode node for apikeys'
-! exists a1
-! exec spinup new a2 --frontend-mode embed --modules auth,jobs,billing --module example.com/a2 --no-git --non-interactive
-stderr 'cannot use billing in embed mode: the billing pages require a SvelteKit server'
-stderr 'Try: use --frontend-mode node for billing'
-! exists a2
-! exec spinup new a3 --frontend-mode embed --modules auth,audit --module example.com/a3 --no-git --non-interactive
-stderr 'cannot use audit in embed mode: the history pages require a SvelteKit server'
-stderr 'Try: use --frontend-mode node for audit'
-! exists a3
-# A request for mcp names mcp, not its dependency apikeys or the missing auth.
+# spinup new accepts apikeys with the browser key pages.
+exec spinup new a1 --frontend-mode embed --modules auth,apikeys --module example.com/a1 --no-git --non-interactive
+exists a1/web/src/routes/settings/api-keys/+page.ts a1/web/src/routes/admin/apikeys/+page.ts a1/web/src/lib/apikeys.ts
+! exists a1/web/src/routes/settings/api-keys/+page.server.ts a1/web/src/lib/server/apikeys.ts
+
+# spinup new accepts billing with the browser pricing and billing pages.
+exec spinup new a2 --frontend-mode embed --modules auth,jobs,billing --module example.com/a2 --no-git --non-interactive
+exists a2/web/src/routes/pricing/+page.ts a2/web/src/routes/settings/billing/+page.ts a2/web/src/lib/billing.ts
+! exists a2/web/src/routes/pricing/+page.server.ts a2/web/src/routes/settings/billing/+page.server.ts a2/web/src/lib/server/billing.ts
+
+# spinup new accepts audit. The generators write the browser history load.
+exec spinup new a3 --frontend-mode embed --modules auth,audit --module example.com/a3 --no-git --non-interactive
+cd a3
+exec spinup g resource note title:string --audit
+exists web/src/routes/notes/[id]/history/+page.ts
+! exists web/src/routes/notes/[id]/history/+page.server.ts
+exec spinup g resource memo body:text --no-audit
+! exists web/src/routes/memos/[id]/history
+exec spinup g audit memo
+exists web/src/routes/memos/[id]/history/+page.ts
+! exists web/src/routes/memos/[id]/history/+page.server.ts
+# spinup destroy resource removes the history load.
+exec spinup destroy resource note
+! exists web/src/routes/notes/[id]/history/+page.ts
+exists web/src/routes/memos/[id]/history/+page.ts
+cd $WORK
+
+# spinup new does not add required packs. A request for mcp alone gets the pack error, as in node mode.
 ! exec spinup new a4 --frontend-mode embed --modules mcp --module example.com/a4 --no-git --non-interactive
-stderr 'cannot use mcp in embed mode: the module requires apikeys'
-stderr 'Try: use --frontend-mode node for mcp'
-! stderr 'apikeys in embed mode|missing pack'
+stderr 'pack "mcp" requires missing pack "auth"'
+! stderr 'in embed mode'
 ! exists a4
+# spinup new accepts mcp with apikeys and auth. Only a deploy app has a Caddyfile.
+exec spinup new a4 --frontend-mode embed --modules auth,apikeys,mcp --module example.com/a4 --no-git --non-interactive
+exists a4/web/src/routes/login/+page.ts a4/web/src/routes/settings/api-keys/+page.ts a4/web/src/lib/apikeys.ts
+! exists a4/web/src/routes/settings/api-keys/+page.server.ts a4/deploy/Caddyfile
+exec spinup new a5 --frontend-mode embed --modules auth,apikeys,mcp,deploy --module example.com/a5 --no-git --non-interactive
+grep 'handle /api/mcp' a5/deploy/Caddyfile
 
 # spinup new accepts auth, flags, and live with the browser pages and no server pages.
 exec spinup new full --frontend-mode embed --modules auth,flags,live --module example.com/full --no-git --non-interactive
 exists full/web/src/routes/login/+page.ts full/web/src/routes/admin/flags/+page.ts full/web/src/lib/live.svelte.ts
 ! exists full/web/src/hooks.server.ts full/web/src/lib/server/auth.ts full/web/src/routes/login/+page.server.ts full/web/src/routes/admin/flags/+page.server.ts
 
-# spinup module add refuses the four modules before a branch, worktree, or upgrade state exists.
+# spinup module add renders the browser pages of each module on a review branch.
+# Each addition runs in its own copy of the demo app.
 exec spinup new demo --frontend-mode embed --modules ci --module example.com/demo --non-interactive
-cd demo
-cp spinup.lock $WORK/demo.lock
-cp spinup.toml $WORK/demo.toml
-! exec spinup module add apikeys --yes --non-interactive
-stderr 'cannot use apikeys in embed mode: the API key pages require a SvelteKit server'
-stderr 'Try: use --frontend-mode node for apikeys'
-! exec spinup module add billing --yes --non-interactive
-stderr 'cannot use billing in embed mode: the billing pages require a SvelteKit server'
-stderr 'Try: use --frontend-mode node for billing'
-! exec spinup module add audit --yes --non-interactive
-stderr 'cannot use audit in embed mode: the history pages require a SvelteKit server'
-stderr 'Try: use --frontend-mode node for audit'
-! exec spinup module add mcp --yes --non-interactive
-stderr 'cannot use mcp in embed mode: the module requires apikeys'
-stderr 'Try: use --frontend-mode node for mcp'
-! exists .spinup/upgrade.json .spinup/upgrade
-exec git branch --list 'spinup/*'
-! stdout .
+exec cp -r demo demo-apikeys
+exec cp -r demo demo-billing
+exec cp -r demo demo-audit
+exec cp -r demo demo-mcp
+
+cd $WORK/demo-apikeys
+exec spinup module add apikeys --yes --non-interactive
+stdout 'git merge spinup/module-apikeys'
+exists .spinup/upgrade/0.0.0-dev/web/src/routes/settings/api-keys/+page.ts .spinup/upgrade/0.0.0-dev/web/src/routes/admin/apikeys/+page.ts .spinup/upgrade/0.0.0-dev/web/src/lib/apikeys.ts
+! exists .spinup/upgrade/0.0.0-dev/web/src/routes/settings/api-keys/+page.server.ts .spinup/upgrade/0.0.0-dev/web/src/lib/server/apikeys.ts
 exec git status --porcelain
 ! stdout .
-cmp spinup.lock $WORK/demo.lock
-cmp spinup.toml $WORK/demo.toml
 
+cd $WORK/demo-billing
+exec spinup module add billing --yes --non-interactive
+stdout 'git merge spinup/module-billing'
+stdout 'link the public navigation to /pricing'
+! stdout 'link the user menu to /settings/billing'
+exists .spinup/upgrade/0.0.0-dev/web/src/routes/pricing/+page.ts .spinup/upgrade/0.0.0-dev/web/src/routes/settings/billing/+page.ts .spinup/upgrade/0.0.0-dev/web/src/lib/billing.ts
+! exists .spinup/upgrade/0.0.0-dev/web/src/routes/pricing/+page.server.ts .spinup/upgrade/0.0.0-dev/web/src/routes/settings/billing/+page.server.ts .spinup/upgrade/0.0.0-dev/web/src/lib/server/billing.ts
+exec git status --porcelain
+! stdout .
+
+cd $WORK/demo-audit
+exec spinup module add audit --yes --non-interactive
+stdout 'git merge spinup/module-audit'
+exists .spinup/upgrade/0.0.0-dev/web/src/routes/login/+page.ts
+! exists .spinup/upgrade/0.0.0-dev/web/src/hooks.server.ts .spinup/upgrade/0.0.0-dev/web/src/lib/server/auth.ts
+exec git status --porcelain
+! stdout .
+
+cd $WORK/demo-mcp
+exec spinup module add mcp --yes --non-interactive
+stdout 'Adding required modules'
+stdout 'git merge spinup/module-mcp'
+exists .spinup/upgrade/0.0.0-dev/web/src/routes/settings/api-keys/+page.ts .spinup/upgrade/0.0.0-dev/web/src/routes/admin/apikeys/+page.ts .spinup/upgrade/0.0.0-dev/web/src/lib/apikeys.ts
+! exists .spinup/upgrade/0.0.0-dev/web/src/routes/settings/api-keys/+page.server.ts .spinup/upgrade/0.0.0-dev/web/src/lib/server/apikeys.ts
+exec git status --porcelain
+! stdout .
+
+cd $WORK/demo
 # Adding flags adds auth, renders the browser pages on the review branch, and gives the embed advice.
 exec spinup module add flags --yes --non-interactive
 stdout 'Adding required modules: auth'
@@ -77,20 +115,28 @@ exec spinup module add live --dry-run --yes --non-interactive
 stdout 'liveRefresh\(''<feed>'', \{ invalidate: RESOURCE_DEP \}\)'
 ! exists .spinup/upgrade.json
 
-# The audit generators refuse audit in embed mode before the advice to add the module, with no writes.
+# Without the audit module, the audit generators give the advice to add it and write nothing.
 ! exec spinup g audit users
-stderr 'cannot use audit in embed mode: the history pages require a SvelteKit server'
-stderr 'Try: use --frontend-mode node for audit'
-! stderr 'spinup module add audit'
-! exec spinup g audit users --api-only
-stderr 'cannot use audit in embed mode'
-! exec spinup g resource note title:string --audit --api-only
-stderr 'cannot use audit in embed mode: the history pages require a SvelteKit server'
-! stderr 'spinup module add audit'
+stderr 'audit module is missing'
+stderr 'spinup module add audit'
 ! exec spinup g resource note title:string --audit
-stderr 'cannot use audit in embed mode'
+stderr 'audit module is missing'
+stderr 'spinup module add audit'
 exec git status --porcelain
 ! stdout .
+
+# After the audit module is merged, the generators write the browser history load.
+exec spinup module add audit --yes --non-interactive
+stdout 'git merge spinup/module-audit'
+exec git merge spinup/module-audit
+exec git worktree remove .spinup/upgrade/0.0.0-dev
+exec spinup g resource note title:string --audit
+exists web/src/routes/notes/[id]/history/+page.ts
+! exists web/src/routes/notes/[id]/history/+page.server.ts
+# The audit pack already attaches the trigger of users, so g audit users now names that migration.
+! exec spinup g audit users
+stderr 'a migration already attaches its audit trigger'
+! stderr 'audit module is missing'
 cd $WORK
 
 # A locked template archive from before the browser pages cannot add auth, also as a dependency.
@@ -99,7 +145,7 @@ mkversion 0.0.2
 env SPINUP_TEMPLATES_DIR=$WORK/templates
 exec spinup new old --frontend-mode embed --modules ci --module example.com/old --non-interactive
 cd old
-exec sh $WORK/stale-lock.sh
+exec sh $WORK/stale-lock.sh 0.0.1
 exec git commit -qam 'Lock the stale template version'
 ! exec spinup module add auth --yes --non-interactive
 stderr 'cannot add auth in embed mode: the locked templates lack the browser auth pages'
@@ -123,14 +169,54 @@ stdout 'git merge spinup/module-auth'
 exists .spinup/upgrade/0.0.2/web/src/routes/login/+page.ts
 ! exists .spinup/upgrade/0.0.2/web/src/routes/login/+page.server.ts
 
+# A locked archive without the browser apikeys pages cannot add apikeys, also through mcp.
+cd $WORK
+mkversion 0.0.3 stale-apikeys
+exec spinup new old3 --frontend-mode embed --modules ci --module example.com/old3 --non-interactive
+cd old3
+exec sh $WORK/stale-lock.sh 0.0.3
+exec git commit -qam 'Lock the stale template version'
+! exec spinup module add apikeys --yes --non-interactive
+stderr 'cannot add apikeys in embed mode: the locked templates lack the browser apikeys pages'
+stderr 'Try: run spinup upgrade, then repeat the module addition'
+! exec spinup module add mcp --yes --non-interactive
+stderr 'cannot add apikeys in embed mode: the locked templates lack the browser apikeys pages'
+! exists .spinup/upgrade.json .spinup/upgrade
+exec git branch --list 'spinup/*'
+! stdout .
+exec git status --porcelain
+! stdout .
+cd $WORK
+
+# A locked archive without the browser billing pages cannot add billing.
+mkversion 0.0.4 stale-billing
+exec spinup new old4 --frontend-mode embed --modules ci --module example.com/old4 --non-interactive
+cd old4
+exec sh $WORK/stale-lock.sh 0.0.4
+exec git commit -qam 'Lock the stale template version'
+! exec spinup module add billing --yes --non-interactive
+stderr 'cannot add billing in embed mode: the locked templates lack the browser billing pages'
+stderr 'Try: run spinup upgrade, then repeat the module addition'
+! exists .spinup/upgrade.json .spinup/upgrade
+exec git branch --list 'spinup/*'
+! stdout .
+exec git status --porcelain
+! stdout .
+
 -- stale/DELETE --
 packs/auth/pack.d/embed.toml
 
+-- stale-apikeys/DELETE --
+packs/apikeys/pack.d/embed.toml
+
+-- stale-billing/DELETE --
+packs/billing/pack.d/embed.toml
+
 -- stale-lock.sh --
 set -eu
-sed 's/"template_version": "0.0.0-dev"/"template_version": "0.0.1"/' spinup.lock > spinup.lock.new
+sed "s/\"template_version\": \"0.0.0-dev\"/\"template_version\": \"$1\"/" spinup.lock > spinup.lock.new
 mv spinup.lock.new spinup.lock
-grep -q '"template_version": "0.0.1"' spinup.lock
+grep -q "\"template_version\": \"$1\"" spinup.lock
 
 -- tools/go --
 #!/bin/sh

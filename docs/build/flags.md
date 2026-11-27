@@ -419,7 +419,7 @@ The browser root load reads `GET /api/flags` next to the session, so `data.flags
 
 - A change takes up to `FLAGS_REFRESH` (10 seconds by default) to reach another process.
 - A percentage applies to signed-in users only. A signed-out visitor gets the global value. There is no rollout by percentage for visitors.
-- Embed mode has flags. The browser reads the public flags (see [Embed mode](#embed-mode)). The `apikeys`, `billing`, `audit`, and `mcp` modules are not available there.
+- Embed mode has flags. The browser reads the public flags (see [Embed mode](#embed-mode)). The `apikeys`, `billing`, `audit`, and `mcp` modules work there too.
 - `spinup new` needs `--modules auth,flags`. `spinup module add flags` adds `auth` for you.
 - A flag is a boolean. There are no strings, numbers, or variants beyond `on` and `off`.
 - The declarations live in `spinup.toml`. You cannot create a flag at run time.

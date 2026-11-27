@@ -37,11 +37,10 @@ exists withauth/web/src/routes/login/+page.ts withauth/web/src/routes/login/+pag
 ! exists withauth/web/src/hooks.server.ts withauth/web/src/lib/server/auth.ts withauth/web/src/routes/login/+page.server.ts withauth/web/src/routes/logout/+page.server.ts
 grep 'ssr = false' withauth/web/src/routes/+layout.ts
 grep 'auth.WithTrustedOrigins' withauth/api/cmd/api/main.go
-# Embed mode still refuses the modules whose pages need a SvelteKit server.
-! exec spinup new invalid --module example.com/invalid --frontend-mode embed --modules auth,apikeys --no-git --non-interactive
-stderr 'cannot use apikeys in embed mode: the API key pages require a SvelteKit server'
-stderr 'Try: use --frontend-mode node for apikeys'
-! exists invalid
+# Embed mode creates an app with apikeys: the browser key pages and no server pages (ADR 0039 section 11).
+exec spinup new withkeys --module example.com/withkeys --frontend-mode embed --modules auth,apikeys --no-git --non-interactive
+exists withkeys/web/src/routes/settings/api-keys/+page.ts withkeys/web/src/routes/admin/apikeys/+page.ts withkeys/web/src/lib/apikeys.ts
+! exists withkeys/web/src/routes/settings/api-keys/+page.server.ts withkeys/web/src/lib/server/apikeys.ts withkeys/web/src/hooks.server.ts
 cd embedded
 env GOWORK=off
 exec spinup build --dry-run
