@@ -6,6 +6,10 @@
 #   node:  the modules ci and auth, the todo resource, the Go API and the Node server on two ports.
 #   embed: the modules ci, auth, flags, and live, the todo resource with --live, and one Go binary
 #          (build tag embedweb) that serves the pages and the API on one port.
+# Set E2E_FIXTURE=modules (only with E2E_FRONTEND_MODE=embed) for the module fixture (ADR 0039
+#   section 11.13): the modules ci, auth, jobs, apikeys, billing, audit, and mcp, the todo resource
+#   with --audit, the specs of tests/modules, and the budget file perf/budgets-embed-modules.json.
+#   The default (empty) is the main fixture of the mode.
 # Set E2E_ONLINE=1 to install packages from the network (CI). The default is the offline store.
 # Set E2E_INSTALL_BROWSER=1 to install the requested Playwright browsers (needs the network).
 # Set E2E_KEEP=1 to keep the work directory.
@@ -25,6 +29,24 @@ case "$mode" in
     ;;
 esac
 export E2E_FRONTEND_MODE="$mode"
+
+fixture="${E2E_FIXTURE:-}"
+case "$fixture" in
+  '') ;;
+  modules)
+    if [[ "$mode" != embed ]]; then
+      echo "run.sh: E2E_FIXTURE=modules needs embed mode, but E2E_FRONTEND_MODE is $mode." >&2
+      echo "  Try: E2E_FRONTEND_MODE=embed E2E_FIXTURE=modules $0" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "run.sh: E2E_FIXTURE=$fixture is not known: the launcher supports an empty value and modules." >&2
+    echo "  Try: unset E2E_FIXTURE, or E2E_FRONTEND_MODE=embed E2E_FIXTURE=modules $0" >&2
+    exit 1
+    ;;
+esac
+export E2E_FIXTURE="$fixture"
 
 if [[ -z "${DATABASE_URL:-}" ]]; then
   echo "run.sh: DATABASE_URL is not set." >&2
@@ -102,7 +124,12 @@ run_logged cli-build "go build of the CLI" bash -c "cd '$repo' && go build -o '$
 
 echo "==> generate the app"
 cd "$work"
-if [[ "$mode" == embed ]]; then
+if [[ "$fixture" == modules ]]; then
+  # The module fixture (ADR 0039 section 11.13.1): the browser pages of apikeys and billing, the
+  # history page of an audited resource, and the MCP endpoint. It has no flags, no live, and no mail.
+  modules=(--modules 'ci,auth,jobs,apikeys,billing,audit,mcp' --frontend-mode embed)
+  resource_flags=(--audit)
+elif [[ "$mode" == embed ]]; then
   # mail adds the reset pages. The API sends each mail to SMTP_URL on a free loopback port, where
   # reset.spec.ts listens with a small SMTP sink in the Playwright process. No other process starts.
   modules=(--modules 'ci,auth,flags,live,mail' --frontend-mode embed)
@@ -119,8 +146,11 @@ api_port="$(free_port)"
 if [[ "$mode" == embed ]]; then
   # One Go binary serves the pages and the API, so all three origins are the same.
   origin="http://127.0.0.1:$api_port"
-  smtp_port="$(free_port "$api_port")"
-  smtp_url="smtp://127.0.0.1:$smtp_port"
+  # Only the main embed fixture has the mail module. E2E_SMTP_PORT stays empty for the others.
+  if [[ -z "$fixture" ]]; then
+    smtp_port="$(free_port "$api_port")"
+    smtp_url="smtp://127.0.0.1:$smtp_port"
+  fi
 else
   web_port="$(free_port "$api_port")"
   origin="http://127.0.0.1:$web_port"
@@ -142,12 +172,56 @@ if command -v psql >/dev/null 2>&1; then
     -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
 fi
 
+if [[ "$fixture" == modules ]]; then
+  # The roles, the apikeys plans, and the billing plans of app_gate_billing.txtar (declaration.toml).
+  # The key prefix gate is the start of each token that apikeys.spec.ts reads.
+  cat >>spinup.toml <<'TOML'
+
+[auth]
+roles = ["admin", "member", "pro"]
+admin_role = "admin"
+default_role = "member"
+
+[apikeys]
+prefix = "gate"
+default_plan = "free"
+
+[apikeys.plans.free]
+per_minute = 60
+per_day = 1000
+
+[apikeys.plans.pro]
+per_minute = 600
+per_day = 100000
+
+[billing]
+default_plan = "free"
+
+[[billing.plans]]
+name = "free"
+features = ["basic"]
+apikeys_plan = "free"
+
+[[billing.plans]]
+name = "pro"
+prices = ["pro_monthly", "pro_metered"]
+features = ["basic", "export"]
+apikeys_plan = "pro"
+role = "pro"
+meter = "api_calls"
+TOML
+  echo "==> generate the roles, the apikeys plans, and the billing plans"
+  run_logged roles "spinup g roles" "$work/spinup" g roles
+  run_logged apikeys "spinup g apikeys" "$work/spinup" g apikeys
+  run_logged billing "spinup g billing" "$work/spinup" g billing
+fi
+
 echo "==> generate the todo resource and migrate"
 run_logged resource "spinup g resource todo" \
   "$work/spinup" g resource todo title:string done:bool 'due:date?' ${resource_flags[@]+"${resource_flags[@]}"}
 run_logged migrate "spinup db migrate up" "$work/spinup" db migrate up
 
-if [[ "$mode" == embed ]]; then
+if [[ "$mode" == embed && -z "$fixture" ]]; then
   # A public flag for the flags admin case of todos.spec.ts (the root load reads /api/flags).
   cat >>spinup.toml <<'TOML'
 
@@ -191,11 +265,17 @@ if [[ "$mode" == embed ]]; then
   echo "==> build the API with the embedded web app"
   run_logged api-build "go build -tags embedweb of the API" \
     bash -c "cd ../api && go build -tags embedweb -o ../api.bin ./cmd/api"
-  # An account with the admin role of the flags module (ADR 0024: the operator user command).
-  # Registration gives the default role, so only this command can create the admin.
+  # An account with the admin role of the flags module, or of the apikeys module in the module
+  # fixture (ADR 0024: the operator user command). Registration gives the default role, so only
+  # this command can create the admin.
   admin_email="e2e-admin@example.com"
-  admin_role="$(sed -n "s/^export const adminRole = '\(.*\)';\$/\1/p" src/lib/flags.gen.ts)"
-  [[ -n "$admin_role" ]] || fail "web/src/lib/flags.gen.ts names no admin role." "run spinup g flags in the app and read $work/logs/flags.log"
+  if [[ "$fixture" == modules ]]; then
+    admin_role="$(sed -n "s/^export const adminRole = '\(.*\)';\$/\1/p" src/lib/apikeys.gen.ts)"
+    [[ -n "$admin_role" ]] || fail "web/src/lib/apikeys.gen.ts names no admin role." "run spinup g apikeys in the app and read $work/logs/apikeys.log"
+  else
+    admin_role="$(sed -n "s/^export const adminRole = '\(.*\)';\$/\1/p" src/lib/flags.gen.ts)"
+    [[ -n "$admin_role" ]] || fail "web/src/lib/flags.gen.ts names no admin role." "run spinup g flags in the app and read $work/logs/flags.log"
+  fi
   printf '%s' 'correct horse battery staple' |
     (cd .. && SPINUP_ENV=dev DATABASE_URL="$DATABASE_URL" ./api.bin user create --email "$admin_email" \
       --role "$admin_role" --password-stdin) >"$work/logs/admin-user.log" 2>&1 ||
@@ -232,8 +312,11 @@ if [[ "${1:-}" == "--list" ]]; then
 fi
 
 # The bundle check runs right before the built app is served. Each mode has its own budget file:
-# the embed fixture is another app (ADR 0039 section 10.9).
-if [[ "$mode" == embed ]]; then
+# the embed fixture is another app (ADR 0039 section 10.9). The module fixture is a third app
+# (ADR 0039 section 11.13.3).
+if [[ "$fixture" == modules ]]; then
+  budgets="$repo/perf/budgets-embed-modules.json"
+elif [[ "$mode" == embed ]]; then
   budgets="$repo/perf/budgets-embed.json"
 else
   budgets="$repo/perf/budgets.json"
@@ -270,10 +353,10 @@ if [[ "$mode" == node ]]; then
   wait_for "$origin/healthz" "the web app"
 fi
 
-echo "==> run Playwright (mode $mode)"
+echo "==> run Playwright (mode $mode${fixture:+, fixture $fixture})"
 # In node mode a reverse proxy sends /api to the Go API in production. Here the tests call the API
 # directly. In embed mode the binary serves /api on the page origin.
-E2E_FRONTEND_MODE="$mode" E2E_BASE_URL="$origin" E2E_API_URL="$api_url" E2E_ADMIN_EMAIL="${admin_email:-}" \
+E2E_FRONTEND_MODE="$mode" E2E_FIXTURE="$fixture" E2E_BASE_URL="$origin" E2E_API_URL="$api_url" E2E_ADMIN_EMAIL="${admin_email:-}" \
   E2E_SMTP_PORT="${smtp_port:-}" \
   pnpm exec playwright test --config e2e/playwright.config.ts "$@"
 
