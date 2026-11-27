@@ -18,6 +18,13 @@ $ spinup doctor --quick 2>/dev/null | grep mcp-wired
 ok	mcp-wired	mcp wiring is present
 ```
 
+## Embed mode
+
+The `mcp` module works in embed mode and needs `apikeys`.
+The module has no page of its own.
+The Caddy file has a flush block for `/api/mcp`.
+The Vite dev server proxies `/.well-known` for an app with `mcp`.
+
 ## How the endpoint works
 
 The endpoint is `POST /api/mcp`. It is under `/api/`, so Caddy sends it to the Go API in every frontend mode.
