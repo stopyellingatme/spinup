@@ -253,7 +253,7 @@ $ spinup g service ocr --lang python --dry-run
 update spinup.toml (scaffold)
 ```
 
-The languages are `rust`, `python`, and `node`. The command also writes the Dockerfile and an OpenAPI file.
+The languages are `rust`, `python`, and `bun`. The command also writes the Dockerfile and an OpenAPI file.
 See [Sidecar services](services.md).
 
 ### Make a PDF report
