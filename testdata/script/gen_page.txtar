@@ -73,6 +73,10 @@ cd ..
 exec spinup g resource todo title:string done:bool 'due:date?' 'priority:enum:low|normal|high'
 grep 'import \{ requireUser \} from ''#lib/auth.js'';' web/src/routes/todos/+page.ts
 grep 'requireUser\(user, url\);' web/src/routes/todos/[id]/edit/+page.ts
+exec spinup g page settings/profile --server
+grep 'import \{ requireUser \} from ''#lib/auth.js'';' web/src/routes/settings/profile/+page.ts
+grep 'requireUser\(user, url\);' web/src/routes/settings/profile/+page.ts
+grep '<PageHeader title=\{data.title\} />' web/src/routes/settings/profile/+page.svelte
 cd web
 exec bun --bun run check
 stdout '(?i)\b0 errors\b'
@@ -80,7 +84,4 @@ stdout '(?i)\b0 warnings\b'
 exec bun --bun run build
 exists build/index.html ../api/internal/webdist/dist/index.html
 cd ..
-exec spinup g page settings/profile --server
-grep 'requireUser\(user, url\);' web/src/routes/settings/profile/+page.ts
-grep '<PageHeader title=\{data.title\} />' web/src/routes/settings/profile/+page.svelte
 nonode-check

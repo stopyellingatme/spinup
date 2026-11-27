@@ -132,7 +132,7 @@ See [Accounts and sign-in](auth.md) to add sign-in.
 In embed mode, a page that needs the user waits for the root load:
 
 ```ts
-import { requireUser } from '#lib/auth';
+import { requireUser } from '#lib/auth.js';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ parent, url }) => {
