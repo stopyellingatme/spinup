@@ -53,7 +53,7 @@ func TestGoldenWeb(t *testing.T) {
 func TestWebPins(t *testing.T) {
 	t.Parallel()
 	stack := stackversions.MustLoad()
-	fsys := testutil.RenderPack(t, []string{"base", "api", "web"}, map[string]any{"app_name": "todo", "module": "example.com/todo"})
+	fsys := testutil.RenderPack(t, []string{"base", "api", "web"}, map[string]any{"app_name": "todo", "module": "example.com/todo", "frontend_mode": "node", "package_manager": "pnpm"})
 
 	data, err := fs.ReadFile(fsys, "web/package.json")
 	if err != nil {

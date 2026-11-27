@@ -155,7 +155,7 @@ func TestEmbedSession(t *testing.T) {
 	t.Run("node auth", func(t *testing.T) {
 		t.Parallel()
 		tree := testutil.RenderPack(t, []string{"base", "api", "web", "auth"}, map[string]any{
-			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth",
+			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth", "frontend_mode": "node", "package_manager": "pnpm",
 		})
 		if menu := embedFile(t, tree, "web/src/lib/components/app/user-menu.svelte"); !strings.Contains(menu, `action="/logout"`) {
 			t.Errorf("node user menu lacks the logout form:\n%s", menu)

@@ -114,7 +114,7 @@ func TestAuthPackClasses(t *testing.T) {
 // file of the api pack alone, byte for byte, and that auth and jobs combine.
 func TestAuthOffKeepsAPIMain(t *testing.T) {
 	t.Parallel()
-	base := map[string]any{"app_name": "todo", "module": "example.com/todo"}
+	base := map[string]any{"app_name": "todo", "module": "example.com/todo", "frontend_mode": "node", "package_manager": "pnpm"}
 	without, err := fs.ReadFile(testutil.RenderPack(t, []string{"base", "api", "web"}, base), "api/cmd/api/main.go")
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestAuthOffKeepsAPIMain(t *testing.T) {
 	if bytes.Contains(without, []byte("auth")) {
 		t.Fatal("api/cmd/api/main.go mentions auth without the auth module")
 	}
-	both := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "auth,jobs"}
+	both := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "auth,jobs", "frontend_mode": "embed", "package_manager": "bun"}
 	main, err := fs.ReadFile(testutil.RenderPack(t, []string{"base", "api", "web", "auth", "jobs"}, both), "api/cmd/api/main.go")
 	if err != nil {
 		t.Fatal(err)
