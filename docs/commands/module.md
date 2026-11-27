@@ -81,10 +81,10 @@ If you pass a flag for a module that is already on, the command fails with `it d
 The web app and the Go module are core parts of every app, so they are never "added".
 These flags are listed in `module add --help`, but they only work in `spinup new`:
 `--frontend-mode`, `--package-manager`, `--api-client`, `--shadcn-registry`, and `--module`.
-An app with `--frontend-mode embed` can add `auth`, `flags`, and `live`.
-It cannot add `apikeys`, `billing`, `audit`, or `mcp`.
-Each of these four fails with `cannot use <module> in embed mode`, before the command writes a file.
-See [Embed mode](../embed.md) for the four errors.
+An app with `--frontend-mode embed` can add every web module: `auth`, `flags`, `live`, `apikeys`, `billing`, `audit`, and `mcp`.
+In embed mode, each module renders browser pages and no SvelteKit server files.
+An old locked template version without these browser pages stops the command with `Try: run spinup upgrade`.
+See [Embed mode](../embed.md) for the pages of each module.
 
 ## Preview the change
 

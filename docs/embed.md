@@ -30,12 +30,14 @@ Next: cd web && pnpm check
 | Live data (`live` module) | Yes | Yes |
 | Resource pages (`g resource`) | `+page.server.ts` and `+page.ts` | `+page.ts` and `form.ts`, in the browser |
 | Pages with a load function (`g page --server`) | `+page.server.ts` | `+page.ts`, in the browser |
-| Modules `apikeys`, `billing`, `audit`, `mcp` | Yes | No |
+| API keys (`apikeys` module) | Yes | Yes |
+| Billing (`billing` module) | Yes | Yes |
+| Audit history (`audit` module) | Yes | Yes |
+| MCP server (`mcp` module) | Yes | Yes |
 | Compose services | `api`, `web`, and more | `api` only |
 
 Choose `embed` for a dashboard or a tool where one binary is the goal.
-Choose `node` when the app needs the `apikeys`, `billing`, `audit`, or `mcp` module.
-Choose `node` also when the app needs server-side loading or a Node server.
+Choose `node` when the app needs server-side loading or a Node server.
 
 ## Sign-in, flags, live data, and resources
 
@@ -67,24 +69,45 @@ create web/src/routes/notes/form.ts (scaffold)
 - **Resources.** `spinup g resource` writes the list, new, item, and edit pages as `+page.ts` and `+page.svelte`, with one `form.ts` for each resource. The sidebar link works as in node mode.
 - **Sign-out.** Sign-out stops every live stream of the tab. Then it sends `POST /api/auth/logout`. After a 2xx answer, the page goes to `/login`. If the call fails, the user stays signed in and sees `Sign-out failed.` with the reason.
 
-## What embed cannot do
+## API keys, billing, audit, and MCP
 
-Four modules need a SvelteKit server for their pages, so embed mode refuses them.
-Each refusal happens before the command writes a file.
+Embed mode also holds the `apikeys`, `billing`, `audit`, and `mcp` modules.
+Their pages are browser pages that call the Go API, as the sign-in pages do.
+The Go API checks the session, the roles, and the owner on every call.
 
-| Command | Error |
-| --- | --- |
-| `spinup module add apikeys` | `cannot use apikeys in embed mode: the API key pages require a SvelteKit server` |
-| `spinup module add billing` | `cannot use billing in embed mode: the billing pages require a SvelteKit server` |
-| `spinup module add audit` | `cannot use audit in embed mode: the history pages require a SvelteKit server` |
-| `spinup module add mcp` | `cannot use mcp in embed mode: the module requires apikeys` |
+### API keys
 
-Each error ends with `Try: use --frontend-mode node for <module>`.
-`spinup g resource --audit` gives the audit error in an embed app.
-`spinup new --frontend-mode embed --modules apikeys` gives the same errors.
+The `apikeys` module adds the page `/settings/api-keys` and the admin page `/admin/apikeys`.
+The files are `+page.ts` loads and the client `web/src/lib/apikeys.ts`.
+The settings page keeps the one-time token of a new key in component state only, and clears it when you leave the page or the session changes.
+See [API keys and plans](build/api-keys.md).
 
-An old app can hold a locked template version that has no browser auth pages.
-Then `spinup module add auth` stops before it writes the preview:
+### Billing
+
+The `billing` module adds the public page `/pricing` and the page `/settings/billing`.
+The client is `web/src/lib/billing.ts`, and the root load reads the billing state of a signed-in user.
+After Checkout, the billing page syncs the session, keeps the URL after a 5xx or a network failure, and otherwise removes `session_id` from the URL.
+See [Billing with Stripe](build/billing.md).
+
+### Audit history
+
+The `audit` module has no page of its own.
+`spinup g resource --audit` and `spinup g audit` write the history page `/<resources>/[id]/history` as a `+page.ts` load.
+`spinup destroy resource` removes it.
+See [Audit trail](audit.md).
+
+### MCP
+
+The `mcp` module adds no page.
+It requires `apikeys`, so the API keys page is its browser surface, with a "Connect an AI client" card.
+With the `deploy` module, the Caddyfile holds a `handle /api/mcp` rule.
+See [MCP server](build/mcp.md).
+
+## Old template versions
+
+An old app can hold a locked template version that has no browser pages for a module.
+Then `spinup module add` stops before it writes the preview.
+This guard covers `auth`, `apikeys`, and `billing`, also when another module requires them:
 
 ```text
 cannot add auth in embed mode: the locked templates lack the browser auth pages

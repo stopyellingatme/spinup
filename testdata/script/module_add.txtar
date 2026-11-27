@@ -69,22 +69,29 @@ stdout 'git merge spinup/module-monitoring'
 grep '^modules = .*deploy.*monitoring' .spinup/upgrade/0.0.0-dev/spinup.toml
 grep '"monitoring_profile": "lite"' .spinup/upgrade/0.0.0-dev/spinup.lock
 
-# Embed mode refuses four modules before creating a branch, worktree, or upgrade state (ADR 0039).
+# Embed mode adds apikeys with the browser key pages and no server pages (ADR 0039 section 11).
 cd $WORK
 exec spinup new embedded --frontend-mode embed --modules ci --module example.com/embedded --non-interactive
 cd embedded
 cp spinup.lock $WORK/embed.lock
 cp spinup.toml $WORK/embed.toml
-! exec spinup module add apikeys --yes --non-interactive
-stderr 'cannot use apikeys in embed mode: the API key pages require a SvelteKit server'
-stderr 'Try: use --frontend-mode node for apikeys'
-! exists .spinup/upgrade.json .spinup/upgrade/0.0.0-dev
-exec git branch --list spinup/module-apikeys
-! stdout .
+exec spinup module add apikeys --yes --non-interactive
+stdout 'git merge spinup/module-apikeys'
+exists .spinup/upgrade/0.0.0-dev/web/src/routes/settings/api-keys/+page.ts
+exists .spinup/upgrade/0.0.0-dev/web/src/routes/admin/apikeys/+page.ts
+exists .spinup/upgrade/0.0.0-dev/web/src/lib/apikeys.ts
+! exists .spinup/upgrade/0.0.0-dev/web/src/routes/settings/api-keys/+page.server.ts
+! exists .spinup/upgrade/0.0.0-dev/web/src/lib/server/apikeys.ts
+! exists .spinup/upgrade.json
 exec git status --porcelain
 ! stdout .
 cmp spinup.lock $WORK/embed.lock
 cmp spinup.toml $WORK/embed.toml
+# Drop the review branch and its worktree before the next addition.
+exec git worktree remove --force .spinup/upgrade/0.0.0-dev
+exec git branch -D spinup/module-apikeys
+exec git branch --list 'spinup/*'
+! stdout .
 
 # Adding auth makes a review branch with the browser pages and no server auth files.
 exec spinup module add auth --yes --non-interactive
