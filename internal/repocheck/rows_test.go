@@ -112,6 +112,7 @@ func buildRows() []row {
 		{cat: "F", path: "testdata/script/legacy_guard.txtar", line: `.*`},
 		{cat: "F", path: "testdata/corpus/**", line: `.*`, optional: true},
 		{cat: "F", path: "internal/doctor/quick/webserverfiles*.go", line: `.*`},
+		{cat: "F", path: "internal/webtool/serverfiles*.go", line: `.*`},
 		{cat: "F", path: "internal/testutil/nonode*.go", line: `.*`},
 		{cat: "F", path: "testdata/e2e/web/nonode.sh", line: `.*`},
 		{cat: "F", path: "scripts/ci/nonode/**", line: `.*`},
