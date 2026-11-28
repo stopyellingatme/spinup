@@ -29,7 +29,7 @@ type Ctx struct {
 	Answers map[string]any
 	// Lock is the lock of the step. Migrations do not write it; the runner records IDs.
 	// One exception: an After migration that moves a file can remove the orphan entry of that
-	// file from Lock.Orphans (0008_remove_node_report).
+	// file from Lock.Orphans, and the Files entry of that file (0008_remove_node_report).
 	Lock *manifest.Lock
 	// Runner runs every subprocess (go, gofmt, and similar).
 	Runner exec.Runner
