@@ -62,16 +62,14 @@ stdout '\| python \| fastapi \| 0.162.0 \| 0.163.0 \| yes \|'
 stdout '\| python-pdf \| weasyprint \| 70.0 \| 0.163.0 \| no \|'
 stdout '\| python-pdf \| jinja2 \| 3.1.6 \| 0.163.0 \| no \|'
 stdout '\| python-pdf \| pypdf \| 7.1.1 \| 0.163.0 \| no \|'
-stdout '\| node \| @hono/node-server \| 2.1.11 \| 3.0.0 \| no \|'
-stdout '\| node \| @types/node \| 24.19.2 \| 3.0.0 \| no \|'
 stdout '\| bun \| hono \| 4.13.18 \| 3.0.0 \| no \|'
 stdout '\| bun \| @types/bun \| 1.4.2 \| 3.0.0 \| no \|'
 stdout '\| image \| oven-bun-slim \| 1.4.2-slim \| manual check \| no \|'
 stdout '\| image \| rust \| 1.99.1-alpine3.24 \| manual check \| no \|'
 stdout '\| image \| python \| 3.15.2-slim-trixie \| manual check \| no \|'
 stdout '\| image \| uv \| 0.13.6 \| manual check \| no \|'
-stdout '\| image \| node \| 24-bookworm-slim \| manual check \| no \|'
 stdout '\| image \| distroless-static-debian13 \| nonroot \| manual check \| no \|'
+! stdout 'node'
 ! stdout 'fixture-secret'
 ! stderr .
 
@@ -81,8 +79,8 @@ exec bash scripts/bump-services.sh report
 stdout '\| crate \| axum \| 0.8.9 \| unknown \| no \|'
 stdout '\| python \| fastapi \| 0.162.0 \| unknown \| no \|'
 stdout '\| python-pdf \| weasyprint \| 70.0 \| unknown \| no \|'
-stdout '\| node \| hono \| 4.13.18 \| unknown \| no \|'
 stdout '\| bun \| hono \| 4.13.18 \| unknown \| no \|'
+! stdout 'node'
 ! stdout 'fixture-secret'
 ! stderr .
 exec git status --porcelain
