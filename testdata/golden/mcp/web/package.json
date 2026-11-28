@@ -3,7 +3,6 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "packageManager": "bun@1.4.2",
   "engines": {
     "bun": ">=1.4.2"
   },
@@ -21,13 +20,6 @@
     "gen:client": "bun --bun openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts"
   },
   "dependencies": {
-    "@opentelemetry/api": "1.9.1",
-    "@opentelemetry/api-logs": "0.223.0",
-    "@opentelemetry/exporter-logs-otlp-http": "0.223.0",
-    "@opentelemetry/exporter-trace-otlp-http": "0.223.0",
-    "@opentelemetry/instrumentation-undici": "0.33.0",
-    "@opentelemetry/sdk-node": "0.223.0",
-    "import-in-the-middle": "3.5.2",
     "openapi-fetch": "0.17.0",
     "sveltekit-superforms": "3.0.0",
     "zod": "4.6.6"
@@ -37,11 +29,11 @@
     "@internationalized/date": "3.12.4",
     "@lucide/svelte": "1.49.0",
     "@playwright/test": "1.64.0",
-    "@sveltejs/adapter-node": "6.0.1",
     "@sveltejs/adapter-static": "4.0.1",
     "@sveltejs/kit": "3.1.1",
     "@sveltejs/vite-plugin-svelte": "7.3.1",
     "@tailwindcss/vite": "4.3.3",
+    "@types/bun": "1.4.2",
     "bits-ui": "2.19.5",
     "clsx": "2.1.1",
     "openapi-typescript": "7.13.0",

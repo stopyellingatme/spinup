@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -62,17 +61,6 @@ func TestBunNoNodeGeneratedFiles(t *testing.T) {
 // bunNoNodeWebWords are the terms of the removed node arm (ADR 0041, sections 1.4 and 5.2).
 var bunNoNodeWebWords = []string{"hooks.server", "+page.server", "adapter-node", "Dockerfile.web", "pnpm"}
 
-// bunNoNodeWebAllowed lists the hits that stay until a later step, by output path and term.
-// The shared files web/package.json and web/bun.lock lose adapter-node in ML2 (ADR 0041,
-// section 5.3). The other two hits are lines of the default tree, which M3.5 must keep byte
-// for byte: the build hash list of vite.config.js and the first comment of .dockerignore.
-var bunNoNodeWebAllowed = map[string][]string{
-	"web/package.json":   {"adapter-node"},
-	"web/bun.lock":       {"adapter-node"},
-	"web/vite.config.js": {"pnpm"},
-	"web/.dockerignore":  {"Dockerfile.web"},
-}
-
 // TestBunNoNodeWebPack checks that no file of the web pack names the removed node arm, for
 // each API client, with and without the modules that add web pack files.
 func TestBunNoNodeWebPack(t *testing.T) {
@@ -110,7 +98,7 @@ func TestBunNoNodeWebPack(t *testing.T) {
 					}
 					webFiles++
 					for _, word := range bunNoNodeWebWords {
-						if strings.Contains(string(file.Data), word) && !slices.Contains(bunNoNodeWebAllowed[file.Path], word) {
+						if strings.Contains(string(file.Data), word) {
 							t.Errorf("%s (from %s) holds the removed term %q", file.Path, file.Template, word)
 						}
 					}

@@ -72,8 +72,8 @@ Find the row that matches your task. Run its command. Read the page when the com
 | Read the signed-in user in a page | `await parent()` in `+page.ts`, then `requireUser(user, url)` from `#lib/auth` | [Embed mode](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/embed.md) |
 | Add a shadcn-svelte component. This needs the network. | `spinup g component <name>` | [generate component](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-component.md) |
 | Rebuild the TypeScript client after an OpenAPI change | `spinup g client` | [generate client](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-client.md) |
-| Check the types and run the web tests | `cd web && pnpm run check`, then `cd web && pnpm run test` | [Test your app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/testing.md) |
-| Check the size of the web bundle | `cd web && pnpm run build`, then `spinup doctor --json` | [Web bundle budget](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web-bundle.md) |
+| Check the types and run the web tests | `cd web && bun run check`, then `cd web && bun run test` | [Test your app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/testing.md) |
+| Check the size of the web bundle | `cd web && bun run build`, then `spinup doctor --json` | [Web bundle budget](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web-bundle.md) |
 | Fix the doctor check `client-drift` | `spinup g client` | [Doctor checks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/reference/doctor-checks.md) |
 | Limit a resource to roles | `spinup g resource <name> <field:type>... --role <roles>` | [Roles](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/roles.md) |
 | Share the rows of a resource between users | `spinup g resource <name> <field:type>... --shared` | [Roles](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/roles.md) |

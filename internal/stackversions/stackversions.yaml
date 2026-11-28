@@ -68,6 +68,7 @@ npm:
   "@sveltejs/adapter-static": 4.0.1       # embed mode (M10)
   typescript: 6.0.3                       # NOT 7.x: kit 3.x and svelte-check need ^6
   svelte-check: 4.7.6
+  "@types/bun": 1.4.2                     # types of the bun runtime for vite.config.js and playwright.config.ts; follows the bun pin
   sv: 1.1.1                               # `sv migrate` in upgrade codemods
   pnpm: 12.11.2
   tailwindcss: 4.3.3

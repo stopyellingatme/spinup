@@ -46,7 +46,7 @@ function buildVersion(publicEnv) {
 	for (const dir of ['src', 'static']) {
 		if (existsSync(dir)) walk(dir);
 	}
-	for (const file of ['package.json', 'pnpm-lock.yaml', 'bun.lock', 'vite.config.js']) {
+	for (const file of ['package.json', 'bun.lock', 'vite.config.js']) {
 		if (existsSync(file)) add(file, readFileSync(file));
 	}
 	// A PUBLIC_ value is part of the client code.
