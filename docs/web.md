@@ -167,7 +167,7 @@ The root load in the browser asks the API who the user is (`GET /api/session`), 
 The result is `data.user` in every page, or `null` for a visitor.
 Only a 401 means that nobody is signed in.
 Any other failure hides the pages and shows a card with a retry button.
-Without the `auth` module, `data.user` is always `null`.
+Without the `auth` module, the app has no root load, and `data` has no `user`.
 See [Accounts and sign-in](auth.md) to add sign-in.
 
 ## Guards
@@ -369,8 +369,8 @@ Any variable that starts with `PUBLIC_` goes into the client code.
 Do not put a secret in it.
 
 {: .important }
-Vite reads `PUBLIC_ORIGIN` at build time.
-If the public URL changes, build again with the new value.
+Vite reads `PUBLIC_ORIGIN` at build time. The image build does not set it, so an image holds the default.
+In the browser, the API client uses the origin of the page. A change of the public URL needs no new build.
 
 ## Commands
 
@@ -385,7 +385,7 @@ $ bun --bun run test
 $ bun --bun run build
 ```
 
-Bun has no `--offline` option for `bun install`. Fill the Bun cache first, or use the network.
+With no network, run `bun install --frozen-lockfile --offline`. The Bun cache must already hold each package of `bun.lock`.
 For `bun --bun run test` and the browser tests (`bun --bun run test:e2e`), see [Test your app](build/testing.md).
 
 ## Build and run

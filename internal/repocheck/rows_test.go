@@ -1,12 +1,17 @@
 package repocheck
 
-import "regexp"
-
 // removedStack is the exclusion of row C in Go files (ADR 0041 section 1.3). A Go line that
 // matches it names the removed stack, so the tree-word row does not cover it. The contract
-// pattern is extended with a quoted "node" (a command name such as exec.Command("node")).
+// pattern is extended with a quoted "node" (a command name such as exec.Command("node")), an
+// image or module reference (node:24), an environment variable (NODE_OPTIONS), a path that
+// ends in /node, and an escaped quote (\"node\").
 const removedStack = `(?i)node[ _-]?(mode|server|js|image|build|24|22|20|packages|version|removed)|nodejs|node@|adapter-node|setup-node|sdk-node|oven-node|\bnode\b.{0,24}\b(pnpm|corepack|npm)` +
-	"|[\"'`]node[\"'` ]"
+	"|[\"'`]node[\"'` ]" +
+	"|node:([0-9]|lts|current|latest|alpine|slim)|(?-i:\\bNODE_[A-Z])|/node[\"'` \\\\]|\\\\\"node\\\\\""
+
+// imageRef is the exclusion of row I. The row allows a module name such as "node:crypto". It
+// must not allow an image reference such as "node:lts".
+const imageRef = `\bimage:|\bcontainer:|^\s*FROM\b|node:(lts|current|latest|alpine|slim|bookworm|bullseye|trixie)\b`
 
 // webTerms is removedWebTerms as a row pattern: rows that allow the second guard in the
 // tests and pages that forbid the old web arm use it.
@@ -61,12 +66,6 @@ var ruleProseFiles = []string{
 	"testdata/e2e/web/run.sh",
 	"testdata/golden/**/Dockerfile*",
 	"testdata/script/*.txtar",
-}
-
-// ml12 is a temporary row for one hit that only the main loop can fix (a shared file, a
-// golden tree, or the old perf baseline). The main loop deletes the row when it fixes the line.
-func ml12(path, fragment string) row {
-	return row{cat: "ML12", path: path, line: regexp.QuoteMeta(fragment)}
 }
 
 // allowRows is the allow table of the exit rule (ADR 0041 section 1.3).
@@ -171,7 +170,9 @@ func buildRows() []row {
 		{cat: "G", line: `\[\[-? ?npm "`},
 		{cat: "G", line: `\bnpm\.bun\b`},
 		{cat: "G", line: `registry\.npmjs\.org|www\.npmjs\.com`},
-		{cat: "G", line: `(?i)\bnpm (registry|packages?|inputs|names?|minors?|pins?|version|manifests?)\b|\bnames of npm\b|\brule of npm\b|\bthe npm\s*$`},
+		{cat: "G", line: `(?i)\bnpm (registry|packages?|inputs|names?|minors?|pins?|manifests?)\b|\bnames of npm\b|\brule of npm\b|\bthe npm\s*$`},
+		// "npm version" is also a command of the npm tool, so only this error text may hold it.
+		{cat: "G", path: "internal/migrate/0001_web_svmigrate.go", line: `parse npm version %q`},
 		{cat: "G", path: "**/*.go", line: `\bNPM(Version)?\b|\bnpmMajor\b`},
 		{cat: "G", path: "internal/stackversions/stackversions.yaml", line: `^npm:`},
 		{cat: "G", path: "internal/stackversions/*.go", line: `"npm"|\bNPM package\b`},
@@ -192,7 +193,7 @@ func buildRows() []row {
 		{cat: "H", path: "testdata/e2e/monitoring/run.sh", line: `jobs\+=\(tempo node cadvisor`},
 
 		// I: the Node-compatible names that bun implements.
-		{cat: "I", line: `["']node:[a-z_/]+["']`},
+		{cat: "I", line: `["']node:[a-z_/]+["']`, not: imageRef},
 		{cat: "I", line: `@types/node`},
 
 		// J: generated or vendored lines.
@@ -204,17 +205,5 @@ func buildRows() []row {
 	for _, f := range ruleProseFiles {
 		rows = append(rows, row{cat: "F", path: f, line: ruleProse})
 	}
-	return append(rows, ml12Rows...)
-}
-
-// ml12Rows are the hits that the main loop fixes (ML12). Each row is one line.
-var ml12Rows = []row{
-	// The README table holds the numbers of the old node baseline. The fix needs the new one.
-	ml12("README.md", "The web numbers come from one Node process."),
-	// The old perf baseline (ML8 writes the bun baseline).
-	ml12("perf/baseline/apple-m1-max.*", "pnpm build (vite build with adapter-node and precompress)"),
-	ml12("perf/baseline/apple-m1-max.*", "node --import <instrumentation> build (the start command of Dockerfile.web), NODE_ENV=production"),
-	ml12("perf/baseline/apple-m1-max.*", "ps RSS of the Node process"),
-	ml12("perf/baseline/apple-m1-max.*", "against one Node process; one new Node server for each sample"),
-	ml12("perf/baseline/apple-m1-max.json", `"node": "v24.22.2",`),
+	return rows
 }

@@ -55,7 +55,7 @@ const maxReport = 50
 // covers a hit when the path matches the glob, the line regexp has a match that contains the
 // hit, and the line does not match the not regexp.
 type row struct {
-	cat  string // the category of ADR 0041 section 1.3 (A to K), or ML12
+	cat  string // the category of ADR 0041 section 1.3 (A to K)
 	path string // a glob with ** for any number of directories; "" matches every path
 	line string // a regexp; a match of it must contain the hit
 	not  string // a regexp; a line that matches it is not covered by this row
@@ -251,10 +251,9 @@ func readRepo() ([]trackedFile, string, error) {
 	return files, "", nil
 }
 
-// webTermRow reports whether a row may allow a removed web term: the rows D, E, and F, and the
-// temporary ML12 rows.
+// webTermRow reports whether a row may allow a removed web term: the rows D, E, and F.
 func webTermRow(r compiledRow) bool {
-	return r.cat == "D" || r.cat == "E" || r.cat == "F" || r.cat == "ML12"
+	return r.cat == "D" || r.cat == "E" || r.cat == "F"
 }
 
 // scanResult holds the failures of both guards and the number of hits of each row.
@@ -354,7 +353,7 @@ func TestAllowRowsAreLive(t *testing.T) {
 }
 
 // TestNoRemovedWebTerms is the second guard of ADR 0041 section 1.4. A removed web term may
-// appear only where a row of the categories D, E, or F (or a temporary ML12 row) covers it.
+// appear only where a row of the categories D, E, or F covers it.
 func TestNoRemovedWebTerms(t *testing.T) {
 	if failures := scan(t).webFailures; len(failures) > 0 {
 		report(t, "name a removed web term with no row of the categories D, E, or F (ADR 0041 section 1.4).\n"+
@@ -384,6 +383,13 @@ func TestRowsStayNarrow(t *testing.T) {
 		{"internal/templates/packs/web/files/web/package.json.tmpl", `    "start": "node build/index.js",`},
 		{"internal/templates/packs/web/files/web/svelte.config.js", `import adapter from '@sveltejs/adapter-node';`},
 		{"internal/gen/service/templates/bun/Dockerfile", `CMD ["node", "server.js"]`},
+		{"internal/build/image.go", `const webBase = "FROM node:24-alpine AS build\n"`},
+		{"internal/build/image.go", `cmd.Env = append(cmd.Env, "NODE_OPTIONS=--max-semi-space-size=16")`},
+		{"internal/build/web.go", `bin := "/usr/local/bin/node"`},
+		{"internal/build/image.go", `const start = "CMD [\"node\", \"build/index.js\"]"`},
+		{"internal/templates/packs/deploy/files/deploy/compose.yml.tmpl", `    image: "node:lts"`},
+		{".github/workflows/ci.yml", `    container: 'node:current'`},
+		{".github/workflows/release.yml", `      - run: npm version --no-git-tag-version "$TAG"`},
 		{"docs/commands/dev.md", "Run `pnpm dev` in the web directory."},
 		{"docs/commands/test.md", "Run `npx playwright test`."},
 		{"docs/get-started/install.md", "Install Node.js 24 first."},
@@ -452,8 +458,8 @@ func TestGlobRegexp(t *testing.T) {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if !regexp.MustCompile(`^([A-K]|ML12)$`).MatchString(k) {
-			t.Errorf("a row has the category %q. Use A to K or ML12.\nTry: fix the category of the row", k)
+		if !regexp.MustCompile(`^[A-K]$`).MatchString(k) {
+			t.Errorf("a row has the category %q. Use A to K.\nTry: fix the category of the row", k)
 		}
 	}
 }

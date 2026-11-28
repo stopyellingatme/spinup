@@ -125,6 +125,9 @@ If you edited `web/package.json`, the merge can conflict. Resolve the conflict i
 - Take the new `scripts` and the new `engines` (`"bun": ">=1.4.2"`). Each new script starts with `bun --bun`.
 - Delete `packageManager`, `@sveltejs/adapter-node`, and the server packages of OpenTelemetry (`@opentelemetry/sdk-node`, `@opentelemetry/exporter-trace-otlp-http`, `@opentelemetry/instrumentation-undici`, `@opentelemetry/api`, and `import-in-the-middle`).
 
+The upgrade does not refresh `web/bun.lock` when `web/package.json` has a conflict.
+After you resolve the conflict, run `bun install` in `web/` of the upgrade worktree. It writes the lockfile for your dependencies.
+
 Then run `spinup upgrade --continue --yes` from the main checkout.
 
 ## Step 3: regenerate the generated pages
@@ -370,6 +373,7 @@ $ spinup build
 ```
 
 `bun install --frozen-lockfile` can run on top of the old `node_modules`.
+If `web/node-removed/` holds a test file (`*.test.ts`), `bun --bun run test` also runs that file, and the file fails. Delete the old test files in `web/node-removed/` first.
 
 Migrate each database once. The first run moves the rows of the module migrations to their own version table.
 
@@ -458,8 +462,9 @@ Try: deploy the previous source with the old spinup binary, or deploy a new rele
 ```
 
 A rollback between two releases from after the move works as before.
-The PostgreSQL maintenance commands, the in-place PostgreSQL upgrade, and the in-place backup restore also stop while the live release has a `web` container.
+The major PostgreSQL upgrade (`pg-major-upgrade`), the in-place PostgreSQL upgrade, and the in-place backup restore also stop while the live release has a `web` container.
 Their `Try:` line is `run spinup deploy first`.
+The minor PostgreSQL upgrade (`pg-minor-upgrade`) still runs, because it restarts only the database.
 
 ## Check list
 

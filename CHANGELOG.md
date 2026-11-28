@@ -17,7 +17,7 @@ Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and 
 - `spinup g service --lang node` fails. Use `--lang bun`. An old Node service must move to bun before `spinup ci services` and `spinup ci test-service` accept it.
 - `compat.json` has the key `bun` in place of `node`, and the stack file has no `node` and no `pnpm` pin.
 - Reset links in the form `/reset/<token>` stop working, because the Node server that served them is gone. The new link is `<origin>/reset/confirm#<token>`. A user who holds an old link requests a new one.
-- A rollback to a release that has a `web` container fails before it changes the VM. Pg maintenance, the pg_upgrade flow, and the in-place backup restore also refuse while the live release holds a `web` image. Run `spinup deploy` first.
+- A rollback to a release that has a `web` container fails before it changes the VM. The major PostgreSQL upgrade, the pg_upgrade flow, and the in-place backup restore also refuse while the live release holds a `web` image. Run `spinup deploy` first.
 - The perf suites no longer measure the Node server. The metrics `web_ssr_rps_page`, `web_ssr_rps_login`, `web_latency_*`, `web_ttfb_page`, `web_idle_rss`, `web_rss_after_load`, `web_start_to_healthz`, and `web_api_requests_per_page` are gone.
 - An existing app that uses Node mode or pnpm stops most commands, until it moves. The commands `spinup upgrade` and `spinup doctor` still run. Run `spinup upgrade`. The codemods `0007_remove_node` and `0008_remove_node_report` drop the answers and move the server files to `web/node-removed/`. Then follow `docs/upgrade/remove-node.md`.
 
