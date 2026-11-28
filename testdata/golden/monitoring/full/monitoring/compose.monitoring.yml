@@ -335,7 +335,7 @@ services:
           memory: 64m
 
 networks:
-  # The app network of compose.edge.yml: api, web, and Caddy.
+  # The app network of compose.edge.yml: api and Caddy.
   app:
     name: todo-app
     external: true

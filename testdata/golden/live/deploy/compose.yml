@@ -41,7 +41,7 @@ services:
       - /opt/todo/secrets:/run/secrets:ro
     networks:
       app:
-        # Caddy and the web service reach this color as api-<color>. The plain name `api`
+        # Caddy reaches this color as api-<color>. The plain name `api`
         # resolves to both colors during a switch, so never use it on the shared network.
         aliases:
           - api-${SPINUP_COLOR}

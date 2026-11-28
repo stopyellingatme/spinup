@@ -105,7 +105,8 @@ func TestWebPresenceIgnoresShadcn(t *testing.T) {
 		}
 	}
 	apiOnly := read([]string{"base", "api", "deploy"}, nil)
-	for _, name := range files {
+	// The Caddyfile is the same with and without the web pack: the API serves the web app.
+	for _, name := range files[:2] {
 		if apiOnly[name] == base[name] {
 			t.Errorf("%s is the same with and without the web pack", name)
 		}
