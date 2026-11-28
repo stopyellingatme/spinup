@@ -39,8 +39,8 @@ func TestPrepareTestsAction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := action.Inputs["warm"].Default; got != "go node bun" {
-		t.Errorf("input warm defaults to %q, want %q\nTry: set the default of warm to go node bun", got, "go node bun")
+	if got := action.Inputs["warm"].Default; got != "go bun" {
+		t.Errorf("input warm defaults to %q, want %q\nTry: set the default of warm to go bun", got, "go bun")
 	}
 	if got := action.Inputs["tools"].Default; !strings.Contains(" "+got+" ", " bun ") {
 		t.Errorf("input tools defaults to %q, which does not install bun\nTry: add bun to the default of tools", got)

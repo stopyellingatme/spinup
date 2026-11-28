@@ -148,10 +148,10 @@ cd old
 exec sh $WORK/stale-lock.sh 0.0.1
 exec git commit -qam 'Lock the stale template version'
 ! exec spinup module add auth --yes --non-interactive
-stderr 'cannot add auth in embed mode: the locked templates lack the browser auth pages'
+stderr 'cannot add auth to this app: the locked templates lack the browser auth pages'
 stderr 'Try: run spinup upgrade, then repeat the module addition'
 ! exec spinup module add live --yes --non-interactive
-stderr 'cannot add auth in embed mode: the locked templates lack the browser auth pages'
+stderr 'cannot add auth to this app: the locked templates lack the browser auth pages'
 ! exists .spinup/upgrade.json .spinup/upgrade
 exec git branch --list 'spinup/*'
 ! stdout .
@@ -177,10 +177,10 @@ cd old3
 exec sh $WORK/stale-lock.sh 0.0.3
 exec git commit -qam 'Lock the stale template version'
 ! exec spinup module add apikeys --yes --non-interactive
-stderr 'cannot add apikeys in embed mode: the locked templates lack the browser apikeys pages'
+stderr 'cannot add apikeys to this app: the locked templates lack the browser apikeys pages'
 stderr 'Try: run spinup upgrade, then repeat the module addition'
 ! exec spinup module add mcp --yes --non-interactive
-stderr 'cannot add apikeys in embed mode: the locked templates lack the browser apikeys pages'
+stderr 'cannot add apikeys to this app: the locked templates lack the browser apikeys pages'
 ! exists .spinup/upgrade.json .spinup/upgrade
 exec git branch --list 'spinup/*'
 ! stdout .
@@ -195,7 +195,7 @@ cd old4
 exec sh $WORK/stale-lock.sh 0.0.4
 exec git commit -qam 'Lock the stale template version'
 ! exec spinup module add billing --yes --non-interactive
-stderr 'cannot add billing in embed mode: the locked templates lack the browser billing pages'
+stderr 'cannot add billing to this app: the locked templates lack the browser billing pages'
 stderr 'Try: run spinup upgrade, then repeat the module addition'
 ! exists .spinup/upgrade.json .spinup/upgrade
 exec git branch --list 'spinup/*'
