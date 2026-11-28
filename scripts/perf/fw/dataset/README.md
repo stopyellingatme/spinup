@@ -44,7 +44,10 @@ Copy `mappings/spinup.json` and change these keys.
 ## How a framework author supplies a seed command
 
 1. Start the app and PostgreSQL with a new empty database, the fixed secret keys that the measured container shares, and the `seed_env` of the mapping.
-2. Run the seed command. It signs up and signs in 100 users with the same password, loads the notes, writes the cookie file, stops the app, and copies the database to the template `bench_seed`.
+2. Run the seed command. It signs up and signs in 100 users with the same password, loads the notes, writes the cookie file, stops the app, runs `VACUUM (FREEZE, ANALYZE)` and then `VACUUM (FREEZE)`, and copies the database to the template `bench_seed`.
+   The vacuum comes before the copy. It sets the hint bits and the all-visible flags, so the first read of a page after a restore writes no WAL.
+   PostgreSQL 18 has data checksums on by default. A hint bit on a page then writes a full page image of 8 KB.
+   The second pass is needed: the first pass ends with `ANALYZE`, which adds new rows to `pg_statistic`, and the first plan reads them and sets their hint bits.
 
 ```
 python3 -m fw.dataset.seed seed --base-url http://127.0.0.1:8080 --mapping spinup \
@@ -82,10 +85,19 @@ The checks run in this order. The first failure stops the run and writes the fai
    The monitor role is required (`--monitor-role`). The checker connects as this role, and the app must use another role.
    The window must show at least one list query (a `SELECT` on the table with `LIMIT`) for each request. Zero list queries fail the run.
    Statements for each request must be at most 6. The checker also reads transactions for each request from `pg_stat_database`
-   and WAL bytes from `pg_stat_wal`, each after a pause of 1.5 s. A framework with more than 100 WAL bytes for each request has the label `writes on each request`.
+   and WAL bytes from `pg_stat_wal`, each after a pause of 1.5 s.
+   The WAL label uses the net WAL. The WAL position is cluster wide, so other work can add WAL to a window.
+   For example, the first autovacuum of the template databases writes about 300 KB once, in the first minute of a new server.
+   The checker therefore sends the 1,000 requests in two windows, one after the other. The raw value is the lower of the two.
+   A burst of background WAL falls in one window only. A write on each request shows in both.
+   After the two windows, the checker measures an idle window: no requests, the same length, the same pauses, and the same checker sessions.
+   The net value is the raw value minus the idle value, and never below 0.
+   A framework with more than 100 net WAL bytes for each request has the label `writes on each request`. Other frameworks have the label `read only`.
 7. The plan: the list query of the app (it must exist) and the neutral query uses an index scan on `(user_id, id)` with a `Limit` step.
 
 The result file has the checks, the normalised SQL with the call counts and the rows (from `pg_stat_statements`), the rows for each request, the `EXPLAIN` text, the protocol, and the label.
+The WAL keys are `wal_window_seconds`, `wal_bytes_windows` (the two request windows), `wal_bytes_window_raw`, `wal_bytes_window_idle`, `wal_bytes_window_net`, and `wal_bytes_per_request_raw`, `_idle`,
+and `wal_bytes_per_request` (the net value, the one that the label uses).
 The transaction count leaves out the 4 sessions of the checker between the two reads. The error is below one transaction in the window.
 
 ## Tests
