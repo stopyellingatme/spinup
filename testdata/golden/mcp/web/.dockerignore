@@ -1,4 +1,4 @@
-# Managed by spinup. deploy/Dockerfile.web builds with web/ as the context.
+# Managed by spinup. deploy/Dockerfile.api builds the web app with web/ as a build context.
 node_modules
 .svelte-kit
 build

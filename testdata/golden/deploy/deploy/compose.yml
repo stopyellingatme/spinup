@@ -8,10 +8,9 @@
 # spinup deploy sets these variables:
 #   SPINUP_COLOR    blue or green
 #   API_IMAGE       todo-api:<release-id>
-#   WEB_IMAGE       todo-web:<release-id>
 #   PUBLIC_ORIGIN   public_url of the environment in spinup.toml
 #   DEPLOY_UID, DEPLOY_GID   the deploy user on the VM, which owns /opt/todo/secrets
-#   API_REPLICAS, API_CPUS, API_MEMORY, WEB_REPLICAS, WEB_CPUS, WEB_MEMORY
+#   API_REPLICAS, API_CPUS, API_MEMORY
 #                   from deploy/environments/<env>.toml
 name: todo-${SPINUP_COLOR:?spinup deploy sets SPINUP_COLOR to blue or green}
 
@@ -42,7 +41,7 @@ services:
       - /opt/todo/secrets:/run/secrets:ro
     networks:
       app:
-        # Caddy and the web service reach this color as api-<color>. The plain name `api`
+        # Caddy reaches this color as api-<color>. The plain name `api`
         # resolves to both colors during a switch, so never use it on the shared network.
         aliases:
           - api-${SPINUP_COLOR}
@@ -60,42 +59,6 @@ services:
           cpus: "${API_CPUS:-1.0}"
           memory: ${API_MEMORY:-512m}
     stop_grace_period: 20s
-    restart: unless-stopped
-    logging: *logging
-
-  web:
-    image: ${WEB_IMAGE:?spinup deploy sets WEB_IMAGE} # spinup:allow unpinned-image spinup deploy sets the release tag, never latest
-    user: node
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    tmpfs:
-      - /tmp
-    environment:
-      # The API of the same color. The build bakes PUBLIC_ORIGIN into the image (ADR 0002 rule 2).
-      API_URL: http://api-${SPINUP_COLOR}:8080
-      # Caddy writes the client address to X-Forwarded-For. With XFF_DEPTH 1, adapter-node reads the
-      # last entry, which is the one that Caddy wrote. hooks.server.ts sends it to the API, which
-      # limits the auth routes for each client. Behind a CDN, set XFF_DEPTH to 2 (docs/deploy.md).
-      ADDRESS_HEADER: X-Forwarded-For
-      XFF_DEPTH: "1"
-    networks:
-      app:
-        aliases:
-          - web-${SPINUP_COLOR}
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-      interval: 5s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
-    deploy:
-      replicas: ${WEB_REPLICAS:-1}
-      resources:
-        limits:
-          cpus: "${WEB_CPUS:-1.0}"
-          memory: ${WEB_MEMORY:-512m}
-    stop_grace_period: 25s
     restart: unless-stopped
     logging: *logging
 

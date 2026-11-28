@@ -103,6 +103,8 @@ Without a terminal, it needs `--yes`.
 
 The worktree is `.spinup/upgrade/<target>` and the branch is `spinup/upgrade-<target>`.
 Each step commits the template changes and the lock as separate commits.
+If a codemod or `go fix` rewrites a generator file that you did not edit, the lock commit records the new hash of that file.
+`spinup destroy` then still deletes the file.
 
 Before verification, the upgrade regenerates billing, API keys, flags, and roles from `spinup.toml` for your modules.
 It rebuilds MCP registrations from the tool files in `api/internal/mcp/` and records the generated hashes in `spinup.lock`.
@@ -156,9 +158,10 @@ An upgrade does these things in the worktree, in this order:
 1. It runs the codemods that belong before the template change. A codemod is a small script that rewrites your code for a new version. Each one prints its ID and a description, and the lock records it, so it runs once.
 2. It applies the template changes to the files, then runs the codemods that belong after them.
 3. It runs `go mod tidy`, which can need the network for modules that are not cached.
-4. If the app has `web/package.json`, it runs `pnpm install --lockfile-only` in `web/` to refresh the lockfile. If `web/package.json` has a conflict, it skips this. Run `pnpm install` after you fix the conflict.
+4. If the app has `web/package.json`, it runs `bun install --lockfile-only` in `web/` to refresh the lockfile. If `web/package.json` has a conflict, it skips this. Run `bun install` after you fix the conflict.
 5. It runs `go fix ./...` in `api/` and commits those changes on their own.
-6. It checks the result: `go build`, `go vet`, and `go test` in `api/`, then every local doctor check.
+6. If the app has `api/sqlc.yaml` and a query, it runs `sqlc generate` in `api/`, as `spinup db sqlc` does. New kit migrations can change the schema, so the old query code can be stale. The step commits changed output on its own. If sqlc fails, fix the cause in the worktree and run `spinup upgrade --continue --yes`. That command runs the step again.
+7. It checks the result: `go build`, `go vet`, and `go test` in `api/`, then every local doctor check.
 
 If a check fails, the commits stay in the worktree.
 Fix the code there and run `spinup upgrade --continue --yes` to check again.

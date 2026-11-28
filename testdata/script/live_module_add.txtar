@@ -1,6 +1,6 @@
 # Add live to an app with auth (ADR 0033 section 11.6).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/pnpm
+exec chmod +x tools/go tools/bun
 env PATH=$WORK/tools:$PATH
 
 exec spinup new retrofit --modules auth --module example.com/retrofit --non-interactive
@@ -57,6 +57,6 @@ case "$*" in
 esac
 exit 0
 
--- tools/pnpm --
+-- tools/bun --
 #!/bin/sh
 exit 0

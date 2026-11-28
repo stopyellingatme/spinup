@@ -15,12 +15,12 @@ devloop                 # spinup dev needs Unix process groups
 doctest                 # runs the docs code blocks with Unix tools and a generated app
 gen/newapp              # needs a warm module cache for the generated app
 gen/openapi             # needs oapi-codegen from the module cache
-gen/resource            # golden trees for a generated app and pnpm
+gen/resource            # golden trees for a generated app and bun
 maintain/pg             # sh scripts and a remote shell fake
 maintain/pgupgrade      # sh scripts
 plugin/rpc              # builds plugin test binaries without the .exe suffix
 remote                  # SSH control sockets need a short Unix path; the tests use /tmp and sh scripts as ssh
 server                  # server commands require WSL2 on Windows
-templates               # generated app goldens, pnpm, sh, and server bootstrap
-testutil/scripttest     # txtar scripts use sh, git, and pnpm; the run is too slow
+templates               # generated app goldens, bun, sh, and server bootstrap
+testutil/scripttest     # txtar scripts use sh, git, and bun; the run is too slow
 upgrade                 # the Git root check fails on 8.3 short temp paths (RUNNER~1); Unix file modes; offline matrix

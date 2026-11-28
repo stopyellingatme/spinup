@@ -25,7 +25,7 @@ func commandGenerator(commands []gen.Command, files ...vfs.File) gen.Generator {
 }
 
 var addDialog = []gen.Command{
-	{Dir: "web", Argv: []string{"pnpm", "dlx", "shadcn-svelte@1.7.0", "add", "dialog", "--yes"}},
+	{Dir: "web", Argv: []string{"bunx", "--bun", "shadcn-svelte@1.7.0", "add", "dialog", "--yes"}},
 	{Argv: []string{"echo", "two words"}},
 }
 
@@ -33,7 +33,7 @@ func TestCommandsRunAfterWriteBeforePostSteps(t *testing.T) {
 	t.Parallel()
 	root := rootForTest(t)
 	fake := &exec.Fake{}
-	fake.Expect("pnpm", "dlx", "shadcn-svelte@1.7.0", "add", "dialog", "--yes").Return("added dialog\n", "", 0)
+	fake.Expect("bunx", "--bun", "shadcn-svelte@1.7.0", "add", "dialog", "--yes").Return("added dialog\n", "", 0)
 	fake.Expect("echo", "two words").Return("", "", 0)
 	fake.Expect("go", "tool", "-modfile=tools.mod", "sqlc", "generate").Return("", "", 0)
 	var out bytes.Buffer
@@ -80,7 +80,7 @@ func TestCommandsPreview(t *testing.T) {
 				}
 				return
 			}
-			want := "run pnpm dlx shadcn-svelte@1.7.0 add dialog --yes (in web)\nrun echo 'two words' (in .)\n"
+			want := "run bunx --bun shadcn-svelte@1.7.0 add dialog --yes (in web)\nrun echo 'two words' (in .)\n"
 			if out.String() != want {
 				t.Fatalf("preview %q, want %q", out.String(), want)
 			}
@@ -95,9 +95,9 @@ func TestCommandFailureKeepsFiles(t *testing.T) {
 		expect func(*exec.Fake)
 		want   string
 	}{
-		{"exit code", func(f *exec.Fake) { f.Expect("pnpm").Return("", "registry unreachable", 1) }, "registry unreachable"},
-		{"not found", func(f *exec.Fake) { f.Expect("pnpm").Fail(&exec.NotFoundError{Name: "pnpm"}) }, `command "pnpm" was not found.`},
-		{"other", func(f *exec.Fake) { f.Expect("pnpm").Fail(errors.New("boom")) }, "boom"},
+		{"exit code", func(f *exec.Fake) { f.Expect("bunx").Return("", "registry unreachable", 1) }, "registry unreachable"},
+		{"not found", func(f *exec.Fake) { f.Expect("bunx").Fail(&exec.NotFoundError{Name: "bunx"}) }, `command "bunx" was not found.`},
+		{"other", func(f *exec.Fake) { f.Expect("bunx").Fail(errors.New("boom")) }, "boom"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -107,7 +107,7 @@ func TestCommandFailureKeepsFiles(t *testing.T) {
 			g := commandGenerator(addDialog[:1], vfs.File{Path: "web/a.txt", Data: []byte("a\n"), Class: "scaffold"})
 			_, err := Run(context.Background(), g, nil, nil, Options{Root: root, Runner: fake})
 			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Count(err.Error(), "Try:") != 1 ||
-				!strings.Contains(err.Error(), "Try: correct the problem, then run pnpm dlx shadcn-svelte@1.7.0 add dialog --yes in web by hand") {
+				!strings.Contains(err.Error(), "Try: correct the problem, then run bunx --bun shadcn-svelte@1.7.0 add dialog --yes in web by hand") {
 				t.Fatalf("error %v", err)
 			}
 			if _, err := os.Stat(filepath.Join(root, "web", "a.txt")); err != nil {
@@ -126,9 +126,9 @@ func TestCommandFailureKeepsFiles(t *testing.T) {
 func TestInvalidCommands(t *testing.T) {
 	t.Parallel()
 	for _, c := range []gen.Command{
-		{Dir: "../web", Argv: []string{"pnpm"}},
-		{Dir: "/web", Argv: []string{"pnpm"}},
-		{Dir: "web/", Argv: []string{"pnpm"}},
+		{Dir: "../web", Argv: []string{"bunx"}},
+		{Dir: "/web", Argv: []string{"bunx"}},
+		{Dir: "web/", Argv: []string{"bunx"}},
 		{Dir: "web"},
 		{Dir: "web", Argv: []string{""}},
 	} {

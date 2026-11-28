@@ -30,10 +30,12 @@ func TestDetectLang(t *testing.T) {
 		{"python", []string{"pyproject.toml", "uv.lock"}, "python"},
 		{"python without lock", []string{"pyproject.toml"}, "none"},
 		{"lock without python", []string{"uv.lock"}, "none"},
-		{"node", []string{"package.json"}, "node"},
+		{"bun", []string{"package.json", "bun.lock"}, "bun"},
+		{"package without lock", []string{"package.json"}, "none"},
+		{"lock without package", []string{"bun.lock"}, "none"},
 		{"rust precedence", []string{"Cargo.toml", "pyproject.toml", "uv.lock", "package.json"}, "rust"},
 		{"python precedence", []string{"pyproject.toml", "uv.lock", "package.json"}, "python"},
-		{"incomplete python and node", []string{"pyproject.toml", "package.json"}, "node"},
+		{"incomplete python and bun", []string{"pyproject.toml", "package.json"}, "none"},
 		{"unknown", []string{"Dockerfile"}, "none"},
 		{"empty", nil, "none"},
 	} {
@@ -67,13 +69,13 @@ func TestServicesMatrix(t *testing.T) {
 		config string
 		want   string
 	}{
-		{"declaration order", serviceTable("zebra", 8101) + serviceTable("alpha", 8102) + serviceTable("nodeapp", 8103) + serviceTable("custom", 8104), `{"include":[{"name":"zebra","lang":"rust"},{"name":"alpha","lang":"python"},{"name":"nodeapp","lang":"node"},{"name":"custom","lang":"none"}]}`},
+		{"declaration order", serviceTable("zebra", 8101) + serviceTable("alpha", 8102) + serviceTable("bunapp", 8103) + serviceTable("custom", 8104), `{"include":[{"name":"zebra","lang":"rust"},{"name":"alpha","lang":"python"},{"name":"bunapp","lang":"bun"},{"name":"custom","lang":"none"}]}`},
 		{"no services", "", `{"include":[]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := serviceProject(t, tc.config)
-			for _, name := range []string{"zebra/Cargo.toml", "alpha/pyproject.toml", "alpha/uv.lock", "nodeapp/package.json", "undeclared/Cargo.toml"} {
+			for _, name := range []string{"zebra/Cargo.toml", "alpha/pyproject.toml", "alpha/uv.lock", "bunapp/package.json", "bunapp/bun.lock", "undeclared/Cargo.toml"} {
 				writeServiceFile(t, filepath.Join(root, "services", name), "")
 			}
 			doc, err := ci.Matrix(root)
@@ -94,7 +96,7 @@ func TestServicesMatrix(t *testing.T) {
 func TestServiceDockerfileGolden(t *testing.T) {
 	t.Parallel()
 	stack := stackversions.MustLoad()
-	for _, lang := range []string{"rust", "python", "node"} {
+	for _, lang := range []string{"rust", "python"} {
 		t.Run(lang, func(t *testing.T) {
 			t.Parallel()
 			got, err := ci.TestDockerfile(lang, stack)
@@ -120,7 +122,7 @@ func TestServiceDockerfileUsesSuppliedPins(t *testing.T) {
 	}{
 		{"rust", []string{"rust"}},
 		{"python", []string{"python", "uv"}},
-		{"node", []string{"node"}},
+		{"bun", []string{"oven-bun-slim"}},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
 			t.Parallel()
@@ -130,7 +132,6 @@ func TestServiceDockerfileUsesSuppliedPins(t *testing.T) {
 				image.Tag = "custom"
 				stack.Images[name] = image
 			}
-			stack.NPM["pnpm"] = "99.1.2"
 			got, err := ci.TestDockerfile(tc.lang, stack)
 			if err != nil {
 				t.Fatal(err)
@@ -140,9 +141,6 @@ func TestServiceDockerfileUsesSuppliedPins(t *testing.T) {
 					t.Fatalf("Dockerfile does not use the supplied %s pin:\n%s", name, got)
 				}
 			}
-			if tc.lang == "node" && !strings.Contains(got, "pnpm@99.1.2") {
-				t.Fatalf("Dockerfile does not use the supplied pnpm pin:\n%s", got)
-			}
 		})
 	}
 }
@@ -151,7 +149,7 @@ func TestServiceDockerfileErrors(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, lang, missingImage, want string
-		nilStack, missingPNPM          bool
+		nilStack                       bool
 	}{
 		{name: "missing stack", lang: "rust", nilStack: true, want: "stack pins are missing"},
 		{name: "unsupported", lang: "go", want: "no test Dockerfile"},
@@ -159,16 +157,12 @@ func TestServiceDockerfileErrors(t *testing.T) {
 		{name: "rust image", lang: "rust", missingImage: "rust", want: "rust"},
 		{name: "python image", lang: "python", missingImage: "python", want: "python"},
 		{name: "uv image", lang: "python", missingImage: "uv", want: "uv"},
-		{name: "node image", lang: "node", missingImage: "node", want: "node"},
-		{name: "pnpm version", lang: "node", missingPNPM: true, want: "pnpm pin is missing"},
+		{name: "bun image", lang: "bun", missingImage: "oven-bun-slim", want: "oven-bun-slim"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			stack := stackversions.MustLoad()
 			delete(stack.Images, tc.missingImage)
-			if tc.missingPNPM {
-				delete(stack.NPM, "pnpm")
-			}
 			if tc.nilStack {
 				stack = nil
 			}
@@ -213,15 +207,18 @@ func TestRunServiceTests(t *testing.T) {
 	}{
 		{"rust", "Cargo.toml"},
 		{"python", "pyproject.toml"},
-		{"node", "package.json"},
+		{"bun", "package.json"},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
 			t.Parallel()
 			root := serviceProject(t, serviceTable("ocr", 8101))
 			dir := filepath.Join(root, "services", "ocr")
 			writeServiceFile(t, filepath.Join(dir, tc.manifest), "original manifest\n")
-			if tc.lang == "python" {
+			switch tc.lang {
+			case "python":
 				writeServiceFile(t, filepath.Join(dir, "uv.lock"), "original lock\n")
+			case "bun":
+				writeServiceFile(t, filepath.Join(dir, "bun.lock"), "original lock\n")
 			}
 			writeServiceFile(t, filepath.Join(dir, "Dockerfile"), "original Dockerfile\n")
 			before := serviceTree(t, root)
@@ -399,7 +396,7 @@ const pdfAptLine = "RUN apt-get update && apt-get install -y --no-install-recomm
 func TestDockerfileFor(t *testing.T) {
 	t.Parallel()
 	stack := stackversions.MustLoad()
-	for _, lang := range []string{"rust", "python", "node"} {
+	for _, lang := range []string{"rust", "python", "bun"} {
 		for _, variant := range []string{"", "service", "other"} {
 			t.Run(lang+"/"+variant, func(t *testing.T) {
 				t.Parallel()
@@ -432,7 +429,7 @@ func TestDockerfileFor(t *testing.T) {
 			t.Fatalf("pdf Dockerfile = %q, want the python Dockerfile with the apt line after FROM", got)
 		}
 	})
-	for _, lang := range []string{"rust", "node"} {
+	for _, lang := range []string{"rust", "bun"} {
 		t.Run("pdf needs python/"+lang, func(t *testing.T) {
 			t.Parallel()
 			got, err := ci.TestDockerfileFor(lang, ci.VariantPDF, stack)
@@ -504,5 +501,79 @@ func TestRunPDFServiceTests(t *testing.T) {
 	}
 	if out.String() != want || !strings.Contains(want, pdfAptLine) {
 		t.Fatalf("dry run = %q, want %q", out.String(), want)
+	}
+}
+
+func TestBunServiceDockerfile(t *testing.T) {
+	stack := stackversions.MustLoad()
+	got, err := ci.TestDockerfile("bun", stack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "FROM " + stack.Images["oven-bun-slim"].Ref() + `
+WORKDIR /app
+COPY . .
+RUN bun install --frozen-lockfile
+RUN bun test
+RUN if bun -e 'process.exit(Object.hasOwn(require("./package.json").scripts ?? {}, "typecheck") ? 0 : 1)'; then bun --bun run typecheck; fi
+`
+	if got != want {
+		t.Fatalf("Dockerfile = %q, want %q", got, want)
+	}
+	for _, forbidden := range []string{"node", "corepack", "npm"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("Dockerfile contains %q", forbidden)
+		}
+	}
+}
+
+// TestServiceRejectsPackageWithoutBunLock fails a service of the removed Node template
+// (package.json and no bun.lock) instead of skipping its tests (ADR 0041).
+func TestServiceRejectsPackageWithoutBunLock(t *testing.T) {
+	t.Parallel()
+	// spinup.toml has no language key: project.Load ignores an old lang line, and the
+	// manifests in services/legacy/ decide the language.
+	root := serviceProject(t, serviceTable("legacy", 8101)+"lang = \"bun\"\n")
+	writeServiceFile(t, filepath.Join(root, "services", "legacy", "package.json"), "{}\n")
+	want := "services/legacy has package.json and no bun.lock, and spinup no longer tests a service with Node"
+	_, err := ci.Matrix(root)
+	assertServiceError(t, err, want)
+	var ue *ui.Error
+	if !errors.As(err, &ue) || !strings.Contains(ue.Try, "docs/upgrade/remove-node.md") {
+		t.Fatalf("error does not name the guide: %v", err)
+	}
+	runner := new(spexec.Fake)
+	err = ci.TestService(context.Background(), runner, root, "legacy", ci.TestServiceOptions{DryRun: true})
+	assertServiceError(t, err, want)
+	if len(runner.Calls()) != 0 {
+		t.Fatal("a rejected service executed Docker")
+	}
+}
+
+// TestServiceAcceptsPackageInRustAndPython keeps a Rust or Python service that also has
+// a package.json (for a CSS build, for example). The legacy check applies only when no
+// language matches.
+func TestServiceAcceptsPackageInRustAndPython(t *testing.T) {
+	t.Parallel()
+	root := serviceProject(t, serviceTable("engine", 8101)+serviceTable("report", 8102))
+	for _, file := range []string{"engine/Cargo.toml", "engine/package.json", "report/pyproject.toml", "report/uv.lock", "report/package.json"} {
+		writeServiceFile(t, filepath.Join(root, "services", filepath.FromSlash(file)), "{}\n")
+	}
+	doc, err := ci.Matrix(root)
+	if err != nil {
+		t.Fatalf("Matrix: %v", err)
+	}
+	want := []ci.MatrixEntry{{Name: "engine", Lang: "rust"}, {Name: "report", Lang: "python"}}
+	if !reflect.DeepEqual(doc.Include, want) {
+		t.Fatalf("matrix = %+v, want %+v", doc.Include, want)
+	}
+	for _, name := range []string{"engine", "report"} {
+		var out bytes.Buffer
+		if err := ci.TestService(context.Background(), new(spexec.Fake), root, name, ci.TestServiceOptions{DryRun: true, Out: &out}); err != nil {
+			t.Fatalf("TestService %s: %v", name, err)
+		}
+		if !strings.Contains(out.String(), "FROM ") {
+			t.Fatalf("TestService %s printed no Dockerfile:\n%s", name, out.String())
+		}
 	}
 }

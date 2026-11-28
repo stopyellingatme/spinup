@@ -120,7 +120,11 @@ COPY . .
 RUN cargo test --locked
 ```
 
+For a Bun service, the Dockerfile uses the `oven-bun-slim` image. It runs `bun install --frozen-lockfile` and `bun test`. It runs `bun --bun run typecheck` when the script exists.
+
 Without `--dry-run`, the command builds that file and runs it. If a service has no tests, it says so and succeeds.
+
+A service with `package.json` and no `bun.lock` is an old Node service. `ci services` and `ci test-service` fail for it with a `Try:` line, because spinup no longer tests a service with Node. Move the service to bun and commit its `bun.lock`. The guide [Remove Node](../upgrade/remove-node.md) explains the steps.
 
 ## Reference
 

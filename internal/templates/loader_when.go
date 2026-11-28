@@ -80,6 +80,10 @@ func parseCondition(source string) (*condition, error) {
 	}
 }
 
+// removedAnswerKeys are the answers that ADR 0041 removed. A plugin pack or a local pack that
+// still reads one of them gets a Try line that names the removal.
+var removedAnswerKeys = map[string]bool{"frontend_mode": true, "package_manager": true}
+
 func invalidCondition(source string) error {
 	return fmt.Errorf("invalid when expression %q\nTry: use keys, single-quoted values, &&, and ||", source)
 }
@@ -105,7 +109,11 @@ func (f FileSpec) Matches(answers map[string]any) (bool, error) {
 		for _, atom := range group {
 			match, err := atom.matches(answers)
 			if err != nil {
-				return false, fmt.Errorf("evaluate when %q: %w\nTry: supply answers with the declared types", f.When, err)
+				try := "supply answers with the declared types"
+				if _, known := answers[atom.key]; !known && removedAnswerKeys[atom.key] {
+					try = "delete the condition, because ADR 0041 removed this answer (see docs/upgrade/remove-node.md)"
+				}
+				return false, fmt.Errorf("evaluate when %q: %w\nTry: %s", f.When, err, try)
 			}
 			conjunction = conjunction && match
 		}

@@ -10,15 +10,10 @@ smoke_urls = ["/"]
 # so the VM needs memory for two sets.
 [replicas]
 api = 2
-web = 2
 
 # The resource limits of each container. cpus is a fraction of the CPUs of the VM.
 # memory uses Docker units: 512m, 1g.
 [resources.api]
-cpus = "1.0"
-memory = "512m"
-
-[resources.web]
 cpus = "1.0"
 memory = "512m"
 

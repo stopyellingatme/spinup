@@ -6,9 +6,8 @@ SHELL := /bin/bash
 
 # Pinned toolchain: never download a Go toolchain during a build.
 export GOTOOLCHAIN := local
-# Node 24 from Homebrew. The interactive shell "node" is an nvm function that does not work here.
-# scripts/bin holds pnpm (through corepack, pinned in stackversions.yaml).
-export PATH := $(CURDIR)/scripts/bin:/opt/homebrew/opt/node@24/bin:$(PATH)
+# $(HOME)/.spinup-ci/bin holds the pinned bun (scripts/ci/install-tools.sh bun).
+export PATH := $(HOME)/.spinup-ci/bin:$(PATH)
 
 MODULES := . ./kit ./plugin-sdk
 PKGS ?= ./...
@@ -21,10 +20,18 @@ help: ## List the targets
 build: ## Build every module
 	@for m in $(MODULES); do (cd $$m && go build ./...) || exit 1; done
 
+# scripts/ci/nonode holds spies named node, npm, npx, corepack, and pnpm (ADR 0041).
+# A spy exits 127 and writes its call to SPINUP_NONODE_LOG. The target fails when the log is not empty,
+# so a call whose failure the caller ignores also fails the run. The target then drops the cached
+# test results, because a cached pass would not call the spy again.
+test: export PATH := $(CURDIR)/scripts/ci/nonode:$(PATH)
 test: ## Unit tests with the race detector (PKGS=./internal/x/... to narrow the root module)
-	@go test -race $(PKGS)
-	@cd kit && go test -race ./...
-	@cd plugin-sdk && go test -race ./...
+	@log=$$(mktemp); export SPINUP_NONODE_LOG="$$log"; rc=0; \
+	go test -race $(PKGS) || rc=1; \
+	if [[ $$rc -eq 0 ]]; then (cd kit && go test -race ./...) || rc=1; fi; \
+	if [[ $$rc -eq 0 ]]; then (cd plugin-sdk && go test -race ./...) || rc=1; fi; \
+	if [[ -s "$$log" ]]; then echo "test: a test called a Node tool:"; sort -u "$$log"; echo "Try: use bun, or remove the call (ADR 0041)"; go clean -testcache; rc=1; fi; \
+	rm -f "$$log"; exit $$rc
 
 lint: ## golangci-lint on every module (offline)
 	@for m in $(MODULES); do (cd $$m && golangci-lint run ./...) || exit 1; done
@@ -61,7 +68,7 @@ e2e: ## Playwright smoke on a generated app with auth (needs DATABASE_URL and th
 	@if [[ -z "$${DATABASE_URL:-}" ]]; then echo "e2e: DATABASE_URL is empty"; echo "Try: export DATABASE_URL=postgres://... (an empty database server you own)"; exit 1; fi
 	@bash testdata/e2e/web/run.sh
 
-dind: ## Docker-in-Docker deploy suite: bootstrap, deploy, auto rollback, rollback, lock, secrets (DIND_WEB=1 adds the web app)
+dind: ## Docker-in-Docker deploy suite: bootstrap, deploy, auto rollback, rollback, lock, secrets
 	@bash testdata/dind/run.sh
 
 tools-check: ## Fail when a required tool is missing or has the wrong version

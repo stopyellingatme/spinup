@@ -1,6 +1,7 @@
 package stackversions
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,21 @@ func TestLoad(t *testing.T) {
 		if _, ok := stack.PythonPackages[name]; ok {
 			t.Errorf("python_packages.%s is set: the base template must not pin a PDF package", name)
 		}
+	}
+}
+
+func TestParseLegacyNodeStack(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("testdata/legacy_node_packages.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(data); err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	data = []byte(strings.Replace(string(data), `"@hono/node-server": "2.1.11"`, `"@hono/node-server": ""`, 1))
+	if _, err := Parse(data); err != nil {
+		t.Fatalf("Parse() rejected an empty legacy value: %v", err)
 	}
 }
 

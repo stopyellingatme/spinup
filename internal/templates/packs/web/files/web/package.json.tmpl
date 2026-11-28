@@ -3,35 +3,27 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "packageManager": "[[ .package_manager ]]@[[ npm .package_manager ]]",
   "engines": {
-    "node": ">=24"
+    "bun": ">=[[ npm "bun" ]]"
   },
   "imports": {
     "#lib/*": "./src/lib/*"
   },
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build",
-    "preview": "vite preview",
-    "prepare": "svelte-kit sync",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run",
-    "test:e2e": "playwright test",
+    "dev": "bun --bun vite dev",
+    "build": "bun --bun vite build",
+    "preview": "bun --bun vite preview",
+    "prepare": "bun --bun svelte-kit sync",
+    "check": "bun --bun svelte-kit sync && bun --bun svelte-check --tsconfig ./tsconfig.json",
+    "test": "bun --bun vitest run",
+    "test:e2e": "bun --bun playwright test",
 [[- if eq .api_client "heyapi" ]]
-    "gen:client": "openapi-ts --input ../api/openapi/bundle.gen.yaml --output src/lib/api/client"
+    "gen:client": "bun --bun openapi-ts --input ../api/openapi/bundle.gen.yaml --output src/lib/api/client"
 [[- else ]]
-    "gen:client": "openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts"
+    "gen:client": "bun --bun openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts"
 [[- end ]]
   },
   "dependencies": {
-    "@opentelemetry/api": "[[ npm "@opentelemetry/api" ]]",
-    "@opentelemetry/api-logs": "[[ npm "@opentelemetry/api-logs" ]]",
-    "@opentelemetry/exporter-logs-otlp-http": "[[ npm "@opentelemetry/exporter-logs-otlp-http" ]]",
-    "@opentelemetry/exporter-trace-otlp-http": "[[ npm "@opentelemetry/exporter-trace-otlp-http" ]]",
-    "@opentelemetry/instrumentation-undici": "[[ npm "@opentelemetry/instrumentation-undici" ]]",
-    "@opentelemetry/sdk-node": "[[ npm "@opentelemetry/sdk-node" ]]",
-    "import-in-the-middle": "[[ npm "import-in-the-middle" ]]",
     "openapi-fetch": "[[ npm "openapi-fetch" ]]",
     "sveltekit-superforms": "[[ npm "sveltekit-superforms" ]]",
     "zod": "[[ npm "zod" ]]"
@@ -41,11 +33,11 @@
     "@internationalized/date": "[[ npm "@internationalized/date" ]]",
     "@lucide/svelte": "[[ npm "@lucide/svelte" ]]",
     "@playwright/test": "[[ npm "@playwright/test" ]]",
-    "@sveltejs/adapter-node": "[[ npm "@sveltejs/adapter-node" ]]",
     "@sveltejs/adapter-static": "[[ npm "@sveltejs/adapter-static" ]]",
     "@sveltejs/kit": "[[ npm "@sveltejs/kit" ]]",
     "@sveltejs/vite-plugin-svelte": "[[ npm "@sveltejs/vite-plugin-svelte" ]]",
     "@tailwindcss/vite": "[[ npm "@tailwindcss/vite" ]]",
+    "@types/bun": "[[ npm "@types/bun" ]]",
     "bits-ui": "[[ npm "bits-ui" ]]",
     "clsx": "[[ npm "clsx" ]]",
     "openapi-typescript": "[[ npm "openapi-typescript" ]]",
@@ -59,8 +51,8 @@
     "typescript": "[[ npm "typescript" ]]",
     "vite": "[[ npm "vite" ]]",
     "vitest": "[[ npm "vitest" ]]"
-  }[[- if eq .package_manager "bun" ]],
+  },
   "overrides": {
     "js-yaml": "4.3.2"
-  }[[- end ]]
+  }
 }

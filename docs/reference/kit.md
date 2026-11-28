@@ -85,7 +85,7 @@ return a.Run(ctx, os.Args[1:])
 | `WithCommand(name, run)` | Adds a command such as `migrate`. See [App binary commands](app-commands.md). |
 | `WithShutdown(func)` | Runs when the server stops, in reverse order. |
 | `WithAPIDocs(fs)` | Serves the API reference page. In production it needs `SPINUP_API_DOCS=true`. |
-| `WithSPA(fs)` | Serves a static web app from the binary. The embed mode uses it. |
+| `WithSPA(fs)` | Serves a static web app from the binary. Every generated web app uses it. |
 | `WithSPAOptions(fs, SPAOptions{...})` | Does the same for a build with another asset layout. `AssetDir` and `ImmutablePrefix` name the directories. The defaults are `_app/` and `_app/immutable/`. |
 
 `a.Handler()` returns the full handler. Use it in tests.
@@ -134,7 +134,7 @@ A missing file or directory leaves the field absent. An unreadable file produces
 Both file forms remove one trailing newline, including CRLF.
 
 If no value exists, the loader uses the `default` tag.
-The `api` and `worker` containers use this rule. The web service does not.
+The `api` and `worker` containers use this rule.
 See [Secrets](../deploy/secrets.md#read-secrets-in-your-go-code) for the deployment steps.
 
 A field with `required:"true"` and no value is an error. The error lists every problem at once and never shows a value.

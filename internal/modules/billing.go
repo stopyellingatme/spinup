@@ -1,6 +1,7 @@
 package modules
 
-// BillingNextSteps returns the manual billing wiring for an existing app.
+// BillingNextSteps returns the manual billing wiring for an existing app. The browser pages of
+// the module read GET /api/me/billing in the root load (ADR 0039, section 11).
 func BillingNextSteps() string {
 	return `Next: declare plans in spinup.toml, for example:
  [billing]
@@ -101,8 +102,8 @@ Next: in the Stripe Dashboard, add /api/billing/webhook at API version 2026-10-2
  Select invoice.paid and invoice.payment_failed.
 Next: in the Stripe Dashboard, enable and configure the Customer Portal.
 Next: for local work, run stripe listen --forward-to localhost:5173/api/billing/webhook.
-Next: link the user menu to /settings/billing and the public navigation to /pricing.
-Next: load GET /api/me/billing in the root layout for signed-in users.
+Next: link the public navigation to /pricing. The user menu of the root layout has the Billing link.
+Next: in web/src/routes/+layout.ts, check that the load calls loadBilling from #lib/billing.js for a signed-in user and returns it as billing.
 Next: run spinup db migrate, then api billing check.
 Next: run spinup doctor and inspect billing-drift and billing-wired.
 `

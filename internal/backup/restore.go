@@ -61,11 +61,11 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 			fmt.Fprintln(out, "Plan: restore into a new container at 127.0.0.1:5433")
 			return nil
 		}
-		steps := []string{"Check --i-know, protected confirmation, and maintenance window", "Take the deploy lock", "Resolve and check the restore target"}
+		steps := []string{"Check --i-know, protected confirmation, and maintenance window", "Take the deploy lock", "Resolve and check the restore target", maintain.WebReleaseStep}
 		if !o.NoSafetyBackup {
 			steps = append(steps, "Take a safety backup")
 		}
-		stopText := "Stop api and web of both colors"
+		stopText := "Stop the api containers of both colors"
 		if len(s.Config.Services) > 0 || slices.Contains(s.Config.Modules, "jobs") {
 			stopText = "Stop the app services of both colors"
 		}
@@ -146,6 +146,12 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 	}
 	rel, err := readLiveRelease(ctx, s)
 	if err != nil {
+		return err
+	}
+	// The restore stops both colors, restarts the live color, and checks /version on
+	// the public URL. A release from before ADR 0041 has a web container that this
+	// spinup cannot restart, so refuse before the safety backup and any stop.
+	if err = maintain.RefuseWebRelease(rel, "restore the live database"); err != nil {
 		return err
 	}
 	if _, err = deploy.LoadEnvFile(s.Root, s.Environment.Name); err != nil {
@@ -273,15 +279,6 @@ func readLiveRelease(ctx context.Context, s *Session) (deploy.Release, error) {
 	return rel, nil
 }
 
-func hasWeb(c *project.Config) bool {
-	for _, m := range c.Modules {
-		if m == "web" {
-			return true
-		}
-	}
-	return false
-}
-
 func restoreSmoke(ctx context.Context, s *Session, rel deploy.Release, get func(context.Context, string) (int, []byte, error)) error {
 	if get == nil {
 		get = deploy.DefaultDeps().HTTPGet
@@ -308,30 +305,13 @@ func restoreSmoke(ctx context.Context, s *Session, rel deploy.Release, get func(
 			return fmt.Errorf("smoke GET %s: HTTP %d\nTry: inspect the live release logs", path, status)
 		}
 	}
-	var body []byte
-	if hasWeb(s.Config) {
-		caddy, runErr := s.Remote.Run(ctx, remote.Cmd{Argv: []string{"docker", "ps", "-q", "--filter", "label=com.docker.compose.project=" + s.App, "--filter", "label=com.docker.compose.service=caddy"}})
-		if runErr != nil {
-			return restoreFailure("find Caddy for smoke check", runErr)
-		}
-		ids := strings.Fields(string(caddy.Stdout))
-		if len(ids) != 1 {
-			return fmt.Errorf("smoke GET /version: Caddy is not running\nTry: inspect the Caddy service")
-		}
-		result, runErr := s.Remote.Run(ctx, remote.Cmd{Argv: []string{"docker", "exec", ids[0], "wget", "-q", "-T", "5", "-O", "-", "http://api-" + rel.Color + ":8080/version"}})
-		if runErr != nil {
-			return restoreFailure("smoke GET /version", runErr)
-		}
-		body = result.Stdout
-	} else {
-		status, data, getErr := get(ctx, origin+"/version")
-		if getErr != nil {
-			return restoreFailure("smoke GET /version", getErr)
-		}
-		if status != 200 {
-			return fmt.Errorf("smoke GET /version: HTTP %d\nTry: inspect the live API logs", status)
-		}
-		body = data
+	// The api serves the SPA and /version on the public URL (ADR 0041 §15).
+	status, body, getErr := get(ctx, origin+"/version")
+	if getErr != nil {
+		return restoreFailure("smoke GET /version", getErr)
+	}
+	if status != 200 {
+		return fmt.Errorf("smoke GET /version: HTTP %d\nTry: inspect the live API logs", status)
 	}
 	var version struct {
 		Version string `json:"version"`

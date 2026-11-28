@@ -336,7 +336,7 @@ A comparison with corten (a Rust web framework of a co-worker) on 2026-11-13 gav
 | WP1 | `httpx.AcceptsEncoding`, the default `Cache-Control`, `httpx.PublicCache` | `T ./kit/httpx/... ./kit/apidocs/... ./kit/app/...`, `T ./internal/apicompat/...` | `kit/httpx/{encoding,cache}.go`, `kit/apidocs/apidocs.go`, `kit/app/app.go`, `kit/api/current.txt`, `docs/reference/kit.md` | – |
 | WP2 | `WithSPA`: `.br` and `.gz` siblings, `ETag`, `304`, no copy for each request, script hashes in the CSP | `T ./kit/app/...`, `S embed` | `kit/app/spa.go`, `kit/app/spa_index.go`, `docs/embed.md` | WP1 |
 | WP3 | Allocation budgets and `BenchmarkWriteJSON` | `make perf-gate`, `T ./kit/httpx/... ./kit/app/... ./kit/logx/...` | `kit/{httpx,app,logx}/budget_test.go`, `kit/{httpx,app,logx}/race_test.go`, `kit/{httpx,app,logx}/norace_test.go`, `kit/httpx/bench_test.go` | WP2 |
-| WP4 | The embed build writes precompressed files | `G web-embed`, `S embed` | `internal/templates/packs/web/embed/vite.config.js`, `testdata/golden/web-embed/` | – |
+| WP4 | The embed build writes precompressed files | `G web-embed`, `S embed` | `internal/templates/packs/web/embed/vite.config.js.tmpl`, `testdata/golden/web-embed/` | – |
 | WP5 | Doctor check `web-bundle` | `T ./internal/doctor/webbundle/...`, `make doctest` | `internal/doctor/webbundle/`, `docs/web-bundle.md` | – |
 | WP6 | Perf core: `baseline`, the deterministic class, loadgen `ttfb_ms`, `-header`, `-expect-body` | `T ./scripts/perf/loadgen/...`, `make perf SUITES=cli QUICK=1` † | `scripts/perf/{perf,lib,compare,report}.py`, `scripts/perf/loadgen/` | – |
 | WP7 | The `web` suite and `bundle.py` | `make perf SUITES=web QUICK=1` † | `scripts/perf/suite_web.py`, `scripts/perf/bundle.py` | WP6, WP2, WP4 |
@@ -381,6 +381,31 @@ A new app gets `AGENTS.md` (managed), `AGENTS.project.md` (seed), `CLAUDE.md` (s
 | AG4 | `TestAgentGuidanceCommandsExist`, the codemod, `upgrade_agents`, the guide, the `llms.txt` update | AG3, AG5 |
 | AG5 | `docs/llms.txt`, `docsite.LLMS`, and the staleness test | AG1 |
 | AG6 | The pin notice, `compat.CheckPin`, and the doctor check `cli-version` | AG0 |
+
+#### Removal of Node.js (added 2026-11-27, contracts in ADR 0041)
+
+A generated app has one web layout: a static SvelteKit SPA that the Go binary serves. bun is the only JavaScript tool. Node.js, pnpm, corepack, the web container, and the answers `frontend_mode` and `package_manager` are gone. The run had three milestones. M1 completed embed mode for every module. M2 made bun work with no Node.js on the machine. M3 removed the old arm. ADR 0041 holds the order of the M3 units, the gate, and the rulings.
+
+| Step | Units | State after the merge |
+|---|---|---|
+| S0 | M3.0 | The api, base, and deploy packs read "has web" from `api_client` |
+| S1 | M3.1 to M3.4 | Every test and testscript pins its web answers |
+| S2 | ML1 | The defaults are `embed` and `bun` |
+| S3 | M3.5, ML2 | The web pack has one layout |
+| S4 | M3.6 to M3.8 | The module packs and the api, deploy, ci, base, and monitoring packs have no web container |
+| S5 | M3.9, M3.10 | The generators write universal loads, and the flag `--pages-only` exists |
+| S6 | M3.11, M3.12 | `webtool`, `devloop`, `build`, the doctor, `deploy`, `provision`, `maintain`, and `backup` use bun only |
+| S7 | M3.13 | The CI of this repository and `Dockerfile.ci` use bun only |
+| S8 | M3.14, ML3 | The pins, `compat.json`, and the docsite have no Node.js entry |
+| S9 | M3.15, ML4 | The two questions are gone, the removed flags answer with an error, and the legacy-lock guard is live |
+| S10 | M3.16 | The kit codemods have the right `Since` window |
+| S11 | M3.17, ML6 | The codemods `0007_remove_node` and `0008_remove_node_report` exist |
+| S12 | M3.18, ML9, ML8 | The permanent guard: spies fail a test that calls a removed tool. The scripts, the Makefile, and the perf suites are bun only |
+| S13 | M3.19 to M3.21 | The docs and the guide `docs/upgrade/remove-node.md` |
+| S14 | M3.22 | The exit rule is a test (`internal/repocheck`) |
+| S15 | M3.23 (main loop) | The dogfood migration of the app `todo` |
+
+Two independent reviews followed the build. Their fix units are FA to FE (the legacy-lock rule, the doctor and build guards, the upgrade step `sqlc`, and the lock hashes of generator files that an upgrade rewrites).
 
 ## Verification
 

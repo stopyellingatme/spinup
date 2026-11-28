@@ -28,8 +28,9 @@ func init() { Register(kitMigrations()) }
 
 func kitMigrations() Migration {
 	return Migration{
-		ID:    KitMigrationsID,
-		Since: "0.1.0-alpha.419",
+		ID: KitMigrationsID,
+		// The commit count identifies the release that shipped this codemod.
+		Since: "0.1.0-alpha.663",
 		Desc:  "Move pack migrations to api/db/kit",
 		Stage: Before,
 		Plan: func(c *Ctx) ([]Change, error) {

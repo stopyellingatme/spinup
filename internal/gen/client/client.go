@@ -26,7 +26,12 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	if len(in.Args) != 0 {
 		return nil, fmt.Errorf("cannot generate client: expected no positional arguments\nTry: spinup g client")
 	}
-	return &gen.Output{PostSteps: []gen.PostStep{gen.PostOpenAPI, gen.PostClient, gen.PostServiceClients}, Next: []string{"cd web && " + webtool.FromLock(in.Lock).Run("check").String()}}, nil
+	out := &gen.Output{PostSteps: []gen.PostStep{gen.PostOpenAPI, gen.PostClient, gen.PostServiceClients}}
+	// An API-only app has no web app to type-check.
+	if in.Lock != nil && slices.Contains(in.Lock.Packs, "web") {
+		out.Next = []string{"cd web && " + webtool.FromLock(in.Lock).Run("check").String()}
+	}
+	return out, nil
 }
 
 func postStep(ctx context.Context, root string, _ []string, r exec.Runner) error {

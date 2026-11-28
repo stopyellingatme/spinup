@@ -10,7 +10,7 @@ exists web/src/routes/notes/+page.svelte
 grep '// spinup:live-feed notes registerNotesFeed' api/internal/live/notes.go
 grep 'registerNotesFeed\(mux, h, d\)' api/internal/live/feeds_gen.go
 grep 'live.Publish\(ctx, tx,' api/internal/handlers/notes.go
-grep 'liveRefresh\(.notes.\)' web/src/routes/notes/+page.svelte
+grep 'liveRefresh\(.notes., \{ invalidate: RESOURCE_DEP \}\)' web/src/routes/notes/+page.svelte
 cd api
 exec go build ./...
 exec go vet ./...
@@ -20,7 +20,7 @@ exec spinup g live memo
 stdout 'if the live module is new: spinup db migrate up'
 stdout 'live.Upsert\(strconv.FormatInt\(row.ID, 10\), item\)'
 stdout 'live.Delete\(strconv.FormatInt\(req.Id, 10\)\)'
-stdout 'liveRefresh\(.memos.\)'
+stdout 'liveRefresh\(.memos., \{ invalidate: RESOURCE_DEP \}\)'
 exists api/internal/live/memos.go
 grep 'registerMemosFeed\(mux, h, d\)' api/internal/live/feeds_gen.go
 grep 'registerNotesFeed\(mux, h, d\)' api/internal/live/feeds_gen.go

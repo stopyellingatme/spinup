@@ -14,8 +14,19 @@ if (process.env.E2E_BROWSERS === 'all') {
 	);
 }
 
+// E2E_FIXTURE=modules is the module fixture of embed mode (ADR 0039 section 11.13): it runs only
+// tests/modules. Every other run ignores tests/modules, because its app has none of these modules.
+const fixture = process.env.E2E_FIXTURE ?? '';
+if (fixture !== '' && fixture !== 'modules') {
+	throw new Error(
+		`E2E_FIXTURE=${fixture} is not known: use an empty value or "modules".\n  Try: E2E_FIXTURE=modules testdata/e2e/web/run.sh`
+	);
+}
+const selection = fixture === 'modules' ? { testMatch: '**/modules/**/*.spec.ts' } : { testIgnore: ['**/modules/**'] };
+
 export default defineConfig({
 	testDir: './tests',
+	...selection,
 	fullyParallel: false,
 	workers: 1,
 	retries: 0,

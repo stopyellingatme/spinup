@@ -96,7 +96,7 @@ func TestGenerateAndApply(t *testing.T) {
 			t.Fatalf("next steps omit %q:\n%s", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "cd web && pnpm install") {
+	if strings.Contains(out.String(), "cd web && bun install") {
 		t.Fatalf("API-only next steps install web dependencies:\n%s", out.String())
 	}
 	if _, err := Generate(context.Background(), o, nil); err == nil {
@@ -112,8 +112,7 @@ func TestConsoleDefaultSelection(t *testing.T) {
 		answers map[string]any
 		want    []string
 	}{
-		{"node default", false, nil, []string{"ci", "deploy", "console"}},
-		{"embed default", false, map[string]any{"frontend_mode": "embed"}, []string{"ci", "deploy", "console"}},
+		{"web default", false, nil, []string{"ci", "deploy", "console"}},
 		{"API default", true, nil, []string{"ci", "deploy", "console"}},
 		{"explicit omission", false, map[string]any{"modules": "ci,deploy"}, []string{"ci", "deploy"}},
 		{"API explicit console", true, map[string]any{"modules": "deploy,console"}, []string{"deploy", "console"}},
@@ -168,7 +167,7 @@ func TestApplyPrintsWebNextSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"cd web && pnpm install",
+		"cd web && bun install",
 		"App      http://localhost:5173",
 		"API      http://localhost:8080",
 		"Mailpit  http://localhost:8025",
@@ -181,13 +180,13 @@ func TestApplyPrintsWebNextSteps(t *testing.T) {
 
 func TestNextStepsIncludeWebInstallForEmbed(t *testing.T) {
 	t.Parallel()
-	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo", "frontend_mode": "embed"}}
+	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo"}}
 	result, err := Generate(t.Context(), o, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	steps := nextSteps(result, o.Name)
-	if !slices.Contains(steps, "cd web && pnpm install") {
+	if !slices.Contains(steps, "cd web && bun install") {
 		t.Fatalf("embed next steps omit web dependencies: %q", steps)
 	}
 }
@@ -463,9 +462,10 @@ func TestGenerateDropsUnselectedAnswers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			answers := map[string]any{"module": "example.com/todo", "modules": tc.modules, tc.dropped: tc.value}
 			result, err := Generate(context.Background(), Options{
 				Name: "todo", Dir: t.TempDir(), APIOnly: tc.apiOnly,
-				Answers: map[string]any{"module": "example.com/todo", "modules": tc.modules, tc.dropped: tc.value},
+				Answers: answers,
 			}, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -506,9 +506,10 @@ func TestCIWorkflowSelection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			answers := map[string]any{"module": "example.com/todo", "modules": tc.modules}
 			result, err := Generate(context.Background(), Options{
 				Name: "todo", Dir: t.TempDir(), APIOnly: tc.apiOnly,
-				Answers: map[string]any{"module": "example.com/todo", "modules": tc.modules},
+				Answers: answers,
 			}, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -535,12 +536,11 @@ func TestCIWorkflowSelection(t *testing.T) {
 	}
 }
 
-// TestEmbedModules checks the module policy of embed mode at creation (ADR 0039, section 10.4).
+// TestEmbedModules checks the browser pages of the modules at creation (ADR 0039, section 11.9.4).
 func TestEmbedModules(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, modules string
-		apiOnly       bool
 		want          []string
 		err           string
 	}{
@@ -548,15 +548,14 @@ func TestEmbedModules(t *testing.T) {
 		{name: "flags with auth", modules: "auth,flags", want: []string{"web/src/lib/flags-admin.ts", "web/src/routes/admin/flags/+page.ts"}},
 		{name: "live with auth", modules: "auth,live", want: []string{"web/src/lib/live.svelte.ts", "api/internal/live/live.go"}},
 		{name: "live alone", modules: "live", err: `pack "live" requires missing pack "auth"`},
-		{name: "apikeys", modules: "auth,apikeys", err: "cannot use apikeys in embed mode: the API key pages require a SvelteKit server\nTry: use --frontend-mode node for apikeys"},
-		{name: "billing", modules: "auth,jobs,billing", err: "cannot use billing in embed mode: the billing pages require a SvelteKit server\nTry: use --frontend-mode node for billing"},
-		{name: "audit", modules: "audit", err: "cannot use audit in embed mode: the history pages require a SvelteKit server\nTry: use --frontend-mode node for audit"},
-		{name: "mcp before apikeys", modules: "mcp", err: "cannot use mcp in embed mode: the module requires apikeys\nTry: use --frontend-mode node for mcp"},
-		{name: "api-only", modules: "", apiOnly: true, err: "cannot embed a frontend with --api-only: the web pack is absent\nTry: remove --api-only, or use --frontend-mode node"},
+		{name: "apikeys", modules: "auth,apikeys", want: []string{"web/src/routes/settings/api-keys/+page.ts", "web/src/routes/admin/apikeys/+page.ts"}},
+		{name: "billing", modules: "auth,jobs,billing", want: []string{"web/src/routes/pricing/+page.ts", "web/src/routes/settings/billing/+page.ts"}},
+		{name: "audit", modules: "auth,audit", want: []string{"api/db/kit/00006_audit_events.sql", "web/src/lib/components/app/history-list.svelte"}},
+		{name: "mcp before apikeys", modules: "mcp,auth,apikeys", want: []string{"api/internal/mcp/server.go", "api/internal/mcp/tools_gen.go", "api/internal/mcp/whoami.go", "web/src/routes/settings/api-keys/+page.ts"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result, err := Generate(t.Context(), Options{Name: "demo", Dir: t.TempDir(), APIOnly: tc.apiOnly, Answers: map[string]any{"module": "example.com/demo", "modules": tc.modules, "frontend_mode": "embed"}}, nil)
+			result, err := Generate(t.Context(), Options{Name: "demo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/demo", "modules": tc.modules}}, nil)
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "Try:") {
 					t.Fatalf("Generate error = %v, want %q", err, tc.err)
@@ -569,6 +568,9 @@ func TestEmbedModules(t *testing.T) {
 			paths := map[string]bool{}
 			for _, file := range result.Plan.Files {
 				paths[file.Path] = true
+				if strings.HasSuffix(file.Path, "+page.server.ts") {
+					t.Errorf("plan holds the removed server page %s", file.Path)
+				}
 			}
 			for _, path := range tc.want {
 				if !paths[path] {
@@ -577,26 +579,10 @@ func TestEmbedModules(t *testing.T) {
 			}
 			for _, path := range []string{"web/src/hooks.server.ts", "web/src/routes/login/+page.server.ts", "web/src/lib/server/auth.ts", "web/src/routes/logout/+page.server.ts"} {
 				if paths[path] {
-					t.Errorf("embed plan holds the node file %s", path)
+					t.Errorf("plan holds the removed server file %s", path)
 				}
 			}
 		})
-	}
-}
-
-func TestCheckEmbedModules(t *testing.T) {
-	t.Parallel()
-	if err := CheckEmbedModules("node", []string{"mcp", "apikeys", "billing", "audit"}, nil); err != nil {
-		t.Fatalf("node mode: %v", err)
-	}
-	if err := CheckEmbedModules("embed", []string{"auth", "flags", "live", "jobs", "mail", "ci", "deploy"}, []string{"base", "api", "web"}); err != nil {
-		t.Fatalf("allowed modules: %v", err)
-	}
-	if err := CheckEmbedModules("embed", []string{"mcp"}, []string{"apikeys", "mcp"}); err == nil || !strings.HasPrefix(err.Error(), "cannot use mcp ") {
-		t.Fatalf("requested first: %v", err)
-	}
-	if err := CheckEmbedModules("embed", []string{"jobs"}, []string{"audit"}); err == nil || !strings.HasPrefix(err.Error(), "cannot use audit ") {
-		t.Fatalf("resolved: %v", err)
 	}
 }
 
@@ -638,5 +624,16 @@ func TestDevBuildWithoutKitReplaceWarns(t *testing.T) {
 	}
 	if w := gen("0.1.0-alpha.419", ""); len(w) != 0 {
 		t.Fatalf("release build: %q", w)
+	}
+}
+
+func TestBunWebNextSteps(t *testing.T) {
+	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo"}}
+	result, err := Generate(t.Context(), o, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if steps := nextSteps(result, o.Name); !slices.Contains(steps, "cd web && bun install") {
+		t.Fatalf("next steps = %q", steps)
 	}
 }

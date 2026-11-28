@@ -13,7 +13,7 @@ declare global {
 		}
 		interface Locals {
 			user: User | null;
-			/** The public flags of this request, as GET /api/flags returns them. hooks.server.ts always sets them. */
+			/** The public flags of this request, as GET /api/flags returns them. */
 			flags?: Record<string, boolean>;
 		}
 		// interface Error {}

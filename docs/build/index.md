@@ -59,11 +59,11 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | Show changes on open pages with no reload | [Live data](live.md) |
 | Sell subscriptions and meter API calls with Stripe | [Billing with Stripe](billing.md) |
 | Run work after the response | [Background jobs](jobs.md) |
-| Add a worker in Rust, Python, or Node | [Sidecar services](../services.md) |
+| Add a worker in Rust, Python, or Bun | [Sidecar services](../services.md) |
 | Make PDF files | [PDF reports](../pdf-reports.md) |
 | Show the API to other developers | [API reference page](../api-docs.md) |
-| Ship the web app inside the Go binary | [Embed mode](../embed.md) |
-| Use bun or the heyapi client | [Package manager and API client](../web-variants.md) |
+| Build and ship the web app inside the Go binary | [The web app](../web.md) |
+| Use the heyapi client | [The API client](../web.md#the-api-client) |
 | Add commands or generators from outside | [Plugins](../plugins.md) and [Executable plugins](../plugins-exec.md) |
 | Help AI coding agents work in the app | [Agent guidance](agents.md) |
 

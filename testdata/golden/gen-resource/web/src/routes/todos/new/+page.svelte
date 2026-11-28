@@ -1,20 +1,59 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
-	import { superForm } from 'sveltekit-superforms';
+	import { toast } from 'svelte-sonner';
+	import { defaults, setMessage, superForm } from 'sveltekit-superforms';
+	import { zod4 } from 'sveltekit-superforms/adapters';
+	import { api } from '#lib/api/client.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import Fields from '../fields.svelte';
-	import type { PageProps } from './$types';
+	import { applyFailure, unreachable } from '../form';
+	import { schema, toBody } from '../schema';
 
-	let { data }: PageProps = $props();
-
-	// superForm reads the first form data once. Later page data reaches it through the page store.
-	// The server checks the values with the schema, and the errors show at the inputs.
-	const form = superForm(untrack(() => data.form));
+	// SPA mode: the browser checks the values with the schema, then posts them to the Go API. The
+	// field errors of the API problem show at the inputs. A failed request keeps the values.
+	const adapter = zod4(schema);
+	// A late answer after the user left this page does not open the new todo.
+	let closed = false;
+	onDestroy(() => (closed = true));
+	const form = superForm(defaults(adapter), {
+		SPA: true,
+		id: 'todos-new',
+		validators: adapter,
+		resetForm: false,
+		async onUpdate({ form, cancel }) {
+			if (!form.valid) return;
+			const result = await api
+				.POST('/api/todos', { body: toBody(form.data) })
+				.catch((err: unknown) => {
+					console.error('todos: the create failed:', err);
+					return undefined;
+				});
+			if (closed) {
+				// The user left: the answer changes nothing and does not move the user.
+				cancel();
+				if (result?.data) toast.success('Todo created.');
+				return;
+			}
+			if (!result) {
+				// The request did not complete. The values stay, and the user can submit again.
+				setMessage(form, unreachable, { status: 503 });
+				return;
+			}
+			const { data, error: problem, response } = result;
+			if (!data) {
+				applyFailure(form, problem, response.status);
+				return;
+			}
+			toast.success('Todo created.');
+			await goto(`/todos/${data.id}`);
+		}
+	});
 	const { enhance, message, submitting } = form;
 </script>
 

@@ -1,33 +1,53 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { checkout, redirectTo, type BillingErrors } from '#lib/billing.js';
+	import { session } from '#lib/session.svelte.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import type { PageProps, SubmitFunction } from './$types';
+	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 	let submitting = $state(false);
-	const failed = $derived(form && 'form' in form ? form.form : undefined);
+	// The message of the last failed checkout, and the field error of the price.
+	let failed: { message?: string; price?: string } | undefined = $state();
 
 	function amount(value: number, currency: string): string {
 		const formatter = new Intl.NumberFormat('en', { style: 'currency', currency });
 		const digits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
 		return formatter.format(value / 10 ** digits);
 	}
-	// The server action answers with a redirect to Stripe, which is another origin. The CSP has
-	// form-action 'self', and a browser blocks a plain form POST that redirects to another origin.
-	// The enhanced form sends the POST with fetch, and this callback then opens the Stripe page.
-	const toStripe: SubmitFunction = () => {
+
+	function fail(errors: BillingErrors) {
+		const price = errors.fields.price;
+		const others = Object.entries(errors.fields).filter(([field]) => field !== 'price');
+		const message = errors.form ?? (others.length > 0 ? others.map(([, text]) => text).join(' ') : undefined);
+		failed = { message, price };
+	}
+
+	// The Go API answers with the address of the Stripe page, which is another origin. The CSP has
+	// form-action 'self', so the page never posts a form to Stripe. It sends the request with fetch
+	// and then opens the Stripe page. The button stays disabled while the browser leaves the page.
+	async function subscribe(lookupKey: string) {
+		if (submitting) return;
+		const started = session.generation;
 		submitting = true;
-		return async ({ result, update }) => {
-			if (result.type === 'redirect' && /^https?:/.test(result.location)) {
-				window.location.assign(result.location);
-				return;
-			}
+		failed = undefined;
+		const result = await checkout(fetch, lookupKey);
+		// A sign-out or a departure started during the call: the answer belongs to the old session.
+		if (started !== session.generation) {
 			submitting = false;
-			await update();
-		};
-	};
+			return;
+		}
+		if (!result.ok) {
+			submitting = false;
+			fail(result.errors);
+			return;
+		}
+		if (!redirectTo(result.data.url)) {
+			submitting = false;
+			failed = { message: 'The payment page address is not valid.' };
+		}
+	}
 </script>
 
 <svelte:head><title>Pricing</title></svelte:head>
@@ -36,7 +56,7 @@
 <div class="mx-auto grid w-full max-w-5xl gap-6">
 	<PageHeader title="Pricing" description="Select a plan. Stripe handles your payment details." />
 	{#if failed?.message}<p role="alert" class="text-destructive">{failed.message}</p>{/if}
-	{#if failed?.errors.price}<p role="alert" class="text-destructive">{failed.errors.price.join(' ')}</p>{/if}
+	{#if failed?.price}<p role="alert" class="text-destructive">{failed.price}</p>{/if}
 	<div class="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
 		{#each data.plans as plan (plan.name)}
 			<Card.Root>
@@ -58,10 +78,9 @@
 							{#if price.usage_type === 'metered' && plan.prices.some((other) => other.usage_type !== 'metered')}
 								<p class="text-muted-foreground text-sm">This charge is included when you subscribe to the plan.</p>
 							{:else if data.user}
-								<form method="POST" action="?/checkout" use:enhance={toStripe}>
-									<input type="hidden" name="price" value={price.lookup_key} />
-									<Button type="submit" disabled={submitting}>Subscribe to {plan.name}</Button>
-								</form>
+								<div>
+									<Button type="button" disabled={submitting} onclick={() => subscribe(price.lookup_key)}>Subscribe to {plan.name}</Button>
+								</div>
 							{:else}
 								<Button href="/login?redirectTo=%2Fpricing">Sign in to subscribe</Button>
 							{/if}

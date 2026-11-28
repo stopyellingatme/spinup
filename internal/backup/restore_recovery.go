@@ -18,7 +18,7 @@ func restoreServiceText(s *Session, rel deploy.Release) string {
 	if modules.Enabled(s.Config, "jobs") || len(rel.Services) > 0 {
 		return "the app services"
 	}
-	return "api and web"
+	return "the api containers"
 }
 
 // releaseFiles returns the Compose files of the release in dir, as absolute paths.

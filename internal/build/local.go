@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	run "github.com/stopyellingatme/spinup/internal/exec"
@@ -37,7 +39,7 @@ func Local(ctx context.Context, o Options, runner run.Runner) error {
 		return &ui.Error{What: "Cannot build target", Why: "unknown target " + o.Target, Try: "pass --target api or --target all"}
 	}
 	if o.Target == "web" {
-		return &ui.Error{What: "Cannot build the web frontend", Why: "the web pack is not available in this version", Try: "pass --target api"}
+		return &ui.Error{What: "Cannot build the web frontend", Why: "the API binary holds the web app, so there is no separate web target", Try: "pass --target api"}
 	}
 	root, err := project.FindRoot(o.Dir)
 	if err != nil {
@@ -58,8 +60,12 @@ func Local(ctx context.Context, o Options, runner run.Runner) error {
 	if err != nil {
 		return buildError(err)
 	}
-	if embedsWeb(lock) {
+	if hasWebPack(lock) {
 		if err := buildWeb(ctx, root, lock, o, runner); err != nil {
+			var userErr *ui.Error
+			if errors.As(err, &userErr) {
+				return err
+			}
 			return buildError(err)
 		}
 		c.Args = append([]string{"build", "-tags", "embedweb"}, c.Args[1:]...)
@@ -89,20 +95,48 @@ func loadBuildLock(root string) (*manifest.Lock, error) {
 	return lock, err
 }
 
-func embedsWeb(lock *manifest.Lock) bool {
-	return lock != nil && lock.Answers["frontend_mode"] == "embed"
+// hasWebPack reports whether the app has the web pack. The API binary then
+// embeds the static web build (ADR 0041).
+func hasWebPack(lock *manifest.Lock) bool {
+	return lock != nil && slices.Contains(lock.Packs, "web")
 }
 
+// buildWeb builds the static web app and copies it to api/internal/webdist/dist.
+// It refuses a SvelteKit server file first, because the static build cannot run
+// one. It removes web/build before the build and requires web/build/index.html
+// after it, so that a build that writes nothing (for example a bun below the
+// floor, ADR 0039 section 12) never embeds an old web/build.
 func buildWeb(ctx context.Context, root string, lock *manifest.Lock, o Options, runner run.Runner) error {
+	found, err := webtool.ServerFiles(root)
+	if err != nil {
+		return fmt.Errorf("inspect web/ for server files: %w", err)
+	}
+	if len(found) > 0 {
+		return &ui.Error{What: "Cannot build the web app", Why: webtool.ServerFilesMessage(found), Try: webtool.ServerFilesTry}
+	}
+	source := filepath.Join(root, "web", webtool.BuildDir)
 	tool := webtool.FromLock(lock)
-	for _, c := range []run.Cmd{tool.Install(true, false), tool.Run("build")} {
-		c = tool.InWeb(root, c)
+	build := tool.InWeb(root, tool.Run("build"))
+	for i, c := range []run.Cmd{tool.InWeb(root, tool.Install(true, false)), build} {
 		c.Stdout, c.Stderr = o.Out, o.ErrOut
+		removeOld := i == 1
 		if o.DryRun {
+			if removeOld {
+				if _, err := fmt.Fprintln(o.Out, "Remove web/build"); err != nil {
+					return err
+				}
+			}
 			if _, err := fmt.Fprintln(o.Out, "cd web && "+c.String()); err != nil {
 				return err
 			}
-		} else if _, err := runner.Run(ctx, c); err != nil {
+			continue
+		}
+		if removeOld {
+			if err := os.RemoveAll(source); err != nil {
+				return fmt.Errorf("remove the old web/build: %w", err)
+			}
+		}
+		if _, err := runner.Run(ctx, c); err != nil {
 			return err
 		}
 	}
@@ -110,14 +144,14 @@ func buildWeb(ctx context.Context, root string, lock *manifest.Lock, o Options, 
 		_, err := fmt.Fprintln(o.Out, "Copy web/build to api/internal/webdist/dist, replacing old assets")
 		return err
 	}
-	source := filepath.Join(root, "web", webtool.BuildDir)
 	dest := filepath.Join(root, "api", "internal", "webdist", "dist")
-	info, err := os.Stat(source)
-	if err != nil {
-		return fmt.Errorf("read web/build: %w", err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("copy web/build: the build output is not a directory")
+	info, err := os.Stat(filepath.Join(source, "index.html"))
+	if err != nil || !info.Mode().IsRegular() {
+		why := build.String() + " wrote no web/build/index.html"
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			why = "cannot read web/build/index.html: " + err.Error()
+		}
+		return &ui.Error{What: "Cannot build the web app", Why: why, Try: "run spinup doctor to check the bun version against the npm.bun pin, then run spinup build again", Err: err}
 	}
 	if err := os.RemoveAll(dest); err != nil {
 		return fmt.Errorf("replace api/internal/webdist/dist: %w", err)
@@ -138,20 +172,12 @@ func Images(ctx context.Context, o Options, runner run.Runner) ([]Image, error) 
 	if err != nil {
 		return nil, buildError(err)
 	}
-	publicOrigin := ""
-	if o.Env != "" || config.DefaultEnv != "" || len(config.Envs) == 1 {
-		env, err := config.ResolveEnv(o.Env)
-		if err != nil {
-			return nil, buildError(err)
-		}
-		publicOrigin = env.PublicURL
-	}
 	if o.DryRun {
 		runner = imageDryRunRunner{out: o.Out}
 	}
 	return BuildImages(ctx, runner, ImageOptions{
 		Root: root, App: config.App.Name, Tag: o.Tag, Platform: o.Platform,
-		Push: o.Push, Registry: o.Registry, PublicOrigin: publicOrigin, Targets: o.ImageTargets,
+		Push: o.Push, Registry: o.Registry, Targets: o.ImageTargets,
 		Services: config.Services,
 	})
 }

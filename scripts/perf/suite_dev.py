@@ -6,9 +6,11 @@ It is the Go half of scripts/bench/suite_dev.py of the branch `bench`.
 The scenario app: `spinup new` with the modules of the cli suite and the web directory (the
 OpenAPI edit regenerates the web client), then the resources of scripts/perf/resources.txt.
 The suite adds two probe routes, a probe query, and a marker in the first OpenAPI schema file.
-The dev command is `spinup dev --no-web --no-infra --no-worker`: no Vite server, no Docker,
-and no jobs worker. The client post-step of the dev watcher still runs (it needs only the web
-dependencies, which the suite installs offline).
+The dev command is `spinup dev --no-infra --no-worker`: the dev loop of an app with no Docker
+and no jobs worker. It runs one API process (air) and the Vite server (`bun --bun run dev`).
+The suite installs the web packages from the bun cache (`bun install --frozen-lockfile
+--offline`), so the dev command needs no install. The client post-step of the dev watcher uses
+the same packages. bun is the only JavaScript tool.
 
 Records (all primary unless the list says informational):
   dev_cold_start                    spawn `spinup dev` -> first 200 from /healthz (ms)
@@ -39,6 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lib  # noqa: E402
+import suite_web  # noqa: E402
 
 SUITE = "dev"
 HEALTHZ = "/healthz"
@@ -52,7 +55,7 @@ START_TIMEOUT_S = 300.0
 SAMPLE_TIMEOUT_S = 120.0
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 ERROR_LINE = re.compile(r"routes\.go:\d+:\d+:")
-DEV_ARGS = ["dev", "--no-web", "--no-infra", "--no-worker"]
+DEV_ARGS = ["dev", "--no-infra", "--no-worker"]
 
 ROUTES_GO = """\
 // Package routes registers the application routes.
@@ -119,9 +122,9 @@ def _free_port():
         return s.getsockname()[1]
 
 
-def _http_get(port, path, timeout=2.0):
+def _http_get(port, path, timeout=2.0, host="127.0.0.1"):
     """GET with a new connection. Returns (status, body), or None when the request fails."""
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    c = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
         c.request("GET", path, headers={"Connection": "close"})
         r = c.getresponse()
@@ -132,10 +135,12 @@ def _http_get(port, path, timeout=2.0):
         c.close()
 
 
-def _port_open(port):
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.2)
-        return s.connect_ex(("127.0.0.1", port)) == 0
+def _port_open(port, host="127.0.0.1"):
+    try:
+        with socket.create_connection((host, port), timeout=0.2):
+            return True
+    except OSError:
+        return False
 
 
 def _wait_for(pred, timeout, interval):
@@ -176,10 +181,6 @@ def _kill(pid, group=False):
         pass
 
 
-def _pnpm():
-    return shutil.which("pnpm") or str(lib.REPO / "scripts" / "bin" / "pnpm")
-
-
 # ---------------------------------------------------------------------------
 # The scenario app and the dev loop
 # ---------------------------------------------------------------------------
@@ -201,6 +202,8 @@ class DevApp:
         self.db_url = None
         self.proc = None
         self.port = None
+        self.web_port = None
+        self.bun = None
         self.reader = None
         self.log_path = self.parent / "dev.log"
         self.lines = []  # (monotonic time, line) of the dev output, without the request log lines
@@ -208,12 +211,17 @@ class DevApp:
         self.marks = 0
 
     def env(self, **extra):
-        return self.ctx.cmd_env(DATABASE_URL=self.db_url, NO_COLOR="1", **extra)
+        env = self.ctx.cmd_env(DATABASE_URL=self.db_url, NO_COLOR="1", **extra)
+        if self.bun is not None:
+            env["PATH"] = str(self.bun.parent) + os.pathsep + env.get("PATH", "")
+        return env
 
     # Setup.
 
     def setup(self):
         ctx = self.ctx
+        self.bun, version = suite_web.find_bun(ctx)
+        ctx.suite_meta.setdefault(SUITE, {})["bun"] = version
         self.db_name, self.db_url = lib.create_db(ctx, "dev")
         self.app = lib.new_app(ctx, self.parent, modules=lib.CLI_MODULES, api_only=False)
         lib.gen_resources(ctx, self.app)
@@ -231,9 +239,8 @@ class DevApp:
         self.query.write_text(PERF_SQL)
         self._mark_schema()
         env = self.env()
-        lib.log("dev: installing the web dependencies offline (the client post-step needs them)")
-        lib.run([_pnpm(), "install", "--frozen-lockfile", "--offline"], cwd=self.app / "web", env=env,
-                timeout=900, capture=True)
+        lib.log("dev: installing the web dependencies from the bun cache (Vite and the client post-step need them)")
+        suite_web.bun_install(ctx, self.bun, self.app / "web")
         lib.run(["go", "tool", "-modfile=tools.mod", "sqlc", "generate"], cwd=self.api, env=env, timeout=900,
                 capture=True)
         lib.run([ctx.cli, "g", "client", "--non-interactive"], cwd=self.app, env=env, timeout=900, capture=True)
@@ -265,9 +272,12 @@ class DevApp:
     def start(self):
         """Spawns `spinup dev`. Returns the monotonic spawn time."""
         self.port = _free_port()
+        self.web_port = _free_port()
+        while self.web_port == self.port:
+            self.web_port = _free_port()
         with self.lock:
             self.lines = []
-        argv = [str(self.ctx.cli), *DEV_ARGS, "--api-port", str(self.port)]
+        argv = [str(self.ctx.cli), *DEV_ARGS, "--api-port", str(self.port), "--port", str(self.web_port)]
         t0 = time.monotonic()
         self.proc = subprocess.Popen(argv, cwd=self.app, env=self.env(), stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
@@ -316,12 +326,13 @@ class DevApp:
         if self.reader is not None:
             self.reader.join(5)
             self.reader = None
-        if self.port is not None and not _wait_for(lambda: not _port_open(self.port), 8, 0.1):
-            r = subprocess.run(["lsof", "-nP", f"-iTCP:{self.port}", "-sTCP:LISTEN", "-t"], capture_output=True,
-                               text=True)
-            for pid in r.stdout.split():
-                if pid.isdigit():
-                    _kill(int(pid))
+        for port, host in ((self.port, "127.0.0.1"), (self.web_port, "localhost")):
+            if port is not None and not _wait_for(lambda p=port, h=host: not _port_open(p, h), 8, 0.1):
+                r = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"], capture_output=True,
+                                   text=True)
+                for pid in r.stdout.split():
+                    if pid.isdigit():
+                        _kill(int(pid))
 
     def close(self):
         try:
@@ -334,7 +345,7 @@ class DevApp:
     def _alive(self):
         if self.proc is not None and self.proc.poll() is not None:
             raise lib.Failure(f"spinup dev exited with code {self.proc.returncode}\n{self.tail()}",
-                              "run `spinup dev --no-web --no-infra` in the app and read the output")
+                              "run `spinup dev --no-infra --no-worker` in the app and read the output")
 
     def ready(self, timeout=START_TIMEOUT_S):
         """Waits for the first 200 from /healthz. Returns the monotonic time of that answer."""
@@ -350,7 +361,7 @@ class DevApp:
 
         if not _wait_for(ok, timeout, HEALTH_POLL_S):
             raise lib.Failure(f"spinup dev did not answer {HEALTHZ} in {timeout:.0f} s\n{self.tail()}",
-                              "run `spinup dev --no-web --no-infra` in the app and read the output")
+                              "run `spinup dev --no-infra --no-worker` in the app and read the output")
         return done["t"]
 
     # Conformance.
@@ -364,6 +375,16 @@ class DevApp:
                                   "check the probe routes of scripts/perf/suite_dev.py")
         if not MARK.search(self.client.read_text()):
             raise lib.Failure(f"{self.client} has no marker", "run `spinup g client` in the app")
+        # The Vite server of the dev loop (bun --bun run dev) answers the SPA shell.
+        if not _wait_for(lambda: self._alive() or self._web_ok(), START_TIMEOUT_S, 0.05):
+            raise lib.Failure(f"the Vite server of spinup dev did not answer GET / on port {self.web_port} in "
+                              f"{START_TIMEOUT_S:.0f} s\n{self.tail()}",
+                              "run `spinup dev --no-infra --no-worker` in the app and read the web lines")
+
+    def _web_ok(self):
+        # Vite listens on localhost, which can be ::1 only.
+        r = _http_get(self.web_port, "/", timeout=2.0, host="localhost")
+        return r is not None and r[0] == 200 and "<html" in r[1].lower()
 
     # Edits.
 
@@ -485,8 +506,9 @@ class DevApp:
 # The suite
 # ---------------------------------------------------------------------------
 
-DEV_NOTE = ("`spinup dev --no-web --no-infra --no-worker` (preflight, migrate up, then air with delay 100 ms; "
-            "the dev watcher polls api/db/queries and api/openapi every 200 ms with a 150 ms debounce)")
+DEV_NOTE = ("`spinup dev --no-infra --no-worker` (preflight, migrate up, then air with delay 100 ms and the Vite "
+            "server with bun --bun run dev; the dev watcher polls api/db/queries and api/openapi every 200 ms "
+            "with a 150 ms debounce)")
 
 METRICS = [
     ("dev_cold_start", None), ("dev_handler_edit", None),

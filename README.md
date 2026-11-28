@@ -42,7 +42,7 @@ Visit [stopyellingatme.github.io/spinup][site] for the tutorial, the guides, and
   unknown fields in a JSON body. Each page of the web app has a Content-Security-Policy header.
 - **Operations in the same tool.** Secrets stay encrypted in git with sops and age. Backups use pgBackRest by
   default. Monitoring runs Grafana, Prometheus, Loki, and Alloy next to the app.
-- **Services in other languages.** A sidecar service in Rust, Python, or Node runs in its own container next
+- **Services in other languages.** A sidecar service in Rust, Python, or Bun runs in its own container next
   to the API. A Python service renders PDF reports.
 - **Guidance for AI agents.** Each new app has an `AGENTS.md` file with the generators, the file classes, and
   a finish checklist. The docs publish an [`llms.txt`][llms] index.
@@ -61,7 +61,7 @@ spinup dev                             # app http://localhost:5173, API http://l
 ```
 
 The first three lines build spinup from source. The build needs Go 1.27 or later, git, and `make`, and a full
-clone with no local changes. `spinup dev` also needs Node 24 or later, pnpm through corepack, and Docker.
+clone with no local changes. `spinup dev` also needs Bun 1.4.2 or later and Docker. spinup needs no Node.
 [Install spinup][install] lists each tool and its version.
 `make install` saves the templates of this build and prints the `SPINUP_TEMPLATES_DIR` value for a later upgrade.
 
@@ -86,15 +86,16 @@ update api/internal/routes/routes_gen.go (managed)
 create api/openapi/paths/todos.yaml (scaffold)
 create api/openapi/schemas/todo.yaml (scaffold)
 update web/src/lib/nav.gen.ts (managed)
-create web/src/routes/todos/+page.server.ts (scaffold)
 create web/src/routes/todos/+page.svelte (scaffold)
-create web/src/routes/todos/[id]/+page.server.ts (scaffold)
+create web/src/routes/todos/+page.ts (scaffold)
 create web/src/routes/todos/[id]/+page.svelte (scaffold)
-create web/src/routes/todos/[id]/edit/+page.server.ts (scaffold)
+create web/src/routes/todos/[id]/+page.ts (scaffold)
 create web/src/routes/todos/[id]/edit/+page.svelte (scaffold)
+create web/src/routes/todos/[id]/edit/+page.ts (scaffold)
 create web/src/routes/todos/fields.svelte (scaffold)
-create web/src/routes/todos/new/+page.server.ts (scaffold)
+create web/src/routes/todos/form.ts (scaffold)
 create web/src/routes/todos/new/+page.svelte (scaffold)
+create web/src/routes/todos/new/+page.ts (scaffold)
 create web/src/routes/todos/schema.ts (scaffold)
 ```
 
@@ -173,31 +174,32 @@ func (s *Server) CreateTodo(ctx context.Context, req gen.CreateTodoRequestObject
 ## Performance
 
 These numbers come from the committed baseline [`perf/baseline/apple-m1-max.md`](perf/baseline/apple-m1-max.md).
-The run measured commit `3d475d30c8cd` on 2026-11-13.
-The machine was one Apple M1 Max with 10 cores and 64 GiB, with macOS 26.4.1 and Go 1.27.3.
+The run measured commit `184d9adeb09f` on 2026-11-28.
+The machine was one Apple M1 Max with 10 cores and 64 GiB, with macOS 26.4.1, Go 1.27.4, and bun 1.4.2.
 
 | What | Median |
 |---|---:|
-| The stripped `spinup` binary | 21.1 MB |
-| `spinup --help` | 11.5 ms |
-| `spinup new --api-only --modules ci,jobs,mail --no-git` | 42.6 ms |
-| `spinup g resource` for one resource, with no database steps | 111 ms |
-| `spinup upgrade` with no template change | 37.9 ms |
-| Generated API: cold build | 11.3 s |
-| Generated API: build after a one-line edit | 1.23 s |
-| Generated API: start to the first 200 from `/healthz` | 11.9 ms |
-| Generated API: `GET /healthz` | 77,188 requests per second |
-| Generated API: signed-in list of 50 rows as JSON | 5,395 requests per second, p50 5.73 ms |
+| The stripped `spinup` binary | 21.6 MB |
+| `spinup --help` | 13.0 ms |
+| `spinup new --api-only --modules ci,jobs,mail --no-git` | 45.6 ms |
+| `spinup g resource` for one resource, with no database steps | 107 ms |
+| `spinup upgrade` with no template change | 42.8 ms |
+| Generated API: cold build | 12.5 s |
+| Generated API: build after a one-line edit | 1.29 s |
+| Generated API: start to the first 200 from `/healthz` | 14.5 ms |
+| Generated API: `GET /healthz` | 66,938 requests per second |
+| Generated API: signed-in list of 50 rows as JSON | 4,555 requests per second, p50 6.66 ms |
 | Generated API: memory when idle | 22.3 MiB |
-| Web app: client bundle, brotli | 158,359 bytes |
-| Web app: JavaScript of the sign-in page, brotli (CSS not counted) | 101,034 bytes |
-| Web app: server render of the sign-in page | 4,987 requests per second |
-| Web app: server render of a signed-in list page | 824 requests per second |
+| Web app: client bundle, brotli | 172,938 bytes |
+| Web app: JavaScript of the sign-in page, brotli (CSS not counted) | 101,863 bytes |
+| Web app: build with `bun --bun run build` | 3.45 s |
+| One binary with the web app inside, not stripped | 37.4 MB |
+| One binary: `GET /` with brotli | 48,654 requests per second |
 
 Read the limits before you use a number.
 The load generator is `scripts/perf/loadgen` with 32 connections for 5 seconds.
 It ran on the same machine as the server, on all cores.
-The web numbers come from one Node process.
+Other work used the machine during the run. The load average before each suite was 4.1 to 5.4.
 Each timed number is the median of 2 to 30 samples.
 
 The table shows one commit on one laptop. It does not show the current code.
@@ -216,7 +218,6 @@ Do not use spinup for these needs:
 - **Several servers or Kubernetes.** spinup deploys to one VM that runs Docker Compose and Caddy.
 - **Another database, another web framework, or an ORM.** The stack is fixed: PostgreSQL through `sqlc`, and SvelteKit.
 - **Native Windows development.** `spinup dev`, `spinup deploy`, and `spinup server` need WSL2.
-- **One binary with sign-in pages.** Embed mode serves the web app from the Go binary. It does not accept the `auth` module yet.
 
 ## Documentation
 
@@ -225,7 +226,7 @@ Do not use spinup for these needs:
 | [Install spinup][install] | the tools that spinup needs, and their versions |
 | [Your first app][first-app] | a tutorial: create an app, run it, add a resource, and limit a page to a role |
 | [Concepts][concepts] | packs, modules, file classes, the lock, the three versions, and a glossary |
-| [Build your app][build] | the web app, sign-in, roles, mail, jobs, audit trail, feature flags, API keys, MCP, billing, live data, sidecar services, PDF reports, embed mode, and plugins |
+| [Build your app][build] | the web app, sign-in, roles, mail, jobs, audit trail, feature flags, API keys, MCP, billing, live data, sidecar services, PDF reports, and plugins |
 | [Deploy][deploy] | DigitalOcean, your own server, Hetzner Cloud with OpenTofu, environments, secrets, and generated CI |
 | [Operate][operate] | monitoring, the operator console, and backups |
 | [Upgrade][upgrade] | the plan, the merge, conflicts, and codemods |
@@ -268,7 +269,7 @@ The API of a package under `kit/x/` can change before 1.0.
 The release configuration signs each binary with cosign and adds an SBOM. No release has used it yet.
 
 spinup runs on Linux and macOS, on amd64 and arm64. On Windows, `spinup dev`, `spinup deploy`, and `spinup server` need WSL2.
-The stack is pinned: Go 1.27, Node 24, SvelteKit 3, Svelte 5, TypeScript 6, Tailwind 4, and PostgreSQL 18.
+The stack is pinned: Go 1.27, Bun 1.4, SvelteKit 3, Svelte 5, TypeScript 6, Tailwind 4, and PostgreSQL 18.
 [Pinned stack][stack] lists each exact version.
 [CHANGELOG.md](CHANGELOG.md) lists what changed, and the [v1.0 checklist][v1] lists what is still open.
 

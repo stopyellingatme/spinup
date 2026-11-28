@@ -172,7 +172,7 @@ func TestPgdumpRestoreFailureRecovery(t *testing.T) {
 			}
 			vm.Expect("sh", "-c").Return("", "", 0) // Unlock.
 			err := backup.Restore(context.Background(), backup.RestoreOptions{Options: backup.Options{Dir: dumpProject(t), Env: "staging", Remote: vm}, Into: "in-place", IKnow: true, NoSafetyBackup: true, Target: backup.Target{Label: dumpLabel}})
-			want := "api and web are STOPPED"
+			want := "The api containers are STOPPED"
 			if stage == "staging" {
 				want = "Restarted postgres and the live color"
 			}

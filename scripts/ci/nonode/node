@@ -1,0 +1,9 @@
+#!/bin/sh
+# A spy, not a tool. spinup and its generated apps use no Node.js (ADR 0041).
+# The Makefile puts this directory first on PATH for the tests. A call fails the caller.
+# The files node, npm, npx, corepack, and pnpm in this directory are the same script.
+printf 'nonode: %s was called: %s\nTry: use bun, or remove the call (ADR 0041)\n' "$(basename "$0")" "$0 $*" >&2
+if [ -n "${SPINUP_NONODE_LOG:-}" ]; then
+  printf '%s\n' "$0 $*" >>"$SPINUP_NONODE_LOG"
+fi
+exit 127

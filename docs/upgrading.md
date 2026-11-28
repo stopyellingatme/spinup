@@ -1,6 +1,7 @@
 ---
 title: Upgrade
 nav_order: 6
+has_children: true
 ---
 
 # Upgrade
@@ -102,7 +103,7 @@ $ spinup upgrade --yes
 ```
 
 spinup creates the branch `spinup/upgrade-<version>` in a separate worktree at `.spinup/upgrade/<version>`.
-It applies the template changes, runs codemods, updates Go and pnpm dependencies, and then builds and tests the result.
+It applies the template changes, runs codemods, updates the Go and bun dependencies (`bun install --lockfile-only` in `web/`), and then builds and tests the result.
 
 Before verification, it regenerates billing, API keys, flags, and roles from `spinup.toml` for the modules that your app has.
 It also rebuilds MCP registrations from the tool files in `api/internal/mcp/`.
@@ -193,6 +194,12 @@ The kit moves with the app. For a release version, the upgrade sets the kit requ
 If you point the kit at a local directory for development, set `SPINUP_KIT_REPLACE`. The upgrade keeps that replacement.
 The kit changes a default only when you raise `behavior_version` in `spinup.toml`, so an upgrade does not change how your app behaves.
 See [Kit compatibility](policy/kit-compat.md) and [Behavior versions](policy/behavior-version.md).
+
+### Move an app away from Node.js
+
+An app from before template `0.1.0-alpha.1207` can hold a web app from before the removal of Node.js. spinup no longer supports that web app.
+The upgrade runs the codemods `0007_remove_node` and `0008_remove_node_report` for such an app. They drop the old answers and move the server files to `web/node-removed/`.
+Then follow the guide [Remove Node](upgrade/remove-node.md).
 
 ### Update UI components
 

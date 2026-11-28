@@ -809,3 +809,53 @@ func TestMajorRefusesMissingBackupPathBeforeDowntime(t *testing.T) {
 	}
 	f.AssertDone(t)
 }
+
+// TestMajorRefusesWebRelease refuses a major upgrade while the live release still holds
+// a web image (ADR 0041 §15.1). The refusal comes after the read of release.json and
+// before any stop, backup, or restart: the only commands are the lock, the reads, and the
+// lock release.
+func TestMajorRefusesWebRelease(t *testing.T) {
+	t.Parallel()
+	u, f, out := fixture(t, true)
+	u.rel.Images = []deploy.Image{{Service: "api", Tag: "demo-api:r1", Ref: "demo-api:r1"}, {Service: "web", Tag: "demo-web:r1", Ref: "demo-web:r1"}}
+	f.Expect(deploy.LockArgv("demo")...)
+	f.ExpectUpload("/opt/demo/deploy.lock/owner.json")
+	expectInspect(u, f, "17.10\n")
+	f.Expect("sh", "-c") // Release the deploy lock.
+	err := Run(context.Background(), u.o, Deps{Remote: f, HTTPGet: func(context.Context, string) (int, []byte, error) {
+		t.Error("the refused upgrade ran a smoke check")
+		return 0, nil, nil
+	}})
+	var ue *ui.Error
+	if !errors.As(err, &ue) || ue.Try != "run spinup deploy first" || !strings.Contains(err.Error(), releaseID) || !strings.Contains(err.Error(), "from before the Node removal") {
+		t.Fatalf("error = %v, want the web release refusal", err)
+	}
+	f.AssertDone(t)
+	for _, c := range f.Calls() {
+		line := strings.Join(c.Argv, " ")
+		for _, word := range []string{"stop", "start", "restart", " up ", "pg_dump", "pg_dumpall"} {
+			if strings.Contains(" "+line+" ", word) && !strings.HasPrefix(line, "sh -c") {
+				t.Errorf("the refused upgrade ran %q", line)
+			}
+		}
+	}
+	if strings.Contains(out.String(), "Recovery command") || strings.Contains(out.String(), "Return to the old state") {
+		t.Fatalf("output names a recovery:\n%s", out)
+	}
+}
+
+// TestMinorAllowsWebRelease keeps the minor upgrade for a release with a web image: it
+// recreates only postgres and never stops, restarts, or smoke-checks the web container.
+func TestMinorAllowsWebRelease(t *testing.T) {
+	t.Parallel()
+	u, f, _ := fixture(t, false)
+	u.rel.Images = []deploy.Image{{Service: "api"}, {Service: "web"}}
+	f.Expect(deploy.LockArgv("demo")...)
+	f.ExpectUpload("/opt/demo/deploy.lock/owner.json")
+	expectInspect(u, f, "17.11\n") // Already at the pin: the upgrade is a no-op.
+	f.Expect("sh", "-c")
+	if err := Run(context.Background(), u.o, Deps{Remote: f}); err != nil {
+		t.Fatal(err)
+	}
+	f.AssertDone(t)
+}

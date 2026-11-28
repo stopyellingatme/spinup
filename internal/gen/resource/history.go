@@ -55,7 +55,7 @@ func PlanHistory(spec Spec, pages bool) (vfs.Plan, []gen.PostStep, error) {
 	}
 	steps := []gen.PostStep{gen.PostOpenAPI, gen.PostGofmt}
 	if pages {
-		p, err := planHistoryPages(spec)
+		p, err := planHistoryPages(spec, false)
 		if err != nil {
 			return vfs.Plan{}, nil, err
 		}

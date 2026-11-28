@@ -1,29 +1,109 @@
+<script module lang="ts">
+	// The Checkout session ids that this page life posted to the sync. A rerender or a second visit
+	// with the same id sends no second POST. A reload starts a new module with an empty set.
+	const processed = new Set<string>();
+</script>
+
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { untrack } from 'svelte';
+	import { goto, invalidate } from '$app/navigation';
+	import { page } from '$app/state';
+	import { BILLING_DEP, portal, redirectTo, syncBilling } from '#lib/billing.js';
+	import { session } from '#lib/session.svelte.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import type { PageProps, SubmitFunction } from './$types';
+	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 	let submitting = $state(false);
 	const billing = $derived(data.billing);
-	const failed = $derived(form && 'form' in form ? form.form : undefined);
-	// The server action answers with a redirect to Stripe, which is another origin. The CSP has
-	// form-action 'self', and a browser blocks a plain form POST that redirects to another origin.
-	// The enhanced form sends the POST with fetch, and this callback then opens the Stripe page.
-	const toStripe: SubmitFunction = () => {
+	// The message of the last failed portal request.
+	let failed: string | undefined = $state();
+
+	// The Go API answers with the address of the Stripe page, which is another origin. The CSP has
+	// form-action 'self', so the page never posts a form to Stripe. It sends the request with fetch
+	// and then opens the Stripe page. The button stays disabled while the browser leaves the page.
+	async function openPortal() {
+		if (submitting) return;
+		const started = session.generation;
 		submitting = true;
-		return async ({ result, update }) => {
-			if (result.type === 'redirect' && /^https?:/.test(result.location)) {
-				window.location.assign(result.location);
+		failed = undefined;
+		const result = await portal(fetch);
+		// A sign-out or a departure started during the call: the answer belongs to the old session.
+		if (started !== session.generation) {
+			submitting = false;
+			return;
+		}
+		if (!result.ok) {
+			submitting = false;
+			failed = result.errors.form ?? Object.values(result.errors.fields).join(' ');
+			return;
+		}
+		if (!redirectTo(result.data.url)) {
+			submitting = false;
+			failed = 'The payment page address is not valid.';
+		}
+	}
+
+	// Stripe returns to this page with ?session_id=... after Checkout. The sync is a write, so it runs
+	// here and not in the load, which can run again. A server error or a transport failure keeps the
+	// parameter in the address, so a retry or a reload can post it again.
+	let syncing = $state(false);
+	let syncError: string | undefined = $state();
+	let retryID: string | undefined = $state();
+
+	// stripSessionID removes the parameter from the address without a new load.
+	function stripSessionID() {
+		const url = new URL(page.url.href);
+		url.searchParams.delete('session_id');
+		void goto(url, { replace: true, shallow: true, state: page.state });
+	}
+
+	async function sync(id: string) {
+		if (id === '') {
+			stripSessionID();
+			return;
+		}
+		if (processed.has(id)) return;
+		processed.add(id);
+		const started = session.generation;
+		syncing = true;
+		syncError = undefined;
+		retryID = undefined;
+		try {
+			const result = await syncBilling(fetch, id);
+			if (started !== session.generation) return;
+			if (result.ok) {
+				await invalidate(BILLING_DEP);
+				stripSessionID();
 				return;
 			}
-			submitting = false;
-			await update();
-		};
-	};
+			syncError = result.errors.form ?? Object.values(result.errors.fields).join(' ');
+			if (result.status >= 500) {
+				retryID = id;
+				return;
+			}
+			// A forged or a foreign id: the answer does not change on a retry.
+			stripSessionID();
+		} finally {
+			syncing = false;
+		}
+	}
+
+	function retry() {
+		if (retryID === undefined) return;
+		const id = retryID;
+		processed.delete(id);
+		void sync(id);
+	}
+
+	$effect(() => {
+		const id = page.url.searchParams.get('session_id');
+		if (id === null) return;
+		untrack(() => void sync(id));
+	});
 </script>
 
 <svelte:head><title>Billing</title></svelte:head>
@@ -31,7 +111,15 @@
 
 <div class="mx-auto grid w-full max-w-3xl gap-6">
 	<PageHeader title="Billing" description="View your plan and manage your subscription with Stripe." />
-	{#if failed?.message}<p role="alert" class="text-destructive">{failed.message}</p>{/if}
+	{#if syncError}
+		<div class="flex flex-wrap items-center gap-3">
+			<p role="alert" class="text-destructive">{syncError}</p>
+			{#if retryID !== undefined}
+				<Button type="button" variant="outline" disabled={syncing} onclick={retry}>Try again</Button>
+			{/if}
+		</div>
+	{/if}
+	{#if failed}<p role="alert" class="text-destructive">{failed}</p>{/if}
 	<Card.Root>
 		<Card.Header><Card.Title>Current plan</Card.Title></Card.Header>
 		<Card.Content class="grid gap-4">
@@ -53,9 +141,7 @@
 			<div class="flex flex-wrap gap-3">
 				<Button href="/pricing" variant="outline">Upgrade</Button>
 				{#if billing.has_customer}
-					<form method="POST" action="?/portal" use:enhance={toStripe}>
-						<Button type="submit" disabled={submitting}>Manage billing</Button>
-					</form>
+					<Button type="button" disabled={submitting} onclick={openPortal}>Manage billing</Button>
 				{/if}
 			</div>
 		</Card.Content>

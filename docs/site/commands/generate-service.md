@@ -11,7 +11,7 @@ Add a sidecar service
 ## Use
 
 ```text
-spinup generate service <name> --lang rust|python|node|<plugin>/<template> [--kind service|pdf] [--port 8080] [--dev-port N] [--public /svc/<name>] [--auth none|session] [--no-openapi] [flags]
+spinup generate service <name> --lang rust|python|bun|<plugin>/<template> [--kind service|pdf] [--port 8080] [--dev-port N] [--public /svc/<name>] [--auth none|session] [--no-openapi] [flags]
 ```
 
 ## Flags
@@ -47,6 +47,6 @@ spinup g service thumbs --lang rust
 # Add a Python PDF report service
 spinup g service reports --lang python --kind pdf
 
-# Add a Node service with a public route behind sign-in
-spinup g service hooks --lang node --public /svc/hooks --auth session
+# Add a Bun service with a public route behind sign-in
+spinup g service hooks --lang bun --public /svc/hooks --auth session
 ```

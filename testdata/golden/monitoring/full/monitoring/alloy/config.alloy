@@ -8,7 +8,7 @@
 // exporters.
 //
 // The kit sends its metrics over OTLP. It serves no /metrics endpoint, so Alloy does not scrape
-// the api or web services.
+// the api service.
 
 logging {
 	level  = "info"

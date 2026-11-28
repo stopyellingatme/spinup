@@ -1,0 +1,35 @@
+# The pages of embed mode (ADR 0039, section 11.3). The browser calls the key endpoints of the Go API
+# on the same origin.
+
+# The browser helpers of the key endpoints, and their tests.
+[[files]]
+path = "web/src/lib/apikeys.ts"
+source = "embed/lib/apikeys.ts"
+class = "managed"
+
+[[files]]
+path = "web/src/lib/apikeys.test.ts"
+source = "embed/lib/apikeys.test.ts"
+class = "managed"
+
+# The keys page of each user. The page is a template: the mcp module adds the AI client card.
+[[files]]
+path = "web/src/routes/settings/api-keys/+page.ts"
+source = "embed/routes/settings/api-keys/+page.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/settings/api-keys/+page.svelte"
+source = "embed/routes/settings/api-keys/+page.svelte.tmpl"
+class = "scaffold"
+
+# The plans page of the admin role.
+[[files]]
+path = "web/src/routes/admin/apikeys/+page.ts"
+source = "embed/routes/admin/apikeys/+page.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/admin/apikeys/+page.svelte"
+source = "embed/routes/admin/apikeys/+page.svelte"
+class = "scaffold"

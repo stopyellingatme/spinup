@@ -1,8 +1,6 @@
 package webtool
 
 import (
-	"errors"
-	"os"
 	"path/filepath"
 
 	"github.com/stopyellingatme/spinup/internal/exec"
@@ -13,39 +11,32 @@ import (
 const BuildDir = "build"
 
 // ClientDir returns the directory of the client assets inside a build output
-// directory. It returns build/client when that is a directory, and build
-// otherwise. A stat error other than a missing path is returned.
+// directory. adapter-static writes the client assets to the build directory
+// itself, so ClientDir returns build. The error result stays for the seam of
+// ADR 0038, where another frontend can use a different layout.
 func ClientDir(build string) (string, error) {
-	client := filepath.Join(build, "client")
-	info, err := os.Stat(client)
-	if errors.Is(err, os.ErrNotExist) {
-		return build, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() {
-		return build, nil
-	}
-	return client, nil
+	return build, nil
 }
 
-// Tool describes the package manager and client generator of a web app.
-type Tool struct{ manager, client string }
+// Tool describes the bun tooling and the client generator of a web app.
+type Tool struct{ client string }
 
-// For selects tooling from answers. Missing answers retain the original defaults.
+// manager is the only JavaScript tool (ADR 0041).
+const manager = "bun"
+
+// For selects tooling from answers. Only the answer api_client selects
+// anything. An old answer for the package manager is ignored: bun is the only tool.
+// A missing answer selects the openapi-fetch client.
 func For(answers map[string]any) Tool {
-	t := Tool{manager: "pnpm", client: "openapi-fetch"}
-	if answers["package_manager"] == "bun" {
-		t.manager = "bun"
-	}
+	t := Tool{client: "openapi-fetch"}
 	if answers["api_client"] == "heyapi" {
 		t.client = "heyapi"
 	}
 	return t
 }
 
-// FromLock selects tooling from a lock. A nil lock selects the original defaults.
+// FromLock selects tooling from the answers of a lock. A nil lock selects the
+// defaults. Like For, it always returns a bun tool.
 func FromLock(lock *manifest.Lock) Tool {
 	if lock == nil {
 		return For(nil)
@@ -53,70 +44,53 @@ func FromLock(lock *manifest.Lock) Tool {
 	return For(lock.Answers)
 }
 
-// Name returns the package manager executable.
-func (t Tool) Name() string { return t.manager }
+// Name returns the executable of the JavaScript tool. It is always bun.
+func (t Tool) Name() string { return manager }
 
 // HeyAPI reports whether the app uses the generated heyapi client.
 func (t Tool) HeyAPI() bool { return t.client == "heyapi" }
 
-// Lockfile returns the package manager lockfile name, relative to web/.
-func (t Tool) Lockfile() string {
-	if t.manager == "bun" {
-		return "bun.lock"
-	}
-	return "pnpm-lock.yaml"
-}
+// Lockfile returns the lockfile name, relative to web/.
+func (t Tool) Lockfile() string { return "bun.lock" }
 
-// Install installs dependencies. Bun uses its warmed cache for offline installs.
-// Bun has no --offline flag. Frozen installs use the exact cached lockfile packages.
+// Install installs dependencies, with optional frozen and offline flags.
 func (t Tool) Install(frozen, offline bool) exec.Cmd {
 	args := []string{"install"}
 	if frozen {
 		args = append(args, "--frozen-lockfile")
 	}
-	if offline && t.manager == "pnpm" {
+	if offline {
 		args = append(args, "--offline")
 	}
-	return exec.Cmd{Name: t.manager, Args: args}
+	return exec.Cmd{Name: manager, Args: args}
 }
 
-// RefreshLock regenerates the lockfile after an upgrade changes dependencies.
-func (t Tool) RefreshLock() exec.Cmd {
-	c := exec.Cmd{Name: t.manager, Args: []string{"install", "--lockfile-only"}}
-	if t.manager == "pnpm" {
-		c.Args = append(c.Args, "--prefer-offline", "--ignore-scripts")
+// RefreshLockWith regenerates the lockfile after an upgrade changes
+// dependencies, optionally offline.
+func (t Tool) RefreshLockWith(offline bool) exec.Cmd {
+	c := exec.Cmd{Name: manager, Args: []string{"install", "--lockfile-only"}}
+	if offline {
+		c.Args = append(c.Args, "--offline")
 	}
 	return c
 }
 
-// Run runs a package script with optional arguments.
+// Run runs a package script with optional arguments in the bun runtime.
 func (t Tool) Run(script string, args ...string) exec.Cmd {
-	argv := []string{script}
-	if t.manager == "bun" {
-		argv = []string{"run", script}
-	}
-	return exec.Cmd{Name: t.manager, Args: append(argv, args...)}
+	return exec.Cmd{Name: manager, Args: append([]string{"--bun", "run", script}, args...)}
 }
 
 // Exec runs an installed binary without downloading a missing package.
 func (t Tool) Exec(binary string, args ...string) exec.Cmd {
-	if t.manager == "bun" {
-		return exec.Cmd{Name: "bunx", Args: append([]string{"--no-install", binary}, args...)}
-	}
-	return exec.Cmd{Name: t.manager, Args: append([]string{"exec", binary}, args...)}
+	return exec.Cmd{Name: "bunx", Args: append([]string{"--bun", "--no-install", binary}, args...)}
 }
 
 // Dlx runs a package executable, downloading it when necessary.
 func (t Tool) Dlx(pkg string, args ...string) exec.Cmd {
-	if t.manager == "bun" {
-		return exec.Cmd{Name: "bunx", Args: append([]string{pkg}, args...)}
-	}
-	return exec.Cmd{Name: t.manager, Args: append([]string{"dlx", pkg}, args...)}
+	return exec.Cmd{Name: "bunx", Args: append([]string{"--bun", pkg}, args...)}
 }
 
-// InWeb runs a command with the working directory web/. Corepack picks the
-// package manager version from the package.json of the working directory, so
-// a run from the project root would ignore the packageManager pin of web/.
+// InWeb runs a command in web/, where the lockfile is.
 func (t Tool) InWeb(root string, c exec.Cmd) exec.Cmd {
 	c.Dir = filepath.Join(root, "web")
 	return c

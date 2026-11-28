@@ -1,0 +1,4 @@
+smoke_urls = ["/"]
+
+[replicas]
+api = 1

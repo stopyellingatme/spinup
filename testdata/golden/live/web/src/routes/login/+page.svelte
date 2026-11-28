@@ -1,13 +1,16 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
-	let pending = $state(false);
+	import { authForm } from '#lib/auth-form.js';
+	import { loginSchema } from './schema';
+
+	let { data }: PageProps = $props();
+	// The browser posts to /api/auth/login. The Go API sets the session cookie.
+	const { form, errors, message, submitting, enhance } = authForm(loginSchema, '/api/auth/login', () => data.redirectTo);
 	const redirectQuery = $derived('?redirectTo=' + encodeURIComponent(data.redirectTo));
 </script>
 
@@ -21,20 +24,13 @@
 		<Card.Description>Enter your email address and password.</Card.Description>
 	</Card.Header>
 	<Card.Content>
-		<form
-			method="POST"
-			action={`/login${redirectQuery}`}
-			class="grid gap-4"
-			use:enhance={() => {
-				pending = true;
-				return async ({ update }) => {
-					await update();
-					pending = false;
-				};
-			}}
-		>
-			{#if form?.errors.form}
-				<p class="text-destructive text-sm" role="alert" data-testid="form-error">{form.errors.form}</p>
+		<form method="POST" class="grid gap-4" use:enhance>
+			{#if $message}
+				<p class="text-destructive text-sm" role="alert" data-testid="form-error">{$message}</p>
+			{:else if data.rateLimited}
+				<p class="text-destructive text-sm" role="alert" data-testid="form-error">
+					Too many sign-in attempts. Try again later.
+				</p>
 			{/if}
 			<div class="grid gap-2">
 				<Label for="email">Email</Label>
@@ -44,12 +40,12 @@
 					type="email"
 					autocomplete="email"
 					required
-					value={form?.email ?? ''}
-					aria-invalid={form?.errors.email ? true : undefined}
-					aria-describedby={form?.errors.email ? 'email-error' : undefined}
+					bind:value={$form.email}
+					aria-invalid={$errors.email ? true : undefined}
+					aria-describedby={$errors.email ? 'email-error' : undefined}
 				/>
-				{#if form?.errors.email}
-					<p id="email-error" class="text-destructive text-sm">{form.errors.email}</p>
+				{#if $errors.email}
+					<p id="email-error" class="text-destructive text-sm">{$errors.email[0]}</p>
 				{/if}
 			</div>
 			<div class="grid gap-2">
@@ -61,14 +57,15 @@
 					autocomplete="current-password"
 					required
 					maxlength={512}
-					aria-invalid={form?.errors.password ? true : undefined}
-					aria-describedby={form?.errors.password ? 'password-error' : undefined}
+					bind:value={$form.password}
+					aria-invalid={$errors.password ? true : undefined}
+					aria-describedby={$errors.password ? 'password-error' : undefined}
 				/>
-				{#if form?.errors.password}
-					<p id="password-error" class="text-destructive text-sm">{form.errors.password}</p>
+				{#if $errors.password}
+					<p id="password-error" class="text-destructive text-sm">{$errors.password[0]}</p>
 				{/if}
 			</div>
-			<Button type="submit" disabled={pending}>Sign in</Button>
+			<Button type="submit" disabled={$submitting}>Sign in</Button>
 		</form>
 	</Card.Content>
 	<Card.Footer class="text-sm">

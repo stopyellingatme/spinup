@@ -22,7 +22,7 @@ $ spinup docs compat
 
 ## Show which versions work together
 
-`spinup docs compat` lists the CLI version, the template versions, the PostgreSQL majors, the Go, Node, and SvelteKit versions, and the pinned images.
+`spinup docs compat` lists the CLI version, the template versions, the PostgreSQL majors, the Go, Bun, and SvelteKit versions, and the pinned images.
 It reads the template store and the version manifest that this build carries.
 The same data is on the [compatibility page](../site/compat.md).
 

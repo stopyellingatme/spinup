@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stopyellingatme/spinup/internal/services"
 )
 
 func TestBuildImagesLocalKitContext(t *testing.T) {
@@ -16,18 +18,18 @@ func TestBuildImagesLocalKitContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &metadataRunner{}
-	if _, err := BuildImages(context.Background(), runner, ImageOptions{Root: root, App: "todo", Tag: "v1"}); err != nil {
+	if _, err := BuildImages(context.Background(), runner, ImageOptions{Root: root, App: "todo", Tag: "v1", Services: []services.Service{{Name: "ocr"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.calls) != 2 {
 		t.Fatalf("calls = %#v", runner.calls)
 	}
-	api, web := strings.Join(runner.calls[0].Args, " "), strings.Join(runner.calls[1].Args, " ")
+	api, service := strings.Join(runner.calls[0].Args, " "), strings.Join(runner.calls[1].Args, " ")
 	if !strings.Contains(api, "--build-context kit="+kit+" ") {
 		t.Fatalf("api args = %s", api)
 	}
-	if strings.Contains(web, "kit=") {
-		t.Fatalf("web args = %s", web)
+	if strings.Contains(service, "kit=") {
+		t.Fatalf("service args = %s", service)
 	}
 }
 

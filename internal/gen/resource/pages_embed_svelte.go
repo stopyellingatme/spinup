@@ -1,8 +1,8 @@
 package resource
 
 // The Svelte files of the pages in embed mode (ADR 0039 §10.5). They keep the
-// labels, roles, headings, menu items, and toast texts of the node pages. The
-// writes call the Go API from the browser, so they need JavaScript. Each write
+// labels, roles, headings, menu items, and toast texts.
+// The writes call the Go API from the browser, so they need JavaScript. Each write
 // catches a transport failure, and each pending flag clears in finally, so a
 // second attempt works. A page shows its toast once, right after the write.
 
@@ -406,6 +406,9 @@ const embedItemSvelte = `<script lang="ts">
 
 	<PageHeader {title}>
 		{#snippet actions()}
+[[- if .Audit ]]
+			<Button href="[[ .Route ]]/{item.id}/history" variant="outline">History</Button>
+[[- end ]]
 			<Button href="[[ .Route ]]/{item.id}/edit" variant="outline">
 				<PencilIcon aria-hidden="true" />
 				Edit
@@ -490,8 +493,7 @@ func embedFormScript(head, navigation string) string {
 // with the loaded item, then sends the full body with PUT and returns to the
 // item. When only the id changes, SvelteKit keeps the page, so the edit page
 // starts the form again for the new item.
-// formMarkup (pages_svelte.go) gives the form card of both pages, as in node
-// mode.
+// formMarkup (pages_svelte.go) gives the form card of both pages.
 var (
 	embedNewSvelte = embedFormScript("\timport { onDestroy } from 'svelte';\n", "goto") + `	import Fields from '../fields.svelte';
 	import { applyFailure, unreachable } from '../form';

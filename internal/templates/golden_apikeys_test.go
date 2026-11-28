@@ -38,14 +38,15 @@ func TestGoldenApikeys(t *testing.T) {
 		"api/internal/apikeys/apikeys.gen.go",
 		"api/openapi/openapi.yaml",
 		"web/src/lib/apikeys.gen.ts",
+		"web/src/lib/apikeys.test.ts",
+		"web/src/lib/apikeys.ts",
 		"web/src/lib/components/app/user-menu.svelte",
-		"web/src/lib/server/apikeys.ts",
 		"web/src/routes/+layout.svelte",
-		"web/src/routes/admin/apikeys/+page.server.ts",
 		"web/src/routes/admin/apikeys/+page.svelte",
+		"web/src/routes/admin/apikeys/+page.ts",
 		"web/src/routes/admin/apikeys/schema.ts",
-		"web/src/routes/settings/api-keys/+page.server.ts",
 		"web/src/routes/settings/api-keys/+page.svelte",
+		"web/src/routes/settings/api-keys/+page.ts",
 		"web/src/routes/settings/api-keys/schema.ts",
 	}
 	withFlags := []string{

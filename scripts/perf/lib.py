@@ -25,6 +25,7 @@ import platform
 import shlex
 import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -520,7 +521,7 @@ def machine_info():
             pass
         os_name = platform.platform()
     return {"cpu": cpu, "cores": os.cpu_count(), "ram": ram, "os": os_name, "kernel": platform.release(),
-            "hostname": platform.node()}
+            "hostname": socket.gethostname()}
 
 
 def repo_info(path):

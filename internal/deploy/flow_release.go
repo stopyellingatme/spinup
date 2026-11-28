@@ -213,7 +213,7 @@ type releaseFile struct {
 
 // excludedDeployFiles are files of deploy/ that the VM never needs.
 // compose.services.yml is not a file of deploy/: deploy writes it from spinup.toml.
-var excludedDeployFiles = []string{"compose.dev.yml", "Dockerfile.api", "Dockerfile.web", ServicesComposeFile}
+var excludedDeployFiles = []string{"compose.dev.yml", "Dockerfile.api", ServicesComposeFile}
 
 // deployFiles reads deploy/ for the release directory, without environments/, cloud-init/,
 // local build files, and .gitkeep files. The order is sorted.

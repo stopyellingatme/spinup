@@ -15,10 +15,6 @@ func TestBuildImageDryRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The web image exists only with deploy/Dockerfile.web.
-	if err := os.WriteFile(filepath.Join(root, "deploy", "Dockerfile.web"), []byte("FROM scratch\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(root, "spinup.toml"), []byte("[app]\nname = 'todo'\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +25,7 @@ func TestBuildImageDryRun(t *testing.T) {
 	if code != 0 || errOut != "" {
 		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
-	if !strings.Contains(out, "docker buildx build") || !strings.Contains(out, "--provenance=mode=max") || !strings.Contains(out, "ghcr.io/acme/todo-web:v1") {
+	if !strings.Contains(out, "docker buildx build") || !strings.Contains(out, "--provenance=mode=max") || !strings.Contains(out, "ghcr.io/acme/todo-api:v1") || strings.Contains(out, "todo-web") {
 		t.Fatalf("output=%q", out)
 	}
 }

@@ -229,6 +229,40 @@ make script RUN=upgrade_kit_migrations
 The script moves a legacy app to the kit layout.
 The corpus app in `testdata/corpus/kit-migrations/` has an app migration `00003_create_todos.sql`, and the script checks that this file stays.
 
+## Upgrade an app across the removal of Node
+
+A new app has one web mode: the Go binary serves a static SvelteKit app, and bun runs every JavaScript tool (ADR 0041).
+An app from an earlier template can hold the answers `frontend_mode` and `package_manager` in its lock.
+Two codemods move such an app across the cut.
+They run when the upgrade crosses `migrate.RemoveNodeSince`.
+
+- `0007_remove_node` runs before the plan. It drops the two answers. For a Node app and a pnpm app, it also deletes the seeds `web/pnpm-lock.yaml` and `web/pnpm-workspace.yaml`. The plan then removes their lock entries.
+- `0008_remove_node_report` runs after the merge. It moves each SvelteKit server file and an edited `deploy/Dockerfile.web` to `web/node-removed/`. It never overwrites a file there. It prints a `Manual step:` line for each file and for each old name in `web/package.json` or an environment file.
+
+| Old app | New app | Codemods |
+| --- | --- | --- |
+| Node mode with pnpm | embed with bun | `0007` drops the answers and deletes the pnpm seeds. `0008` moves the server files and prints the manual steps. |
+| embed with pnpm | embed with bun | `0007` drops the answers and deletes the pnpm seeds. `0008` prints the manual steps of `web/package.json`, if any. |
+| embed with bun | embed with bun | `0007` drops the answers only. |
+| API only | API only | `0007` drops the answers, if the lock holds them. `0008` finds no `web/` directory and prints nothing. |
+
+The 3-way merge changes the managed files, such as `deploy/compose.yml` and `web/package.json`.
+The dependency step writes `web/bun.lock` with bun.
+The doctor check `web-server-files` fails until the user deletes `web/node-removed/`.
+The user guide is [Remove Node](../upgrade/remove-node.md).
+
+The matrix corpus has no Node app, so the matrix does not select these codemods.
+The scripts make an old Node app from the current packs and a rewritten lock.
+`upgrade_remove_node` uses a stub bun. `upgrade_remove_node_bun` uses the real bun with no Node on `PATH`.
+The harness gives each script `REMOVE_NODE_SINCE` and `REMOVE_NODE_BEFORE`, the version just below it.
+
+Run the checks:
+
+```sh
+go test -race ./internal/migrate/... ./internal/upgrade/... -run 'RemoveNode'
+make script RUN='upgrade_remove_node*'
+```
+
 ## See also
 
 - [Upgrade](../upgrading.md), the user steps of an upgrade

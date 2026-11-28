@@ -330,6 +330,13 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 			return err
 		}
 		if state.Status == "step" {
+			// Take the pristine set before the first rewrite of the step. A resume in this
+			// status resets the worktree to the last commit first, so it takes the same set.
+			pristine, err := pristineFiles(step.Worktree, step.Lock)
+			if err != nil {
+				return err
+			}
+			state.Pristine = pristine
 			oldAnswers := clonePlanAnswers(state.Lock.Answers)
 			targetPacks := PackSet{}
 			if state.Module != nil {
@@ -450,11 +457,34 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 				}
 				return conflictError(state.Worktree, conflicts)
 			}
+			// Every rewrite of the step is on disk now: the codemods, go fix, the
+			// generators, and the resolved conflicts. Keep pristine generator files pristine.
+			if err := refreshPristine(step.Worktree, step.Lock, state.Pristine); err != nil {
+				return err
+			}
 			if err := step.Lock.Save(filepath.Join(step.Worktree, "spinup.lock")); err != nil {
 				return err
 			}
 			if err := r.commit(ctx, step.Worktree, "spinup upgrade: lock "+step.To.Version, true); err != nil {
 				return err
+			}
+			state.Status = sqlcStatus
+			if err := saveState(r.Root, state); err != nil {
+				return err
+			}
+		}
+		if state.Status == sqlcStatus {
+			// The codemods and the lock can change the schema and api/sqlc.yaml. Regenerate the
+			// sqlc output before the verification. A failure keeps this status, so --continue
+			// runs the step again. A state from an older CLI has no such status and goes on.
+			changed, err := sqlcPhase(ctx, step)
+			if err != nil {
+				return phaseError("sqlc generate", err)
+			}
+			if changed {
+				if err := r.commit(ctx, step.Worktree, "spinup upgrade: sqlc generate", false); err != nil {
+					return err
+				}
 			}
 			state.Status = "verify"
 			if err := saveState(r.Root, state); err != nil {
@@ -471,6 +501,7 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 			state.Status = "step"
 			state.Plan = nil
 			state.Conflicts = nil
+			state.Pristine = nil
 			if err := saveState(r.Root, state); err != nil {
 				return err
 			}

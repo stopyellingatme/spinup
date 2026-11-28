@@ -310,7 +310,7 @@ In Svelte, the root layout loads the billing summary for a signed-in user. Use `
 {/if}
 ```
 
-The `Feature` type of `billing.gen.ts` lists the declared features, so a wrong name fails `pnpm check`.
+The `Feature` type of `billing.gen.ts` lists the declared features, so a wrong name fails `bun --bun run check`.
 A gate in the web app only hides a link. Always gate the API route too.
 
 ## Bill for API calls
@@ -334,6 +334,17 @@ sent 3 meter events
 
 Stripe marks Billing Meters "Not Recommended" for new integrations, and points to Metronome. Meters still work. The module sends usage through a `Reporter` interface, so a later reporter can replace the meter.
 
+## The pages
+
+The module adds the pages `/pricing` and `/settings/billing`.
+The pages call the API from the browser on the same origin. The Go API checks the session on each call.
+A button starts Checkout and the Customer Portal. The page then opens the Stripe page. It never posts a form to Stripe.
+
+The page `/settings/billing` posts the `session_id` to the sync one time.
+After a good answer, the page removes `session_id` from the address and shows the new plan.
+After a server error or a lost connection, the address keeps `session_id`. The page shows the error and a `Try again` button.
+A reload of that address also runs the sync again.
+
 ## The routes
 
 | Route | Who calls it | Answer |
@@ -349,7 +360,7 @@ The routes under `/api/me/billing` need a cookie session. An API key gets 403.
 Checkout takes a licensed lookup key, and adds the metered prices of the plan. A metered key of a plan with a licensed price gets 400.
 A user with a live subscription gets 409 from checkout, with the line `Try: open the billing portal to change the plan.`
 The portal answers 409 when the user has no Stripe customer.
-These routes are not in the OpenAPI document of the app. The web pages call them through `web/src/lib/server/billing.ts`.
+These routes are not in the OpenAPI document of the app. The web pages call them through `web/src/lib/billing.ts`.
 
 ## The operator command
 

@@ -80,11 +80,11 @@ If you pass a flag for a module that is already on, the command fails with `it d
 
 The web app and the Go module are core parts of every app, so they are never "added".
 These flags are listed in `module add --help`, but they only work in `spinup new`:
-`--frontend-mode`, `--package-manager`, `--api-client`, `--shadcn-registry`, and `--module`.
-An app with `--frontend-mode embed` can add `auth`, `flags`, and `live`.
-It cannot add `apikeys`, `billing`, `audit`, or `mcp`.
-Each of these four fails with `cannot use <module> in embed mode`, before the command writes a file.
-See [Embed mode](../embed.md) for the four errors.
+`--api-client`, `--shadcn-registry`, and `--module`.
+Every web app can add every web module: `auth`, `flags`, `live`, `apikeys`, `billing`, `audit`, and `mcp`.
+Each module renders browser pages, and the Go binary serves them.
+An old locked template version without these browser pages stops the command with `Try: run spinup upgrade`.
+See [The web app](../web.md#modules-with-browser-pages) for the pages of each module.
 
 ## Preview the change
 
@@ -140,15 +140,15 @@ $ spinup module add --abort --yes
 The steps are the same as for an app upgrade.
 Read [upgrade](upgrade.md) for the full flow.
 
-## Add auth to an embed app
+## Add auth to an app
 
-In an embed app, `module add auth` writes the browser pages: `/login`, `/register`, `/account`, and the session files.
+In a web app, `module add auth` writes the browser pages: `/login`, `/register`, `/account`, and the session files.
 It writes no SvelteKit server auth files.
 The command renders the template version in `spinup.lock`, on a review branch.
 If that version has no browser auth pages, it stops before the preview:
 
 ```text
-cannot add auth in embed mode: the locked templates lack the browser auth pages
+cannot add auth to this app: the locked templates lack the browser auth pages
 Try: run spinup upgrade, then repeat the module addition
 ```
 

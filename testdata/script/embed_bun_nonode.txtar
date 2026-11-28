@@ -1,0 +1,28 @@
+# A bun embed app runs the whole CLI path with no Node on PATH (ADR 0039 section 12.11.3).
+[!bun] skip 'bun 1.4.2 is required: run scripts/ci/install-tools.sh bun'
+bunwarm $SPINUP_REPO/internal/templates/packs/web/files/web/bun.lock
+nonode
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec spinup new bunembed --module example.com/bunembed --modules ci --no-git --non-interactive
+cd bunembed
+! grep 'setup-node|corepack|pnpm' .github/workflows/ci.yml
+grep 'oven-sh/setup-bun' .github/workflows/ci.yml
+exec spinup g resource todo title:string
+exec spinup g page about
+# g client installs from the warm cache through the proxy block, then runs the generator under bun.
+exec spinup g client
+exists web/src/lib/api/schema.d.ts
+exec spinup g component dialog --dry-run
+stdout 'bunx --bun shadcn-svelte@'
+exec spinup build --dry-run
+stdout 'cd web && bun install --frozen-lockfile'
+stdout 'cd web && bun --bun run build'
+# Other quick checks (Docker, for one) can fail on a machine, so the shell ignores the exit status.
+exec sh -c 'spinup doctor --quick 2>&1 || true'
+! stdout 'Node 24 or later is required'
+stdout 'bun 1\.[0-9]+\.[0-9]+'
+cd web
+exec bun --bun run check
+stdout '(?i)\b0 errors\b'
+exec bun --bun run test
+nonode-check

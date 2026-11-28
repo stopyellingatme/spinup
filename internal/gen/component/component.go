@@ -36,11 +36,6 @@ var (
 	version       = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 )
 
-// Command returns the shadcn-svelte command that adds names, run in web/.
-func Command(registryVersion string, names []string) gen.Command {
-	return componentCommand(webtool.For(nil), registryVersion, names)
-}
-
 func componentCommand(tool webtool.Tool, registryVersion string, names []string) gen.Command {
 	args := append([]string{"add"}, names...)
 	cmd := tool.Dlx("shadcn-svelte@"+registryVersion, append(args, "--yes", "--no-deps-install")...)

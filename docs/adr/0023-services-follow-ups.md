@@ -2,6 +2,8 @@
 
 Status: accepted (2026-10-31)
 
+Superseded in part by ADR 0041: the Node service template is the bun template (--lang bun).
+
 ## Context
 
 ADR 0022 added sidecar services and put four items out of scope: public routes through Caddy, OTel tracing inside the templates, more template languages, and CI jobs for each service. Issues #38 to #42 track them, with #42 for the upkeep of the sidecar pins. This ADR is the contract of the orchestrate run `20261031-104322`. ADR 0022 still applies where this ADR says nothing.

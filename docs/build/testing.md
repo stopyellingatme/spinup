@@ -37,7 +37,7 @@ go test -run Todo -race -cover ./...
 | `--cover` | Reports test coverage | `spinup test --cover` |
 
 The flags `--web`, `--e2e`, and `--contract` are not available yet.
-They stop with an error. Use `pnpm test` and `pnpm test:e2e` in `web/` instead.
+They stop with an error. Use `bun --bun run test` and `bun --bun run test:e2e` in `web/` instead.
 
 ## The test database
 
@@ -116,13 +116,13 @@ Run these in `web/`:
 
 <!-- doctest: skip -->
 ```console
-$ pnpm check
-$ pnpm test
-$ pnpm test -- --watch
+$ bun --bun run check
+$ bun --bun run test
+$ bun --bun run test --watch
 ```
 
 Put a test next to the code, in a file that ends with `.test.ts`.
-A new app without the `auth` module has no web tests. `pnpm test` passes in that case.
+A new app without the `auth` module has no web tests. `bun --bun run test` passes in that case.
 
 ## Run the browser tests
 
@@ -135,19 +135,18 @@ Start the stack in one terminal, then run the tests in another:
 <!-- doctest: skip -->
 ```console
 $ spinup dev
-$ cd web && pnpm exec playwright install chromium
-$ pnpm test:e2e
+$ cd web && bunx --bun --no-install playwright install chromium
+$ bun --bun run test:e2e
 ```
 
 Playwright opens `http://localhost:5173`.
-If the web app runs at another URL, set `PUBLIC_ORIGIN`. An embed app listens on port 8080:
+If the web app runs at another URL, set `PUBLIC_ORIGIN`. The Go binary with the built web app listens on port 8080:
 
 <!-- doctest: skip -->
 ```console
-$ PUBLIC_ORIGIN=http://localhost:8080 pnpm test:e2e
+$ PUBLIC_ORIGIN=http://localhost:8080 bun --bun run test:e2e
 ```
 
-With bun, replace `pnpm test:e2e` with `bun run test:e2e`, and `pnpm exec` with `bunx`.
 Add your tests as `web/e2e/*.spec.ts` files. The smoke test is a seed file, so you can change it.
 
 ```ts
@@ -184,7 +183,7 @@ The `ci` module writes the workflows. Run `spinup ci generate` if you added it l
 | Workflow | What it runs |
 | --- | --- |
 | `ci.yml`, job `api` | `go mod verify`, `go build`, `go vet`, and `go test -race` with a PostgreSQL service |
-| `ci.yml`, job `web` | `pnpm check` and `pnpm test` (with bun, the `bun` commands) |
+| `ci.yml`, job `web` | `bun --bun run check` and `bun --bun run test` |
 | `ci.yml`, job `spinup` | `spinup check` and `spinup doctor` |
 | `ci.yml`, job `services` | `spinup ci test-service` for each service |
 | `e2e.yml` | On each ready pull request, builds the stack, then runs the Playwright tests. A draft or docs-only pull request skips it, so do not make it a required check. |
@@ -198,8 +197,8 @@ See [Generated CI](../ci.md) for the details.
 | --- | --- | --- |
 | A database test is skipped | No `DATABASE_URL` and no Docker | Set `DATABASE_URL`, or start Docker |
 | `permission denied to create database` | The role cannot create databases | Use a role with `CREATEDB` |
-| `cannot run web tests: this target is unavailable` | You passed `--web` | Run `pnpm test` in `web/` |
-| `pnpm test` finds no tests | The app has none yet | Add a `.test.ts` file |
+| `cannot run web tests: this target is unavailable` | You passed `--web` | Run `bun --bun run test` in `web/` |
+| `bun --bun run test` finds no tests | The app has none yet | Add a `.test.ts` file |
 
 ## See also
 

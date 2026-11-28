@@ -250,34 +250,46 @@ func TestCIPackOwnership(t *testing.T) {
 func TestCIWorkflowRegressions(t *testing.T) {
 	t.Parallel()
 	tree := renderCI(t, true, map[string]any{"modules": "ci,deploy,backups", "app_name": "todo", "ci_deploy_on_push": true})
-	nodeMajor, _, _ := strings.Cut(stackversions.MustLoad().Images["node"].Tag, "-")
-	for _, name := range []string{"ci", "e2e", "upgrade-check"} {
-		t.Run(name+"-node", func(t *testing.T) {
+	bunVersion := stackversions.MustLoad().NPM["bun"]
+	for _, name := range []string{"ci", "upgrade-check", "e2e"} {
+		t.Run(name+"-bun", func(t *testing.T) {
 			t.Parallel()
+			data := readCIFile(t, tree, ".github/workflows/"+name+".yml")
 			var workflow struct {
 				Jobs map[string]struct {
 					Steps []struct {
 						Uses string            `yaml:"uses"`
 						With map[string]string `yaml:"with"`
+						Run  string            `yaml:"run"`
 					} `yaml:"steps"`
 				} `yaml:"jobs"`
 			}
-			if err := yaml.Unmarshal([]byte(readCIFile(t, tree, ".github/workflows/"+name+".yml")), &workflow); err != nil {
+			if err := yaml.Unmarshal([]byte(data), &workflow); err != nil {
 				t.Fatal(err)
 			}
 			count := 0
-			for _, job := range workflow.Jobs {
-				for _, step := range job.Steps {
-					if strings.HasPrefix(step.Uses, "actions/setup-node@") {
+			for job, spec := range workflow.Jobs {
+				for _, step := range spec.Steps {
+					for _, banned := range []string{"actions/setup-node@", "pnpm/action-setup@"} {
+						if strings.HasPrefix(step.Uses, banned) {
+							t.Errorf("job %s uses %s", job, step.Uses)
+						}
+					}
+					if strings.HasPrefix(step.Uses, "oven-sh/setup-bun@") {
 						count++
-						if step.With["node-version"] != nodeMajor || step.With["node-version-file"] != "" {
-							t.Errorf("setup-node options = %v, want Node %s", step.With, nodeMajor)
+						if step.With["bun-version"] != bunVersion {
+							t.Errorf("setup-bun options = %v, want bun %s", step.With, bunVersion)
 						}
 					}
 				}
 			}
 			if count == 0 {
-				t.Fatal("no setup-node step checked")
+				t.Fatal("no setup-bun step checked")
+			}
+			for _, banned := range []string{"setup-node", "pnpm", "corepack", "npm install", "npx "} {
+				if strings.Contains(data, banned) {
+					t.Errorf("%s.yml holds %q", name, banned)
+				}
 			}
 		})
 	}

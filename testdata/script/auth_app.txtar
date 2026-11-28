@@ -4,20 +4,19 @@ exec spinup new todo --module example.com/todo --modules ci,auth --no-git --non-
 stdout 'from packs base, api, ci, web, auth'
 cd todo
 
-# The files of ADR 0008 §3 and their classes.
+# The browser auth files of ADR 0039 and their classes.
 exists api/db/kit/00002_create_auth.sql
-exists web/src/lib/server/auth.ts web/src/lib/server/auth.test.ts
-exists web/src/routes/login/+page.svelte web/src/routes/login/+page.server.ts
-exists web/src/routes/register/+page.svelte web/src/routes/register/+page.server.ts
-exists web/src/routes/logout/+page.server.ts
-! exists web/src/routes/logout/+page.svelte
-exists web/src/routes/account/+page.svelte web/src/routes/account/+page.server.ts
+exists web/src/lib/auth.ts web/src/lib/auth.test.ts web/src/lib/session.svelte.ts web/src/lib/sign-out.ts
+exists web/src/routes/login/+page.svelte web/src/routes/login/+page.ts
+exists web/src/routes/register/+page.svelte web/src/routes/register/+page.ts
+! exists web/src/routes/logout
+exists web/src/routes/account/+page.svelte web/src/routes/account/+page.ts
 exec cat spinup.lock
 stdout '"api/db/kit/00002_create_auth.sql": \{\n[[:space:]]+"class": "seed"'
-stdout '"web/src/lib/server/auth.ts": \{\n[[:space:]]+"class": "managed"'
-stdout '"web/src/routes/login/\+page.server.ts": \{\n[[:space:]]+"class": "scaffold"'
+stdout '"web/src/lib/auth.ts": \{\n[[:space:]]+"class": "managed"'
+stdout '"web/src/routes/login/\+page.ts": \{\n[[:space:]]+"class": "scaffold"'
 
-# main.go wires kit auth. Form actions re-set the Go cookie with getSetCookie() (ADR 0002 rule 7).
+# main.go wires kit auth. The browser posts to the Go auth endpoints on the same origin.
 grep 'auth.New\(pool,$' api/cmd/api/main.go
 grep 'auth.WithRoles\(roles.Set\),' api/cmd/api/main.go
 grep 'auth.WithRegistration\(auth.RegistrationMode\(os.Getenv\("AUTH_REGISTRATION"\)\)\),' api/cmd/api/main.go
@@ -26,8 +25,8 @@ grep 'auth.WithTrustedOrigins\(web.PublicOrigin\),' api/cmd/api/main.go
 grep 'app.WithCommand\("user", auth.UserCommand\(authn\)\)' api/cmd/api/main.go
 grep 'app.WithMiddleware\(authn.Middleware\(\)\)' api/cmd/api/main.go
 grep 'app.WithRoutes\(authn.Routes\)' api/cmd/api/main.go
-grep 'res.headers.getSetCookie\(\)' web/src/lib/server/auth.ts
-grep 'postAuth\(fetch, cookies, ''/api/auth/login''' web/src/routes/login/+page.server.ts
+grep 'export async function postAuth\(' web/src/lib/auth.ts
+grep '''/api/auth/login''' web/src/routes/login/+page.svelte
 
 # The API builds and vets offline.
 cd api

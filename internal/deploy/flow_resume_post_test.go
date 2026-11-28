@@ -13,7 +13,7 @@ import (
 func TestConsoleResumePostHooks(t *testing.T) {
 	for _, status := range []string{"done", "failed", "started"} {
 		t.Run(status, func(t *testing.T) {
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.Resume = true
 			consoleFixture(t, x, "lite")
 			hookCalls := 0

@@ -1,10 +1,19 @@
 <script lang="ts">
-	import { enhance, type SubmitFunction } from '$app/forms';
-	import { afterNavigate, goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { invalidate } from '$app/navigation';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
+	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import {
+		APIKEYS_DEP,
+		createKey,
+		pendingKey,
+		rawCreateInput,
+		revokeKey,
+		type ApiKey,
+		type ApiKeyErrors
+	} from '#lib/apikeys.js';
+	import { session } from '#lib/session.svelte.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -12,42 +21,26 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import type { ApiKey } from '#lib/server/apikeys.js';
+	import { createSchema, revokeSchema } from './schema';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
-	// Vite replaces the identifier __PUBLIC_ORIGIN__, not text inside a string.
-	const mcpEndpoint = `${__PUBLIC_ORIGIN__}/api/mcp`;
+	// The Go binary serves this page and the API on one origin. The Go API checks the Origin header
+	// of an MCP call against PUBLIC_ORIGIN of the deploy.
+	const mcpEndpoint = `${location.origin}/api/mcp`;
 	const cursorConfig = JSON.stringify(
 		{ mcpServers: { '<app>': { url: mcpEndpoint, headers: { Authorization: 'Bearer <key>' } } } },
 		null,
 		2
 	);
 
-	// Show the toast of a redirect once, then remove its flag from the address bar.
-	afterNavigate(({ to }) => {
-		if (!to?.url.searchParams.has('revoked')) return;
-		toast.success('Key revoked.');
-		const url = new URL(to.url);
-		url.searchParams.delete('revoked');
-		void goto(url, { replace: true, shallow: true, state: page.state });
-	});
-
 	const overview = $derived(data.overview);
 	const plan = $derived(overview.plan);
 	const used = $derived(Math.min(overview.today, plan.per_day));
 	const percent = $derived(plan.per_day > 0 ? Math.round((used / plan.per_day) * 100) : 0);
 
-	// The failed create form. The API field errors show at their inputs.
-	const failed = $derived(form && 'form' in form ? form.form : undefined);
-	const created = $derived(form && 'created' in form ? form.created : undefined);
-	const revokeError = $derived(form && 'revokeError' in form ? form.revokeError : undefined);
-	const nameErrors = $derived(failed?.errors.name?.join(' '));
-	const scopeErrors = $derived(failed?.errors.scope?.join(' '));
-	const daysErrors = $derived(failed?.errors.expires_in_days?.join(' '));
-
-	// Dates show in UTC, so the server render and the browser render are the same.
+	// Dates show in UTC, so every browser shows the same text.
 	function when(value: string | null): string {
 		if (!value) return 'never';
 		const iso = new Date(value).toISOString();
@@ -65,43 +58,128 @@
 			.sort((a, b) => b.day.localeCompare(a.day) || a.name.localeCompare(b.name) || a.key_id - b.key_id)
 	);
 
-	async function copy(text: string) {
+	// The one-time token of the last create. It lives in this component only: never in the load
+	// data, the page state, the address, a storage, a toast, or a log. The page clears it when the
+	// component goes away, when the browser hides the page, when the session changes, and when a
+	// new create starts.
+	let created: { name: string; token: string } | null = $state(null);
+	onDestroy(() => {
+		created = null;
+	});
+	$effect(() => {
+		// A sign-out or another identity advances the generation. The token belongs to the old session.
+		void session.generation;
+		created = null;
+	});
+
+	async function copy() {
+		const token = created?.token;
+		if (!token) return;
 		try {
-			await navigator.clipboard.writeText(text);
+			await navigator.clipboard.writeText(token);
 			toast.success('Key copied.');
 		} catch {
 			toast.error('The browser blocked the copy. Select the key and copy it by hand.');
 		}
 	}
 
+	// The forms that wait for the API. A form clears its entry on every outcome.
+	let pending: Record<string, true> = $state({});
+	const creating = $derived(pending[pendingKey('create')] === true);
+
+	// The create form. The values stay in component state, so a failed create keeps them.
+	let name = $state('');
+	let scope = $state('read');
+	let days = $state('');
+	let createErrors: Record<string, string> = $state({});
+	let createMessage: string | undefined = $state();
+	const createInputs = ['name', 'scope', 'expires_in_days'];
+
+	// failure shows the field errors of the API at their inputs. Any other problem shows above the form.
+	function failure(errors: ApiKeyErrors) {
+		const fields = Object.fromEntries(Object.entries(errors.fields).filter(([field]) => createInputs.includes(field)));
+		createErrors = fields;
+		createMessage =
+			Object.keys(fields).length === 0 ? (errors.form ?? Object.values(errors.fields).join(' ')) : undefined;
+	}
+
+	async function create(event: SubmitEvent) {
+		event.preventDefault();
+		const id = pendingKey('create');
+		if (pending[id]) return;
+		created = null;
+		const parsed = createSchema.safeParse(rawCreateInput(name, scope, days));
+		if (!parsed.success) {
+			const fields: Record<string, string> = {};
+			for (const issue of parsed.error.issues) fields[String(issue.path[0])] ??= issue.message;
+			createErrors = fields;
+			createMessage = undefined;
+			return;
+		}
+		const started = session.generation;
+		pending[id] = true;
+		try {
+			const result = await createKey(fetch, parsed.data);
+			// A sign-out or a departure started during the call: the answer belongs to the old session.
+			if (started !== session.generation) return;
+			if (!result.ok) {
+				failure(result.errors);
+				return;
+			}
+			createErrors = {};
+			createMessage = undefined;
+			name = '';
+			scope = 'read';
+			days = '';
+			created = { name: result.data.key.name, token: result.data.token };
+			await invalidate(APIKEYS_DEP);
+		} finally {
+			delete pending[id];
+		}
+	}
+
 	// The key that the revoke dialog asks about. It stays set while the dialog closes.
-	let target: ApiKey | null = $state(null);
+	let target = $state<ApiKey | null>(null);
 	let confirming = $state(false);
-	let revoking = $state(false);
-	let creating = $state(false);
+	let revokeError: string | undefined = $state();
+	const revoking = $derived(target !== null && pending[pendingKey('revoke', target.id)] === true);
 
 	function confirmRevoke(key: ApiKey) {
 		target = key;
 		confirming = true;
 	}
 
-	const revoke: SubmitFunction = () => {
-		revoking = true;
-		return async ({ update }) => {
-			await update();
-			revoking = false;
+	async function revoke(event: SubmitEvent) {
+		event.preventDefault();
+		if (!target) return;
+		const parsed = revokeSchema.safeParse({ id: target.id });
+		if (!parsed.success) {
+			revokeError = 'The key to revoke is not valid. Try: reload the page.';
 			confirming = false;
-		};
-	};
-
-	const create: SubmitFunction = () => {
-		creating = true;
-		return async ({ update }) => {
-			await update();
-			creating = false;
-		};
-	};
+			return;
+		}
+		const id = pendingKey('revoke', parsed.data.id);
+		if (pending[id]) return;
+		const started = session.generation;
+		pending[id] = true;
+		try {
+			const result = await revokeKey(fetch, parsed.data.id);
+			if (started !== session.generation) return;
+			if (!result.ok) {
+				revokeError = result.errors.form ?? Object.values(result.errors.fields).join(' ');
+				return;
+			}
+			revokeError = undefined;
+			await invalidate(APIKEYS_DEP);
+			toast.success('Key revoked.');
+		} finally {
+			delete pending[id];
+			confirming = false;
+		}
+	}
 </script>
+
+<svelte:window onpagehide={() => (created = null)} />
 
 <svelte:head>
 	<title>API keys</title>
@@ -128,7 +206,7 @@
 					class="max-w-xl font-mono"
 					onfocus={(event) => event.currentTarget.select()}
 				/>
-				<Button type="button" variant="outline" onclick={() => copy(created.token)}>
+				<Button type="button" variant="outline" onclick={copy}>
 					<CopyIcon aria-hidden="true" />
 					Copy
 				</Button>
@@ -224,9 +302,9 @@
 			</Card.Description>
 		</Card.Header>
 		<Card.Content>
-			<form method="POST" action="?/create" use:enhance={create} class="grid max-w-xl gap-4">
-				{#if failed?.message}
-					<p role="alert" class="text-destructive text-sm">{failed.message}</p>
+			<form method="POST" onsubmit={create} class="grid max-w-xl gap-4">
+				{#if createMessage}
+					<p role="alert" class="text-destructive text-sm">{createMessage}</p>
 				{/if}
 				<div class="grid gap-2">
 					<label for="key-name" class="text-sm font-medium">Name</label>
@@ -235,10 +313,10 @@
 						name="name"
 						required
 						maxlength={64}
-						value={failed?.data.name ?? ''}
-						aria-invalid={nameErrors ? true : undefined}
+						bind:value={name}
+						aria-invalid={createErrors.name ? true : undefined}
 					/>
-					{#if nameErrors}<p class="text-destructive text-sm">{nameErrors}</p>{/if}
+					{#if createErrors.name}<p class="text-destructive text-sm">{createErrors.name}</p>{/if}
 				</div>
 				<div class="grid gap-2">
 					<label for="key-scope" class="text-sm font-medium">Scope</label>
@@ -246,12 +324,13 @@
 						id="key-scope"
 						name="scope"
 						class="border-input dark:bg-input/30 h-8 rounded-lg border bg-transparent px-2.5 text-sm"
-						aria-invalid={scopeErrors ? true : undefined}
+						bind:value={scope}
+						aria-invalid={createErrors.scope ? true : undefined}
 					>
-						<option value="read" selected={failed?.data.scope !== 'write'}>read</option>
-						<option value="write" selected={failed?.data.scope === 'write'}>write</option>
+						<option value="read">read</option>
+						<option value="write">write</option>
 					</select>
-					{#if scopeErrors}<p class="text-destructive text-sm">{scopeErrors}</p>{/if}
+					{#if createErrors.scope}<p class="text-destructive text-sm">{createErrors.scope}</p>{/if}
 				</div>
 				<div class="grid gap-2">
 					<label for="key-days" class="text-sm font-medium">Expires after (days, optional)</label>
@@ -263,10 +342,13 @@
 						max="365"
 						step="1"
 						placeholder="Never"
-						value={failed?.data.expires_in_days ?? ''}
-						aria-invalid={daysErrors ? true : undefined}
+						value={days}
+						oninput={(event) => (days = event.currentTarget.value)}
+						aria-invalid={createErrors.expires_in_days ? true : undefined}
 					/>
-					{#if daysErrors}<p class="text-destructive text-sm">{daysErrors}</p>{/if}
+					{#if createErrors.expires_in_days}
+						<p class="text-destructive text-sm">{createErrors.expires_in_days}</p>
+					{/if}
 				</div>
 				<div>
 					<Button type="submit" disabled={creating}>
@@ -331,8 +413,7 @@
 
 <AlertDialog.Root bind:open={confirming}>
 	<AlertDialog.Content>
-		<form method="POST" action="?/revoke" use:enhance={revoke} class="grid gap-4">
-			<input type="hidden" name="id" value={target?.id} />
+		<form method="POST" onsubmit={revoke} class="grid gap-4">
 			<AlertDialog.Header>
 				<AlertDialog.Title>Revoke this key?</AlertDialog.Title>
 				<AlertDialog.Description>

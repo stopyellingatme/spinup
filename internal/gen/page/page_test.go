@@ -12,6 +12,7 @@ import (
 
 	"github.com/stopyellingatme/spinup/internal/gen"
 	"github.com/stopyellingatme/spinup/internal/manifest"
+	"github.com/stopyellingatme/spinup/internal/webtool"
 )
 
 func TestParseRoute(t *testing.T) {
@@ -85,7 +86,7 @@ func TestPlan(t *testing.T) {
 	if f.Class != string(manifest.Scaffold) || !strings.Contains(string(f.Data), "<title>Profile</title>") || strings.Contains(string(f.Data), "<script") {
 		t.Fatalf("page %s:\n%s", f.Class, f.Data)
 	}
-	if !reflect.DeepEqual(out.Next, []string{"cd web && pnpm check"}) || len(out.PostSteps) != 0 || len(out.Commands) != 0 {
+	if !reflect.DeepEqual(out.Next, []string{"cd web && " + webtool.FromLock(webLock()).Run("check").String()}) || len(out.PostSteps) != 0 || len(out.Commands) != 0 {
 		t.Fatalf("output %+v", out)
 	}
 
@@ -94,7 +95,7 @@ func TestPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, _ := out.Plan.Get("web/src/routes/posts/[slug]/+page.svelte")
-	server, ok := out.Plan.Get("web/src/routes/posts/[slug]/+page.server.ts")
+	server, ok := out.Plan.Get("web/src/routes/posts/[slug]/+page.ts")
 	if !ok || server.Class != string(manifest.Scaffold) || !strings.Contains(string(server.Data), "return { title: 'Posts' };") {
 		t.Fatalf("server file %v:\n%s", ok, server.Data)
 	}
@@ -141,7 +142,7 @@ func TestTitle(t *testing.T) {
 	}
 }
 
-func TestEmbedPage(t *testing.T) {
+func TestPage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
@@ -152,13 +153,12 @@ func TestEmbedPage(t *testing.T) {
 	}{
 		{name: "plain", absent: []string{"+page.ts"}},
 		{name: "load", args: []string{"--server"}, want: []string{"export const load: PageLoad = () => {", "return { title: 'Pricing plans' };"}, absent: []string{"requireUser", "parent()"}},
-		{name: "auth", auth: true, args: []string{"--server"}, want: []string{"import { requireUser } from '#lib/auth';", "const { user } = await parent();", "requireUser(user, url);"}, absent: []string{"requireRole"}},
-		{name: "role", auth: true, args: []string{"--server", "--role", "manager,staff"}, want: []string{"import { requireRole } from '#lib/auth';", "const { user } = await parent();", "requireRole(user, url, 'manager', 'staff');"}, absent: []string{"requireUser"}},
+		{name: "auth", auth: true, args: []string{"--server"}, want: []string{"import { requireUser } from '#lib/auth.js';", "const { user } = await parent();", "requireUser(user, url);"}, absent: []string{"requireRole"}},
+		{name: "role", auth: true, args: []string{"--server", "--role", "manager,staff"}, want: []string{"import { requireRole } from '#lib/auth.js';", "const { user } = await parent();", "requireRole(user, url, 'manager', 'staff');"}, absent: []string{"requireUser"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			lock := webLock()
-			lock.Answers["frontend_mode"] = "embed"
 			if tc.auth {
 				lock.Packs = append(lock.Packs, "auth")
 			}
@@ -178,16 +178,13 @@ func TestEmbedPage(t *testing.T) {
 			if hasLoad && (load.Class != string(manifest.Scaffold) || !strings.Contains(string(page.Data), "<code>+page.ts</code>")) {
 				t.Fatalf("files: %s %s", page.Data, load.Data)
 			}
-			if _, ok := out.Plan.Get(dir + "+page.server.ts"); ok {
-				t.Fatal("server load exists")
-			}
 			text := string(page.Data) + string(load.Data)
 			for _, want := range tc.want {
 				if !strings.Contains(text, want) {
 					t.Errorf("missing %q in %s", want, text)
 				}
 			}
-			for _, absent := range append(tc.absent, "$lib/server", "#lib/server") {
+			for _, absent := range tc.absent {
 				if strings.Contains(text, absent) {
 					t.Errorf("unexpected %q in %s", absent, text)
 				}
@@ -223,7 +220,7 @@ func TestPlanShellAndAuth(t *testing.T) {
 			root:   t.TempDir(),
 			lock:   webLock(),
 			page:   []string{`<h1 class="mb-2 text-2xl font-semibold">{data.title}</h1>`},
-			server: []string{"export const load: PageServerLoad = () => {"},
+			server: []string{"export const load: PageLoad = () => {"},
 			absent: []string{"PageHeader", "requireUser"},
 		},
 		{
@@ -231,8 +228,8 @@ func TestPlanShellAndAuth(t *testing.T) {
 			root:   shell,
 			lock:   webLock(),
 			page:   []string{"import PageHeader from '#lib/components/app/page-header.svelte';", "<PageHeader title={data.title} />"},
-			server: []string{"export const load: PageServerLoad = () => {"},
-			absent: []string{"<h1", "requireUser", "#lib/server/auth"},
+			server: []string{"export const load: PageLoad = () => {"},
+			absent: []string{"<h1", "requireUser", "#lib/auth"},
 		},
 		{
 			name: "auth",
@@ -240,8 +237,8 @@ func TestPlanShellAndAuth(t *testing.T) {
 			lock: authLock,
 			page: []string{"<PageHeader title={data.title} />"},
 			server: []string{
-				"import { requireUser } from '#lib/server/auth.js';",
-				"export const load: PageServerLoad = ({ locals, url }) => {\n\trequireUser(locals, url);\n\treturn { title: 'Profile' };",
+				"import { requireUser } from '#lib/auth.js';",
+				"export const load: PageLoad = async ({ parent, url }) => {\n\tconst { user } = await parent();\n\trequireUser(user, url);\n\treturn { title: 'Profile' };",
 			},
 		},
 	}
@@ -253,7 +250,7 @@ func TestPlanShellAndAuth(t *testing.T) {
 				t.Fatal(err)
 			}
 			page, _ := out.Plan.Get("web/src/routes/settings/profile/+page.svelte")
-			server, _ := out.Plan.Get("web/src/routes/settings/profile/+page.server.ts")
+			server, _ := out.Plan.Get("web/src/routes/settings/profile/+page.ts")
 			for _, w := range tc.page {
 				if !strings.Contains(string(page.Data), w) {
 					t.Errorf("page has no %q:\n%s", w, page.Data)
@@ -292,8 +289,8 @@ func TestRolePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, _ := out.Plan.Get("web/src/routes/admin/+page.server.ts")
-	if got := string(server.Data); !strings.Contains(got, "import { requireRole } from '#lib/server/auth.js';") || !strings.Contains(got, "requireRole(locals, url, 'manager', 'staff');") {
+	server, _ := out.Plan.Get("web/src/routes/admin/+page.ts")
+	if got := string(server.Data); !strings.Contains(got, "import { requireRole } from '#lib/auth.js';") || !strings.Contains(got, "requireRole(user, url, 'manager', 'staff');") {
 		t.Fatalf("server page =\n%s", got)
 	}
 	for _, args := range [][]string{{"--role", "manager"}, {"--server", "--role", "other"}, {"--server", "--role", ""}} {
@@ -306,18 +303,11 @@ func TestRolePage(t *testing.T) {
 
 func TestRoleWithoutLoadDiagnostics(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ mode, want string }{
-		{"node", "cannot generate a role-guarded page without --server, because only a server load can guard a page\nTry: add --server"},
-		{"embed", "cannot generate a role-guarded page without a load function\nTry: add --server"},
-	} {
-		t.Run(tc.mode, func(t *testing.T) {
-			lock := webLock()
-			lock.Answers["frontend_mode"] = tc.mode
-			lock.Packs = append(lock.Packs, "auth")
-			_, err := plan(t.Context(), gen.Input{Root: t.TempDir(), Lock: lock, Args: []string{"reports"}, Flags: flags(t, "--role", "manager")})
-			if err == nil || err.Error() != tc.want {
-				t.Fatalf("error = %v, want %q", err, tc.want)
-			}
-		})
+	lock := webLock()
+	lock.Packs = append(lock.Packs, "auth")
+	_, err := plan(t.Context(), gen.Input{Root: t.TempDir(), Lock: lock, Args: []string{"reports"}, Flags: flags(t, "--role", "manager")})
+	const want = "cannot generate a role-guarded page without a load function\nTry: add --server"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
 	}
 }

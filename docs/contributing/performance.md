@@ -54,7 +54,7 @@ $ python3 -I scripts/perf/perf.py run
 ```
 
 Run the dev suite when a change affects the watcher or `spinup dev`.
-The dev suite runs `spinup dev --no-web --no-infra --no-worker`.
+The dev suite runs `spinup dev --no-infra --no-worker` with the Vite server.
 It needs no Docker.
 
 <!-- doctest: skip -->
@@ -218,22 +218,29 @@ The scenario app has the 20 resources of `scripts/perf/resources.txt`.
 | `app` | `app_latency_<p>_healthz`, `app_latency_<p>_list` | the p50, p90, p99, and p99.9 latency of the same load runs (informational) |
 | `app` | `app_login_latency` | one `POST /api/auth/login` (one argon2id check) |
 | `micro` | `<package> <benchmark> <unit>` | the Go benchmarks of the repository |
-| `web` | `web_ssr_rps_page`, `web_ssr_rps_login` | the Node SSR rate for a signed-in list page and an anonymous login page |
-| `web` | `web_build_time`, `web_start_to_healthz` | the web build and server start time |
-| `web` | `web_idle_rss`, `web_rss_after_load` | the Node server memory before and after load |
+| `web` | `web_build_time` | the time of `bun --bun run build` |
 | `web` | `web_bundle_raw_bytes`, `web_bundle_br_bytes`, `web_bundle_gz_bytes` | the client JavaScript and CSS bundle bytes |
-| `web` | `web_first_load_br_bytes_login`, `web_api_requests_per_page` | the login first-load bytes and API requests for one page |
-| `web` | `web_ttfb_page` | the page time to first byte (informational) |
-| `web` | `embed_binary_size`, `embed_index_rps` | the embed binary size and index rate (not in quick mode) |
+| `web` | `web_first_load_br_bytes_login` | the Brotli bytes of `index.html`, which the binary answers for `GET /login` |
+| `web` | `embed_binary_size`, `embed_index_rps` | the size of the Go binary with the web files, and the rate of `GET /` (also in quick mode) |
 | `dev` | `dev_cold_start`, `dev_handler_edit`, `dev_query_edit`, `dev_openapi_edit` | the `spinup dev` start and edit-to-response times |
 | `dev` | `dev_compile_error_feedback`, `dev_compile_error_recovery` | compiler error feedback and recovery times |
 | `dev` | `dev_breakdown_edit_to_ready`, `dev_breakdown_ready_to_response` | edit timing details (informational) |
 
 The `app` suite generates the app with the modules `ci,auth,jobs,mail`, because the login and the session need the `auth` module.
 
-The `web` suite checks the signed-in page, brotli assets, and ETag revalidation first.
-It then records the Node mode metrics.
-A non-quick run also checks and measures the embed mode.
+The `web` suite builds one app with the modules `ci` and `auth` and the note resource, and embeds it in the Go binary.
+It checks the binary first. The checks are these:
+
+- `Cache-Control: no-cache` on `index.html`.
+- `Cache-Control: public, max-age=31536000, immutable` on an immutable asset.
+- `Vary: Accept-Encoding`.
+- The fallback: `GET /login` answers 200 with `index.html`.
+- A sha256 hash in `script-src` for each inline script.
+- Revalidation on `GET /`.
+
+It then records the metrics of the table.
+The suite measures no server render, because the browser renders every page.
+The budget file is `perf/budgets.json`. The file `perf/budgets-embed-modules.json` holds the budgets of the module fixture.
 
 The `dev` suite verifies its probe app first.
 It then records handler, query, OpenAPI, and compile-error changes.

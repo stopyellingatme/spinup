@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	execx "github.com/stopyellingatme/spinup/internal/exec"
+	"github.com/stopyellingatme/spinup/internal/gen/resource/validation"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/migrate"
 	"github.com/stopyellingatme/spinup/internal/migrate/migratetest"
@@ -26,7 +28,7 @@ func kitMigration(t *testing.T, id string) migrate.Migration {
 func TestKitMigrationsMove(t *testing.T) {
 	t.Parallel()
 	m := kitMigrationWithPacks(t, "auth", "audit")
-	if m.Stage != migrate.Before || m.Since != "0.1.0-alpha.419" {
+	if m.Stage != migrate.Before || m.Since != "0.1.0-alpha.663" {
 		t.Fatalf("migration = %+v", m)
 	}
 	files := map[string]string{
@@ -204,7 +206,7 @@ func TestKitCodemodsSelectedForRelease(t *testing.T) {
 	}{
 		{migrate.KitMigrationsID, migrate.Before}, {migrate.KitTestkitID, migrate.After},
 	} {
-		pending, err := migrate.Pending("0.1.0-alpha.418", "0.1.0-alpha.419", nil, tc.stage)
+		pending, err := migrate.Pending("0.1.0-alpha.662", "0.1.0-alpha.663", nil, tc.stage)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +217,80 @@ func TestKitCodemodsSelectedForRelease(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("%s not selected for alpha.419", tc.id)
+			t.Errorf("%s not selected for alpha.663", tc.id)
 		}
 	}
+}
+
+func TestKitCodemodsUpgradeWindowsAndIdempotence(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		validation.Path:                        validation.Source,
+		"api/db/kit/embed.go":                  "package kit\n",
+		"api/db/kit/00002_create_auth.sql":     "-- auth\n",
+		"api/db/kit/00003_password_resets.sql": "-- resets\n",
+		"api/internal/handlers/example_test.go": `package handlers
+import (
+ "testing"
+ "example.com/demo/api/db/migrations"
+ kitmigrations "example.com/demo/api/db/kit"
+ "github.com/stopyellingatme/spinup/kit/testkit"
+)
+func TestExample(t *testing.T) { _ = testkit.DBWithMigrations(t, migrations.FS, testkit.WithKitMigrations(kitmigrations.FS)) }
+`,
+	}
+	for _, id := range []string{migrate.ValidationKnownFieldsID, migrate.KitMigrationsID, migrate.KitTestkitID} {
+		t.Run(id, func(t *testing.T) {
+			m := kitMigration(t, id)
+			for _, tc := range []struct {
+				from, to string
+				applied  []string
+				want     bool
+			}{
+				{"0.1.0-alpha.435", "0.1.0-alpha.700", nil, true},
+				{"0.1.0-alpha.967", "0.1.0-alpha.1100", nil, false},
+				{"0.1.0-alpha.435", "0.1.0-alpha.700", []string{id}, false},
+			} {
+				pending, err := migrate.Pending(tc.from, tc.to, tc.applied, m.Stage)
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, selected := range pending {
+					if selected.ID == id {
+						found = true
+					}
+				}
+				if found != tc.want {
+					t.Errorf("Pending(%s, %s, %v) selected %s = %v, want %v", tc.from, tc.to, tc.applied, id, found, tc.want)
+				}
+			}
+			root := writeTree(t, files)
+			changes, err := m.Plan(&migrate.Ctx{Root: root, Lock: &manifest.Lock{Packs: []string{"auth"}}})
+			if err != nil || len(changes) != 0 {
+				t.Fatalf("plan = %+v, error = %v", changes, err)
+			}
+			migratetest.Run(t, m, root, root)
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := (execx.OSRunner{}).Run(t.Context(), execx.Cmd{Name: binary, Args: []string{"-test.run=^TestKitCodemodQuietHelper$"}, Env: []string{"SPINUP_TEST_CODEMOD=" + id, "SPINUP_TEST_ROOT=" + root}})
+			if err != nil || len(result.Stdout) != 0 || len(result.Stderr) != 0 {
+				t.Fatalf("apply output = %q %q, error = %v", result.Stdout, result.Stderr, err)
+			}
+		})
+	}
+}
+
+func TestKitCodemodQuietHelper(t *testing.T) {
+	id := os.Getenv("SPINUP_TEST_CODEMOD")
+	if id == "" {
+		return
+	}
+	m := kitMigration(t, id)
+	if err := m.Apply(&migrate.Ctx{Root: os.Getenv("SPINUP_TEST_ROOT"), Lock: &manifest.Lock{Packs: []string{"auth"}}}); err != nil {
+		t.Fatal(err)
+	}
+	os.Exit(0)
 }

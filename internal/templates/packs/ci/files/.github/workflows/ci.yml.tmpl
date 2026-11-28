@@ -64,30 +64,12 @@ jobs:
       - uses: [[ uses "actions/checkout" ]]
         with:
           persist-credentials: false
-[[- if eq (index . "package_manager") "bun" ]]
-      - uses: [[ uses "actions/setup-node" ]]
+      - uses: [[ uses "oven-sh/setup-bun" ]]
         with:
-          node-version: '[[ printf "%.2s" (index .Stack.Images "node").Tag ]]'
+          bun-version: [[ npm "bun" ]]
       - run: |
           set -euo pipefail
-          npm install --global bun@[[ npm "bun" ]]
-[[- else ]]
-      - uses: [[ uses "pnpm/action-setup" ]]
-        with:
-          package_json_file: web/package.json
-      - uses: [[ uses "actions/setup-node" ]]
-        with:
-          node-version: '[[ printf "%.2s" (index .Stack.Images "node").Tag ]]'
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-[[- end ]]
-      - run: |
-          set -euo pipefail
-[[- if eq (index . "package_manager") "bun" ]]
           bun install --frozen-lockfile
-[[- else ]]
-          pnpm install --frozen-lockfile
-[[- end ]]
       - name: Check generated API client
         run: |
           set -euo pipefail
@@ -95,16 +77,9 @@ jobs:
             echo "The app has no generated OpenAPI bundle yet. The client check does not apply."
             exit 0
           fi
-[[- if eq (index . "package_manager") "bun" ]]
-          bun run gen:client
+          bun --bun run gen:client
 [[- if eq .api_client "heyapi" ]]
-          bun x --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts
-[[- end ]]
-[[- else ]]
-          pnpm run gen:client
-[[- if eq .api_client "heyapi" ]]
-          pnpm exec openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts
-[[- end ]]
+          bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o src/lib/api/schema.d.ts
 [[- end ]]
           if [ -n "$(git status --porcelain -- src/lib/api)" ]; then
             echo "The API client is stale. Run: spinup g client" >&2
@@ -112,15 +87,9 @@ jobs:
           fi
       - run: |
           set -euo pipefail
-[[- if eq (index . "package_manager") "bun" ]]
-          bun run check
+          bun --bun run check
           # A new app has no unit tests. Playwright runs in its own workflow.
-          bun run test --passWithNoTests
-[[- else ]]
-          pnpm check
-          # A new app has no unit tests. Playwright runs in its own workflow.
-          pnpm test --passWithNoTests
-[[- end ]]
+          bun --bun run test --passWithNoTests
 [[- end ]]
 
   spinup:
@@ -141,18 +110,9 @@ jobs:
             api/go.sum
             api/tools.sum
 [[- if index . "shadcn_registry" ]]
-      - uses: [[ uses "actions/setup-node" ]]
+      - uses: [[ uses "oven-sh/setup-bun" ]]
         with:
-          node-version: '[[ printf "%.2s" (index .Stack.Images "node").Tag ]]'
-[[- if eq (index . "package_manager") "bun" ]]
-      - run: |
-          set -euo pipefail
-          npm install --global bun@[[ npm "bun" ]]
-[[- else ]]
-      - uses: [[ uses "pnpm/action-setup" ]]
-        with:
-          package_json_file: web/package.json
-[[- end ]]
+          bun-version: [[ npm "bun" ]]
 [[- end ]]
       - uses: ./.github/actions/setup-spinup
       - id: services

@@ -107,13 +107,34 @@ install_shellcheck() {
   rm -rf "$temp"
 }
 
+# install_bun downloads the release zip of bun from GitHub and verifies it against the
+# SHASUMS256.txt file of the same release. It uses no npm and no node.
+# SPINUP_BUN_RELEASE_BASE overrides the download base URL (tests use a fake server).
 install_bun() {
-  local version
+  local version os arch name url temp expected
   version=$(pin bun)
   if have_version bun "$version"; then return; fi
-  command -v npm >/dev/null 2>&1 || die "npm is not on PATH" "set up Node before this step"
-  # The npm registry checks the integrity hash of bun and of its platform package.
-  npm install --global --prefix "$prefix" --no-audit --no-fund "bun@$version"
+  read -r os arch <<<"$(platform)"
+  # The bun release names the CPUs x64 and aarch64.
+  case "$arch" in
+    amd64) arch=x64 ;;
+    arm64) arch=aarch64 ;;
+  esac
+  command -v unzip >/dev/null 2>&1 || die "unzip is not on PATH" "install the unzip package"
+  name="bun-$os-$arch.zip"
+  url="${SPINUP_BUN_RELEASE_BASE:-https://github.com/oven-sh/bun/releases/download}/bun-v$version"
+  temp=$(mktemp -d)
+  fetch "$url/$name" "$temp/$name"
+  fetch "$url/SHASUMS256.txt" "$temp/SHASUMS256.txt"
+  expected=$(awk -v name="$name" '$2 == name || $2 == "*" name { print $1 }' "$temp/SHASUMS256.txt")
+  [[ -n $expected ]] || die "no checksum for $name in SHASUMS256.txt of bun $version" "check the bun release bun-v$version"
+  verify "$temp/$name" "$expected"
+  unzip -q -o "$temp/$name" -d "$temp"
+  [[ -f $temp/bun-$os-$arch/bun ]] || die "the zip $name holds no bun-$os-$arch/bun" "check the bun release bun-v$version"
+  mkdir -p "$bin"
+  install -m 0755 "$temp/bun-$os-$arch/bun" "$bin/bun"
+  ln -sf bun "$bin/bunx"
+  rm -rf "$temp"
 }
 
 [[ $# -gt 0 ]] || die "no tool named" "pass actionlint, shellcheck, or bun"

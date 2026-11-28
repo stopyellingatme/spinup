@@ -99,7 +99,7 @@ func publicRouteFile(t *testing.T, service services.Service) []byte {
 
 func TestPreflightPublicRoutesCollision(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	withService(t, x, false)
 	writeTree(t, x.root, map[string]string{
 		"spinup.toml":                strings.Replace(string(mustReadFile(t, x.root+"/spinup.toml")), "env = { MODEL = \"small\" }", "env = { MODEL = \"small\" }\npublic = \"/svc/ocr\"", 1),

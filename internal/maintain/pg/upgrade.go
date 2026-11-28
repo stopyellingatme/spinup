@@ -16,7 +16,6 @@ import (
 	"github.com/stopyellingatme/spinup/internal/deploy"
 	runexec "github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/maintain"
-	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/modules"
 	"github.com/stopyellingatme/spinup/internal/project"
 	"github.com/stopyellingatme/spinup/internal/remote"
@@ -193,6 +192,14 @@ func run(ctx context.Context, o Options, d Deps, strategy Strategy) (err error) 
 	if err = u.inspect(ctx); err != nil {
 		return err
 	}
+	// A major upgrade stops both colors, restarts the live color, and checks
+	// /version on the public URL. A release from before ADR 0041 has a web
+	// container that this spinup cannot restart, so refuse before any stop.
+	if o.Major {
+		if err = maintain.RefuseWebRelease(u.rel, "upgrade PostgreSQL"); err != nil {
+			return err
+		}
+	}
 	if strategy != nil {
 		return strategy.Execute(ctx, &Session{u})
 	}
@@ -222,13 +229,6 @@ func (u *upgrade) color(args ...string) []string {
 	}
 	return deploy.ComposeArgv(u.cfg.App.Name+"-"+u.rel.Color, u.dir, files, args...)
 }
-func (u *upgrade) services() []string {
-	lock, err := manifest.Load(filepath.Join(u.root, "spinup.lock"))
-	if err == nil && modules.WebEnabled(lock) {
-		return []string{"api", "web"}
-	}
-	return []string{"api"}
-}
 
 // serviceText names what a stop of both color projects stops. It only changes
 // the printed text: the stop itself always acts on the whole color projects.
@@ -236,7 +236,7 @@ func (u *upgrade) serviceText() string {
 	if modules.Enabled(u.cfg, "jobs") || len(u.rel.Services) > 0 || len(u.cfg.Services) > 0 {
 		return "the app services"
 	}
-	return "api and web"
+	return "api"
 }
 
 func (u *upgrade) operationDir() string {
@@ -251,7 +251,7 @@ func (u *upgrade) plan() {
 	case u.o.Cleanup:
 		steps = append(steps, "Check the completed upgrade and the active volume", "Check the repository lock answer and external volume mapping", "Remove the retained old volume with confirmation")
 	case u.o.Major:
-		steps = append(steps, "Save the old image, Compose files, and recovery command", "Stop "+u.serviceText()+" of both colors (the app is down)", "Take a full backup with pgdump", "Start the target pinned image on a new volume", "Restore the dump and run ANALYZE", "Compare goose_db_version and every user table row count", "Stop the old postgres and swap the Compose image and volume", "Upgrade the pgBackRest stanza when the backups module uses pgbackrest", "Run migrate", "Start the live color", "Run the deploy smoke checks", "Retain the old volume until --cleanup")
+		steps = append(steps, maintain.WebReleaseStep, "Save the old image, Compose files, and recovery command", "Stop "+u.serviceText()+" of both colors (the app is down)", "Take a full backup with pgdump", "Start the target pinned image on a new volume", "Restore the dump and run ANALYZE", "Compare goose_db_version and every user table row count", "Stop the old postgres and swap the Compose image and volume", "Upgrade the pgBackRest stanza when the backups module uses pgbackrest", "Run migrate", "Start the live color", "Run the deploy smoke checks", "Retain the old volume until --cleanup")
 	default:
 		steps = append(steps, "Exit successfully if the pinned version is already running", "Take a backup with the configured backend", "Save the old image and recovery command", "Build postgres from the release Dockerfile.postgres", "Recreate only postgres (restart downtime)", "Wait for health and print SHOW server_version")
 	}

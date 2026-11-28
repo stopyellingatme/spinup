@@ -1,7 +1,7 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
-// The live helper of embed mode (ADR 0033, ADR 0039). It has the API of node mode, and it follows
-// the session: a sign-out stops each stream, snapshot request, and timer of this tab before the
-// logout request. A failed sign-out starts them again. A 401 asks the session watch for a new read.
+// The live helper follows the session (ADR 0033, ADR 0039).
+// A sign-out stops each stream, snapshot request, and timer of this tab before the logout request.
+// A failed sign-out starts them again. A 401 asks the session watch for a new read.
 import { invalidate, invalidateAll } from '$app/navigation';
 import { untrack } from 'svelte';
 import { recheckSession } from '#lib/session-watch.js';

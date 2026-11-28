@@ -28,7 +28,7 @@ func TestEmbedSession(t *testing.T) {
 		"web/src/lib/sign-out.test.ts",
 	}
 	authFiles := append([]string{"web/src/routes/+page.ts", "web/src/lib/components/app/user-menu.svelte"}, session...)
-	nodeOnly := []string{"web/src/routes/+layout.server.ts", "web/src/routes/+page.server.ts", "web/src/hooks.server.ts"}
+	removedServerFiles := []string{"web/src/routes/+layout.server.ts", "web/src/routes/+page.server.ts", "web/src/hooks.server.ts"}
 
 	type contains map[string][]string
 	for _, tc := range []struct {
@@ -45,7 +45,7 @@ func TestEmbedSession(t *testing.T) {
 			packs:   []string{"base", "api", "web", "auth", "flags"},
 			modules: "ci,auth,flags",
 			present: authFiles,
-			absent:  nodeOnly,
+			absent:  removedServerFiles,
 			has: contains{
 				"web/src/routes/+layout.ts": {
 					"export const ssr = false;",
@@ -80,7 +80,7 @@ func TestEmbedSession(t *testing.T) {
 			packs:   []string{"base", "api", "web", "auth"},
 			modules: "ci,auth",
 			present: authFiles,
-			absent:  nodeOnly,
+			absent:  removedServerFiles,
 			has: contains{
 				"web/src/routes/+layout.ts":     {"depends(SESSION_DEP, FLAGS_DEP);", "await readSession(fetch)"},
 				"web/src/routes/+layout.svelte": {"onMount(watchSession);", "<UserMenu email={data.user.email} />"},
@@ -95,13 +95,13 @@ func TestEmbedSession(t *testing.T) {
 			name:    "no auth",
 			packs:   []string{"base", "api", "web"},
 			modules: "ci",
-			absent:  append(append([]string{}, authFiles...), nodeOnly...),
+			absent:  append(append([]string{}, authFiles...), removedServerFiles...),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tree := testutil.RenderPack(t, tc.packs, map[string]any{
-				"app_name": "todo", "module": "example.com/todo", "modules": tc.modules, "frontend_mode": "embed",
+				"app_name": "todo", "module": "example.com/todo", "modules": tc.modules,
 			})
 			for _, name := range tc.present {
 				if _, err := fs.Stat(tree, name); err != nil {
@@ -132,46 +132,20 @@ func TestEmbedSession(t *testing.T) {
 		})
 	}
 
-	// Without auth, the layouts keep the bytes of the base commit: the plain root load, and the
-	// layout that the node template renders for the same answers.
+	// Without auth, the layouts keep the bytes of the plain single-page app: the plain root load,
+	// and the layout of the web golden tree.
 	t.Run("no auth bytes", func(t *testing.T) {
 		t.Parallel()
 		for _, appName := range []string{"todo", "ledger"} {
-			answers := func(mode string) map[string]any {
-				return map[string]any{"app_name": appName, "module": "example.com/x", "modules": "ci", "frontend_mode": mode}
-			}
-			embed := testutil.RenderPack(t, []string{"base", "api", "web"}, answers("embed"))
-			node := testutil.RenderPack(t, []string{"base", "api", "web"}, answers("node"))
-			if got := embedFile(t, embed, "web/src/routes/+layout.ts"); got != plainEmbedLayoutTS {
+			tree := testutil.RenderPack(t, []string{"base", "api", "web"}, map[string]any{"app_name": appName, "module": "example.com/x", "modules": "ci"})
+			if got := embedFile(t, tree, "web/src/routes/+layout.ts"); got != plainEmbedLayoutTS {
 				t.Errorf("%s: +layout.ts = %q, want %q", appName, got, plainEmbedLayoutTS)
 			}
-			if got, want := embedFile(t, embed, "web/src/routes/+layout.svelte"), embedFile(t, node, "web/src/routes/+layout.svelte"); got != want {
-				t.Errorf("%s: embed +layout.svelte differs from the plain layout:\n%s\nwant:\n%s", appName, got, want)
+			want := strings.ReplaceAll(shellEmbedGolden(t, "web", "web/src/routes/+layout.svelte"), `"todo"`, `"`+appName+`"`)
+			want = strings.ReplaceAll(want, "<title>todo</title>", "<title>"+appName+"</title>")
+			if got := embedFile(t, tree, "web/src/routes/+layout.svelte"); got != want {
+				t.Errorf("%s: +layout.svelte differs from the plain layout:\n%s\nwant:\n%s", appName, got, want)
 			}
-		}
-	})
-
-	// Node mode keeps its menu, layout, and server loads, and gets none of the browser session files.
-	t.Run("node auth", func(t *testing.T) {
-		t.Parallel()
-		tree := testutil.RenderPack(t, []string{"base", "api", "web", "auth"}, map[string]any{
-			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth",
-		})
-		if menu := embedFile(t, tree, "web/src/lib/components/app/user-menu.svelte"); !strings.Contains(menu, `action="/logout"`) {
-			t.Errorf("node user menu lacks the logout form:\n%s", menu)
-		}
-		for _, name := range []string{"web/src/routes/+layout.server.ts", "web/src/routes/+page.server.ts"} {
-			if _, err := fs.Stat(tree, name); err != nil {
-				t.Errorf("missing %s: %v", name, err)
-			}
-		}
-		for _, name := range append([]string{"web/src/routes/+layout.ts", "web/src/routes/+page.ts"}, session...) {
-			if _, err := fs.Stat(tree, name); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("unexpected %s: %v", name, err)
-			}
-		}
-		if layout := embedFile(t, tree, "web/src/routes/+layout.svelte"); strings.Contains(layout, "session-watch") {
-			t.Errorf("node +layout.svelte uses the session watch")
 		}
 	})
 }

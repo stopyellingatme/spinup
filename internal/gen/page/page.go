@@ -1,5 +1,5 @@
 // Package page is the `spinup g page <route>` generator. It writes
-// web/src/routes/<route>/+page.svelte, and with --server also +page.server.ts
+// web/src/routes/<route>/+page.svelte, and with --server also +page.ts
 // with a load function. The app needs the web pack. In an app with the auth
 // module, the load function requires a signed-in user (ADR 0015 §5).
 package page
@@ -31,12 +31,12 @@ func init() {
 		Example: `  # Add a page at /about
   spinup g page about
 
-  # Add a page with a server load function, for admins only
+  # Add a page with a browser load function, for admins only
   spinup g page admin/reports --server --role admin`,
 		Usage: "<route>",
 		Flags: func(fs *pflag.FlagSet) {
-			fs.Bool("server", false, "also write +page.server.ts (node) or +page.ts (embed) with a load function")
-			fs.String("role", "", "comma-separated roles that can use the server page")
+			fs.Bool("server", false, "also write +page.ts with a browser load function")
+			fs.String("role", "", "comma-separated roles that can use the page")
 		},
 		Run: plan,
 	})
@@ -111,12 +111,8 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	embed := in.Lock.Answers["frontend_mode"] == "embed"
 	if len(roles) > 0 && !server {
-		if embed {
-			return nil, fmt.Errorf("cannot generate a role-guarded page without a load function\nTry: add --server")
-		}
-		return nil, fmt.Errorf("cannot generate a role-guarded page without --server, because only a server load can guard a page\nTry: add --server")
+		return nil, fmt.Errorf("cannot generate a role-guarded page without a load function\nTry: add --server")
 	}
 	if len(roles) > 0 && !slices.Contains(in.Lock.Packs, "auth") {
 		return nil, fmt.Errorf("cannot generate a role-guarded page because the auth module is missing\nTry: spinup module add auth")
@@ -127,14 +123,10 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	}
 	dir := "web/src/routes/" + strings.Join(segments, "/")
 	name := title(segments)
-	files := []vfs.File{{Path: dir + "/+page.svelte", Data: pageSvelte(dir, name, server, header, embed), Class: string(manifest.Scaffold)}}
+	files := []vfs.File{{Path: dir + "/+page.svelte", Data: pageSvelte(dir, name, server, header), Class: string(manifest.Scaffold)}}
 	if server {
 		auth := slices.Contains(in.Lock.Packs, "auth")
-		if embed {
-			files = append(files, vfs.File{Path: dir + "/+page.ts", Data: pageLoadTS(name, auth, roles), Class: string(manifest.Scaffold)})
-		} else {
-			files = append(files, vfs.File{Path: dir + "/+page.server.ts", Data: pageServerTS(name, auth, roles), Class: string(manifest.Scaffold)})
-		}
+		files = append(files, vfs.File{Path: dir + "/+page.ts", Data: pageLoadTS(name, auth, roles), Class: string(manifest.Scaffold)})
 	}
 	var p vfs.Plan
 	for _, f := range files {
@@ -162,16 +154,12 @@ func hasPageHeader(root string) (bool, error) {
 
 // pageSvelte returns the page. With a page header component, the page uses
 // it. Otherwise the page has a plain heading.
-func pageSvelte(dir, name string, server, header, embed bool) []byte {
+func pageSvelte(dir, name string, server, header bool) []byte {
 	var b strings.Builder
 	edit := "<code>" + dir + "/+page.svelte</code>"
 	heading := name
 	if server {
-		if embed {
-			edit += " and <code>+page.ts</code>"
-		} else {
-			edit += " and <code>+page.server.ts</code>"
-		}
+		edit += " and <code>+page.ts</code>"
 		heading = "{data.title}"
 	}
 	if server || header {
@@ -197,33 +185,6 @@ func pageSvelte(dir, name string, server, header, embed bool) []byte {
 	return []byte(b.String())
 }
 
-func pageServerTS(name string, auth bool, roles []string) []byte {
-	imports, args, guard := "", "", ""
-	if len(roles) > 0 {
-		imports = "import { requireRole } from '#lib/server/auth.js';\n"
-		args = "{ locals, url }"
-		quoted := make([]string, 0, len(roles))
-		for _, role := range roles {
-			quoted = append(quoted, fmt.Sprintf("'%s'", role))
-		}
-		guard = "\trequireRole(locals, url, " + strings.Join(quoted, ", ") + ");\n"
-	} else if auth {
-		imports = "import { requireUser } from '#lib/server/auth.js';\n"
-		args = "{ locals, url }"
-		guard = "\trequireUser(locals, url);\n"
-	}
-	return []byte(imports + `import type { PageServerLoad } from './$types';
-
-// load runs on the server for each request of this page. To read from the Go API, use the
-// typed client with the fetch of the load function:
-//
-//     const { data } = await api.GET('/api/...', { fetch, baseUrl: __PUBLIC_ORIGIN__ });
-export const load: PageServerLoad = (` + args + `) => {
-` + guard + `	return { title: '` + name + `' };
-};
-`)
-}
-
 func pageLoadTS(name string, auth bool, roles []string) []byte {
 	imports, args, guard := "", "", ""
 	if len(roles) > 0 || auth {
@@ -235,7 +196,7 @@ func pageLoadTS(name string, auth bool, roles []string) []byte {
 				guardArgs += ", '" + role + "'"
 			}
 		}
-		imports = "import { " + guardName + " } from '#lib/auth';\n"
+		imports = "import { " + guardName + " } from '#lib/auth.js';\n"
 		args = "async ({ parent, url })"
 		guard = "\tconst { user } = await parent();\n\t" + guardName + "(" + guardArgs + ");\n"
 	} else {

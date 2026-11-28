@@ -18,6 +18,7 @@ import (
 	"github.com/stopyellingatme/spinup/internal/gen"
 	"github.com/stopyellingatme/spinup/internal/gen/fields"
 	livegen "github.com/stopyellingatme/spinup/internal/gen/live"
+	mcpgenerator "github.com/stopyellingatme/spinup/internal/gen/mcp"
 	"github.com/stopyellingatme/spinup/internal/gen/registry"
 	"github.com/stopyellingatme/spinup/internal/gen/resource/validation"
 	"github.com/stopyellingatme/spinup/internal/manifest"
@@ -42,6 +43,7 @@ func init() {
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("live", false, "publish live changes (requires the live module)")
 			fs.Bool("mcp", false, "generate typed MCP tools (requires the mcp module)")
+			fs.Bool("pages-only", false, "regenerate only the resource pages and navigation")
 			fs.Bool("api-only", false, "skip the parts that other packs register, such as web pages")
 			fs.Bool("no-tests", false, "skip the handler test file")
 			fs.Bool("shared", false, "share rows between signed-in users (requires auth)")
@@ -73,6 +75,8 @@ type Spec struct {
 	Live bool
 	// Roles are the declared roles that can use the resource.
 	Roles []string
+	// pagesOnly permits the runner to apply the existing page overwrite rules.
+	pagesOnly bool
 	// ownerRefs are the ref fields that must refer to rows of the same user.
 	ownerRefs []ownerRef
 }
@@ -275,6 +279,9 @@ func build(ctx context.Context, in gen.Input, parts []Part) (*gen.Output, error)
 	if err != nil {
 		return nil, err
 	}
+	if Bool(in.Flags, "pages-only") {
+		return buildPagesOnly(ctx, in, spec, parts)
+	}
 	authenticated, err := hasAuth(in.Root)
 	if err != nil {
 		return nil, err
@@ -283,33 +290,9 @@ func build(ctx context.Context, in gen.Input, parts []Part) (*gen.Output, error)
 	if err != nil {
 		return nil, err
 	}
-	roles, err := resourceRoles(config, in.Flags)
-	if err != nil {
+	if err := configureFlags(&spec, in.Flags, in.Lock, config, authenticated); err != nil {
 		return nil, err
 	}
-	spec.Live = Bool(in.Flags, "live")
-	if spec.Live {
-		if err := livegen.RequirePack(in.Lock); err != nil {
-			return nil, err
-		}
-		if !authenticated {
-			return nil, fmt.Errorf("cannot publish live changes because the auth module is missing\nTry: spinup module add auth")
-		}
-	}
-	spec.Roles = roles
-	if len(spec.Roles) > 0 {
-		if !authenticated {
-			return nil, fmt.Errorf("cannot generate a role-guarded resource because the auth module is missing\nTry: spinup module add auth")
-		}
-		if err := rolesFileMatches(in.Root, config); err != nil {
-			return nil, err
-		}
-	}
-	spec.Shared = Bool(in.Flags, "shared")
-	if spec.Shared && !authenticated {
-		return nil, fmt.Errorf("cannot generate a shared resource without the auth module\nTry: drop --shared")
-	}
-	spec.Owned = authenticated && !spec.Shared
 	if spec.Owned {
 		for _, f := range spec.Fields {
 			if f.Column() == "user_id" {
@@ -318,9 +301,6 @@ func build(ctx context.Context, in gen.Input, parts []Part) (*gen.Output, error)
 		}
 	}
 	if spec.ownerRefs, err = planOwnerRefs(spec); err != nil {
-		return nil, err
-	}
-	if err := configureAudit(&spec, in.Flags, config, auditColumns(spec)); err != nil {
 		return nil, err
 	}
 	plan, err := PlanModel(spec, Bool(in.Flags, "force"))
@@ -384,6 +364,90 @@ func build(ctx context.Context, in gen.Input, parts []Part) (*gen.Output, error)
 		return addMCP(spec, in, out)
 	}
 	return out, nil
+}
+
+// buildPagesOnly plans browser files without changing the API. It refuses the
+// flags that a full run refuses (configureFlags). It reads spinup.toml only for
+// --role and --history-role.
+func buildPagesOnly(ctx context.Context, in gen.Input, spec Spec, parts []Part) (*gen.Output, error) {
+	if Bool(in.Flags, "api-only") {
+		return nil, fmt.Errorf("cannot use --pages-only with --api-only\nTry: remove one of the flags")
+	}
+	lock, err := manifest.Load(filepath.Join(in.Root, "spinup.lock"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if lock == nil || !slices.Contains(lock.Packs, "web") {
+		return nil, fmt.Errorf("cannot generate pages: this app has no web app\nTry: remove --pages-only")
+	}
+	spec.pagesOnly = true
+	// Only the role flags read spinup.toml, so a broken API configuration does
+	// not stop the pages of a resource without a role guard.
+	config := &project.Config{}
+	if in.Flags != nil && (in.Flags.Changed("role") || in.Flags.Changed("history-role")) {
+		if config, err = loadResourceConfig(in.Root); err != nil {
+			return nil, err
+		}
+	}
+	if err := configureFlags(&spec, in.Flags, lock, config, slices.Contains(lock.Packs, "auth")); err != nil {
+		return nil, err
+	}
+	// --mcp changes no page, but a full run refuses it without the module.
+	if Bool(in.Flags, "mcp") {
+		if err := mcpgenerator.RequirePack(lock); err != nil {
+			return nil, err
+		}
+	}
+	for _, part := range parts {
+		if part.Name != "pages" {
+			continue
+		}
+		plan, _, err := part.Plan(ctx, spec)
+		if err != nil {
+			return nil, fmt.Errorf("resource part %q: %w", part.Name, err)
+		}
+		plan, err = PlanNav(in.Root, plan, nil)
+		if err != nil {
+			return nil, err
+		}
+		return &gen.Output{Plan: plan}, nil
+	}
+	return nil, fmt.Errorf("cannot generate pages: the pages part is not registered\nTry: use a spinup build with the pages generator")
+}
+
+// configureFlags applies the flags that shape both the API and the pages of a
+// resource: --live, --role, --shared, and the audit flags. A full run and a
+// --pages-only run share it, so both refuse the same flags with the same error.
+// lock gives the module packs, and authenticated tells whether the app has auth.
+func configureFlags(spec *Spec, flags *pflag.FlagSet, lock *manifest.Lock, config *project.Config, authenticated bool) error {
+	roles, err := resourceRoles(config, flags)
+	if err != nil {
+		return err
+	}
+	spec.Live = Bool(flags, "live")
+	if spec.Live {
+		if err := livegen.RequirePack(lock); err != nil {
+			return err
+		}
+		if !authenticated {
+			return fmt.Errorf("cannot publish live changes because the auth module is missing\nTry: spinup module add auth")
+		}
+	}
+	spec.Roles = roles
+	if len(spec.Roles) > 0 {
+		if !authenticated {
+			return fmt.Errorf("cannot generate a role-guarded resource because the auth module is missing\nTry: spinup module add auth")
+		}
+		if err := rolesFileMatches(spec.Root, config); err != nil {
+			return err
+		}
+	}
+	spec.Shared = Bool(flags, "shared")
+	if spec.Shared && !authenticated {
+		return fmt.Errorf("cannot generate a shared resource without the auth module\nTry: drop --shared")
+	}
+	spec.Owned = authenticated && !spec.Shared
+	return configureAudit(spec, flags, config, auditColumns(*spec))
 }
 
 // loadResourceConfig reads the project configuration or supplies its defaults

@@ -32,7 +32,7 @@ At the end, the command prints the next steps and the local URLs:
 Next:
   cd todo
   spinup doctor
-  cd web && pnpm install
+  cd web && bun install
   spinup dev
 
 App      http://localhost:5173
@@ -41,7 +41,7 @@ Mailpit  http://localhost:8025
 ```
 
 The `App` line appears only when the app has a web app.
-The install line follows your package manager, and an API-only app or an embed-mode app has none.
+An API-only app has no install line.
 The ports are the defaults. `spinup dev` picks other ports when these are busy.
 
 ## What you get
@@ -88,19 +88,11 @@ $ spinup new pg17 --api-only --module example.com/pg17 --db-version 17 --no-git 
 ...
 ```
 
-Serve the web app from the Go binary with `--frontend-mode embed`. The default is `node`, a SvelteKit server.
-Read [Embed mode](../embed.md) first.
+Use the heyapi client with `--api-client heyapi`. The default is `openapi-fetch`.
+Read [The API client](../web.md#the-api-client) for the trade-offs.
 
 ```console
-$ spinup new site --module example.com/site --frontend-mode embed --no-git --non-interactive
-...
-```
-
-Use bun instead of pnpm with `--package-manager bun`. Use the heyapi client with `--api-client heyapi`.
-Read [Package manager and API client](../web-variants.md) for the trade-offs.
-
-```console
-$ spinup new fast --module example.com/fast --package-manager bun --api-client heyapi --no-git --non-interactive
+$ spinup new fast --module example.com/fast --api-client heyapi --no-git --non-interactive
 ...
 ```
 
@@ -167,8 +159,6 @@ The output looks like this:
 | `--api-only` | Create the Go API without a web app. | `--api-only` |
 | `--module <path>` | Set the Go module path. The API module adds `/api`. | `--module github.com/acme/todo` |
 | `--modules <names>` | Choose optional modules, separated by commas. Default: `ci,deploy,console`. | `--modules ci,deploy,secrets` |
-| `--frontend-mode node\|embed` | Serve the web app from SvelteKit (`node`) or from the Go binary (`embed`). | `--frontend-mode embed` |
-| `--package-manager pnpm\|bun` | Choose the web package manager. | `--package-manager bun` |
 | `--api-client openapi-fetch\|heyapi` | Choose the generated web API client. | `--api-client heyapi` |
 | `--auth-oidc` | Turn on sign-in with an identity provider. | `--auth-oidc` |
 | `--db-version <major>` | Choose PostgreSQL `18`, `17`, or `16`. Default: `18`. | `--db-version 17` |
@@ -201,7 +191,7 @@ Every file that `spinup new` writes has a class. The class decides what `spinup 
 | --- | --- | --- | --- |
 | `managed` | spinup | Replaces the file with the new template. | `deploy/Dockerfile.api`, `web/vite.config.js` |
 | `scaffold` | You | Merges template changes into your edits. | `api/cmd/api/main.go`, `web/package.json` |
-| `seed` | You | Never touches the file again. | `web/pnpm-lock.yaml`, the first migration |
+| `seed` | You | Never touches the file again. | `web/bun.lock`, the first migration |
 
 If you must edit a managed file, run [`spinup eject`](eject.md) first.
 [Concepts](../concepts.md) explains the idea in full.
@@ -210,7 +200,7 @@ If you must edit a managed file, run [`spinup eject`](eject.md) first.
 
 Without `--api-only`, the app gets a SvelteKit 3 app in `web/`.
 It uses Tailwind CSS 4 and the shadcn-svelte components `button`, `card`, `input`, and `label`.
-`deploy/Dockerfile.web` builds the production image.
+`deploy/Dockerfile.api` builds the web app into the production image of the API.
 
 ```console
 $ spinup new shop --module example.com/shop --no-git --non-interactive
@@ -220,8 +210,7 @@ app.css
 app.d.ts
 app.html
 env.ts
-hooks.server.ts
-instrumentation.server.ts
+...
 lib
 routes
 ```
@@ -239,9 +228,9 @@ Install the web packages before you use the app:
 <!-- doctest: skip -->
 ```console
 $ cd shop/web
-$ pnpm install
-$ pnpm check
-$ pnpm build
+$ bun install
+$ bun --bun run check
+$ bun --bun run build
 ```
 
 [The web app](../web.md) explains the layout and how the web app talks to the API.

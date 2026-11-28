@@ -88,8 +88,9 @@ See [db](commands/db.md) and [generate resource](commands/generate-resource.md).
 
 ```console
 $ spinup g page reports --server --dry-run
-create web/src/routes/reports/+page.server.ts (scaffold)
+...
 create web/src/routes/reports/+page.svelte (scaffold)
+...
 ```
 
 `--server` also writes a `load` function that runs on the server. See [generate page](commands/generate-page.md) and [The web app](web.md).
@@ -129,7 +130,7 @@ $ spinup test --dry-run
 go test ./...
 ```
 
-Remove `--dry-run` to run the Go tests. Run the web tests with `pnpm test` in `web/`. See [Test your app](build/testing.md).
+Remove `--dry-run` to run the Go tests. Run the web tests with `bun --bun run test` in `web/`. See [Test your app](build/testing.md).
 
 ## Database
 
@@ -253,7 +254,7 @@ $ spinup g service ocr --lang python --dry-run
 update spinup.toml (scaffold)
 ```
 
-The languages are `rust`, `python`, and `node`. The command also writes the Dockerfile and an OpenAPI file.
+The languages are `rust`, `python`, and `bun`. The command also writes the Dockerfile and an OpenAPI file.
 See [Sidecar services](services.md).
 
 ### Make a PDF report

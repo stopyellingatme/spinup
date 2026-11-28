@@ -5,7 +5,6 @@ cd demo
 exists api/internal/mcp/server.go
 exists api/internal/mcp/tools_gen.go
 exists api/internal/mcp/whoami.go
-exists 'web/src/routes/.well-known/oauth-protected-resource/[...path]/+server.ts'
 grep '^modules = .*mcp' spinup.toml
 grep 'func New\(d Deps\) \(\*kitmcp.Server, error\)' api/internal/mcp/server.go
 grep 'registerWhoami\(s\)' api/internal/mcp/server.go

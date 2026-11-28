@@ -3,16 +3,17 @@ package quick
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/stopyellingatme/spinup/internal/doctor"
 	"github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/manifest"
+	"github.com/stopyellingatme/spinup/internal/stackversions"
 )
 
 func TestToolChecks(t *testing.T) {
@@ -30,11 +31,9 @@ func TestToolChecks(t *testing.T) {
 		{"go old", "go", []string{"version"}, "go version go1.26.0 linux/amd64", false, goVersion, doctor.Fail},
 		{"go malformed", "go", []string{"version"}, "go version unknown", false, goVersion, doctor.Fail},
 		{"go absent", "go", []string{"version"}, "", true, goVersion, doctor.Fail},
-		{"node supported", "node", []string{"--version"}, "v24.0.0", false, nodeVersion, doctor.OK},
-		{"node old", "node", []string{"--version"}, "v22.17.0", false, nodeVersion, doctor.Fail},
-		{"node absent", "node", []string{"--version"}, "", true, nodeVersion, doctor.Fail},
-		{"pnpm supported", "pnpm", []string{"--version"}, "12.11.2", false, pnpm, doctor.OK},
-		{"pnpm absent", "pnpm", []string{"--version"}, "", true, pnpm, doctor.Fail},
+		{"bun floor", "bun", []string{"--version"}, stackversions.MustLoad().NPM["bun"], false, bun, doctor.OK},
+		{"bun old", "bun", []string{"--version"}, "1.3.9", false, bun, doctor.Fail},
+		{"bun absent", "bun", []string{"--version"}, "", true, bun, doctor.Fail},
 		{"docker running", "docker", []string{"info"}, "Server: Docker Engine", false, docker, doctor.OK},
 		{"docker unavailable", "docker", []string{"info"}, "", true, docker, doctor.Fail},
 	} {
@@ -60,7 +59,7 @@ func TestSkippedChecks(t *testing.T) {
 		check func(context.Context, *doctor.Context) doctor.Result
 		deps  map[string]any
 	}{
-		{"node without web", nodeVersion, nil}, {"pnpm without web", pnpm, nil}, {"docker no infra", docker, map[string]any{"no-infra": true}}, {"env outside project", envFile, nil}, {"ports outside project", ports, nil},
+		{"bun without web", bun, nil}, {"docker no infra", docker, map[string]any{"no-infra": true}}, {"env outside project", envFile, nil}, {"ports outside project", ports, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -72,7 +71,7 @@ func TestSkippedChecks(t *testing.T) {
 }
 func TestMissingRunner(t *testing.T) {
 	t.Parallel()
-	for _, check := range []func(context.Context, *doctor.Context) doctor.Result{goVersion, nodeVersion, pnpm, docker, ports, envFile} {
+	for _, check := range []func(context.Context, *doctor.Context) doctor.Result{goVersion, bun, docker, ports, envFile} {
 		result := check(context.Background(), &doctor.Context{Root: t.TempDir(), Deps: map[string]any{"web": true}})
 		if result.Status != doctor.Fail || !strings.Contains(result.Message, "exec.Runner") || result.Try == "" {
 			t.Fatalf("result %+v", result)
@@ -171,109 +170,88 @@ func TestRegisteredQuickChecks(t *testing.T) {
 	for _, check := range doctor.Checks(doctor.Local, true) {
 		found[check.ID] = check.Quick
 	}
-	for _, name := range []string{"go-version", "node-version", "pnpm", "docker", "ports", "env-file"} {
-		if !found[name] {
-			t.Errorf("missing quick check: %s", name)
-		}
+	want := map[string]bool{"go-version": true, "bun": true, "docker": true, "ports": true, "env-file": true, "web-server-files": true}
+	if !reflect.DeepEqual(found, want) {
+		t.Errorf("quick checks = %v, want exactly %v (the old package manager and Node checks are gone)", found, want)
 	}
 }
 
-func TestBunPackageManager(t *testing.T) {
-	t.Parallel()
-	for _, absent := range []bool{false, true} {
-		t.Run(fmt.Sprint(absent), func(t *testing.T) {
-			t.Parallel()
+func TestBunWithoutNode(t *testing.T) {
+	pin := stackversions.MustLoad().NPM["bun"]
+	hint := `bun upgrade or curl -fsSL https://bun.sh/install | bash -s "bun-v` + pin + `"`
+	for _, tc := range []struct {
+		name, output string
+		absent       bool
+		lockfile     bool
+		want         doctor.Status
+	}{
+		{name: "old", output: "1.3.9", want: doctor.Fail},
+		{name: "old patch", output: "1.4.1", want: doctor.Fail},
+		{name: "floor", output: "1.4.2", want: doctor.OK},
+		{name: "pin", output: pin, want: doctor.OK},
+		{name: "newer", output: "2.0.0", want: doctor.OK},
+		{name: "prerelease", output: "1.4.2-canary.1", want: doctor.Fail},
+		{name: "malformed", output: "unknown", want: doctor.Fail},
+		{name: "missing", absent: true, want: doctor.Fail},
+		{name: "package.json only", output: pin, lockfile: true, want: doctor.OK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", t.TempDir())
 			root := t.TempDir()
 			if err := os.Mkdir(filepath.Join(root, "web"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			lock := manifest.New()
-			lock.Packs = []string{"web"}
-			lock.Answers["package_manager"] = "bun"
-			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
-				t.Fatal(err)
+			if tc.lockfile {
+				if err := os.WriteFile(filepath.Join(root, "web/bun.lock"), []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "web/package.json"), []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				lock := manifest.New()
+				lock.Packs = []string{"web"}
+				if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var fake exec.Fake
-			e := fake.Expect("bun", "--version").Return("1.3.9", "", 0)
-			if absent {
-				e.Fail(errors.New("not installed"))
+			e := fake.Expect("bun", "--version").Return(tc.output+"\n", "", 0)
+			if tc.absent {
+				e.Fail(&exec.NotFoundError{Name: "bun"})
 			}
-			got := pnpm(t.Context(), &doctor.Context{Root: root, Deps: map[string]any{"runner": &fake}})
-			if absent && (got.Status != doctor.Fail || !strings.Contains(got.Message, "bun")) {
-				t.Fatalf("result = %+v", got)
+			got := bun(t.Context(), &doctor.Context{Root: root, Deps: map[string]any{"runner": &fake}})
+			if got.Status != tc.want {
+				t.Fatalf("result = %+v, want %s", got, tc.want)
 			}
-			if !absent && (got.Status != doctor.OK || got.Message != "bun 1.3.9") {
-				t.Fatalf("result = %+v", got)
+			switch {
+			case tc.absent:
+				if got.Message != "bun is not available on PATH" || got.Try != "install bun and add it to PATH" {
+					t.Fatalf("result = %+v", got)
+				}
+			case tc.want == doctor.Fail:
+				if !strings.Contains(got.Message, tc.output) || !strings.Contains(got.Message, pin) || got.Try != hint {
+					t.Fatalf("result = %+v", got)
+				}
+			default:
+				if got.Message != "bun "+tc.output || got.Try != "" {
+					t.Fatalf("result = %+v", got)
+				}
 			}
 			fake.AssertDone(t)
-		})
-	}
-}
-
-func TestPnpmPin(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, manifest, answer string
-		want                   doctor.Status
-		hint                   string
-	}{
-		{"match", `{"packageManager":"pnpm@12.11.2"}`, "12.11.2", doctor.OK, ""},
-		{"match with hash", `{"packageManager":"pnpm@12.11.2+sha512.abc"}`, "12.11.2", doctor.OK, ""},
-		{"stale global", `{"packageManager":"pnpm@12.11.2"}`, "7.28.0", doctor.Fail, "corepack enable pnpm"},
-		{"same major, other patch", `{"packageManager":"pnpm@12.11.2"}`, "12.9.0", doctor.Fail, "corepack enable pnpm"},
-		{"no pin", `{"name":"web"}`, "7.28.0", doctor.OK, ""},
-		{"unparseable manifest", `{`, "7.28.0", doctor.OK, ""},
-		{"other tool pinned", `{"packageManager":"yarn@4.0.0"}`, "7.28.0", doctor.OK, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			if err := os.MkdirAll(filepath.Join(root, "web"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(root, "web", "package.json"), []byte(tc.manifest), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			fake := &exec.Fake{}
-			fake.Expect("pnpm", "--version").Return(tc.answer, "", 0)
-			result := pnpm(context.Background(), &doctor.Context{Root: root, Deps: map[string]any{"runner": fake, "web": true}})
-			if result.Status != tc.want || !strings.Contains(result.Try, tc.hint) {
-				t.Fatalf("result: %+v", result)
-			}
-			if call := fake.Calls()[0]; call.Dir != filepath.Join(root, "web") {
-				t.Fatalf("pnpm ran in %q, want web/", call.Dir)
+			calls := fake.Calls()
+			if len(calls) != 1 || calls[0].Name != "bun" || calls[0].Dir != filepath.Join(root, "web") {
+				t.Fatalf("calls = %+v, want only bun --version in web/", calls)
 			}
 		})
 	}
 }
 
-func TestBunSkipsPin(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "web"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "web", "package.json"), []byte(`{"packageManager":"pnpm@12.11.2"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	lock := manifest.New()
-	lock.Answers = map[string]any{"package_manager": "bun"}
-	lock.Packs = []string{"web"}
-	if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
-		t.Fatal(err)
-	}
-	fake := &exec.Fake{}
-	fake.Expect("bun", "--version").Return("1.2.0", "", 0)
-	if result := pnpm(context.Background(), &doctor.Context{Root: root, Deps: map[string]any{"runner": fake}}); result.Status != doctor.OK {
-		t.Fatalf("result: %+v", result)
-	}
-}
-
-func TestPnpmMissingWebDirectory(t *testing.T) {
+func TestBunMissingWebDirectory(t *testing.T) {
 	t.Parallel()
 	fake := &exec.Fake{}
-	fake.Expect("pnpm", "--version").Fail(errors.New("chdir: no such file or directory"))
-	result := pnpm(context.Background(), &doctor.Context{Root: t.TempDir(), Deps: map[string]any{"runner": fake, "web": true}})
+	fake.Expect("bun", "--version").Fail(errors.New("chdir: no such file or directory"))
+	result := bun(context.Background(), &doctor.Context{Root: t.TempDir(), Deps: map[string]any{"runner": fake, "web": true}})
 	if result.Status != doctor.Fail || !strings.Contains(result.Message, "web/ directory is missing") {
 		t.Fatalf("result: %+v", result)
 	}

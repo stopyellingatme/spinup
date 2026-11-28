@@ -71,29 +71,13 @@ func (u *upgrade) smoke(ctx context.Context) error {
 		}
 	}
 	return retry(func() error {
-		var body []byte
-		if len(u.services()) == 2 {
-			ids, e := u.run(ctx, "docker", "ps", "-q", "--filter", "label=com.docker.compose.project="+u.cfg.App.Name, "--filter", "label=com.docker.compose.service=caddy")
-			if e != nil {
-				return e
-			}
-			fields := strings.Fields(string(ids))
-			if len(fields) != 1 {
-				return errors.New("the Caddy service is not running")
-			}
-			body, e = u.run(ctx, "docker", "exec", fields[0], "wget", "-q", "-T", "5", "-O", "-", "http://api-"+u.rel.Color+":8080/version")
-			if e != nil {
-				return e
-			}
-		} else {
-			status, data, e := get(ctx, origin+"/version")
-			if e != nil {
-				return e
-			}
-			if status != 200 {
-				return fmt.Errorf("GET /version: HTTP %d", status)
-			}
-			body = data
+		// The api serves the SPA and /version on the public URL (ADR 0041 §15).
+		status, body, e := get(ctx, origin+"/version")
+		if e != nil {
+			return e
+		}
+		if status != 200 {
+			return fmt.Errorf("GET /version: HTTP %d", status)
 		}
 		return checkReleaseVersion(body, u.rel.GitSHA[:12])
 	})

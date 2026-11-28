@@ -1,6 +1,6 @@
 # The flags migration lives in api/db/kit, so it clashes with no app migration (ADR 0028).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/pnpm
+exec chmod +x tools/go tools/bun
 env PATH=$WORK/tools:$PATH
 
 # An app with auth and its own migrations.
@@ -44,6 +44,6 @@ case "$*" in
 esac
 exit 0
 
--- tools/pnpm --
+-- tools/bun --
 #!/bin/sh
 exit 0

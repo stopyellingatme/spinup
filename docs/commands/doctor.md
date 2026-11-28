@@ -30,6 +30,7 @@ Each line has a status, a check name, and a message. This list is cut short.
 When a check fails, the next line starts with `Try:` and gives the fix, and the command exits with 1.
 This is what you see in a folder that is not a Git repository:
 
+<!-- doctest: skip -->
 ```text
 fail	plaintext-secrets	tracked files could not be inspected
 Try: encrypt secrets with sops, remove private files from Git with git rm --cached, and add .env, .env.*, and *.agekey to .gitignore
@@ -49,8 +50,14 @@ Error: Doctor checks failed
 
 ## Run only the fast checks
 
-`--quick` runs the checks for your tools and local setup: Git, Go, Node, the package manager, Docker, the ports, `.env`, and the CLI version.
+`--quick` runs the checks for your tools and local setup: Git, Go, Bun, Docker, the ports, `.env`, the web server files, and the CLI version.
 `spinup dev` runs the same set before it starts.
+
+These checks need no Node.
+The `bun` check compares the bun version with the `npm.bun` pin in `stackversions.yaml`.
+If bun is missing or below the pin, the check fails.
+Older bun versions can produce an incomplete build.
+Use the `Try:` line to install a supported version.
 
 <!-- doctest: skip -->
 ```console

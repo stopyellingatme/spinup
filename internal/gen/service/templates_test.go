@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -94,33 +95,40 @@ func TestTemplatePins(t *testing.T) {
 			t.Errorf("Python package %s = %s, want %s", name, stack.PythonPackages[name], stack.PythonPackages["opentelemetry-api"])
 		}
 	}
-	var node struct {
+	var bun struct {
 		Dependencies    map[string]string `json:"dependencies"`
 		DevDependencies map[string]string `json:"devDependencies"`
 		PackageManager  string            `json:"packageManager"`
+		Scripts         map[string]string `json:"scripts"`
 	}
-	if err := json.Unmarshal(templateFile(t, "node", "package.json"), &node); err != nil {
+	if err := json.Unmarshal(templateFile(t, "bun", "package.json"), &bun); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := len(node.Dependencies)+len(node.DevDependencies), len(stack.NodePackages)+1; got != want {
-		t.Fatalf("Node dependency count = %d, want %d", got, want)
+	if len(stack.BunPackages) == 0 {
+		t.Fatal("bun_packages is empty")
 	}
-	for name, version := range stack.NodePackages {
-		dependency, hasDependency := node.Dependencies[name]
-		devDependency, hasDevDependency := node.DevDependencies[name]
+	if got, want := len(bun.Dependencies)+len(bun.DevDependencies), len(stack.BunPackages)+1; got != want {
+		t.Fatalf("bun dependency count = %d, want %d", got, want)
+	}
+	for name, version := range stack.BunPackages {
+		dependency, hasDependency := bun.Dependencies[name]
+		devDependency, hasDevDependency := bun.DevDependencies[name]
 		if hasDependency == hasDevDependency {
-			t.Errorf("Node package %s must occur in exactly one dependency set", name)
+			t.Errorf("bun package %s must occur in exactly one dependency set", name)
 			continue
 		}
 		if got := dependency + devDependency; got != version {
-			t.Errorf("Node package %s = %q, want %q", name, got, version)
+			t.Errorf("bun package %s = %q, want %q", name, got, version)
 		}
 	}
-	if node.DevDependencies["typescript"] != stack.NPM["typescript"] {
-		t.Errorf("typescript = %q, want %q", node.DevDependencies["typescript"], stack.NPM["typescript"])
+	if bun.DevDependencies["typescript"] != stack.NPM["typescript"] {
+		t.Errorf("typescript = %q, want %q", bun.DevDependencies["typescript"], stack.NPM["typescript"])
 	}
-	if node.PackageManager != "pnpm@"+stack.NPM["pnpm"] {
-		t.Errorf("packageManager = %q, want pnpm@%s", node.PackageManager, stack.NPM["pnpm"])
+	if bun.PackageManager != "bun@"+stack.NPM["bun"] {
+		t.Errorf("packageManager = %q, want bun@%s", bun.PackageManager, stack.NPM["bun"])
+	}
+	if got, want := bun.Scripts["typecheck"], "bun --bun tsc --noEmit"; got != want {
+		t.Errorf("script typecheck = %q, want %q", got, want)
 	}
 }
 
@@ -133,7 +141,7 @@ func TestTemplateLockfilesAndAPI(t *testing.T) {
 	}{
 		{"rust", []string{"Cargo.toml", "Cargo.lock"}},
 		{"python", []string{"pyproject.toml", "uv.lock"}},
-		{"node", nodeLockfiles(t)},
+		{"bun", []string{"package.json", "bun.lock"}},
 	} {
 		in := input(t, config, "differentname", "--lang", tc.lang)
 		out, err := generator(t).Run(t.Context(), in)
@@ -163,24 +171,13 @@ func TestTemplateLockfilesAndAPI(t *testing.T) {
 	}
 }
 
-func nodeLockfiles(t *testing.T) []string {
-	t.Helper()
-	lockfiles := []string{"package.json", "pnpm-lock.yaml"}
-	if _, err := os.Stat(filepath.Join(testutil.RepoRoot(t), "internal/gen/service/templates/node/pnpm-workspace.yaml")); err == nil {
-		lockfiles = append(lockfiles, "pnpm-workspace.yaml")
-	} else if !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	return lockfiles
-}
-
 func TestRenderedOptions(t *testing.T) {
 	t.Parallel()
 	stack, err := stackversions.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, lang := range []string{"rust", "python", "node"} {
+	for _, lang := range []string{"rust", "python", "bun"} {
 		t.Run(lang, func(t *testing.T) {
 			t.Parallel()
 			in := input(t, config, "scanner", "--lang", lang, "--port", "9001")
@@ -197,8 +194,8 @@ func TestRenderedOptions(t *testing.T) {
 			switch lang {
 			case "rust":
 				want = append(want, "FROM "+stack.Images["rust"].Ref()+" AS build", "FROM "+stack.Images["distroless-static-debian13"].Ref(), "cargo build --release --locked", "USER nonroot", `ENTRYPOINT ["/service"]`)
-			case "node":
-				want = append(want, "FROM "+stack.Images["node"].Ref(), "pnpm install --frozen-lockfile --prod --ignore-scripts", "USER node", `CMD ["node", "src/main.ts"]`)
+			case "bun":
+				want = append(want, "FROM "+stack.Images["oven-bun-slim"].Ref()+" AS deps", "FROM "+stack.Images["oven-bun-slim"].Ref()+"\n", "bun install --frozen-lockfile --production --ignore-scripts", "USER bun", `CMD ["bun","src/main.ts"]`)
 			case "python":
 				want = append(want, "FROM "+stack.Images["python"].Ref(), "COPY --from="+stack.Images["uv"].Ref()+" /uv /bin/uv", "uv sync --locked --no-dev", "USER service", `"--port", "9001"`)
 			default:
@@ -224,7 +221,7 @@ func TestRenderedOptions(t *testing.T) {
 
 func TestBuiltinTemplatesRenderAllActions(t *testing.T) {
 	t.Parallel()
-	for _, lang := range []string{"rust", "python", "node"} {
+	for _, lang := range []string{"rust", "python", "bun"} {
 		t.Run(lang, func(t *testing.T) {
 			t.Parallel()
 			out, err := generator(t).Run(t.Context(), input(t, config, "scanner", "--lang", lang))
@@ -281,5 +278,55 @@ func TestTemplatePythonTelemetryRenders(t *testing.T) {
 	}
 	if _, err := fs.Stat(out.Plan.FS(), services.ContextDir("ocr")+"/service/telemetry.py"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestBunTemplateNoNode proves that the bun service never calls Node (ADR 0039 section 12.10.1).
+// The word node may occur only as a module specifier (node:test), in node_modules, and in the
+// line of the Dockerfile that removes the Node fallback of the bun image. The word scan skips
+// bun.lock: it names the type package @types/node, a dependency of bun-types, and no binary.
+func TestBunTemplateNoNode(t *testing.T) {
+	t.Parallel()
+	out, err := generator(t).Run(t.Context(), input(t, config, "scanner", "--lang", "bun"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const removeFallback = "RUN rm -f /usr/local/bun-node-fallback-bin/node"
+	nodeWord := regexp.MustCompile(`\bnode\b`)
+	for _, file := range out.Plan.Files {
+		if file.Path == "spinup.toml" {
+			continue
+		}
+		lockfile := file.Path == services.ContextDir("scanner")+"/bun.lock"
+		for i, line := range strings.Split(string(file.Data), "\n") {
+			for _, word := range []string{"npm", "corepack"} { // npm also matches every longer npm tool name
+				if strings.Contains(line, word) {
+					t.Errorf("%s:%d holds %q: %s", file.Path, i+1, word, line)
+				}
+			}
+			if lockfile || line == removeFallback && file.Path == services.Dockerfile("scanner") {
+				continue
+			}
+			for _, loc := range nodeWord.FindAllStringIndex(line, -1) {
+				if loc[1] < len(line) && line[loc[1]] == ':' {
+					continue // a module specifier such as node:test
+				}
+				t.Errorf("%s:%d holds the word node: %s", file.Path, i+1, line)
+			}
+		}
+	}
+	docker, err := fs.ReadFile(out.Plan.FS(), services.Dockerfile("scanner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stages := strings.Split(string(docker), "\nFROM ")
+	if len(stages) != 3 {
+		t.Fatalf("Dockerfile has %d stages, want 2:\n%s", len(stages)-1, docker)
+	}
+	final := stages[2]
+	for _, want := range []string{removeFallback, "USER bun", `CMD ["bun","src/main.ts"]`, "ENV BUN_RUNTIME_TRANSPILER_CACHE_PATH=0"} {
+		if !strings.Contains(final, want+"\n") {
+			t.Errorf("the final stage does not hold %q:\n%s", want, final)
+		}
 	}
 }

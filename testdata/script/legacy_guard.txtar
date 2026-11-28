@@ -1,0 +1,84 @@
+# A command in an app whose lock still selects pnpm or Node mode stops with the legacy guard
+# error (ADR 0041 section 4.2). The doctor and the upgrade plan pass the guard.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+mkversion 0.0.1
+env SPINUP_TEMPLATES_DIR=$WORK/templates
+exec spinup new demo --module example.com/demo --modules ci --non-interactive
+cd demo
+
+# A new app is not guarded.
+exec spinup g resource note title:string --dry-run
+! stderr 'cannot run'
+
+# Recreate the lock of an old pnpm app.
+exec go run ../legacy.go pnpm
+exec git add -A
+exec git commit -q -m 'legacy pnpm lock'
+
+! exec spinup g resource note title:string
+stderr 'cannot run spinup generate resource: this app uses Node mode or pnpm, which spinup no longer supports'
+stderr 'Try: run spinup upgrade, then follow docs/upgrade/remove-node.md'
+exec git status --porcelain
+! stdout .
+
+! exec spinup module add secrets --yes --non-interactive
+stderr 'cannot run spinup module add: this app uses Node mode or pnpm'
+
+# The commands that inspect or repair the app pass the guard.
+exec sh -c 'spinup doctor --quick 2>&1 || true'
+! stdout 'cannot run'
+! stdout 'this app uses Node mode or pnpm'
+exec spinup module list
+! stderr 'cannot run'
+exec spinup upgrade --plan --offline
+! stderr 'cannot run'
+exists .spinup/plan.json
+# Shell completion works, so the user can complete spinup upgrade.
+exec spinup __complete upg
+stdout '^upgrade'
+! stderr 'cannot run'
+exec spinup __completeNoDesc upgrade --
+stdout '^--plan$'
+
+# The lock of an old Node-mode app gets the same answer.
+exec go run ../legacy.go node
+! exec spinup g page about
+stderr 'cannot run spinup generate page: this app uses Node mode or pnpm'
+
+# A web app before alpha.302 has no answers: it used Node mode and pnpm.
+exec go run ../legacy.go old
+! grep 'frontend_mode' spinup.lock
+! exec spinup g page about
+stderr 'cannot run spinup generate page: this app uses Node mode or pnpm'
+stderr 'Try: run spinup upgrade, then follow docs/upgrade/remove-node.md'
+
+-- legacy.go --
+package main
+
+import (
+ "encoding/json"
+ "os"
+)
+
+func main() {
+ data, err := os.ReadFile("spinup.lock")
+ if err != nil { panic(err) }
+ var lock map[string]any
+ if err := json.Unmarshal(data, &lock); err != nil { panic(err) }
+ answers := lock["answers"].(map[string]any)
+ switch os.Args[1] {
+ case "pnpm":
+  answers["frontend_mode"] = "embed"
+  answers["package_manager"] = "pnpm"
+ case "node":
+  answers["frontend_mode"] = "node"
+  answers["package_manager"] = "bun"
+ case "old":
+  lock["template_version"] = "0.1.0-alpha.250"
+  delete(answers, "frontend_mode")
+  delete(answers, "package_manager")
+ }
+ data, err = json.MarshalIndent(lock, "", "  ")
+ if err != nil { panic(err) }
+ if err := os.WriteFile("spinup.lock", append(data, '\n'), 0o644); err != nil { panic(err) }
+}

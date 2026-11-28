@@ -37,9 +37,9 @@ func init() {
   # Add a Python PDF report service
   spinup g service reports --lang python --kind pdf
 
-  # Add a Node service with a public route behind sign-in
-  spinup g service hooks --lang node --public /svc/hooks --auth session`,
-		Usage: "<name> --lang rust|python|node|<plugin>/<template> [--kind service|pdf] [--port 8080] [--dev-port N] [--public /svc/<name>] [--auth none|session] [--no-openapi]",
+  # Add a Bun service with a public route behind sign-in
+  spinup g service hooks --lang bun --public /svc/hooks --auth session`,
+		Usage: "<name> --lang rust|python|bun|<plugin>/<template> [--kind service|pdf] [--port 8080] [--dev-port N] [--public /svc/<name>] [--auth none|session] [--no-openapi]",
 		Flags: flags, Run: plan,
 	})
 }
@@ -67,8 +67,12 @@ func plan(ctx context.Context, in gen.Input) (*gen.Output, error) {
 	}
 	lang, _ := in.Flags.GetString("lang")
 	pluginName, templateName, pluginTemplate := strings.Cut(lang, "/")
-	if lang != "rust" && lang != "python" && lang != "node" && (!pluginTemplate || pluginName == "" || templateName == "" || strings.Contains(templateName, "/")) {
-		return nil, fmt.Errorf("cannot generate service: --lang is required and must be rust, python, or node, got %q\nTry: spinup g service %s --lang rust", lang, name)
+	if lang == "node" {
+		// The bun template replaced the Node template (ADR 0039 section 12.10.2, ADR 0041 section 4).
+		return nil, fmt.Errorf("cannot generate service: --lang node is no longer supported\nTry: spinup g service %s --lang bun, and read docs/upgrade/remove-node.md", name)
+	}
+	if lang != "rust" && lang != "python" && lang != "bun" && (!pluginTemplate || pluginName == "" || templateName == "" || strings.Contains(templateName, "/")) {
+		return nil, fmt.Errorf("cannot generate service: --lang is required and must be rust, python, or bun, got %q\nTry: spinup g service %s --lang rust", lang, name)
 	}
 	kind, _ := in.Flags.GetString("kind")
 	switch {
@@ -113,8 +117,8 @@ func plan(ctx context.Context, in gen.Input) (*gen.Output, error) {
 	switch lang {
 	case "python":
 		svc.Healthcheck = []string{"/app/.venv/bin/python", "-m", "service.healthcheck"}
-	case "node":
-		svc.Healthcheck = []string{"/usr/local/bin/node", "/app/src/healthcheck.ts"}
+	case "bun":
+		svc.Healthcheck = []string{"/usr/local/bin/bun", "/app/src/healthcheck.ts"}
 	default:
 		svc.Healthcheck = []string{"/service", "healthcheck"}
 	}
@@ -129,7 +133,7 @@ func plan(ctx context.Context, in gen.Input) (*gen.Output, error) {
 	}{
 		{"rust", &data.RustImage}, {"distroless-static-debian13", &data.DistrolessImage},
 		{"python", &data.PythonImage}, {"uv", &data.UVImage},
-		{"node", &data.NodeImage},
+		{"oven-bun-slim", &data.BunImage},
 	} {
 		pin, err := stack.Image(image.name)
 		if err != nil {
@@ -233,9 +237,9 @@ const (
 var placeholders = map[string]bool{".gitkeep": true, ".keep": true}
 
 type templateData struct {
-	Name, App                                                   string
-	Port                                                        int
-	RustImage, DistrolessImage, PythonImage, UVImage, NodeImage string
+	Name, App                                                  string
+	Port                                                       int
+	RustImage, DistrolessImage, PythonImage, UVImage, BunImage string
 }
 
 // renderTemplates renders the template trees in order. A file of a later tree

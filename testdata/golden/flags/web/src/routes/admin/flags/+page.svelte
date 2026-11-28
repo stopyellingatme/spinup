@@ -1,41 +1,131 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
-	import { afterNavigate, goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { invalidate } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import { FLAGS_DEP } from '#lib/auth.js';
+	import {
+		FLAGS_ADMIN_DEP,
+		clearUser,
+		pendingKey,
+		putRule,
+		putUser,
+		type FlagErrors,
+		type FlagForm,
+		type FlagResult
+	} from '#lib/flags-admin.js';
+	import { session } from '#lib/session.svelte.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
+	import { clearSchema, ruleSchema, userSchema } from './schema';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
-	// Show the toast of a redirect once, then remove its flag from the address bar.
-	afterNavigate(({ to }) => {
-		if (!to?.url.searchParams.has('saved')) return;
-		toast.success('Flag saved.');
-		const url = new URL(to.url);
-		url.searchParams.delete('saved');
-		void goto(url, { replace: true, shallow: true, state: page.state });
-	});
+	// Each form checks its values with the schema, then calls the Go API from the browser.
+	// The errors of the last failed form show at that form.
+	type Kind = FlagForm;
+	type Failed = { kind: Kind; key: string; fields: Record<string, string>; message?: string };
+	let failed: Failed | undefined = $state();
+	// The forms that wait for the API. A form clears its entry on every outcome.
+	let pending: Record<string, true> = $state({});
+
+	// The inputs of each form. A field error of another field shows as the form message.
+	const inputs: Record<Kind, string[]> = {
+		rule: ['enabled', 'roles', 'percentage'],
+		user: ['email', 'enabled'],
+		clearUser: []
+	};
+
+	function values(form: HTMLFormElement): Record<string, unknown> {
+		const fd = new FormData(form);
+		return {
+			key: String(fd.get('key') ?? ''),
+			email: String(fd.get('email') ?? ''),
+			enabled: fd.get('enabled') === 'on',
+			roles: fd.getAll('roles').map(String),
+			percentage: fd.has('percentage') ? Number(fd.get('percentage')) : 0
+		};
+	}
+
+	function fail(kind: Kind, key: string, errors: FlagErrors) {
+		const fields = Object.fromEntries(Object.entries(errors.fields).filter(([field]) => inputs[kind].includes(field)));
+		const message =
+			Object.keys(fields).length === 0 ? (errors.form ?? Object.values(errors.fields).join(' ')) : errors.form;
+		failed = { kind, key, fields, message };
+	}
+
+	function send(kind: Kind, raw: Record<string, unknown>): Promise<FlagResult<unknown>> | Record<string, string> {
+		const schema = kind === 'rule' ? ruleSchema : kind === 'user' ? userSchema : clearSchema;
+		const parsed = schema.safeParse(raw);
+		if (!parsed.success) {
+			const fields: Record<string, string> = {};
+			for (const issue of parsed.error.issues) fields[String(issue.path[0])] ??= issue.message;
+			return fields;
+		}
+		if (kind === 'rule') {
+			const v = ruleSchema.parse(raw);
+			return putRule(fetch, v.key, { enabled: v.enabled, roles: v.roles, percentage: v.percentage });
+		}
+		if (kind === 'user') {
+			const v = userSchema.parse(raw);
+			return putUser(fetch, v.key, v.email, v.enabled);
+		}
+		const v = clearSchema.parse(raw);
+		return clearUser(fetch, v.key, v.email);
+	}
+
+	async function submit(event: SubmitEvent, kind: Kind) {
+		event.preventDefault();
+		const raw = values(event.currentTarget as HTMLFormElement);
+		const key = String(raw.key);
+		const id = pendingKey(kind, key, String(raw.email));
+		if (pending[id]) return;
+		const started = session.generation;
+		pending[id] = true;
+		try {
+			const call = send(kind, raw);
+			if (!(call instanceof Promise)) {
+				fail(kind, key, { fields: call });
+				return;
+			}
+			const result = await call;
+			// A sign-out or a departure started during the call: the answer belongs to the old session.
+			if (started !== session.generation) return;
+			if (!result.ok) {
+				fail(kind, key, result.errors);
+				return;
+			}
+			failed = undefined;
+			toast.success('Flag saved.');
+			// One invalidation reads the admin list and the public flags of the root load again. The
+			// API store refreshes on its own interval, so /api/flags can still give the old value.
+			await invalidate((url) => url.href === FLAGS_ADMIN_DEP || url.href === FLAGS_DEP);
+		} catch (err) {
+			console.error('flags: the save failed:', err);
+			fail(kind, key, { fields: {}, form: 'The server is not available. Try again later.' });
+		} finally {
+			delete pending[id];
+		}
+	}
+
+	function busy(kind: Kind, key: string, email = ''): boolean {
+		return pending[pendingKey(kind, key, email)] === true;
+	}
 
 	const live = $derived(data.admin.flags.filter((f) => !f.stale));
 	const stale = $derived(data.admin.flags.filter((f) => f.stale));
 
-	// The failed form of the last action. Its key names the row that shows the errors.
-	const failed = $derived(form?.form);
-	function errorsFor(key: string, field: string): string | undefined {
-		if (failed?.data?.key !== key) return undefined;
-		return (failed.errors as Record<string, string[] | undefined>)[field]?.join(' ');
+	function errorsFor(kind: Kind, key: string, field: string): string | undefined {
+		return failed?.kind === kind && failed.key === key ? failed.fields[field] : undefined;
 	}
-	function messageFor(key: string): string | undefined {
-		return failed?.data?.key === key ? failed.message : undefined;
+	function messageFor(kind: Kind, key: string): string | undefined {
+		return failed?.kind === kind && failed.key === key ? failed.message : undefined;
 	}
 
-	// The look of a native checkbox, so that the page posts without JavaScript.
+	// The look of a native checkbox. The forms of embed mode need JavaScript to post.
 	const box = 'border-input size-4 rounded-[4px] border';
 </script>
 
@@ -67,10 +157,10 @@
 					{#if flag.description}<Card.Description>{flag.description}</Card.Description>{/if}
 				</Card.Header>
 				<Card.Content class="grid gap-6">
-					{#if messageFor(flag.key)}
-						<p role="alert" class="text-destructive text-sm">{messageFor(flag.key)}</p>
-					{/if}
-					<form method="POST" action="?/rule" use:enhance class="grid gap-4">
+					<form method="POST" onsubmit={(e) => submit(e, 'rule')} class="grid gap-4">
+						{#if messageFor('rule', flag.key)}
+							<p role="alert" class="text-destructive text-sm">{messageFor('rule', flag.key)}</p>
+						{/if}
 						<input type="hidden" name="key" value={flag.key} />
 						<label class="flex items-center gap-2 text-sm font-medium">
 							<input type="checkbox" name="enabled" class={box} checked={flag.enabled} />
@@ -93,8 +183,8 @@
 									</label>
 								{/each}
 							</div>
-							{#if errorsFor(flag.key, 'roles')}
-								<p class="text-destructive text-sm">{errorsFor(flag.key, 'roles')}</p>
+							{#if errorsFor('rule', flag.key, 'roles')}
+								<p class="text-destructive text-sm">{errorsFor('rule', flag.key, 'roles')}</p>
 							{/if}
 						</fieldset>
 						<div class="grid max-w-xs gap-2">
@@ -107,17 +197,20 @@
 								max="100"
 								step="1"
 								value={flag.percentage}
-								aria-invalid={errorsFor(flag.key, 'percentage') ? true : undefined}
+								aria-invalid={errorsFor('rule', flag.key, 'percentage') ? true : undefined}
 							/>
-							{#if errorsFor(flag.key, 'percentage')}
-								<p class="text-destructive text-sm">{errorsFor(flag.key, 'percentage')}</p>
+							{#if errorsFor('rule', flag.key, 'percentage')}
+								<p class="text-destructive text-sm">{errorsFor('rule', flag.key, 'percentage')}</p>
 							{/if}
 						</div>
-						<div><Button type="submit">Save rule</Button></div>
+						<div><Button type="submit" disabled={busy('rule', flag.key)}>Save rule</Button></div>
 					</form>
 
 					<div class="grid gap-2">
 						<h2 class="text-sm font-medium">User rules</h2>
+						{#if messageFor('clearUser', flag.key)}
+							<p role="alert" class="text-destructive text-sm">{messageFor('clearUser', flag.key)}</p>
+						{/if}
 						{#if flag.users.length > 0}
 							<Table.Root>
 								<Table.Body>
@@ -126,10 +219,15 @@
 											<Table.Cell>{user.email}</Table.Cell>
 											<Table.Cell>{user.enabled ? 'on' : 'off'}</Table.Cell>
 											<Table.Cell class="text-right">
-												<form method="POST" action="?/clearUser" use:enhance>
+												<form method="POST" onsubmit={(e) => submit(e, 'clearUser')}>
 													<input type="hidden" name="key" value={flag.key} />
 													<input type="hidden" name="email" value={user.email} />
-													<Button type="submit" variant="outline" size="sm">
+													<Button
+														type="submit"
+														variant="outline"
+														size="sm"
+														disabled={busy('clearUser', flag.key, user.email)}
+													>
 														Clear<span class="sr-only"> the rule of {user.email}</span>
 													</Button>
 												</form>
@@ -141,7 +239,7 @@
 						{:else}
 							<p class="text-muted-foreground text-sm">No user has a rule.</p>
 						{/if}
-						<form method="POST" action="?/user" use:enhance class="flex flex-wrap items-end gap-2">
+						<form method="POST" onsubmit={(e) => submit(e, 'user')} class="flex flex-wrap items-end gap-2">
 							<input type="hidden" name="key" value={flag.key} />
 							<div class="grid gap-2">
 								<label for="email-{flag.key}" class="text-sm font-medium">Email address</label>
@@ -150,17 +248,20 @@
 									name="email"
 									type="email"
 									required
-									aria-invalid={errorsFor(flag.key, 'email') ? true : undefined}
+									aria-invalid={errorsFor('user', flag.key, 'email') ? true : undefined}
 								/>
 							</div>
 							<label class="flex items-center gap-2 pb-2 text-sm">
 								<input type="checkbox" name="enabled" class={box} checked />
 								On
 							</label>
-							<Button type="submit" variant="outline">Add user rule</Button>
+							<Button type="submit" variant="outline" disabled={busy('user', flag.key)}>Add user rule</Button>
 						</form>
-						{#if errorsFor(flag.key, 'email')}
-							<p class="text-destructive text-sm">{errorsFor(flag.key, 'email')}</p>
+						{#if errorsFor('user', flag.key, 'email')}
+							<p class="text-destructive text-sm">{errorsFor('user', flag.key, 'email')}</p>
+						{/if}
+						{#if messageFor('user', flag.key)}
+							<p role="alert" class="text-destructive text-sm">{messageFor('user', flag.key)}</p>
 						{/if}
 					</div>
 				</Card.Content>

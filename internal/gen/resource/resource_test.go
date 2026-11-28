@@ -34,6 +34,7 @@ func flagSet(t *testing.T, args ...string) *pflag.FlagSet {
 	t.Helper()
 	fs := pflag.NewFlagSet("resource", pflag.ContinueOnError)
 	fs.Bool("api-only", false, "")
+	fs.Bool("pages-only", false, "")
 	fs.Bool("no-tests", false, "")
 	fs.Bool("force", false, "")
 	fs.Bool("shared", false, "")

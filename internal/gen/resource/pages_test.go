@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	runexec "github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/gen"
@@ -54,19 +55,6 @@ func writeLock(t *testing.T, root string, packs []string) {
 	}
 }
 
-var todoPages = []string{
-	"web/src/routes/todos/+page.server.ts",
-	"web/src/routes/todos/+page.svelte",
-	"web/src/routes/todos/[id]/+page.server.ts",
-	"web/src/routes/todos/[id]/+page.svelte",
-	"web/src/routes/todos/[id]/edit/+page.server.ts",
-	"web/src/routes/todos/[id]/edit/+page.svelte",
-	"web/src/routes/todos/fields.svelte",
-	"web/src/routes/todos/new/+page.server.ts",
-	"web/src/routes/todos/new/+page.svelte",
-	"web/src/routes/todos/schema.ts",
-}
-
 // planTodo plans the pages of a todo with args as its fields.
 func planTodo(t *testing.T, root string, args ...string) vfs.Plan {
 	t.Helper()
@@ -89,36 +77,6 @@ func file(t *testing.T, plan vfs.Plan, name string) string {
 		t.Fatalf("plan has no %s: %v", name, plan.Paths())
 	}
 	return string(f.Data)
-}
-
-func TestPagesPart(t *testing.T) {
-	t.Parallel()
-	root := webApp(t)
-	out, err := run(context.Background(), gen.Input{Root: root, Args: goldenArgs, Flags: flagSet(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range todoPages {
-		f, ok := out.Plan.Get(p)
-		if !ok || f.Class != string(manifest.Scaffold) {
-			t.Errorf("plan has %s: %v (class %q), want a scaffold file", p, ok, f.Class)
-		}
-	}
-	if _, ok := out.Plan.Get("web/src/routes/todos/form.ts"); ok {
-		t.Error("plan has form.ts, which schema.ts replaces")
-	}
-	if !slices.Contains(out.PostSteps, gen.PostClient) {
-		t.Fatalf("post-steps %v, want the client post-step", out.PostSteps)
-	}
-
-	// --api-only skips the pages.
-	out, err = run(context.Background(), gen.Input{Root: root, Args: goldenArgs, Flags: flagSet(t, "--api-only")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := out.Plan.Get(todoPages[0]); ok || slices.Contains(out.PostSteps, gen.PostClient) {
-		t.Fatalf("--api-only planned pages: %v %v", out.Plan.Paths(), out.PostSteps)
-	}
 }
 
 func TestPagesNeedTheWebPack(t *testing.T) {
@@ -193,7 +151,7 @@ func TestPagesOldApp(t *testing.T) {
 			if err := os.WriteFile(path, data, 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"the npm package zod", "the npm package svelte-sonner"}},
+		}, []string{"the package zod", "the package svelte-sonner"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -292,147 +250,6 @@ func TestPagesHelpersOnlyWhenUsed(t *testing.T) {
 	}
 }
 
-// TestPageList checks the list: the title link, the inline toggle of the first
-// non-null bool, the row menu, the pagination, and the delete dialog.
-func TestPageList(t *testing.T) {
-	t.Parallel()
-	root := webApp(t)
-	plan := planTodo(t, root, "flag:bool?", "rank:int", "done:bool", "title:string", "other:bool", "label:string")
-	list, server := file(t, plan, "+page.svelte"), file(t, plan, "+page.server.ts")
-	for _, want := range []string{
-		`<a href="/todos/{item.id}" class="font-medium underline-offset-4 hover:underline">`,
-		`<Table.Head>Title</Table.Head>`,
-		`action="?/toggle&page={data.page}"`,
-		`role="checkbox"`,
-		`aria-checked={pending[item.id] ?? item.done}`,
-		`aria-label="Done: {itemTitle(item)}"`,
-		`<button {...menu.button(item.id, ` + "`Actions for ${itemTitle(item)}`" + `)}>`,
-		`<RowMenu {menu} items={data.items} href="/todos" ondelete={confirmDelete} />`,
-		`<input type="hidden" name="value" value={String(!item.done)} />`,
-		`await update({ reset: false, navigate: false });`,
-		`<Table.Head>Other</Table.Head>`,
-		`<Table.Head>Label</Table.Head>`,
-		`<AlertDialog.Root bind:open={confirming}>`,
-		`action="?/delete&page={data.page}"`,
-		`{#if data.total > data.perPage}`,
-		"`?page=${n}`",
-		`toast.success('Todo deleted.');`,
-		`<Button href="/todos/new">`,
-		`<h2 class="font-medium">No todos yet</h2>`,
-	} {
-		if !strings.Contains(list, want) {
-			t.Errorf("the list does not contain %q", want)
-		}
-	}
-	for _, unused := range []string{"<Checkbox", "DropdownMenu", "EllipsisIcon", "bind:this", "requestSubmit", "CheckIcon"} {
-		if strings.Contains(list, unused) {
-			t.Errorf("the list has %s", unused)
-		}
-	}
-	if strings.Contains(list, `<Table.Head>Done</Table.Head>`) || strings.Contains(list, "String(!item.other)") {
-		t.Error("the list shows the toggle as a column, or toggles the second bool")
-	}
-	for _, want := range []string{
-		"const perPage = 20;",
-		"params: { query: { limit: perPage, offset: (page - 1) * perPage } }",
-		"body: { ...toBody(fromItem(item)), done: form.get('value') === 'true' }",
-		"redirect(303, page > 1 ? `/todos?page=${page}&deleted=1` : '/todos?deleted=1');",
-	} {
-		if !strings.Contains(server, want) {
-			t.Errorf("the list server does not contain %q", want)
-		}
-	}
-
-	// Without a string field, the link names the item by its id. Without a non-null bool, no toggle.
-	plan = planTodo(t, root, "rank:int", "flag:bool?")
-	list, server, schema := file(t, plan, "+page.svelte"), file(t, plan, "+page.server.ts"), file(t, plan, "schema.ts")
-	if !strings.Contains(schema, "return `Todo ${item.id}`;") || !strings.Contains(list, "<Table.Head>Todo</Table.Head>") {
-		t.Errorf("no id title:\n%s", schema)
-	}
-	if strings.Contains(list, "toggle") || strings.Contains(server, "toggle") || strings.Contains(list, "Checkbox") {
-		t.Error("a resource without a non-null bool has a toggle")
-	}
-}
-
-// TestPagesAuth checks the guards: with the auth module, every load and action
-// starts with requireUser. Without it, no file imports the auth helpers.
-func TestPagesAuth(t *testing.T) {
-	t.Parallel()
-	head := regexp.MustCompile(`(?m)^(export const load: PageServerLoad = async \(.*\) => \{|\t(default|toggle|delete): async \(.*\) => \{)\n(.*)$`)
-	for _, auth := range []bool{false, true} {
-		t.Run(map[bool]string{false: "no auth", true: "auth"}[auth], func(t *testing.T) {
-			t.Parallel()
-			root := webApp(t)
-			if auth {
-				root = authApp(t)
-			}
-			out, err := run(t.Context(), gen.Input{Root: root, Args: goldenArgs, Flags: flagSet(t)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			heads := 0
-			for _, path := range todoPages {
-				f, _ := out.Plan.Get(path)
-				data := string(f.Data)
-				if !auth {
-					if strings.Contains(data, "server/auth") || strings.Contains(data, "requireUser") {
-						t.Errorf("%s uses the auth helpers in an app without auth", path)
-					}
-					continue
-				}
-				if !strings.HasSuffix(path, ".server.ts") {
-					continue
-				}
-				if !strings.Contains(data, "import { requireUser } from '#lib/server/auth.js';") {
-					t.Errorf("%s does not import requireUser", path)
-				}
-				for _, m := range head.FindAllStringSubmatch(data, -1) {
-					heads++
-					if strings.TrimSpace(m[3]) != "requireUser(locals, url);" {
-						t.Errorf("%s: %q starts with %q, want requireUser", path, m[1], m[3])
-					}
-				}
-			}
-			// Loads: list, read, edit, new. Actions: toggle, delete (list), delete (read), edit, new.
-			if auth && heads != 9 {
-				t.Errorf("found %d loads and actions, want 9", heads)
-			}
-		})
-	}
-}
-
-func TestPagesRoles(t *testing.T) {
-	t.Parallel()
-	root := authApp(t)
-	spec, err := ParseSpec(root, goldenArgs, "resource")
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec.Roles = []string{"manager", "staff"}
-	plan, _, err := planPages(t.Context(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	guards := 0
-	for _, path := range todoPages {
-		if !strings.HasSuffix(path, ".server.ts") {
-			continue
-		}
-		file, _ := plan.Get(path)
-		data := string(file.Data)
-		if !strings.Contains(data, "import { requireRole } from '#lib/server/auth.js';") {
-			t.Errorf("%s does not import requireRole", path)
-		}
-		guards += strings.Count(data, "requireRole(locals, url, 'manager', 'staff');")
-		if strings.Contains(data, "requireUser(") {
-			t.Errorf("%s contains requireUser:\n%s", path, data)
-		}
-	}
-	if guards != 9 {
-		t.Errorf("found %d role guards, want 9", guards)
-	}
-}
-
 func TestPagePaths(t *testing.T) {
 	t.Parallel()
 	name, err := fields.ParseName("line_item")
@@ -440,7 +257,7 @@ func TestPagePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := pagePaths(name)
-	if len(got) != len(pageFiles) || got[0] != "web/src/routes/line-items/+page.server.ts" {
+	if len(got) != len(embedPageFiles) || got[0] != "web/src/routes/line-items/+page.svelte" {
 		t.Fatalf("pagePaths = %v", got)
 	}
 	all := Paths(name)
@@ -449,73 +266,23 @@ func TestPagePaths(t *testing.T) {
 			t.Errorf("Paths() has no %s", p)
 		}
 	}
-	// Destroy also removes the form.ts that apps generated before ADR 0015.
+	// Destroy includes the form helper.
 	if !slices.Contains(all, "web/src/routes/line-items/form.ts") {
-		t.Errorf("Paths() has no legacy form.ts: %v", all)
+		t.Errorf("Paths() has no form.ts: %v", all)
 	}
 	todo, _ := fields.ParseName("todo")
-	if !reflect.DeepEqual(pagePaths(todo), todoPages) {
+	if !reflect.DeepEqual(pagePaths(todo), embedTodoPages) {
 		t.Fatalf("pagePaths(todo) = %v", pagePaths(todo))
 	}
 }
 
-func TestPageNames(t *testing.T) {
-	t.Parallel()
-	root := webApp(t)
-	spec, err := ParseSpec(root, []string{"line_item", "name:string"}, "resource")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, _, err := planPages(context.Background(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, want := range map[string]string{
-		"web/src/routes/line-items/+page.server.ts":           "api.GET('/api/line_items', {",
-		"web/src/routes/line-items/+page.svelte":              "New line item",
-		"web/src/routes/line-items/[id]/+page.server.ts":      "redirect(303, '/line-items?deleted=1');",
-		"web/src/routes/line-items/[id]/+page.svelte":         `<Button href="/line-items/{item.id}/edit" variant="outline">`,
-		"web/src/routes/line-items/[id]/edit/+page.server.ts": "redirect(303, `/line-items/${data.id}?saved=1`);",
-		"web/src/routes/line-items/[id]/edit/+page.svelte":    `<PageHeader title="Edit line item"`,
-		"web/src/routes/line-items/schema.ts":                 "components['schemas']['LineItemInput']",
-		"web/src/routes/line-items/new/+page.server.ts":       "redirect(303, `/line-items/${data.id}?created=1`);",
-		"web/src/routes/line-items/new/+page.svelte":          "Create line item",
-	} {
-		f, ok := plan.Get(path)
-		if !ok || !strings.Contains(string(f.Data), want) {
-			t.Errorf("%s does not contain %q:\n%s", path, want, f.Data)
-		}
-	}
-}
-
-// skipOrFailInCI skips a test whose tool is missing on a developer machine. When CI is set,
-// a missing tool is a CI setup error, so the test fails and CI stays meaningful.
-func skipOrFailInCI(t *testing.T, reason string) {
-	t.Helper()
-	if os.Getenv("CI") != "" {
-		t.Fatalf("%s\nTry: set up Node 24 in the CI job (scripts/ci/warm-cache.sh needs it)", reason)
-	}
-	t.Skip(reason)
-}
-
-// TestPageSchemaRoundTrip runs schema.ts in Node with the zod version of the web
+// TestPageSchemaRoundTrip runs schema.ts in bun with the zod version of the web
 // pack: the form values of an item pass the schema and convert back to the
-// same API body, and invalid values get their messages.
+// same API body, and invalid values get their messages. It uses the isolated bun environment
+// (ADR 0039 section 12.9).
 func TestPageSchemaRoundTrip(t *testing.T) {
 	t.Parallel()
-	node, err := runexec.LookPath("node")
-	if err != nil {
-		skipOrFailInCI(t, "node is not on PATH: put Node 24 on PATH (the Makefile does)")
-	}
-	// The repository wrapper runs the pinned pnpm through corepack. A global pnpm of another
-	// version has no offline metadata for the pinned packages.
-	pnpm, err := filepath.Abs(filepath.Join("..", "..", "..", "scripts", "bin", "pnpm"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runexec.LookPath("corepack"); err != nil {
-		skipOrFailInCI(t, "corepack is not on PATH: put Node 24 on PATH (the Makefile does)")
-	}
+	bun := testutil.RequireBun(t)
 	root := webApp(t)
 	plan := planTodo(t, root, "title:string", "done:bool", "count:int", "size:bigint?", "ratio:float", "price:decimal?",
 		"at:time", "maybe:time?", "day:date", "due:date?", "key:uuid?", "data:json", "meta:json?", "flag:bool?",
@@ -531,19 +298,54 @@ func TestPageSchemaRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(data, &pkg); err != nil || pkg.Dependencies["zod"] == "" {
 		t.Fatalf("web/package.json has no zod: %v", err)
 	}
+	zod := pkg.Dependencies["zod"]
 	dir := t.TempDir()
 	write(t, dir, map[string]string{
-		"package.json": `{"name":"schema-test","private":true,"type":"module","dependencies":{"zod":"` + pkg.Dependencies["zod"] + `"}}`,
+		"package.json": `{"name":"schema-test","private":true,"type":"module","dependencies":{"zod":"` + zod + `"}}`,
+		"bun.lock":     bunWebCheckSchemaLock(t, zod),
 		"schema.ts":    file(t, plan, "schema.ts"),
 		"test.ts":      schemaRoundTrip,
 	})
+	cache := testutil.WarmCache(t, filepath.Join(dir, "bun.lock"), filepath.Join(t.TempDir(), "bun-cache"))
+	noNode := testutil.NoNodeEnv(t, bun, append(os.Environ(), "BUN_INSTALL_CACHE_DIR="+cache))
 	runner := runexec.OSRunner{}
-	if result, err := runner.Run(t.Context(), runexec.Cmd{Name: pnpm, Args: []string{"install", "--offline", "--silent"}, Dir: dir}); err != nil {
-		t.Fatalf("install zod offline: %v\n%s", err, result.Stderr)
+	for _, args := range [][]string{{"install", "--frozen-lockfile", "--offline"}, {"--no-install", "test.ts"}} {
+		result, err := runner.Run(t.Context(), runexec.Cmd{Name: bun, Args: args, Dir: dir, Env: noNode.Env, ReplaceEnv: true, Timeout: 5 * time.Minute})
+		if err != nil {
+			t.Fatalf("bun %s: %v\n%s%s", strings.Join(args, " "), err, result.Stdout, result.Stderr)
+		}
 	}
-	if result, err := runner.Run(t.Context(), runexec.Cmd{Name: node, Args: []string{"test.ts"}, Dir: dir}); err != nil {
-		t.Fatalf("schema round trip: %v\n%s", err, result.Stderr)
+	noNode.AssertNoNodeCalls(t)
+}
+
+// bunWebCheckSchemaLock returns a bun.lock that holds only zod. The package entry is the
+// zod line of the web pack bun.lock, so the test installs the zod version of the pack.
+func bunWebCheckSchemaLock(t *testing.T, zod string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(testutil.RepoRoot(t), "internal", "templates", "packs", "web", "files", "web", "bun.lock"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	entry := regexp.MustCompile(`(?m)^    "zod": \["zod@` + regexp.QuoteMeta(zod) + `".*\],$`).Find(data)
+	if entry == nil {
+		t.Fatalf("the web pack bun.lock has no entry for zod@%s\nTry: refresh internal/templates/packs/web/files/web/bun.lock", zod)
+	}
+	return `{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "schema-test",
+      "dependencies": {
+        "zod": "` + zod + `",
+      },
+    },
+  },
+  "packages": {
+` + string(entry) + `
+  }
+}
+`
 }
 
 const schemaRoundTrip = `import assert from 'node:assert/strict';
@@ -600,17 +402,16 @@ assert.equal(problemMessage(undefined, 502), 'The API returned status 502.');
 assert.equal(problemMessage({ type: 'about:blank', title: 'Conflict', status: 409, detail: 'Taken.' }, 409), 'Taken.');
 `
 
-// TestEmbedResourcePages checks the page family of an embed app (ADR 0039
+// TestResourcePages checks the page family of an embed app (ADR 0039
 // §10.5): the eleven browser scaffolds and no server file, the plain API-only
 // plan, and the guards of the role and ownership variants.
-func TestEmbedResourcePages(t *testing.T) {
+func TestResourcePages(t *testing.T) {
 	t.Parallel()
 	root := authApp(t)
 	lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock.Answers["frontend_mode"] = "embed"
 	if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 		t.Fatal(err)
 	}

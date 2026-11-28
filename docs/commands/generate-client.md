@@ -29,7 +29,6 @@ no OpenAPI paths; oapi-codegen skipped
 Try: spinup g resource <name> <field:type>...
 client generation skipped: no web pack
 Created 0, updated 0 files
-Next: cd web && pnpm check
 $ find api/internal/services -type f | sort
 api/internal/services/ocr/client.gen.go
 api/internal/services/ocr/oapi-codegen.yaml
@@ -38,6 +37,7 @@ api/internal/services/ocr/ocr.go
 
 This app has no resources and no web app, so the first two jobs skip with a note.
 The third job still wrote the client of the `ocr` service.
+The command prints no `Next:` line, because the app has no web app to type-check.
 
 ## When to run it
 
@@ -58,13 +58,13 @@ The pages import their types from this file.
 ```console
 $ spinup g client
 Created 0, updated 0 files
-Next: cd web && pnpm check
-$ cd web && pnpm check
+Next: cd web && bun --bun run check
+$ cd web && bun --bun run check
 ```
 
-If `web/node_modules` is missing, the command runs `pnpm install --frozen-lockfile` first.
+If `web/node_modules` is missing, the command runs `bun install --frozen-lockfile` first.
 If you chose the heyapi client for the web app, the output goes to `web/src/lib/api/client` instead.
-See [Package manager and API client](../web-variants.md).
+See [the API client choice](../web.md#the-api-client).
 
 Commit the file together with the OpenAPI bundle.
 The lock does not track it, because the command rebuilds it from its inputs.
@@ -103,7 +103,7 @@ The command prints a reason on stderr and goes on:
 | `client generation skipped: no web pack` | The app was made with `--api-only`. |
 | `client generation skipped: api/openapi/bundle.gen.yaml is missing` | The bundle step did not run. Run `spinup g openapi`. |
 
-If pnpm is not installed, the command fails with a `Try:` line.
+If bun is not installed, the command fails with a `Try:` line.
 
 ## The drift check
 
@@ -126,7 +126,7 @@ It skips outside a project, without the web app, without a bundle, without `web/
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `pnpm check` reports type errors after an API change | Run `spinup g client`, then fix the code that uses the changed type. |
+| The web type check reports type errors after an API change | Run `spinup g client`, then fix the code that uses the changed type. |
 | `client-drift` warns | Run `spinup g client` and commit the result. |
 | The command fails on a service | Check the `openapi` path of the service in `spinup.toml`. |
 

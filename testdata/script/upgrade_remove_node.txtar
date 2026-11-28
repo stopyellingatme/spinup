@@ -1,0 +1,189 @@
+# An old Node-mode app with pnpm upgrades across the cut of ADR 0041 (codemods 0007 and 0008).
+# A stub bun stands in for the real one. upgrade_remove_node_bun.txtar uses the real bun.
+# The spies node, npm, npx, pnpm, and corepack log each call: the upgrade must not call one.
+chmod 0755 stub/bun
+chmod 0755 stub/node
+chmod 0755 stub/npm
+chmod 0755 stub/npx
+chmod 0755 stub/pnpm
+chmod 0755 stub/corepack
+env PATH=$WORK/stub${:}$PATH
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+mkversion $REMOVE_NODE_BEFORE
+mkversion $REMOVE_NODE_SINCE
+env SPINUP_TEMPLATES_DIR=$WORK/templates
+exec spinup new demo --module example.com/demo --modules ci --non-interactive
+cd demo
+
+# Recreate the lock and the files of an old Node-mode app.
+exec go run ../legacy.go $REMOVE_NODE_BEFORE
+exec git add -A
+exec git commit -q -m 'legacy node app'
+rm $WORK/stub/install.log
+
+# The plan shows the actions of 0007 and 0008 and changes nothing in the app. It names the
+# moves of the server files that the lock does not track, as the upgrade does.
+exec spinup upgrade --plan --offline --to $REMOVE_NODE_SINCE
+stdout 'Migration 0007_remove_node: spinup.lock: drop the answer frontend_mode'
+stdout 'Migration 0007_remove_node: web/pnpm-lock.yaml: delete the seed web/pnpm-lock.yaml \(bun writes web/bun.lock\)'
+! stdout 'delete the seed web/pnpm-workspace.yaml'
+stdout '^Migration 0008_remove_node_report: web/src/routes/todos/\+page.server.ts: move web/src/routes/todos/\+page.server.ts to web/node-removed/src/routes/todos/\+page.server.ts$'
+stdout '^Migration 0008_remove_node_report: web/src/lib/server/auth.ts: move web/src/lib/server/auth.ts to web/node-removed/src/lib/server/auth.ts$'
+stdout '^Migration 0008_remove_node_report: web/pnpm-workspace.yaml: move web/pnpm-workspace.yaml to web/node-removed/pnpm-workspace.yaml$'
+exists web/pnpm-lock.yaml web/src/hooks.server.ts
+grep '"frontend_mode": "node"' spinup.lock
+
+exec spinup upgrade --yes --no-verify --offline --to $REMOVE_NODE_SINCE
+stdout '^Migration 0007_remove_node: drop the answer frontend_mode$'
+stdout '^Migration 0007_remove_node: drop the answer package_manager$'
+stdout '^Migration 0007_remove_node: delete the seed web/pnpm-lock.yaml \(bun writes web/bun.lock\)$'
+! stdout 'delete the seed web/pnpm-workspace.yaml'
+stdout '^Migration 0008_remove_node_report: move deploy/Dockerfile.web to web/node-removed/deploy/Dockerfile.web$'
+stdout '^Migration 0008_remove_node_report: move web/pnpm-workspace.yaml to web/node-removed/pnpm-workspace.yaml$'
+stdout '^Manual step: move the overrides of web/node-removed/pnpm-workspace.yaml to the overrides key of web/package.json. bun reads trustedDependencies in web/package.json in place of allowBuilds.$'
+stdout '^Migration 0008_remove_node_report: move web/src/hooks.server.ts to web/node-removed/src/hooks.server.ts$'
+stdout '^Migration 0008_remove_node_report: move web/src/lib/server/auth.ts to web/node-removed/src/lib/server/auth.ts$'
+stdout '^Migration 0008_remove_node_report: move web/src/routes/todos/\+page.server.ts to web/node-removed/src/routes/todos/\+page.server.ts$'
+stdout '^Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force \(or spinup g page \.\.\. --force\)$'
+stdout '^Manual step: port web/node-removed/src/hooks.server.ts to a \+page.ts load or a client call \(see docs/upgrade/remove-node.md, "hooks"\)$'
+stdout '^Manual step: port web/node-removed/src/lib/server/auth.ts to a \+page.ts load or a client call \(see docs/upgrade/remove-node.md, "server-only module"\)$'
+stdout '^Manual step: move your changes of web/node-removed/deploy/Dockerfile.web to deploy/Dockerfile.api \(see docs/upgrade/remove-node.md, "deploy"\)$'
+stdout '^Manual step: delete web/node-removed/ when the app works. The doctor check web-server-files reports it until then.$'
+! stdout 'Manual step: remove .* from web/package.json'
+stdout 'git merge spinup/upgrade-'
+grep '^install --lockfile-only --offline$' $WORK/stub/install.log
+! exists $WORK/stub/node.log
+! exists $WORK/stub/npm.log
+! exists $WORK/stub/npx.log
+! exists $WORK/stub/pnpm.log
+! exists $WORK/stub/corepack.log
+
+# The upgrade worktree holds the result. The app itself is unchanged until git merge.
+exists web/pnpm-lock.yaml
+cd .spinup/upgrade/$REMOVE_NODE_SINCE
+! grep 'frontend_mode' spinup.lock
+! grep 'package_manager' spinup.lock
+grep '"0007_remove_node"' spinup.lock
+grep '"0008_remove_node_report"' spinup.lock
+! exists web/pnpm-lock.yaml web/pnpm-workspace.yaml
+! grep '"web/pnpm-lock.yaml"' spinup.lock
+! grep '"web/pnpm-workspace.yaml"' spinup.lock
+cmp web/node-removed/pnpm-workspace.yaml $WORK/want/pnpm-workspace.yaml
+# The lock keeps no orphan and no file entry for a moved file, also for a generator-owned page.
+! grep '"web/src/hooks.server.ts"' spinup.lock
+! grep '"web/src/routes/todos/\+page.server.ts"' spinup.lock
+grep '"web/src/routes/todos/\+page.svelte"' spinup.lock
+! grep '"deploy/Dockerfile.web"' spinup.lock
+exists web/bun.lock
+grep '"web/bun.lock"' spinup.lock
+! exists web/src/hooks.server.ts web/src/lib/server web/src/routes/todos/+page.server.ts deploy/Dockerfile.web
+cmp web/node-removed/src/hooks.server.ts $WORK/want/hooks.server.ts
+exists web/node-removed/src/lib/server/auth.ts web/node-removed/src/routes/todos/+page.server.ts web/node-removed/deploy/Dockerfile.web
+exists web/src/routes/todos/+page.svelte
+exec git status --porcelain
+! stdout .
+# Git shows each move as a rename with no changed line.
+exec git log --format=%s -1 --stat
+stdout 'web/\{ => node-removed\}/src/hooks.server.ts +\| +0$'
+
+# The doctor reports the moved files until the user deletes web/node-removed/.
+exec sh -c 'spinup doctor 2>&1 || true'
+stdout '^fail\tweb-server-files\tweb/ has server files that the static web app cannot run: web/node-removed\.'
+stdout 'Try: follow docs/upgrade/remove-node.md'
+
+-- stub/bun --
+#!/bin/sh
+# A stub bun: the dependency step runs bun install --lockfile-only in web/.
+case "$1" in
+install) printf '%s\n' "$*" >> "$WORK/stub/install.log"; printf '{}\n' > bun.lock ;;
+esac
+exit 0
+-- stub/node --
+#!/bin/sh
+printf '%s\n' "$*" >> "$WORK/stub/node.log"
+exit 127
+-- stub/npm --
+#!/bin/sh
+printf '%s\n' "$*" >> "$WORK/stub/npm.log"
+exit 127
+-- stub/npx --
+#!/bin/sh
+printf '%s\n' "$*" >> "$WORK/stub/npx.log"
+exit 127
+-- stub/pnpm --
+#!/bin/sh
+printf '%s\n' "$*" >> "$WORK/stub/pnpm.log"
+exit 127
+-- stub/corepack --
+#!/bin/sh
+printf '%s\n' "$*" >> "$WORK/stub/corepack.log"
+exit 127
+-- want/hooks.server.ts --
+// The user changed the hook of the old app.
+export const handle = async ({ event, resolve }) => resolve(event);
+-- want/pnpm-workspace.yaml --
+# The user added a build and an override to the managed file of the old app.
+allowBuilds:
+  esbuild: true
+  sharp: true
+overrides:
+  "lodash@<4.17.21": 4.17.21
+-- legacy.go --
+package main
+
+import (
+ "crypto/sha256"
+ "encoding/hex"
+ "encoding/json"
+ "os"
+ "path/filepath"
+)
+
+func hash(data string) string {
+ sum := sha256.Sum256([]byte(data))
+ return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func write(name, data string) {
+ if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil { panic(err) }
+ if err := os.WriteFile(name, []byte(data), 0o644); err != nil { panic(err) }
+}
+
+func main() {
+ data, err := os.ReadFile("spinup.lock")
+ if err != nil { panic(err) }
+ var lock map[string]any
+ if err := json.Unmarshal(data, &lock); err != nil { panic(err) }
+ lock["template_version"] = os.Args[1]
+ answers := lock["answers"].(map[string]any)
+ answers["frontend_mode"] = "node"
+ answers["package_manager"] = "pnpm"
+ files := lock["files"].(map[string]any)
+ // pnpm seeds replace the bun lockfile.
+ if err := os.Remove("web/bun.lock"); err != nil { panic(err) }
+ delete(files, "web/bun.lock")
+ write("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+ files["web/pnpm-lock.yaml"] = map[string]any{"class": "seed"}
+ // The old web pack rendered web/pnpm-workspace.yaml as a managed file. The user edited it.
+ workspace, err := os.ReadFile("../want/pnpm-workspace.yaml")
+ if err != nil { panic(err) }
+ write("web/pnpm-workspace.yaml", string(workspace))
+ files["web/pnpm-workspace.yaml"] = map[string]any{"class": "managed", "template": "web/files/web/pnpm-workspace.yaml", "hash": hash("allowBuilds:\n  esbuild: true\n"), "mode": "0644"}
+ // Tracked files of the old templates that the user edited: the engine orphans them.
+ hook, err := os.ReadFile("../want/hooks.server.ts")
+ if err != nil { panic(err) }
+ write("web/src/hooks.server.ts", string(hook))
+ files["web/src/hooks.server.ts"] = map[string]any{"class": "managed", "template": "web/files/web/src/hooks.server.ts.tmpl", "hash": hash("export const handle = 1;\n"), "mode": "0644"}
+ write("deploy/Dockerfile.web", "FROM node:24-alpine\n# edited\n")
+ files["deploy/Dockerfile.web"] = map[string]any{"class": "managed", "template": "deploy/files/deploy/Dockerfile.web.tmpl", "hash": hash("FROM node:24-alpine\n"), "mode": "0644"}
+ // A route of spinup g resource todo, with a server page that the lock does not track.
+ page := "<h1>todos</h1>\n"
+ write("web/src/routes/todos/+page.svelte", page)
+ files["web/src/routes/todos/+page.svelte"] = map[string]any{"class": "scaffold", "template": "gen/resource", "hash": hash(page), "mode": "0644"}
+ write("web/src/routes/todos/+page.server.ts", "export const load = async () => ({ todos: [] });\n")
+ files["web/src/routes/todos/+page.server.ts"] = map[string]any{"class": "scaffold", "template": "gen/resource", "hash": hash("export const load = async () => ({ todos: [] });\n"), "mode": "0644"}
+ write("web/src/lib/server/auth.ts", "export const secret = 'server only';\n")
+ data, err = json.MarshalIndent(lock, "", "  ")
+ if err != nil { panic(err) }
+ if err := os.WriteFile("spinup.lock", append(data, '\n'), 0o644); err != nil { panic(err) }
+}

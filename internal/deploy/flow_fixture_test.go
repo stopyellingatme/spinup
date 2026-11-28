@@ -26,7 +26,6 @@ const (
 	testRoot    = "/opt/todo"
 	testRelDir  = "/opt/todo/releases/" + testRelease
 	digestAPI   = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
-	digestWeb   = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 	digestOCR   = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 )
 
@@ -60,7 +59,6 @@ type httpCall struct {
 type fx struct {
 	t         *testing.T
 	root      string
-	web       bool
 	svc       bool // the app declares the sidecar service ocr (see withService)
 	transport string
 	exec      *runexec.Fake
@@ -82,9 +80,9 @@ type fx struct {
 	decrypted map[string]string
 }
 
-func newFx(t *testing.T, web bool, transport string) *fx {
+func newFx(t *testing.T, transport string) *fx {
 	t.Helper()
-	x := &fx{t: t, root: t.TempDir(), web: web, transport: transport, exec: &runexec.Fake{}, vm: &remote.Fake{}, http: map[string][]httpCall{}, decrypted: testSecrets}
+	x := &fx{t: t, root: t.TempDir(), transport: transport, exec: &runexec.Fake{}, vm: &remote.Fake{}, http: map[string][]httpCall{}, decrypted: testSecrets}
 	toml := "behavior_version = 3\n\n[app]\nname = \"todo\"\nmodule = \"github.com/acme/todo\"\n\n[env.staging]\nhost = \"vm.example.com\"\nuser = \"deploy\"\npublic_url = \"https://todo.example.com\"\n"
 	if transport != "" {
 		toml += "transport = \"" + transport + "\"\n"
@@ -108,9 +106,6 @@ func newFx(t *testing.T, web bool, transport string) *fx {
 		"deploy/environments/production.toml": "smoke_urls = []\n",
 		"deploy/cloud-init/user-data.yaml":    "#cloud-config\n",
 		"secrets/staging.enc.yaml":            "encrypted\n",
-	}
-	if web {
-		files["deploy/Dockerfile.web"] = "FROM node\n"
 	}
 	for name, data := range files {
 		p := filepath.Join(x.root, filepath.FromSlash(name))
@@ -143,7 +138,7 @@ func newFx(t *testing.T, web bool, transport string) *fx {
 				img := build.Image{Name: target, Ref: "todo-" + target + ":" + o.Tag}
 				if o.Push {
 					img.Ref = "ghcr.io/acme/" + img.Ref
-					img.Digest = map[string]string{"api": digestAPI, "web": digestWeb, "ocr": digestOCR}[target]
+					img.Digest = map[string]string{"api": digestAPI, "ocr": digestOCR}[target]
 				}
 				out = append(out, img)
 			}
@@ -299,11 +294,6 @@ func (x *fx) expectReady(color string) {
 	x.vm.Expect(inspectArgv("napi1", "napi2")...).Return("10.0.1.1\n10.0.1.2\n", "", 0)
 	x.ok(wgetReady("10.0.1.1", 8080, "/readyz")...)
 	x.ok(wgetReady("10.0.1.2", 8080, "/readyz")...)
-	if x.web {
-		x.vm.Expect(psArgv("todo-"+color, "web")...).Return("nweb1\n", "", 0)
-		x.vm.Expect(inspectArgv("nweb1")...).Return("10.0.1.3\n", "", 0)
-		x.ok(wgetReady("10.0.1.3", 3000, "/healthz")...)
-	}
 	if x.svc {
 		x.vm.Expect(psArgv("todo-"+color, "ocr")...).Return("nocr1\nnocr2\n", "", 0)
 		x.vm.Expect(inspectArgv("nocr1", "nocr2")...).Return("10.0.1.5\n10.0.1.6\n", "", 0)
@@ -343,16 +333,11 @@ func (x *fx) expectSwitch(upstream, color string, oldAddrs bool) {
 	x.ok(x.colorArgv(old, "down", "-t", "15", "--remove-orphans")...)
 }
 
-func (x *fx) expectSmoke(color string) {
+func (x *fx) expectSmoke() {
 	x.http["https://todo.example.com/healthz"] = []httpCall{{status: 200}}
 	x.http["https://todo.example.com/"] = []httpCall{{status: 502}, {status: 200}}
 	version := `{"name":"todo","version":"` + testRelease + `"}`
-	if x.web {
-		x.vm.Expect(psArgv("todo", "caddy")...).Return("caddy1\n", "", 0)
-		x.vm.Expect("docker", "exec", "caddy1", "wget", "-q", "-T", "5", "-O", "-", "http://api-"+color+":8080/version").Return(version, "", 0)
-	} else {
-		x.http["https://todo.example.com/version"] = []httpCall{{status: 200, body: version}}
-	}
+	x.http["https://todo.example.com/version"] = []httpCall{{status: 200, body: version}}
 }
 
 // expectRecord scripts the current link, releases.json, and the release directories.

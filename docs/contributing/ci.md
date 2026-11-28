@@ -68,6 +68,36 @@ A maintainer must approve each run of a pull request from a fork.
 The token of the run is read-only. The run cannot read secrets.
 Each pull request has its own caches, so a fork cannot change the cache of `main`.
 
+## The bun tooling
+
+The action `.github/actions/prepare-tests` installs bun with `scripts/ci/install-tools.sh bun`.
+The script reads the version from the `npm.bun` pin of `internal/stackversions/stackversions.yaml`.
+It downloads `bun-<os>-<arch>.zip` from the GitHub release `bun-v<pin>` of `oven-sh/bun`.
+It verifies the zip against the `SHASUMS256.txt` file of the same release before it unpacks the zip.
+It installs `bun` and the link `bunx` in `$SPINUP_CI_PREFIX/bin` (default `~/.spinup-ci/bin`).
+The install uses no `npm` and no `node`.
+
+To install the pinned bun on your machine, run this command:
+
+<!-- doctest: skip -->
+```sh
+scripts/ci/install-tools.sh bun
+```
+
+If the checksum does not match, the script stops and installs nothing.
+The test `TestInstallToolsBunGoodChecksum` in `internal/ci` runs the script against a fake release server.
+
+The action then fills the bun cache with `scripts/ci/warm-cache.sh`.
+The target `bun` installs each `bun.lock` of `testdata/golden` and of `internal/gen/service/templates`.
+The default targets are `go bun`.
+The cache key hashes the bun lockfiles, so a lockfile change makes a new cache.
+To warm only the bun cache, run this command:
+
+<!-- doctest: skip -->
+```sh
+scripts/ci/warm-cache.sh bun
+```
+
 ## Other workflows
 
 | Workflow | When it runs |

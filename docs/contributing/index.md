@@ -78,3 +78,4 @@ If you change a command or a feature, add or update its page under `docs/`, and 
 | See which CI jobs run and what they cost | [CI workflows and their cost](ci.md) |
 | Read the rules of the repository, and change a required check | [Repository rules](repository-rules.md) |
 | Fix a script test that fails under load | [Script test isolation](script-test-isolation.md) |
+| Write a test that needs bun, and prove that it calls no Node | [Testing with bun](testing-bun.md) |

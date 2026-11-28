@@ -39,10 +39,10 @@ Install these tools.
 | Go | 1.27.2 or later | The Makefile sets `GOTOOLCHAIN=local`, so Go never downloads another toolchain. |
 | git | 2.50 or later | `make tools-check` also needs `git merge-file --diff-algorithm`. |
 | golangci-lint | 2.14.0 or later | `make lint` runs it. |
-| Node | 24 or later | Node 24 includes corepack. |
+| Bun | 1.4.2 or later | The tests of generated apps use it. The repository needs no Node. |
 | Docker | 27 or later | The kit tests start PostgreSQL in Docker. |
 
-Do not install pnpm. The script `scripts/bin/pnpm` runs the pinned version through corepack, and the Makefile puts `scripts/bin` on `PATH`.
+The Makefile and the tests use bun only. They need no Node.
 
 Run this command to check the tools:
 
@@ -54,8 +54,9 @@ The command prints one line for each tool. If any tool is missing or too old, th
 
 For most changes, you can ignore a missing `goreleaser`, `syft`, `cosign`, `promtool`, `sops`, `age`, or `actionlint`. The command still exits with 1.
 
-The file `CLAUDE.md` names Homebrew paths. The Makefile adds `/opt/homebrew/opt/node@24/bin` to the start of `PATH`.
-On another system, that folder does not exist, so `PATH` ignores it. Put Node 24 on `PATH` yourself.
+The Makefile adds `$HOME/.spinup-ci/bin` to the start of `PATH`.
+Run `scripts/ci/install-tools.sh bun` to put the pinned bun there.
+Any bun at or above the pin also works, if it comes first on `PATH`.
 
 ## First build
 
@@ -66,8 +67,8 @@ make build
 go build -o bin/spinup ./cmd/spinup
 ```
 
-Some tests build a generated app with `GOPROXY=off` or run `pnpm install --offline`.
-Those tests need the Go modules and the pnpm packages of the generated apps in your local caches.
+Some tests build a generated app with `GOPROXY=off` or run `bun install --offline`.
+Those tests need the Go modules and the bun packages of the generated apps in your local caches.
 If such a test fails because a module or a package is missing, fill the caches once:
 
 ```sh
@@ -75,7 +76,7 @@ scripts/ci/warm-cache.sh
 ```
 
 The script downloads from the network and does not change the repository.
-CI runs it before the tests. You can pass `go` or `node` to fill one cache.
+CI runs it before the tests. You can pass `go` or `bun` to fill one cache.
 
 ## Checks before a pull request
 
@@ -125,7 +126,7 @@ Do not edit these files:
 The section "Shared files" of [CLAUDE.md](CLAUDE.md) is the full list. If you are not sure, ask in an issue.
 
 If you need a new dependency or a new pin, open an issue. Say which dependency or pin you need and why.
-Do not run `go get`, `go mod tidy`, or `pnpm add`.
+Do not run `go get`, `go mod tidy`, or `bun add`.
 
 ## Template pack changes
 

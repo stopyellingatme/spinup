@@ -1,59 +1,93 @@
 <script lang="ts">
-	import { enhance, type SubmitFunction } from '$app/forms';
-	import { afterNavigate, goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { onDestroy, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { toast } from 'svelte-sonner';
+	import { api } from '#lib/api/client.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { priorityLabels, formatDate, formatTime, itemTitle } from '../schema';
+	import { observedFetch } from '#lib/session-watch.js';
+	import { RESOURCE_DEP, unreachable } from '../form';
+	import { priorityLabels, formatDate, formatTime, itemTitle, problemMessage } from '../schema';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
 	const item = $derived(data.item);
 	const title = $derived(itemTitle(item));
 
-	// Show the toast of a redirect once, then remove its flag from the address bar.
-	const flags = { created: 'Todo created.', saved: 'Changes saved.' };
-	afterNavigate(({ to }) => {
-		if (!to) return;
-		const url = new URL(to.url);
-		for (const [flag, text] of Object.entries(flags)) {
-			if (!url.searchParams.has(flag)) continue;
-			toast.success(text);
-			url.searchParams.delete(flag);
-		}
-		if (url.search !== to.url.search) void goto(url, { replace: true, shallow: true, state: page.state });
-	});
-
-	// Without JavaScript, the delete button posts the form at once. With JavaScript, it asks first.
+	// The delete button asks first. The dialog sends the delete to the Go API. The dialog, the busy
+	// state, and the error belong to the todo that the page shows.
 	let confirming = $state(false);
-	let deleting = $state(false);
+	// The id of the todo whose delete runs.
+	let deleting: number | null = $state(null);
+	let failure = $state('');
+
+	// A visit of this page ends when the id changes or the page closes. A late answer of an older
+	// visit changes nothing on the page that the user sees now, and it does not move the user. The
+	// id alone is not enough: the user can go from one todo to another and back.
+	let visit = 0;
+	onDestroy(() => visit++);
+
+	// SvelteKit keeps this page when only the id changes. The dialog and the error of the old
+	// todo then go away.
+	let shown = untrack(() => data.item.id);
+	$effect.pre(() => {
+		const id = data.item.id;
+		if (id === shown) return;
+		shown = id;
+		visit++;
+		confirming = false;
+		failure = '';
+	});
 
 	function confirmDelete(event: MouseEvent) {
 		event.preventDefault();
 		confirming = true;
 	}
 
-	const remove: SubmitFunction = () => {
-		deleting = true;
-		return async ({ result, update }) => {
-			if (result.type === 'failure') {
-				toast.error(String(result.data?.message ?? 'The todo was not deleted.'));
-			} else {
-				await update();
+	async function remove(event: SubmitEvent) {
+		event.preventDefault();
+		const id = item.id;
+		if (deleting === id) return;
+		const started = visit;
+		deleting = id;
+		failure = '';
+		try {
+			const { error: problem, response } = await api.DELETE('/api/todos/{id}', {
+				fetch: observedFetch(fetch),
+				params: { path: { id } }
+			});
+			// A todo that is already gone is not an error.
+			const deleted = response.ok || response.status === 404;
+			// The user left this visit: the answer changes nothing on the page.
+			if (started !== visit) {
+				if (deleted) toast.success('Todo deleted.');
+				return;
 			}
-			deleting = false;
-			confirming = false;
-		};
-	};
+			if (!deleted) {
+				failure = problemMessage(problem, response.status);
+				toast.error(failure);
+				return;
+			}
+			toast.success('Todo deleted.');
+			await goto('/todos', { invalidate: [RESOURCE_DEP] });
+		} catch (err) {
+			console.error('todos: the delete failed:', err);
+			if (started !== visit) return;
+			failure = unreachable;
+			toast.error(failure);
+		} finally {
+			if (deleting === id) deleting = null;
+			if (started === visit) confirming = false;
+		}
+	}
 </script>
 
 <svelte:head>
@@ -75,7 +109,7 @@
 				<PencilIcon aria-hidden="true" />
 				Edit
 			</Button>
-			<form id="delete-item" method="POST" action="?/delete" use:enhance={remove} class="contents">
+			<form id="delete-item" method="POST" onsubmit={remove} class="contents">
 				<Button type="submit" variant="destructive" onclick={confirmDelete}>
 					<Trash2Icon aria-hidden="true" />
 					Delete
@@ -84,9 +118,9 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if form?.message}
+	{#if failure}
 		<p role="alert" class="border-destructive/50 text-destructive mb-6 rounded-lg border px-3 py-2 text-sm">
-			{form.message}
+			{failure}
 		</p>
 	{/if}
 
@@ -129,9 +163,9 @@
 			<AlertDialog.Description>“{title}” will be deleted. You cannot undo this.</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={deleting}>Cancel</AlertDialog.Cancel>
-			<Button type="submit" form="delete-item" variant="destructive" disabled={deleting}>
-				{#if deleting}<LoaderCircleIcon aria-hidden="true" class="animate-spin" />{/if}
+			<AlertDialog.Cancel disabled={deleting === item.id}>Cancel</AlertDialog.Cancel>
+			<Button type="submit" form="delete-item" variant="destructive" disabled={deleting === item.id}>
+				{#if deleting === item.id}<LoaderCircleIcon aria-hidden="true" class="animate-spin" />{/if}
 				Delete
 			</Button>
 		</AlertDialog.Footer>

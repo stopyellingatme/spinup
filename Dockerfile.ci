@@ -1,22 +1,17 @@
 # Pins come from internal/stackversions/stackversions.yaml.
 FROM golang:1.27-alpine@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d AS golang
-FROM node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
+FROM oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61
 
 ARG TARGETARCH
 ARG TARGETPLATFORM
 ENV PATH=/usr/local/go/bin:$PATH \
     GOTOOLCHAIN=local \
     CGO_ENABLED=0 \
-    COREPACK_HOME=/opt/corepack \
-    COREPACK_DEFAULT_TO_LATEST=0 \
     SPINUP_NO_UPDATE_CHECK=1
 COPY --from=golang /usr/local/go /usr/local/go
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git openssh-client \
-    && rm -rf /var/lib/apt/lists/* \
-    && corepack enable \
-    && corepack install --global pnpm@12.11.2 \
-    && chmod -R a+rX /opt/corepack
+    && rm -rf /var/lib/apt/lists/*
 RUN set -eu; \
     case "$TARGETARCH" in \
       amd64) sops_sum=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b; \

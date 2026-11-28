@@ -7,16 +7,23 @@ stdout '^\{"include":\[\]\}$'
 
 exec spinup g service rs --lang rust
 exec spinup g service py --lang python
+exec spinup g service bn --lang bun
 
 exec spinup ci services --json
-stdout '^\{"include":\[\{"name":"rs","lang":"rust"\},\{"name":"py","lang":"python"\}\]\}$'
+stdout '^\{"include":\[\{"name":"rs","lang":"rust"\},\{"name":"py","lang":"python"\},\{"name":"bn","lang":"bun"\}\]\}$'
 
 # A bad ref fails open: warn on stderr and keep every service.
 exec spinup ci services --json --changed-since no-such-ref
-stdout '^\{"include":\[\{"name":"rs","lang":"rust"\},\{"name":"py","lang":"python"\}\]\}$'
+stdout '^\{"include":\[\{"name":"rs","lang":"rust"\},\{"name":"py","lang":"python"\},\{"name":"bn","lang":"bun"\}\]\}$'
 stderr 'Try: '
 
 exec spinup ci test-service rs --dry-run
 stdout 'RUN cargo test --locked'
 exec spinup ci test-service py --dry-run
 stdout 'uv run python -m pytest'
+
+exec spinup ci test-service bn --dry-run
+stdout '^FROM oven/bun:'
+stdout 'RUN bun install --frozen-lockfile'
+stdout 'RUN bun test'
+stdout 'bun --bun run typecheck'

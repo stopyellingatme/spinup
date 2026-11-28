@@ -1,0 +1,17 @@
+# The package api/internal/webdist embeds the static web app in the Go binary.
+# The web pack owns these files, so an API-only app never renders them (ADR 0041, section 7).
+
+[[files]]
+path = "api/internal/webdist/embed.go"
+source = "embed/webdist/embed.go.tmpl"
+class = "managed"
+
+[[files]]
+path = "api/internal/webdist/stub.go"
+source = "embed/webdist/stub.go.tmpl"
+class = "managed"
+
+[[files]]
+path = "api/internal/webdist/.gitignore"
+source = "embed/webdist/gitignore"
+class = "managed"

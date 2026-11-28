@@ -73,44 +73,59 @@ func TestScripts(t *testing.T) {
 	if len(caches) != 2 {
 		t.Fatalf("go env printed %q, want two lines", out)
 	}
+	removeNode, err := removeNodeEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Find bun once, in the test process, for [bun] and nonode (ADR 0039 section 12.11.2).
+	bun := findScriptBun(t)
+	cmds := map[string]func(ts *testscript.TestScript, neg bool, args []string){
+		// dofake start runs the DigitalOcean API fake and points the CLI at it.
+		"dofake": func(ts *testscript.TestScript, neg bool, args []string) {
+			if neg || len(args) != 1 || args[0] != "start" {
+				ts.Fatalf("usage: dofake start")
+			}
+			srv := dofake.New(dofake.Options{ClientID: "spinup-test-client", StaticTokens: []string{"static-test-token"}})
+			url := srv.Start()
+			ts.Defer(srv.Close)
+			ts.Setenv("SPINUP_DO_API_BASE", url)
+			ts.Setenv("SPINUP_DO_OAUTH_BASE", url)
+			ts.Setenv("SPINUP_DO_CLIENT_ID", "spinup-test-client")
+			ts.Setenv("SPINUP_CREDENTIALS_DIR", ts.MkAbs("creds"))
+			ts.Setenv("SPINUP_BROWSER", "curl -fsSL")
+		},
+		// stripefake runs the in-memory Stripe fake of the kit (ADR 0032 §5). See the package doc.
+		"stripefake": stripeFakeCmd,
+		"mkversion": func(ts *testscript.TestScript, neg bool, args []string) {
+			if neg || len(args) < 1 || len(args) > 2 {
+				ts.Fatalf("usage: mkversion <version> [overlay-dir]")
+			}
+			if err := makeVersion(root, ts.MkAbs("templates"), args[0], overlayArg(ts, args)); err != nil {
+				ts.Fatalf("mkversion: %v", err)
+			}
+		},
+	}
+	for name, cmd := range bunCmds(bun) {
+		cmds[name] = cmd
+	}
 	testscript.Run(t, testscript.Params{
 		Files: files,
 		// [env:NAME] is true when the environment variable NAME is set and not empty.
+		// [bun] is true when a bun at or above the floor exists.
 		Condition: func(cond string) (bool, error) {
+			if cond == "bun" {
+				return bunCondition(bun)
+			}
 			name, ok := strings.CutPrefix(cond, "env:")
 			if !ok || name == "" {
 				return false, fmt.Errorf("unknown condition %q\nTry: use [env:NAME] or a built-in condition", cond)
 			}
 			return os.Getenv(name) != "", nil
 		},
-		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
-			// dofake start runs the DigitalOcean API fake and points the CLI at it.
-			"dofake": func(ts *testscript.TestScript, neg bool, args []string) {
-				if neg || len(args) != 1 || args[0] != "start" {
-					ts.Fatalf("usage: dofake start")
-				}
-				srv := dofake.New(dofake.Options{ClientID: "spinup-test-client", StaticTokens: []string{"static-test-token"}})
-				url := srv.Start()
-				ts.Defer(srv.Close)
-				ts.Setenv("SPINUP_DO_API_BASE", url)
-				ts.Setenv("SPINUP_DO_OAUTH_BASE", url)
-				ts.Setenv("SPINUP_DO_CLIENT_ID", "spinup-test-client")
-				ts.Setenv("SPINUP_CREDENTIALS_DIR", ts.MkAbs("creds"))
-				ts.Setenv("SPINUP_BROWSER", "curl -fsSL")
-			},
-			// stripefake runs the in-memory Stripe fake of the kit (ADR 0032 §5). See the package doc.
-			"stripefake": stripeFakeCmd,
-			"mkversion": func(ts *testscript.TestScript, neg bool, args []string) {
-				if neg || len(args) < 1 || len(args) > 2 {
-					ts.Fatalf("usage: mkversion <version> [overlay-dir]")
-				}
-				if err := makeVersion(root, ts.MkAbs("templates"), args[0], overlayArg(ts, args)); err != nil {
-					ts.Fatalf("mkversion: %v", err)
-				}
-			},
-		},
+		Cmds: cmds,
 		Setup: func(env *testscript.Env) error {
 			env.Values[stripeKey{}] = &stripeState{}
+			env.Values[noNodeKey{}] = &noNodeState{}
 			// Scripts have their own HOME, so give git an identity for commits.
 			for key, value := range map[string]string{
 				"GIT_AUTHOR_NAME": "spinup test", "GIT_AUTHOR_EMAIL": "test@example.com",
@@ -120,16 +135,10 @@ func TestScripts(t *testing.T) {
 			}
 			env.Setenv("GOCACHE", caches[0])
 			env.Setenv("GOMODCACHE", caches[1])
-			// pnpm and corepack also find their caches through HOME; pin them so web
-			// scripts install offline from the real store.
-			for key, value := range nodeCaches() {
-				env.Setenv(key, value)
+			// The docker CLI finds its context (Docker Desktop's socket) through ~/.docker.
+			if dir := dockerConfig(); dir != "" {
+				env.Setenv("DOCKER_CONFIG", dir)
 			}
-			cacheDir, err := seedPnpmCache(env.Getenv("SPINUP_PNPM_HOME"), env.WorkDir)
-			if err != nil {
-				return err
-			}
-			env.Setenv("npm_config_cache_dir", cacheDir)
 			for _, key := range []string{"GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "PATH", "DATABASE_URL", "CI"} {
 				if value, ok := os.LookupEnv(key); ok {
 					env.Setenv(key, value)
@@ -145,13 +154,167 @@ func TestScripts(t *testing.T) {
 			}
 			// SPINUP_REPO lets app-gate scripts point SPINUP_KIT_REPLACE at $SPINUP_REPO/kit.
 			env.Setenv("SPINUP_REPO", root)
-			env.Setenv("PATH", binDir+string(os.PathListSeparator)+env.Getenv("PATH"))
+			// REMOVE_NODE_SINCE and REMOVE_NODE_BEFORE frame the window of 0007 and 0008.
+			for key, value := range removeNode {
+				env.Setenv(key, value)
+			}
+			// Each script gets its own spies of testutil.WriteSpies, and a final check of
+			// their log (ADR 0041 section 17.7).
+			spyBin, err := scriptSpies(env)
+			if err != nil {
+				return err
+			}
+			env.Setenv("PATH", strings.Join([]string{binDir, spyBin, env.Getenv("PATH")}, string(os.PathListSeparator)))
 			env.Setenv("HOME", env.WorkDir)
 			env.Setenv("SPINUP_NO_UPDATE_CHECK", "1")
 			env.Setenv("NO_COLOR", "1")
 			return nil
 		},
 	})
+}
+
+// noNodeKey is the testscript value key of the no-node state of one script.
+type noNodeKey struct{}
+
+// noNodeState holds the spy of one script after nonode. Setup stores one for each script.
+// wantCalls is true after "! nonode-check" passed: the script called the spy on purpose.
+type noNodeState struct {
+	env       *testutil.NoNode
+	wantCalls bool
+}
+
+// scriptSpies writes the spies of one script (testutil.WriteSpies) to a new directory of the
+// subtest and returns the directory to put first on PATH. When the script ends, a call of one of
+// these spies, or of the spy of nonode, fails the script (ADR 0041 section 17.7).
+func scriptSpies(env *testscript.Env) (string, error) {
+	tb, ok := env.T().(testing.TB)
+	if !ok {
+		return "", fmt.Errorf("give the script its spies: the runner is not a testing.TB\nTry: run the scripts with testscript.Run")
+	}
+	bin, log, err := testutil.WriteSpies(tb.TempDir())
+	if err != nil {
+		return "", err
+	}
+	state, _ := env.Values[noNodeKey{}].(*noNodeState)
+	env.Defer(func() {
+		calls, err := testutil.SpyCalls(log)
+		if err != nil {
+			tb.Errorf("no-node guard: %v", err)
+			return
+		}
+		if state != nil && state.env != nil && !state.wantCalls {
+			more, err := state.env.Calls()
+			if err != nil {
+				tb.Errorf("no-node guard: %v", err)
+				return
+			}
+			calls += more
+		}
+		if calls != "" {
+			tb.Errorf("no-node guard: the script called a blocked tool:\n%sTry: run each JavaScript tool as bun --bun or bunx --bun. A script must never call Node", calls)
+		}
+	})
+	return bin, nil
+}
+
+// scriptBun is the bun that FindBun found in the test process, or "" when there is none.
+type scriptBun string
+
+// findScriptBun finds bun once in the test process. The script environment has HOME=$WORK,
+// so a lookup in a script would miss $HOME/.spinup-ci/bin.
+func findScriptBun(t *testing.T) scriptBun {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	path, ok := testutil.FindBun(t)
+	if !ok {
+		return ""
+	}
+	return scriptBun(path)
+}
+
+// bunCondition is [bun]. With CI set (not on Windows), a missing bun is an error, so a CI job
+// never skips a bun script by accident (ADR 0039 ruling 12.14.9).
+func bunCondition(bun scriptBun) (bool, error) {
+	if bun != "" {
+		return true, nil
+	}
+	if os.Getenv("CI") != "" && runtime.GOOS != "windows" {
+		floor, err := testutil.BunFloor()
+		if err != nil {
+			return false, err
+		}
+		return false, fmt.Errorf("condition [bun]: no bun %s or later was found in SPINUP_BUN, PATH, or $HOME/.spinup-ci/bin, and CI is set\nTry: run scripts/ci/install-tools.sh bun", floor)
+	}
+	return false, nil
+}
+
+// bunCmds returns the script commands bunwarm, nonode, and nonode-check (ADR 0039 section
+// 12.11.2). bunwarm and nonode change the environment of the rest of the script.
+func bunCmds(bun scriptBun) map[string]func(ts *testscript.TestScript, neg bool, args []string) {
+	return map[string]func(ts *testscript.TestScript, neg bool, args []string){
+		// bunwarm <lockfile> copies the cache entries of lockfile to $WORK/bun-cache, selects
+		// the copy, and blocks the network by proxy.
+		"bunwarm": func(ts *testscript.TestScript, neg bool, args []string) {
+			if neg || len(args) != 1 {
+				ts.Fatalf("usage: bunwarm <lockfile>")
+			}
+			dst := filepath.Join(ts.Getenv("WORK"), "bun-cache")
+			if err := testutil.CopyBunCache(ts.MkAbs(args[0]), dst); err != nil {
+				ts.Fatalf("bunwarm: %v", err)
+			}
+			ts.Setenv("BUN_INSTALL_CACHE_DIR", dst)
+			for key, value := range testutil.ProxyBlock() {
+				ts.Setenv(key, value)
+			}
+		},
+		// nonode puts the spy node and the shadow PATH first for the rest of the script.
+		"nonode": func(ts *testscript.TestScript, neg bool, args []string) {
+			if neg || len(args) != 0 {
+				ts.Fatalf("usage: nonode")
+			}
+			if bun == "" {
+				ts.Fatalf("nonode: no bun at or above the floor was found\nTry: start the script with [!bun] skip, or run scripts/ci/install-tools.sh bun")
+			}
+			state, _ := ts.Value(noNodeKey{}).(*noNodeState)
+			if state == nil || state.env != nil {
+				ts.Fatalf("nonode: the script already ran nonode\nTry: run nonode once, after bunwarm")
+			}
+			base := []string{"PATH=" + ts.Getenv("PATH"), "BUN_INSTALL_CACHE_DIR=" + ts.Getenv("BUN_INSTALL_CACHE_DIR")}
+			n, err := testutil.BuildNoNode(ts.MkAbs(filepath.Join(ts.Getenv("WORK"), ".nonode")), string(bun), base)
+			if err != nil {
+				ts.Fatalf("nonode: %v", err)
+			}
+			for _, entry := range n.Env {
+				key, value, _ := strings.Cut(entry, "=")
+				ts.Setenv(key, value)
+			}
+			state.env = &n
+		},
+		// nonode-check fails when the spy log has content. "! nonode-check" fails when it is empty.
+		"nonode-check": func(ts *testscript.TestScript, neg bool, args []string) {
+			if len(args) != 0 {
+				ts.Fatalf("usage: nonode-check")
+			}
+			state, _ := ts.Value(noNodeKey{}).(*noNodeState)
+			if state == nil || state.env == nil {
+				ts.Fatalf("nonode-check: the script did not run nonode\nTry: run nonode before nonode-check")
+			}
+			calls, err := state.env.Calls()
+			if err != nil {
+				ts.Fatalf("nonode-check: %v", err)
+			}
+			switch {
+			case neg && calls == "":
+				ts.Fatalf("nonode-check: the spy log is empty, want a node call")
+			case !neg && calls != "":
+				ts.Fatalf("nonode-check: a blocked tool was called:\n%s\nTry: run each JavaScript tool as bun --bun or bunx --bun", calls)
+			case neg:
+				state.wantCalls = true
+			}
+		},
+	}
 }
 
 func overlayArg(ts *testscript.TestScript, args []string) string {
@@ -210,47 +373,17 @@ func makeVersion(root, dir, version, overlay string) error {
 	})
 }
 
-// nodeCaches returns the variables that let pnpm (scripts/bin/pnpm) and corepack use the real
-// user's home, store, and caches while the script has its own HOME.
-func nodeCaches() map[string]string {
-	caches := map[string]string{}
+// dockerConfig returns the docker CLI configuration of the real user: DOCKER_CONFIG, or
+// ~/.docker. Scripts have their own HOME, so the CLI would not find its context.
+func dockerConfig() string {
+	if value := os.Getenv("DOCKER_CONFIG"); value != "" {
+		return value
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return caches
+		return ""
 	}
-	caches["SPINUP_PNPM_HOME"] = home
-	// Scripts install offline from this pnpm store. CI sets SPINUP_PNPM_STORE (or
-	// npm_config_store_dir) to the store that scripts/ci/warm-cache.sh filled.
-	// Without them, use the default store of pnpm on this platform.
-	if value := os.Getenv("npm_config_store_dir"); value != "" {
-		caches["npm_config_store_dir"] = value
-	}
-	switch {
-	case os.Getenv("SPINUP_PNPM_STORE") != "":
-		caches["SPINUP_PNPM_STORE"] = os.Getenv("SPINUP_PNPM_STORE")
-	case os.Getenv("npm_config_store_dir") != "":
-		caches["SPINUP_PNPM_STORE"] = os.Getenv("npm_config_store_dir")
-	case runtime.GOOS == "darwin":
-		caches["SPINUP_PNPM_STORE"] = filepath.Join(home, "Library", "pnpm", "store")
-	default:
-		data := os.Getenv("XDG_DATA_HOME")
-		if data == "" {
-			data = filepath.Join(home, ".local", "share")
-		}
-		caches["SPINUP_PNPM_STORE"] = filepath.Join(data, "pnpm", "store")
-	}
-	// The docker CLI finds its context (Docker Desktop's socket) through ~/.docker.
-	if value := os.Getenv("DOCKER_CONFIG"); value != "" {
-		caches["DOCKER_CONFIG"] = value
-	} else {
-		caches["DOCKER_CONFIG"] = filepath.Join(home, ".docker")
-	}
-	if value := os.Getenv("COREPACK_HOME"); value != "" {
-		caches["COREPACK_HOME"] = value
-	} else {
-		caches["COREPACK_HOME"] = filepath.Join(home, ".cache", "node", "corepack")
-	}
-	return caches
+	return filepath.Join(home, ".docker")
 }
 
 var scriptDatabases atomic.Int64

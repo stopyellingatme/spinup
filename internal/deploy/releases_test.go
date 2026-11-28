@@ -35,7 +35,7 @@ func TestReleasesOperations(t *testing.T) {
 	for _, action := range []string{"list", "show", "prune"} {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			older := "20261014T080000Z-abcdef012345"
 			oldest := "20261013T080000Z-abcdef012345"
 			snapshot := Release{Release: testRelease, App: "todo", GitSHA: testSHA, User: "alice", CreatedAt: testNow, Secrets: SecretHashes(map[string]string{"TOKEN": "do-not-print"})}
@@ -83,7 +83,7 @@ func TestReleasesOperations(t *testing.T) {
 
 func TestReleasesRejectsSecretValue(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	snapshot := Release{Release: testRelease, Secrets: map[string]string{"TOKEN": "do-not-print"}}
 	data, _ := json.Marshal(snapshot)
 	x.vm.Expect("sh", "-c").Return(string(data), "", 0)

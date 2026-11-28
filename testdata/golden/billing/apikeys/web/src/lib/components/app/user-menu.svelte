@@ -4,6 +4,9 @@
 	import UserIcon from '@lucide/svelte/icons/user';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { session } from '#lib/session.svelte.js';
+	import { signOut } from '#lib/sign-out.js';
+
 	let {
 		email,
 		links = []
@@ -14,11 +17,9 @@
 		links?: { href: string; label: string }[];
 	} = $props();
 
-	let logout: HTMLFormElement | undefined = $state();
+	// signOut calls the Go API. On a failure it shows the reason in a toast, and the item works again.
+	// After a success the item stays disabled until the document goes to /login.
 </script>
-
-<!-- Signing out needs a POST. The menu item submits this form. -->
-<form method="POST" action="/logout" bind:this={logout} hidden></form>
 
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger>
@@ -48,12 +49,7 @@
 				{/snippet}
 			</DropdownMenu.Item>
 		{/each}
-  <DropdownMenu.Item>
-   {#snippet child({ props })}
-    <a {...props} href="/settings/billing">Billing</a>
-   {/snippet}
-  </DropdownMenu.Item>
-		<DropdownMenu.Item onSelect={() => logout?.requestSubmit()}>
+		<DropdownMenu.Item disabled={session.signingOut} onSelect={() => void signOut()}>
 			<LogOutIcon aria-hidden="true" />
 			Sign out
 		</DropdownMenu.Item>

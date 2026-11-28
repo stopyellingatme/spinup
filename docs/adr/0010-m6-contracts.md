@@ -2,6 +2,8 @@
 
 Status: accepted (2026-10-15)
 
+Superseded in part by ADR 0041: web tracing (section 4) is removed with the node server.
+
 The M6 units run in parallel. These decisions fix the contracts between them.
 
 ## 1. Telemetry from the app (kit `telemetry`, unit M6.1)

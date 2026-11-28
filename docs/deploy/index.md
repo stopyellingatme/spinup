@@ -37,7 +37,7 @@ The DigitalOcean and Hetzner paths only create the server for you first.
 
 `spinup deploy --env staging` does these five steps:
 
-1. **Build.** It builds the `api` and `web` images. The image tag is the release ID, never `latest`.
+1. **Build.** It builds the `api` image, which holds the web app, and the image of each sidecar service. The image tag is the release ID, never `latest`.
 2. **Ship the images.** It copies the images to the VM over SSH and uploads the release files and the secrets.
 3. **Migrate.** It runs the database migrations while the old version still serves traffic. Write each migration so that the old code can use it. For example, add a column in one release and remove the old column in a later release.
 4. **Switch.** It starts the new version next to the old one. This is the blue/green switch. When the new version is healthy, Caddy sends traffic to it. Then spinup stops the old version.

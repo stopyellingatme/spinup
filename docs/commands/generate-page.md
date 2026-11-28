@@ -17,7 +17,7 @@ $ spinup new todo --module example.com/todo --modules ci,auth --no-git --non-int
 $ cd todo
 $ spinup g page about
 Created 1, updated 0 files
-Next: cd web && pnpm check
+...
 ```
 
 The page is now at `/about`.
@@ -28,20 +28,20 @@ The file is `web/src/routes/about/+page.svelte`, and it is yours to edit.
 The argument is a route: a path below `web/src/routes`.
 Nested routes work.
 Add `--server` to write a load function.
-Node mode writes `+page.server.ts`.
-Embed mode writes `+page.ts`, which runs in the browser.
+The generator writes `+page.ts`, which runs in the browser.
 
 ```console
 $ spinup g page settings/profile --server --dry-run
-create web/src/routes/settings/profile/+page.server.ts (scaffold)
+...
 create web/src/routes/settings/profile/+page.svelte (scaffold)
+...
 ```
 
 The page title comes from the last part of the route.
 With `--server`, the page shows the title that `load` returns.
 Edit `load` to read from the Go API with the typed client.
 If the app has the `auth` module, `load` also calls `requireUser`, so a visitor who is not signed in goes to `/login`.
-In embed mode, the browser guard controls navigation only.
+The browser guard controls navigation only.
 The load waits for the root load with `await parent()`, then calls `requireUser`.
 The Go API must authorize each data endpoint.
 
@@ -78,18 +78,19 @@ The flag takes a comma list of role names from the `[auth]` table of `spinup.tom
 The default roles are `manager` and `staff`.
 
 The `--role` flag needs `--server`.
-The load in `+page.server.ts` or `+page.ts` calls `requireRole`.
+The load in `+page.ts` calls `requireRole`.
 A visitor who is not signed in goes to `/login`.
 A user with another role sees a 403 page.
-In embed mode, `+page.ts` runs in the browser, so the guard controls navigation only.
+The load runs in the browser, so the guard controls navigation only.
 The Go API must check the role of each data endpoint, because a visitor can call it without the page.
 
 ```console
 $ spinup g page reports --server --role manager --dry-run
-create web/src/routes/reports/+page.server.ts (scaffold)
+...
 create web/src/routes/reports/+page.svelte (scaffold)
+...
 $ spinup g page reports --role manager
-Error: generator "page" failed: cannot generate a role-guarded page without --server, because only a server load can guard a page
+...
   Try: add --server
 [exit 1]
 ```
@@ -105,15 +106,17 @@ Pass `--api-only` to the resource to skip them.
 ```console
 $ spinup g resource todo title:string done:bool --dry-run | grep web/
 update web/src/lib/nav.gen.ts (managed)
-create web/src/routes/todos/+page.server.ts (scaffold)
+...
 create web/src/routes/todos/+page.svelte (scaffold)
-create web/src/routes/todos/[id]/+page.server.ts (scaffold)
+...
 create web/src/routes/todos/[id]/+page.svelte (scaffold)
-create web/src/routes/todos/[id]/edit/+page.server.ts (scaffold)
+...
 create web/src/routes/todos/[id]/edit/+page.svelte (scaffold)
+...
 create web/src/routes/todos/fields.svelte (scaffold)
-create web/src/routes/todos/new/+page.server.ts (scaffold)
+...
 create web/src/routes/todos/new/+page.svelte (scaffold)
+...
 create web/src/routes/todos/schema.ts (scaffold)
 ```
 
@@ -130,7 +133,7 @@ The route folder uses the plural name in kebab case, such as `web/src/routes/lin
 `schema.ts` holds the zod schema of the form and the conversion to the JSON body.
 
 The forms use superforms.
-The server checks the values, and each error shows next to its input.
+The browser checks the values, and each error shows next to its input.
 A create, a save, and a delete show a toast after the redirect.
 If the API returns 422, the form shows each field error next to its input.
 
@@ -156,7 +159,7 @@ This file lists one sidebar link for each resource and sets the first page that 
 With the `auth` module, each user sees only the items that the user owns.
 
 After the write, the `client` step regenerates `web/src/lib/api/schema.d.ts` so the pages type-check.
-It needs pnpm, and it runs `pnpm install` first when `web/node_modules` is missing.
+It needs bun, and it runs `bun install` first when `web/node_modules` is missing.
 
 ## Troubleshooting
 
@@ -165,8 +168,7 @@ It needs pnpm, and it runs `pnpm install` first when `web/node_modules` is missi
 | `the app has no web pack` | The app was made with `--api-only`. Pages need the web app. |
 | `has the invalid segment` | Use lower-case letters, digits, and hyphens in each part. |
 | `cannot generate resource pages: the app is missing ...` | The app is older than the page templates. Run `spinup upgrade`, then run the generator again. |
-| `cannot generate a role-guarded page without a load function` | Embed mode gives this text, and node mode gives the next one. Add `--server` to write `+page.ts`. |
-| `cannot generate a role-guarded page without --server` | Node mode gives this text. Add `--server` to write `+page.server.ts`. |
+| `cannot generate a role-guarded page without a load function` | Add `--server` to write `+page.ts`. |
 
 ## See also
 

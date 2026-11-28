@@ -30,7 +30,7 @@ var allSteps = []string{
 // TestFlowSSHFirstDeploy runs a first deploy of an API-only app with the ssh transport.
 func TestFlowSSHFirstDeploy(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.expectLocalGit()
 	x.expectConnect()
 	x.expectLock()
@@ -65,7 +65,7 @@ func TestFlowSSHFirstDeploy(t *testing.T) {
 	x.journal(1)
 	// smoke
 	x.journal(1)
-	x.expectSmoke(Blue)
+	x.expectSmoke()
 	x.journal(1)
 	// record
 	x.journal(1)
@@ -83,7 +83,7 @@ func TestFlowSSHFirstDeploy(t *testing.T) {
 	if got := x.journalEvents(); !reflect.DeepEqual(got, allSteps) {
 		t.Fatalf("journal = %v", got)
 	}
-	if len(x.built) != 1 || x.built[0].Tag != testRelease || x.built[0].Push || !reflect.DeepEqual(x.built[0].Targets, []string{"api"}) || x.built[0].PublicOrigin != "https://todo.example.com" || x.built[0].Platform != "linux/amd64" {
+	if len(x.built) != 1 || x.built[0].Tag != testRelease || x.built[0].Push || !reflect.DeepEqual(x.built[0].Targets, []string{"api"}) || x.built[0].Platform != "linux/amd64" {
 		t.Fatalf("build = %#v", x.built)
 	}
 	// The hook sees the deploy flags and all migrations as pending on the first deploy.
@@ -141,10 +141,10 @@ func TestFlowSSHFirstDeploy(t *testing.T) {
 	x.assertNoSecrets()
 }
 
-// TestFlowRegistrySecondDeploy runs a full app with the registry transport while blue is live.
+// TestFlowRegistrySecondDeploy runs an app with the registry transport while blue is live.
 func TestFlowRegistrySecondDeploy(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, true, "registry")
+	x := newFx(t, "registry")
 	x.o.SkipBackup = true
 	writeTree(t, x.root, map[string]string{"api/db/migrations/00004_drop.sql": "-- +goose Up\nDROP TABLE todos;\n", "api/db/migrations/00006_applied.sql": "-- +goose Up\nSELECT 1;\n"})
 	current, _ := json.Marshal(Release{Release: "20261014T080000Z-ffffffffffff", Color: Blue, MigrationVersion: "6", Secrets: map[string]string{"DATABASE_URL": "old"}})
@@ -158,7 +158,6 @@ func TestFlowRegistrySecondDeploy(t *testing.T) {
 	x.journal(1)
 	x.journal(1)
 	x.ok("docker", "pull", "--quiet", "ghcr.io/acme/todo-api@"+digestAPI)
-	x.ok("docker", "pull", "--quiet", "ghcr.io/acme/todo-web@"+digestWeb)
 	x.journal(1)
 	x.journal(1)
 	x.expectUploadRelease(string(UpstreamFile(Blue)))
@@ -173,7 +172,7 @@ func TestFlowRegistrySecondDeploy(t *testing.T) {
 	x.expectSwitch(string(UpstreamFile(Blue)), Green, true)
 	x.journal(1)
 	x.journal(1)
-	x.expectSmoke(Green)
+	x.expectSmoke()
 	x.journal(1)
 	x.journal(1)
 	var history []ReleaseEntry
@@ -198,17 +197,20 @@ func TestFlowRegistrySecondDeploy(t *testing.T) {
 	if got := x.journalEvents(); !reflect.DeepEqual(got, allSteps) {
 		t.Fatalf("journal = %v", got)
 	}
-	if !x.built[0].Push || !reflect.DeepEqual(x.built[0].Targets, []string{"api", "web"}) {
+	if !x.built[0].Push || !reflect.DeepEqual(x.built[0].Targets, []string{"api"}) {
 		t.Fatalf("build = %#v", x.built)
 	}
 	if !x.hookOpts[0].SkipBackup || !reflect.DeepEqual(x.hookOpts[0].PendingMigrations, []string{"00002_more.sql", "00004_drop.sql"}) {
 		t.Fatalf("hook options = %#v", x.hookOpts)
 	}
 	env := string(x.upload(testRelDir + "/.env"))
-	for _, want := range []string{"SPINUP_COLOR=green\n", "API_IMAGE=ghcr.io/acme/todo-api@" + digestAPI + "\n", "WEB_IMAGE=ghcr.io/acme/todo-web@" + digestWeb + "\n", "WEB_REPLICAS=1\n"} {
+	for _, want := range []string{"SPINUP_COLOR=green\n", "API_IMAGE=ghcr.io/acme/todo-api@" + digestAPI + "\n", "API_REPLICAS=2\n"} {
 		if !strings.Contains(env, want) {
 			t.Errorf(".env misses %q:\n%s", want, env)
 		}
+	}
+	if strings.Contains(env, "WEB_") {
+		t.Errorf(".env has WEB_ variables:\n%s", env)
 	}
 	if got := string(x.upload(testRoot + "/caddy/upstream.caddy")); LiveColor([]byte(got)) != Green {
 		t.Fatalf("upstream = %q", got)
@@ -221,8 +223,8 @@ func TestFlowRegistrySecondDeploy(t *testing.T) {
 	if !reflect.DeepEqual(x.sleeps, []time.Duration{drainMin, drainInterval, smokeInterval}) {
 		t.Fatalf("sleeps = %v", x.sleeps)
 	}
-	if strings.Contains(strings.Join(x.httpLog, " "), "/version") {
-		t.Fatalf("a full app read /version on the public URL: %v", x.httpLog)
+	if !strings.Contains(strings.Join(x.httpLog, " "), "https://todo.example.com/version") {
+		t.Fatalf("the smoke test did not read /version on the public URL: %v", x.httpLog)
 	}
 	x.assertNoSecrets()
 }
@@ -232,7 +234,7 @@ func TestFlowHealthFailureRollsBack(t *testing.T) {
 	for _, noRollback := range []bool{false, true} {
 		t.Run(map[bool]string{false: "auto rollback", true: "no auto rollback"}[noRollback], func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.NoAutoRollback = noRollback
 			x.o.Resume = true
 			// Resume a release whose journal ends after migrate.
@@ -314,7 +316,7 @@ func journalUpTo(t *testing.T, last string) string {
 
 func TestFlowResumeFromFailedStep(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.Resume = true
 	journal := journalUpTo(t, "switch")
 	failed, _ := json.Marshal(Entry{Release: testRelease, Step: "smoke", Status: "failed", At: testNow, Detail: "GET answered 502"})
@@ -326,7 +328,7 @@ func TestFlowResumeFromFailedStep(t *testing.T) {
 	x.vm.Expect("sh", "-c").Return(journal, "", 0)
 	x.vm.Expect("sh", "-c", readRemoteFileScript, "spinup-read", testRelDir+"/release.json").Return(string(rel), "", 0)
 	x.journal(1)
-	x.expectSmoke(Green)
+	x.expectSmoke()
 	x.journal(1)
 	x.journal(1)
 	x.expectRecord("", testRelease+"\n")
@@ -364,7 +366,7 @@ func TestFlowResumeRefusals(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.Resume = true
 			x.expectLocalGit()
 			x.expectConnect()
@@ -385,7 +387,7 @@ func TestFlowResumeRefusals(t *testing.T) {
 
 func TestFlowLockHeld(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	held, _ := json.Marshal(LockInfo{Owner: "bob", PID: 7, Host: "ci", Acquired: testNow.Add(-time.Minute), TTLSeconds: 1800, Release: "other"})
 	x.expectLocalGit()
 	x.expectConnect()
@@ -406,7 +408,7 @@ func TestFlowLockHeld(t *testing.T) {
 // TestFlowStepFailureJournaledAndUnlocked fails the migrations and checks the journal and the lock.
 func TestFlowStepFailureJournaledAndUnlocked(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.Resume = true
 	rel, _ := json.Marshal(Release{Release: testRelease, Color: Blue, Images: []Image{{Service: "api", Ref: "todo-api:" + testRelease}}})
 	x.expectLocalGit()
@@ -436,7 +438,7 @@ func TestFlowStepFailureJournaledAndUnlocked(t *testing.T) {
 
 func TestFlowPlanMakesNoWrite(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.Plan = true
 	writeTree(t, x.root, map[string]string{"api/db/migrations/00004_drop.sql": "-- +goose Up\nDROP TABLE todos;\n", "api/db/migrations/00006_applied.sql": "-- +goose Up\nSELECT 1;\n"})
 	x.o.Confirm = project.Confirm{} // --plan never asks
@@ -512,7 +514,7 @@ func TestFlowProtectedConfirmation(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			appendFile(t, x.root, "spinup.toml", "protected = true\n")
 			x.o.Confirm = tt.confirm
 			x.o.SkipBuild, x.o.Tag = true, testRelease
@@ -561,7 +563,7 @@ func TestFlowPreflightFailures(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			tt.setup(x)
 			err := x.run()
 			if err == nil || !strings.Contains(err.Error()+fmtTry(err), tt.want) {
@@ -584,7 +586,7 @@ func fmtTry(err error) string {
 
 func TestFlowAllowDirtyAndDestructiveWarn(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.AllowDirty, x.o.AllowDestructive = true, true
 	x.findings = []lint.Finding{{File: "00002_more.sql", Line: 2, Rule: "drop-column", Message: "drops a column"}}
 	x.exec.Expect("git", "status").Return(" M x\n", "", 0)
@@ -604,7 +606,7 @@ func TestFlowAllowDirtyAndDestructiveWarn(t *testing.T) {
 
 func TestFlowSkipBuildFindsLatestTag(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.SkipBuild = true
 	x.expectLocalGit()
 	x.exec.Expect("docker", "image", "ls", "--format", "{{.Tag}}", "todo-api").Return("dev\n20261014T000000Z-0123456789ab\n"+testRelease+"\n20261016T000000Z-ffffffffffff\n", "", 0)
@@ -618,7 +620,7 @@ func TestFlowSkipBuildFindsLatestTag(t *testing.T) {
 
 func TestFlowVMNotBootstrapped(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.SkipBuild, x.o.Tag = true, testRelease
 	x.expectLocalGit()
 	x.vm.Expect("sh", "-c", probeScript).Return("", "", 3)
@@ -682,7 +684,7 @@ func TestReleaseHelpers(t *testing.T) {
 // TestDeployFilesWithBackups checks the release files and the base project files of an app with the backups pack.
 func TestDeployFilesWithBackups(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, true, "")
+	x := newFx(t, "")
 	writeTree(t, x.root, map[string]string{
 		"deploy/compose.backups.yml":        "services: {}\n",
 		"deploy/pgbackrest/pgbackrest.conf": "[global]\n",

@@ -46,7 +46,8 @@ func TestAgentRows(t *testing.T) {
 	t.Parallel()
 	fsys := renderAgentRows(t, agentRowPacks)
 	rows := agentRows(t, fsys)
-	wantRows := fragmentRowCount(t, agentRowPacks)
+	// The first line of the web fragment adds a second row when the app has auth.
+	wantRows := fragmentRowCount(t, agentRowPacks) + 1
 	if len(rows) != wantRows {
 		t.Errorf("AGENTS.md has %d rows, want %d", len(rows), wantRows)
 	}
@@ -101,15 +102,18 @@ func TestAgentRows(t *testing.T) {
 		t.Error("AGENTS.md does not include API rows")
 	}
 
-	bun := testutil.RenderPack(t, []string{"base", "web"}, agentRowAnswers("bun"))
-	bunRows := strings.Join(agentRows(t, bun), "\n")
-	if !strings.Contains(bunRows, "bun run check") {
-		t.Error("web rows do not use bun")
+	webRows := strings.Join(agentRows(t, fsys), "\n")
+	for _, want := range []string{"cd web && bun run check", "cd web && bun run test", "cd web && bun run build", "requireUser(user, url)"} {
+		if !strings.Contains(webRows, want) {
+			t.Errorf("web rows lack %q", want)
+		}
 	}
-	pnpm := testutil.RenderPack(t, []string{"base", "web"}, agentRowAnswers(""))
-	pnpmRows := strings.Join(agentRows(t, pnpm), "\n")
-	if !strings.Contains(pnpmRows, "pnpm run check") {
-		t.Error("web rows do not use pnpm by default")
+	if strings.Contains(webRows, "pnpm") {
+		t.Error("web rows name pnpm")
+	}
+	plain := strings.Join(agentRows(t, testutil.RenderPack(t, []string{"base", "web"}, map[string]any{"app_name": "todo", "module": "example.com/todo"})), "\n")
+	if strings.Contains(plain, "requireUser") {
+		t.Error("web rows name requireUser without the auth module")
 	}
 }
 
@@ -151,19 +155,15 @@ func assertAgentRowOrder(t *testing.T, rows string) {
 
 func renderAgentRows(t *testing.T, packs []string) fs.FS {
 	t.Helper()
-	return testutil.RenderPack(t, packs, agentRowAnswers(""))
+	return testutil.RenderPack(t, packs, agentRowAnswers())
 }
 
-func agentRowAnswers(packageManager string) map[string]any {
-	answers := map[string]any{
+func agentRowAnswers() map[string]any {
+	return map[string]any{
 		"app_name": "todo",
 		"module":   "example.com/todo",
 		"modules":  "apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,tofu",
 	}
-	if packageManager != "" {
-		answers["package_manager"] = packageManager
-	}
-	return answers
 }
 
 func agentRows(t *testing.T, fsys fs.FS) []string {

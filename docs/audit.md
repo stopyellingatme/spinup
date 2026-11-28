@@ -125,7 +125,11 @@ $ go run ./cmd/api audit list --resource legacy_orders --json
 
 ## See history on a page
 
-The History page works without JavaScript.
+The History page is a browser page that reads the Go API.
+It uses `+page.ts` and requires JavaScript.
+The browser page checks the session and the required roles before it reads history.
+It reads 50 events and uses `before_id` for older events.
+
 It lists the time, the action, the actor email and role, and the field changes.
 A hidden field shows `changed (value hidden)`. An empty record shows `No history yet.`
 A deleted record has no detail page, so read its history with the API or the command line.

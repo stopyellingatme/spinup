@@ -314,7 +314,7 @@ While a deploy runs, it holds a lock on the VM. A second deploy to the same envi
 
 ## Sidecar services
 
-A sidecar service is a small program in its own container, next to your API. Write it in Rust, Python, or Node when Go is not the right tool.
+A sidecar service is a small program in its own container, next to your API. Write it in Rust, Python, or Bun when Go is not the right tool.
 It lives in `services/<name>/` and has a `[[services]]` table in `spinup.toml`.
 
 ```console

@@ -14,7 +14,7 @@ import (
 
 func statusFx(t *testing.T) (*fx, *bytes.Buffer) {
 	t.Helper()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	var out bytes.Buffer
 	x.o.Out = &out
 	return x, &out

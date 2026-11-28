@@ -55,15 +55,12 @@
 	}
 
 	import Caddyfile.d/*.caddy
+
 	handle /api/live/* {
 		import upstream.caddy api 8080 { flush_interval -1 }
 	}
 
-	handle /api/* {
-		import upstream.caddy api 8080
-	}
-
 	handle {
-		import upstream.caddy web 3000
+		import upstream.caddy api 8080
 	}
 }

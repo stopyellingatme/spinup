@@ -6,7 +6,7 @@ exists api/db/kit/00009_api_keys.sql
 exists api/internal/roles/roles.gen.go
 exists api/internal/apikeys/apikeys.gen.go
 exists web/src/lib/apikeys.gen.ts
-exists web/src/lib/server/apikeys.ts
+exists web/src/lib/apikeys.ts
 exists web/src/routes/settings/api-keys/+page.svelte
 exists web/src/routes/admin/apikeys/+page.svelte
 grep 'Prefix: +"key",' api/internal/apikeys/apikeys.gen.go

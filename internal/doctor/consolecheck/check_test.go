@@ -22,7 +22,7 @@ func fixture(t *testing.T, profile string) *doctor.Context {
 	root := t.TempDir()
 	names := []string{"base", "api", "deploy", "console"}
 	mods := "deploy,console"
-	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "frontend_mode": "node"}
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo"}
 	if profile != "absent" {
 		names = append(names, "monitoring")
 		mods += ",monitoring"

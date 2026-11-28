@@ -16,33 +16,3 @@ class = "managed"
 path = "web/src/lib/billing.gen.ts"
 source = "files/web/src/lib/billing.gen.ts"
 class = "managed"
-
-[[files]]
-path = "web/src/lib/server/billing.ts"
-source = "files/web/src/lib/server/billing.ts"
-class = "managed"
-
-[[files]]
-path = "web/src/lib/server/billing.test.ts"
-source = "files/web/src/lib/server/billing.test.ts"
-class = "managed"
-
-[[files]]
-path = "web/src/routes/pricing/+page.server.ts"
-source = "files/web/src/routes/pricing/+page.server.ts"
-class = "scaffold"
-
-[[files]]
-path = "web/src/routes/pricing/+page.svelte"
-source = "files/web/src/routes/pricing/+page.svelte"
-class = "scaffold"
-
-[[files]]
-path = "web/src/routes/settings/billing/+page.server.ts"
-source = "files/web/src/routes/settings/billing/+page.server.ts"
-class = "scaffold"
-
-[[files]]
-path = "web/src/routes/settings/billing/+page.svelte"
-source = "files/web/src/routes/settings/billing/+page.svelte"
-class = "scaffold"
