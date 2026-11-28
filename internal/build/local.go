@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/stopyellingatme/spinup/internal/doctor/quick"
 	run "github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/project"
@@ -108,12 +107,12 @@ func hasWebPack(lock *manifest.Lock) bool {
 // after it, so that a build that writes nothing (for example a bun below the
 // floor, ADR 0039 section 12) never embeds an old web/build.
 func buildWeb(ctx context.Context, root string, lock *manifest.Lock, o Options, runner run.Runner) error {
-	found, err := quick.ServerFiles(root)
+	found, err := webtool.ServerFiles(root)
 	if err != nil {
 		return fmt.Errorf("inspect web/ for server files: %w", err)
 	}
 	if len(found) > 0 {
-		return &ui.Error{What: "Cannot build the web app", Why: quick.ServerFilesMessage(found), Try: quick.ServerFilesTry}
+		return &ui.Error{What: "Cannot build the web app", Why: webtool.ServerFilesMessage(found), Try: webtool.ServerFilesTry}
 	}
 	source := filepath.Join(root, "web", webtool.BuildDir)
 	tool := webtool.FromLock(lock)
