@@ -22,10 +22,10 @@ type writingRunner struct {
 
 func (r *writingRunner) Run(ctx context.Context, c exec.Cmd) (exec.Result, error) {
 	r.t.Helper()
-	if c.Dir != filepath.Join(r.root, "web") || c.Name != "pnpm" || len(c.Args) != 5 || !reflect.DeepEqual(c.Args[:4], []string{"exec", "openapi-typescript", "../api/openapi/bundle.gen.yaml", "-o"}) || !filepath.IsAbs(c.Args[4]) {
+	if c.Dir != filepath.Join(r.root, "web") || c.Name != "bunx" || len(c.Args) != 6 || !reflect.DeepEqual(c.Args[:5], []string{"--bun", "--no-install", "openapi-typescript", "../api/openapi/bundle.gen.yaml", "-o"}) || !filepath.IsAbs(c.Args[5]) {
 		r.t.Fatalf("command = %+v", c)
 	}
-	r.temp = c.Args[4]
+	r.temp = c.Args[5]
 	if err := os.WriteFile(r.temp, []byte(r.output), 0600); err != nil {
 		r.t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestCheck(t *testing.T) {
 		{name: "no web", status: doctor.Skip, message: "no web pack"},
 		{name: "no bundle", web: true, modules: true, status: doctor.Skip, message: "bundle.gen.yaml"},
 		{name: "no modules", web: true, bundle: true, status: doctor.Skip, message: "web/node_modules"},
-		{name: "tool fails", web: true, bundle: true, modules: true, toolFail: true, status: doctor.Fail, message: "pnpm"},
+		{name: "tool fails", web: true, bundle: true, modules: true, toolFail: true, status: doctor.Fail, message: "bunx"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -73,9 +73,9 @@ func TestCheck(t *testing.T) {
 			}
 			r := &writingRunner{t: t, root: root, output: tt.fresh}
 			if tt.web && tt.bundle && tt.modules {
-				e := r.fake.Expect("pnpm", "exec", "openapi-typescript")
+				e := r.fake.Expect("bunx", "--bun", "--no-install", "openapi-typescript")
 				if tt.toolFail {
-					e.Fail(&exec.NotFoundError{Name: "pnpm"})
+					e.Fail(&exec.NotFoundError{Name: "bunx"})
 				}
 			}
 			got := runCheck(context.Background(), &doctor.Context{Root: root, Deps: map[string]any{"runner": r}})
@@ -160,71 +160,65 @@ func (r *variantRunner) Run(ctx context.Context, c exec.Cmd) (exec.Result, error
 
 func TestHeyAPIDrift(t *testing.T) {
 	t.Parallel()
-	for _, pm := range []string{"pnpm", "bun"} {
-		for _, difference := range []string{"none", "nested", "schema", "extra", "missing"} {
-			t.Run(pm+"/"+difference, func(t *testing.T) {
-				t.Parallel()
-				root := t.TempDir()
-				lock := manifest.New()
-				lock.Packs = []string{"web"}
-				lock.Answers = map[string]any{"package_manager": pm, "api_client": "heyapi"}
-				if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
-					t.Fatal(err)
+	for _, difference := range []string{"none", "nested", "schema", "extra", "missing"} {
+		t.Run(difference, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			lock := manifest.New()
+			lock.Packs = []string{"web"}
+			lock.Answers = map[string]any{"api_client": "heyapi"}
+			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, root, "api/openapi/bundle.gen.yaml", "bundle")
+			if err := os.MkdirAll(filepath.Join(root, "web/node_modules"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			clientData, schemaData := "fresh\r\n", "schema\r\n"
+			if difference == "nested" {
+				clientData = "stale"
+			}
+			if difference == "schema" {
+				schemaData = "stale"
+			}
+			if difference != "missing" {
+				write(t, root, "web/src/lib/api/client/nested/client.ts", clientData)
+			}
+			write(t, root, "web/src/lib/api/schema.d.ts", schemaData)
+			if difference == "extra" {
+				write(t, root, "web/src/lib/api/client/obsolete.ts", "stale")
+			}
+			runner := &variantRunner{}
+			name, prefix := "bunx", []string{"--bun", "--no-install"}
+			runner.fake.Expect(name, append(append([]string{}, prefix...), "openapi-ts")...)
+			runner.fake.Expect(name, append(append([]string{}, prefix...), "openapi-typescript")...)
+			got := runCheck(t.Context(), &doctor.Context{Root: root, Deps: map[string]any{"runner": runner}})
+			want := doctor.Fail
+			if difference == "none" {
+				want = doctor.OK
+			}
+			if got.Status != want {
+				t.Fatalf("result = %+v, want %s", got, want)
+			}
+			runner.fake.AssertDone(t)
+			for _, call := range runner.fake.Calls() {
+				output := call.Args[len(call.Args)-1]
+				args := []string{"openapi-ts", "--input", "../api/openapi/bundle.gen.yaml", "--output", output}
+				if filepath.Base(output) == "schema.d.ts" {
+					args = []string{"openapi-typescript", "../api/openapi/bundle.gen.yaml", "-o", output}
 				}
-				write(t, root, "api/openapi/bundle.gen.yaml", "bundle")
-				if err := os.MkdirAll(filepath.Join(root, "web/node_modules"), 0755); err != nil {
-					t.Fatal(err)
+				want := append(append([]string{}, prefix...), args...)
+				if call.Name != name || !reflect.DeepEqual(call.Args, want) || call.Dir != filepath.Join(root, "web") {
+					t.Fatalf("command = %+v, want %s %v in web/", call, name, want)
 				}
-				clientData, schemaData := "fresh\r\n", "schema\r\n"
-				if difference == "nested" {
-					clientData = "stale"
+				if !filepath.IsAbs(output) {
+					t.Fatalf("output is relative: %s", output)
 				}
-				if difference == "schema" {
-					schemaData = "stale"
+				if _, err := os.Stat(output); !os.IsNotExist(err) {
+					t.Fatalf("temporary output remains: %v", err)
 				}
-				if difference != "missing" {
-					write(t, root, "web/src/lib/api/client/nested/client.ts", clientData)
-				}
-				write(t, root, "web/src/lib/api/schema.d.ts", schemaData)
-				if difference == "extra" {
-					write(t, root, "web/src/lib/api/client/obsolete.ts", "stale")
-				}
-				runner := &variantRunner{}
-				name, prefix := "pnpm", []string{"exec"}
-				if pm == "bun" {
-					name = "bunx"
-					prefix = []string{"--bun", "--no-install"}
-				}
-				runner.fake.Expect(name, append(append([]string{}, prefix...), "openapi-ts")...)
-				runner.fake.Expect(name, append(append([]string{}, prefix...), "openapi-typescript")...)
-				got := runCheck(t.Context(), &doctor.Context{Root: root, Deps: map[string]any{"runner": runner}})
-				want := doctor.Fail
-				if difference == "none" {
-					want = doctor.OK
-				}
-				if got.Status != want {
-					t.Fatalf("result = %+v, want %s", got, want)
-				}
-				runner.fake.AssertDone(t)
-				for _, call := range runner.fake.Calls() {
-					output := call.Args[len(call.Args)-1]
-					args := []string{"openapi-ts", "--input", "../api/openapi/bundle.gen.yaml", "--output", output}
-					if filepath.Base(output) == "schema.d.ts" {
-						args = []string{"openapi-typescript", "../api/openapi/bundle.gen.yaml", "-o", output}
-					}
-					want := append(append([]string{}, prefix...), args...)
-					if call.Name != name || !reflect.DeepEqual(call.Args, want) || call.Dir != filepath.Join(root, "web") {
-						t.Fatalf("command = %+v, want %s %v in web/", call, name, want)
-					}
-					if !filepath.IsAbs(output) {
-						t.Fatalf("output is relative: %s", output)
-					}
-					if _, err := os.Stat(output); !os.IsNotExist(err) {
-						t.Fatalf("temporary output remains: %v", err)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -241,7 +235,7 @@ func TestToolFailureMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &writingRunner{t: t, root: root}
-	runner.fake.Expect("pnpm", "exec", "openapi-typescript").Return("", "schema generation failed: invalid reference", 1).Fail(&exec.ExitError{Code: 1})
+	runner.fake.Expect("bunx", "--bun", "--no-install", "openapi-typescript").Return("", "schema generation failed: invalid reference", 1).Fail(&exec.ExitError{Code: 1})
 	got := runCheck(t.Context(), &doctor.Context{Root: root, Deps: map[string]any{"runner": runner}})
 	if got.Status != doctor.Fail || !strings.Contains(got.Message, "schema generation failed: invalid reference") || got.Try != "spinup g client" {
 		t.Fatalf("result = %+v", got)

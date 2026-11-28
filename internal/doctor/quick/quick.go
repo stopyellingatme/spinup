@@ -4,11 +4,9 @@ package quick
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,14 +17,12 @@ import (
 	"github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/stackversions"
-	"github.com/stopyellingatme/spinup/internal/webtool"
 )
 
 func init() {
 	for _, check := range []doctor.Check{
 		{ID: "go-version", Title: "Go version", Run: goVersion},
-		{ID: "node-version", Title: "Node version", Run: nodeVersion},
-		{ID: "pnpm", Title: "Web package manager", Run: pnpm},
+		{ID: "bun", Title: "Bun", Run: bun},
 		{ID: "docker", Title: "Docker daemon", Run: docker},
 		{ID: "ports", Title: "Development ports", Run: ports},
 		{ID: "env-file", Title: "Development environment", Run: envFile},
@@ -112,110 +108,38 @@ func goVersion(ctx context.Context, c *doctor.Context) doctor.Result {
 	}
 	return doctor.Result{Status: doctor.OK, Message: output}
 }
-func nodeVersion(ctx context.Context, c *doctor.Context) doctor.Result {
-	if !web(c) {
-		return skip()
-	}
-	lock, _ := manifest.Load(filepath.Join(c.Root, "spinup.lock"))
-	if bunApp(c.Root, lock) {
-		return doctor.Result{Status: doctor.Skip, Message: "bun app: Node is not needed"}
-	}
-	if _, result := runner(c); result.Status == doctor.Fail {
-		return result
-	}
-	output, err := command(ctx, c, "node", "--version")
-	if err != nil || !version(output, "v", 24, 0) {
-		return fail("Node 24 or later is required", "install Node 24 or later and repeat spinup doctor")
-	}
-	return doctor.Result{Status: doctor.OK, Message: output}
-}
 
-func bunApp(root string, lock *manifest.Lock) bool {
-	if webtool.FromLock(lock).Name() == "bun" {
-		return true
-	}
-	_, err := os.Stat(filepath.Join(root, "web", "bun.lock"))
-	return err == nil
-}
-
-func pnpm(ctx context.Context, c *doctor.Context) doctor.Result {
+// bun checks that bun answers from web/ and that its version is at least the
+// floor npm.bun of the stack pins. An older bun can exit 0 from vite build and
+// write no build/index.html, so a version below the floor is a failure.
+func bun(ctx context.Context, c *doctor.Context) doctor.Result {
 	if !web(c) {
 		return skip()
 	}
 	if _, result := runner(c); result.Status == doctor.Fail {
 		return result
 	}
-	lock, err := manifest.Load(filepath.Join(c.Root, "spinup.lock"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fail("cannot read spinup.lock", "repair spinup.lock and repeat spinup doctor")
-	}
-	name := webtool.FromLock(lock).Name()
-	if bunApp(c.Root, lock) {
-		name = "bun"
-	}
-	// Corepack picks the version from the package.json of the working directory.
-	// Ask from web/ so the answer is the version that spinup dev uses.
-	output, err := commandIn(ctx, c, filepath.Join(c.Root, "web"), name, "--version")
+	pin := stackversions.MustLoad().NPM["bun"]
+	hint := `bun upgrade or curl -fsSL https://bun.sh/install | bash -s "bun-v` + pin + `"`
+	output, err := commandIn(ctx, c, filepath.Join(c.Root, "web"), "bun", "--version")
 	if err != nil {
 		if info, statErr := os.Stat(filepath.Join(c.Root, "web")); statErr != nil || !info.IsDir() {
 			return fail("web/ directory is missing", "restore web/ or remove the web pack from spinup.lock")
 		}
-		hint := "run corepack enable pnpm and add the corepack shims to PATH"
-		if name == "bun" {
-			hint = "install bun and add it to PATH"
-		}
-		return fail(name+" is not available on PATH", hint)
+		return fail("bun is not available on PATH", "install bun and add it to PATH")
 	}
-	if name == "bun" {
-		pin := stackversions.MustLoad().NPM["bun"]
-		floor, err := compat.ParseVersion(pin)
-		if err != nil {
-			return fail(fmt.Sprintf("cannot read the bun version floor: %v", err), "reinstall spinup and repeat spinup doctor")
-		}
-		hint := `bun upgrade or curl -fsSL https://bun.sh/install | bash -s "bun-v` + pin + `"`
-		found, err := compat.ParseVersion(output)
-		if err != nil {
-			return fail(fmt.Sprintf("cannot read bun version %q: %v. The required floor is %s", output, err, pin), hint)
-		}
-		if found.Compare(floor) < 0 {
-			return fail(fmt.Sprintf("bun %s is below the required floor %s. Older bun versions can produce an incomplete build", output, pin), hint)
-		}
-	}
-	if name == "pnpm" {
-		if pin := packageManagerPin(c.Root, "pnpm"); pin != "" && output != pin {
-			where := name
-			if path, lookErr := osexec.LookPath(name); lookErr == nil {
-				where = path
-			}
-			return fail(
-				fmt.Sprintf("pnpm %s answered from %s, but web/package.json pins pnpm@%s", output, where, pin),
-				"run corepack enable pnpm, make sure the corepack shims come first on PATH, and repeat spinup doctor")
-		}
-	}
-	return doctor.Result{Status: doctor.OK, Message: name + " " + output}
-}
-
-// packageManagerPin returns the exact version that web/package.json pins for the
-// named tool, or an empty string when the pin is absent or cannot be read.
-// Corepack installs exactly the pinned version, so any other answer means that
-// corepack is not in effect.
-func packageManagerPin(root, tool string) string {
-	data, err := os.ReadFile(filepath.Join(root, "web", "package.json"))
+	floor, err := compat.ParseVersion(pin)
 	if err != nil {
-		return ""
+		return fail(fmt.Sprintf("cannot read the bun version floor: %v", err), "reinstall spinup and repeat spinup doctor")
 	}
-	var pkg struct {
-		PackageManager string `json:"packageManager"`
+	found, err := compat.ParseVersion(output)
+	if err != nil {
+		return fail(fmt.Sprintf("cannot read bun version %q: %v. The required floor is %s", output, err, pin), hint)
 	}
-	if json.Unmarshal(data, &pkg) != nil {
-		return ""
+	if found.Compare(floor) < 0 {
+		return fail(fmt.Sprintf("bun %s is below the required floor %s. Older bun versions can produce an incomplete build", output, pin), hint)
 	}
-	name, rest, ok := strings.Cut(pkg.PackageManager, "@")
-	if !ok || name != tool {
-		return ""
-	}
-	pin, _, _ := strings.Cut(rest, "+")
-	return pin
+	return doctor.Result{Status: doctor.OK, Message: "bun " + output}
 }
 func docker(ctx context.Context, c *doctor.Context) doctor.Result {
 	if enabled(c, "no-infra") {

@@ -89,9 +89,9 @@ func TestSvMigrateMajorBump(t *testing.T) {
 		t.Fatalf("runner calls = %d, want 2 (Apply runs twice)", len(runner.calls))
 	}
 	for _, call := range runner.calls {
-		want := []string{"dlx", "sv@1.1.1", "migrate", "sveltekit-3", "--tasks", "all", "--confirm", "--no-git-check", "--no-install"}
-		if call.Name != "pnpm" || !slices.Equal(call.Args, want) || filepath.Base(call.Dir) != "web" {
-			t.Errorf("command = %s in %s, want pnpm %s in web/", call.String(), call.Dir, strings.Join(want, " "))
+		want := []string{"--bun", "sv@1.1.1", "migrate", "sveltekit-3", "--tasks", "all", "--confirm", "--no-git-check", "--no-install"}
+		if call.Name != "bunx" || !slices.Equal(call.Args, want) || filepath.Base(call.Dir) != "web" {
+			t.Errorf("command = %s in %s, want bunx %s in web/", call.String(), call.Dir, strings.Join(want, " "))
 		}
 	}
 }
@@ -149,7 +149,7 @@ func TestSvMigrateRegistered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changes) != 1 || changes[0].Path != "web" || !strings.Contains(changes[0].Desc, "pnpm dlx sv@1.1.1 migrate sveltekit-3") {
+	if len(changes) != 1 || changes[0].Path != "web" || !strings.Contains(changes[0].Desc, "bunx --bun sv@1.1.1 migrate sveltekit-3") {
 		t.Fatalf("changes = %+v, want one sv migrate run in web", changes)
 	}
 }
@@ -192,7 +192,7 @@ func TestBunSvMigrate(t *testing.T) {
 	want := []string{"--bun", "sv@1.1.1", "migrate", "sveltekit-3", "--tasks", "all", "--confirm", "--no-git-check", "--no-install"}
 	fake.Expect("bunx", want...)
 	m := migrate.SvMigrateWith(stack("2.49.0"), stack("3.0.1"))
-	c := &migrate.Ctx{Root: root, Answers: map[string]any{"package_manager": "bun"}, Runner: &fake}
+	c := &migrate.Ctx{Root: root, Runner: &fake}
 	changes, err := m.Plan(c)
 	if err != nil || len(changes) != 1 || !strings.Contains(changes[0].Desc, "bunx "+strings.Join(want, " ")) {
 		t.Fatalf("plan = %v, %v", changes, err)

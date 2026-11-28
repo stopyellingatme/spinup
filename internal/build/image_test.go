@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	run "github.com/stopyellingatme/spinup/internal/exec"
@@ -50,11 +51,11 @@ func TestBuildImages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(images) != 2 || images[0].Ref != tc.wantRef || images[0].Digest != map[bool]string{true: "sha256:api", false: ""}[tc.push] {
+			if len(images) != 1 || images[0].Ref != tc.wantRef || images[0].Digest != map[bool]string{true: "sha256:api", false: ""}[tc.push] {
 				t.Fatalf("images = %#v", images)
 			}
 			calls := runner.calls
-			if len(calls) != 2 {
+			if len(calls) != 1 {
 				t.Fatalf("calls = %#v", calls)
 			}
 			if !reflect.DeepEqual(calls[0].Args[:len(tc.wantArgs)], tc.wantArgs) {
@@ -66,9 +67,6 @@ func TestBuildImages(t *testing.T) {
 				}
 			} else if !reflect.DeepEqual(calls[0].Args, tc.wantArgs) {
 				t.Fatalf("api args = %#v", calls[0].Args)
-			}
-			if calls[1].Args[5] != "deploy/Dockerfile.web" || calls[1].Args[9] != "PUBLIC_ORIGIN=https://todo.example" || calls[1].Args[len(calls[1].Args)-1] != "web" {
-				t.Fatalf("web args = %#v", calls[1].Args)
 			}
 		})
 	}
@@ -83,29 +81,25 @@ func imageProject(t *testing.T, mod string) string {
 	if err := os.WriteFile(filepath.Join(root, "api", "go.mod"), []byte(mod), 0644); err != nil {
 		t.Fatal(err)
 	}
-	// A web app has deploy/Dockerfile.web. TestBuildImagesAPIOnly removes it.
-	if err := os.MkdirAll(filepath.Join(root, "deploy"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "deploy", "Dockerfile.web"), []byte("FROM scratch\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
 	return root
 }
 
-func TestBuildImagesAPIOnly(t *testing.T) {
+func TestBuildImagesHasNoWebImage(t *testing.T) {
 	t.Parallel()
 	root := imageProject(t, "module github.com/acme/todo/api\n")
-	if err := os.Remove(filepath.Join(root, "deploy", "Dockerfile.web")); err != nil {
-		t.Fatal(err)
-	}
+	writeBuildFile(t, root, "deploy/Dockerfile.web", "FROM scratch\n")
 	images := &metadataRunner{}
 	got, err := BuildImages(t.Context(), images, ImageOptions{Root: root, App: "todo", Tag: "v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].Name != "api" || len(images.calls) != 1 {
-		t.Fatalf("an app without deploy/Dockerfile.web builds only the API image: %+v, %d calls", got, len(images.calls))
+		t.Fatalf("a leftover deploy/Dockerfile.web builds no web image: %+v, %d calls", got, len(images.calls))
+	}
+	_, err = BuildImages(t.Context(), images, ImageOptions{Root: root, App: "todo", Targets: []string{"web"}})
+	var userErr *ui.Error
+	if !errors.As(err, &userErr) || !strings.Contains(userErr.Why, "unknown image target web") || userErr.Try != "pass one of: api" {
+		t.Fatalf("target web: %v", err)
 	}
 }
 
@@ -156,7 +150,7 @@ func TestBuildImagesUnknownTarget(t *testing.T) {
 	root := imageProject(t, "module github.com/acme/todo/api\n")
 	_, err := BuildImages(t.Context(), &metadataRunner{}, ImageOptions{Root: root, App: "todo", Targets: []string{"missing"}, Services: []services.Service{{Name: "ocr"}}})
 	var userErr *ui.Error
-	if !errors.As(err, &userErr) || userErr.Try != "pass one of: api, web, ocr" {
+	if !errors.As(err, &userErr) || userErr.Try != "pass one of: api, ocr" {
 		t.Fatalf("error = %v", err)
 	}
 }

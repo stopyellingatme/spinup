@@ -246,8 +246,8 @@ func TestDepsRefreshesWebLockfile(t *testing.T) {
 			api, web := filepath.Join(s.Worktree, "api"), filepath.Join(s.Worktree, "web")
 			dirs, commands := []string{api, api}, []string{"go mod edit -json", "go mod tidy"}
 			if !conflict {
-				fake.Expect("pnpm", "install", "--lockfile-only", "--prefer-offline", "--ignore-scripts")
-				dirs, commands = append(dirs, web), append(commands, "pnpm install --lockfile-only --prefer-offline --ignore-scripts")
+				fake.Expect("bun", "install", "--lockfile-only")
+				dirs, commands = append(dirs, web), append(commands, "bun install --lockfile-only")
 			}
 			s.To.Version = "0.0.0-dev"
 			if err := phaseDeps(context.Background(), s); err != nil {
@@ -268,7 +268,6 @@ func TestBunLockRefresh(t *testing.T) {
 		t.Run(fmt.Sprintf("conflict=%t/offline=%t", tc.conflict, tc.offline), func(t *testing.T) {
 			t.Parallel()
 			s := phaseStep(t)
-			s.Answers = map[string]any{"package_manager": "bun"}
 			s.Options.Offline = tc.offline
 			dir := filepath.Join(s.Worktree, "web")
 			if err := os.MkdirAll(dir, 0755); err != nil {

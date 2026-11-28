@@ -19,7 +19,9 @@ type ImageOptions struct {
 	Registry                 string
 	Targets                  []string
 	Services                 []services.Service
-	PublicOrigin             string
+	// PublicOrigin is ignored. It was the build argument of the web image,
+	// which ADR 0041 removed. The field stays for the deploy flow.
+	PublicOrigin string
 }
 
 // Image identifies an image and its immutable digest when it was pushed.
@@ -42,13 +44,10 @@ func BuildImages(ctx context.Context, r run.Runner, o ImageOptions) ([]Image, er
 	if err != nil {
 		return nil, buildError(err)
 	}
-	embed := embedsWeb(lock)
+	web := hasWebPack(lock)
 	if len(o.Targets) == 0 {
+		// The api image holds the web app, so there is no web image (ADR 0041).
 		o.Targets = []string{"api"}
-		// The deploy flow uses the same rule: a web image exists only with deploy/Dockerfile.web.
-		if _, err := os.Stat(filepath.Join(o.Root, "deploy", "Dockerfile.web")); err == nil && !embed {
-			o.Targets = append(o.Targets, "web")
-		}
 		for _, service := range o.Services {
 			o.Targets = append(o.Targets, service.Name)
 		}
@@ -77,7 +76,7 @@ func BuildImages(ctx context.Context, r run.Runner, o ImageOptions) ([]Image, er
 	images := make([]Image, 0, len(o.Targets))
 	for _, target := range o.Targets {
 		service, ok := serviceTarget(o.Services, target)
-		if target != "api" && target != "web" && !ok {
+		if target != "api" && !ok {
 			return nil, &ui.Error{What: "Cannot build images", Why: "unknown image target " + target, Try: "pass one of: " + strings.Join(imageTargets(o.Services), ", ")}
 		}
 		name := o.App + "-" + target
@@ -88,7 +87,7 @@ func BuildImages(ctx context.Context, r run.Runner, o ImageOptions) ([]Image, er
 		if o.Push {
 			ref = strings.TrimSuffix(o.Registry, "/") + "/" + owner + "/" + ref
 		}
-		digest, err := buildImage(ctx, r, o, target, ref, embed, kitDir)
+		digest, err := buildImage(ctx, r, o, target, ref, web, kitDir)
 		if err != nil {
 			return nil, err
 		}
@@ -97,18 +96,13 @@ func BuildImages(ctx context.Context, r run.Runner, o ImageOptions) ([]Image, er
 	return images, nil
 }
 
-func buildImage(ctx context.Context, r run.Runner, o ImageOptions, target, ref string, embed bool, kitDir string) (string, error) {
+func buildImage(ctx context.Context, r run.Runner, o ImageOptions, target, ref string, web bool, kitDir string) (string, error) {
 	dockerfile, contextDir := "deploy/Dockerfile."+target, target
 	if service, ok := serviceTarget(o.Services, target); ok {
 		dockerfile, contextDir = services.Dockerfile(service.Name), services.ContextDir(service.Name)
 	}
-	args := []string{"buildx", "build", "--platform", o.Platform, "-f", dockerfile, "-t", ref, "--build-arg"}
-	if target != "web" {
-		args = append(args, "VERSION="+o.Tag)
-	} else {
-		args = append(args, "PUBLIC_ORIGIN="+o.PublicOrigin)
-	}
-	if target == "api" && embed {
+	args := []string{"buildx", "build", "--platform", o.Platform, "-f", dockerfile, "-t", ref, "--build-arg", "VERSION=" + o.Tag}
+	if target == "api" && web {
 		args = append(args, "--build-context", "web=web")
 	}
 	if target == "api" && kitDir != "" {
@@ -155,8 +149,8 @@ func serviceTarget(list []services.Service, name string) (services.Service, bool
 }
 
 func imageTargets(list []services.Service) []string {
-	targets := make([]string, 0, len(list)+2)
-	targets = append(targets, "api", "web")
+	targets := make([]string, 0, len(list)+1)
+	targets = append(targets, "api")
 	for _, service := range list {
 		targets = append(targets, service.Name)
 	}

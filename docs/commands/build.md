@@ -31,8 +31,8 @@ $ spinup build --tag v0.1.0 --dry-run
 go build -trimpath -ldflags '-X main.version=v0.1.0' -o bin/api ./cmd/api
 ```
 
-`--target` picks what to build: `api` (default), `web`, or `all`.
-`spinup build` does not build the `node` web app yet. For that, run `pnpm build` in `web/`.
+`--target` picks what to build: `api` (default) or `all`.
+The API binary holds the web app, so there is no separate `web` target.
 `--target all` builds what spinup can build, and says so:
 
 ```console
@@ -41,25 +41,27 @@ Building available targets: api
 go build -trimpath -ldflags '-X main.version=dev' -o bin/api ./cmd/api
 $ spinup build --target web --dry-run
 Error: Cannot build the web frontend
-  the web pack is not available in this version
+  the API binary holds the web app, so there is no separate web target
   Try: pass --target api
 [exit 1]
 ```
 
-If the app uses `--frontend-mode embed`, the command first builds the web app and copies it into the binary.
-Then one binary holds both the API and the web app. See [Embed mode](../embed.md).
+If the app has a web app, the command first runs `bun install --frozen-lockfile` and `bun --bun run build` in `web/`.
+Then it copies `web/build` into `api/internal/webdist/dist` and builds the binary with the tag `embedweb`.
+One binary holds both the API and the web app. See [Embed mode](../embed.md).
 
 ## Build container images
 
-`--image` builds the images with Docker buildx: the API, the web app, and one for each sidecar service.
-It uses the Dockerfiles in `deploy/` and `services/<name>/`. The order is API, web, then the services in the order of `spinup.toml`.
+`--image` builds the images with Docker buildx: the API, and one for each sidecar service.
+The API image holds the web app. There is no web image.
+It uses the Dockerfiles in `deploy/` and `services/<name>/`. The order is API, then the services in the order of `spinup.toml`.
 
 ```console
 $ spinup build --image --tag v0.1.0 --dry-run | grep -o -- '-t [^ ]*'
 -t todo-api:v0.1.0
 ```
 
-This app has no web app, so the command builds one image.
+This app has no sidecar service, so the command builds one image.
 Without `--push`, the images stay on your machine under names like `todo-api:v0.1.0`, and buildx adds no provenance or SBOM.
 
 Build only some images. Repeat `--target` or separate the names with commas:
@@ -104,7 +106,7 @@ Sign in first with `docker login <registry>`.
 | --- | --- | --- |
 | `--tag <version>` | Set the binary version and the image tag. Default: `dev`. | `--tag v0.1.0` |
 | `--image` | Build container images. | `--image` |
-| `--target <name>` | Pick `api` or `all` for the binary. With `--image`, pick image names. | `--image --target api,web` |
+| `--target <name>` | Pick `api` or `all` for the binary. With `--image`, pick image names: `api` or a service. | `--image --target api,ocr` |
 | `--push` | Push the images, with provenance and an SBOM. | `--image --push` |
 | `--platform <platform>` | Pick the target platform. Default: `linux/amd64`. | `--platform linux/arm64` |
 | `--registry <registry>` | Replace the default `ghcr.io`. | `--registry registry.example.com` |

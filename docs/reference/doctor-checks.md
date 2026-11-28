@@ -62,8 +62,8 @@ If your app uses an [executable plugin](../plugins-exec.md), the plugin can add 
 | --- | --- | --- | --- |
 | [`git-version`](#git-version) | yes | Your Git is version 2.44 or newer. | Git is missing or too old. |
 | [`go-version`](#go-version) | yes | Go is version 1.27 or newer. | Go is missing or too old. |
-| [`node-version`](#node-version) | yes | Node is version 24 or newer. | Node is missing or too old. |
-| [`pnpm`](#pnpm) | yes | The web package manager runs. | `pnpm` or `bun` is not on `PATH`. |
+| [`bun`](#bun) | yes | Bun runs, at the `npm.bun` pin or newer. | `bun` is not on `PATH`, or it is too old. |
+| [`web-server-files`](#web-server-files) | yes | `web/` has no SvelteKit server file. | `web/` has a server file or `web/node-removed/`. |
 | [`docker`](#docker) | yes | The Docker daemon answers. | Docker is not running. |
 | [`ports`](#ports) | yes | The development ports are free. | Another program uses port 8080, or port 5173 for an app with a web app. |
 | [`env-file`](#env-file) | yes | The file `.env` exists. | `.env` is missing. |
@@ -91,15 +91,26 @@ spinup uses Git for upgrades. It needs Git 2.44 or newer.
 The API builds with Go 1.27 or newer.
 **Fix:** install Go from [go.dev](https://go.dev/dl/), then run `spinup doctor` again.
 
-### node-version
+### bun
 
-The web app needs Node 24 or newer. The check skips an app without a web app.
-**Fix:** install Node 24, for example with `nvm install 24`.
+The check runs `bun --version` in `web/`. It skips an app without a web app.
+It fails when bun is older than the `npm.bun` pin of `stackversions.yaml`. An older bun can write an incomplete build.
+**Fix:** run `bun upgrade`, or install the pinned version with the command in the `Try:` line.
 
-### pnpm
+### web-server-files
 
-The check runs `pnpm --version`, or `bun --version` if your app uses Bun. It skips an app without a web app.
-**Fix for pnpm:** run `corepack enable`. **Fix for Bun:** install Bun and add it to `PATH`.
+The Go binary serves the web app as static files, so a SvelteKit server file never runs.
+The check fails when `web/` has one of these:
+
+- `src/hooks.server.ts` or `src/hooks.server.js`
+- `src/instrumentation.server.ts` or `src/instrumentation.server.js`
+- the directory `src/lib/server/`
+- a `+page.server.*`, `+layout.server.*`, or `+server.*` file under `src/routes/`
+- the directory `node-removed/`, where the upgrade puts the server files of an old app
+
+The message lists each path. `adapter-static` cannot run a `+server.*` file, even with `export const prerender = true`.
+The check skips an app without a web app.
+**Fix:** follow the guide `docs/upgrade/remove-node.md`. Move the server code into the Go API, then delete the files.
 
 ### docker
 

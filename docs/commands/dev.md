@@ -32,14 +32,14 @@ Press Ctrl-C to stop. Docker services keep running unless you add `--down`.
 You need these tools. `spinup doctor --quick` checks them, and `spinup dev` runs the same check first.
 
 - Go 1.27 or later
-- Node 24 or later, with pnpm through corepack (or bun, if you chose it)
+- Bun at the `npm.bun` pin of `stackversions.yaml` or later, for an app with a web app
 - Docker
 - On Windows, WSL2. Run the command inside WSL2.
 
 `spinup new` already made your `.env`. If you cloned the app, copy `.env.example` to `.env` first.
 
-On the first start with a web app in `node` mode, the command also installs the web packages.
-It skips the install with `--no-web`, in `embed` mode, or when `web/node_modules` exists.
+On the first start with a web app, the command also runs `bun install --frozen-lockfile` in `web/`.
+It skips the install with `--no-web`, or when `web/node_modules` exists.
 
 ## What starts
 
@@ -47,7 +47,7 @@ It skips the install with `--no-web`, in `embed` mode, or when `web/node_modules
 2. The command applies the pending database migrations.
 3. The API starts under a file watcher, so it rebuilds after a change to a Go file.
 4. The jobs worker starts, if the `jobs` module is on.
-5. The web server starts, if the app has a web app.
+5. The Vite dev server starts as the process `web` with `bun --bun vite dev`, if the app has a web app.
 
 Each process writes lines with its own prefix, such as `api` or `worker`. Add `--no-color` (or set `NO_COLOR`) to turn the prefix colors off.
 If a process crashes, the command restarts it. The wait grows up to five seconds.

@@ -15,13 +15,12 @@ import (
 	"github.com/stopyellingatme/spinup/internal/manifest"
 )
 
-func embedProject(t *testing.T, manager string) string {
+func embedProject(t *testing.T) string {
 	t.Helper()
 	root := imageProject(t, "module github.com/acme/todo/api\n")
 	writeBuildFile(t, root, "spinup.toml", "[app]\nname = 'todo'\n")
 	lock := manifest.New()
-	lock.Answers["frontend_mode"] = "embed"
-	lock.Answers["package_manager"] = manager
+	lock.Packs = []string{"base", "api", "web"}
 	if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +48,7 @@ func TestEmbedImages(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := embedProject(t, "pnpm")
+			root := embedProject(t)
 			runner := &metadataRunner{digest: "sha256:api"}
 			o := ImageOptions{Root: root, App: "todo", Push: tc.push}
 			if tc.explicit {
@@ -91,38 +90,34 @@ func (r *embedRunner) Run(ctx context.Context, c run.Cmd) (run.Result, error) {
 func TestEmbedLocal(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, manager, target, fail string
-		dry                         bool
+		name, target, fail string
+		dry                bool
 	}{
-		{name: "pnpm", manager: "pnpm"}, {name: "bun all", manager: "bun", target: "all"},
-		{name: "dry", manager: "pnpm", dry: true},
-		{name: "install failure", manager: "pnpm", fail: "install"},
-		{name: "web failure", manager: "bun", fail: "web"},
-		{name: "missing output", manager: "pnpm", fail: "copy"},
-		{name: "go failure", manager: "pnpm", fail: "go"},
+		{name: "api"}, {name: "all", target: "all"},
+		{name: "dry", dry: true},
+		{name: "install failure", fail: "install"},
+		{name: "web failure", fail: "web"},
+		{name: "missing output", fail: "copy"},
+		{name: "go failure", fail: "go"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := embedProject(t, tc.manager)
+			root := embedProject(t)
 			writeBuildFile(t, root, "api/internal/webdist/dist/old.js", "stale")
 			if tc.fail != "copy" {
 				writeBuildFile(t, root, "web/build/_app/immutable/start.js", "new asset")
 			}
 			installArgs := []string{"install", "--frozen-lockfile"}
-			webArgs := []string{"build"}
+			webArgs := []string{"--bun", "run", "build"}
 			webDir := filepath.Join(root, "web")
-			if tc.manager == "bun" {
-				installArgs = []string{"install", "--frozen-lockfile"}
-				webArgs = []string{"--bun", "run", "build"}
-			}
 			goArgs := []string{"build", "-tags", "embedweb", "-trimpath", "-ldflags", "-X main.version=v1", "-o", "bin/api", "./cmd/api"}
 			runner := &embedRunner{}
 			if !tc.dry {
-				install := runner.fake.Expect(tc.manager, installArgs...)
+				install := runner.fake.Expect("bun", installArgs...)
 				if tc.fail == "install" {
 					install.Fail(errors.New("install failed"))
 				} else {
-					web := runner.fake.Expect(tc.manager, webArgs...)
+					web := runner.fake.Expect("bun", webArgs...)
 					if tc.fail == "web" {
 						web.Fail(errors.New("web failed"))
 					} else if tc.fail != "copy" {
@@ -175,7 +170,7 @@ func TestEmbedLocal(t *testing.T) {
 				if len(runner.fake.Calls()) != 0 {
 					t.Fatal("dry run executed a command")
 				}
-				for _, want := range []string{"cd web && pnpm install --frozen-lockfile", "cd web && pnpm build", "web/build", "api/internal/webdist/dist", "go build -tags embedweb"} {
+				for _, want := range []string{"cd web && bun install --frozen-lockfile", "cd web && bun --bun run build", "web/build", "api/internal/webdist/dist", "go build -tags embedweb"} {
 					if !strings.Contains(out.String(), want) {
 						t.Errorf("output lacks %q: %s", want, &out)
 					}
@@ -189,43 +184,33 @@ func TestEmbedLocal(t *testing.T) {
 	}
 }
 
-func TestNodeBuildCommands(t *testing.T) {
+func TestAPIOnlyBuildCommands(t *testing.T) {
 	t.Parallel()
-	for _, manager := range []string{"pnpm", "bun"} {
-		t.Run(manager, func(t *testing.T) {
-			t.Parallel()
-			root := embedProject(t, manager)
-			lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			lock.Answers["frontend_mode"] = "node"
-			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
-				t.Fatal(err)
-			}
-			fake := &run.Fake{}
-			want := []string{"build", "-trimpath", "-ldflags", "-X main.version=dev", "-o", "bin/api", "./cmd/api"}
-			fake.Expect("go", want...)
-			if err := Local(t.Context(), Options{Dir: root}, fake); err != nil {
-				t.Fatal(err)
-			}
-			fake.AssertDone(t)
-			if calls := fake.Calls(); len(calls) != 1 || !reflect.DeepEqual(calls[0].Args, want) {
-				t.Fatal(calls)
-			}
-			images := &metadataRunner{}
-			if _, err := BuildImages(t.Context(), images, ImageOptions{Root: root, App: "todo"}); err != nil {
-				t.Fatal(err)
-			}
-			if len(images.calls) != 2 {
-				t.Fatal(images.calls)
-			}
-			for _, c := range images.calls {
-				if slices.Contains(c.Args, "--build-context") {
-					t.Fatal(c)
-				}
-			}
-		})
+	root := embedProject(t)
+	lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock.Packs = []string{"base", "api"}
+	if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
+		t.Fatal(err)
+	}
+	fake := &run.Fake{}
+	want := []string{"build", "-trimpath", "-ldflags", "-X main.version=dev", "-o", "bin/api", "./cmd/api"}
+	fake.Expect("go", want...)
+	if err := Local(t.Context(), Options{Dir: root}, fake); err != nil {
+		t.Fatal(err)
+	}
+	fake.AssertDone(t)
+	if calls := fake.Calls(); len(calls) != 1 || !reflect.DeepEqual(calls[0].Args, want) {
+		t.Fatal(calls)
+	}
+	images := &metadataRunner{}
+	if _, err := BuildImages(t.Context(), images, ImageOptions{Root: root, App: "todo"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(images.calls) != 1 || slices.Contains(images.calls[0].Args, "--build-context") {
+		t.Fatal(images.calls)
 	}
 }
 
@@ -234,7 +219,7 @@ func TestInvalidBuildLock(t *testing.T) {
 	for _, image := range []bool{false, true} {
 		t.Run(map[bool]string{false: "local", true: "image"}[image], func(t *testing.T) {
 			t.Parallel()
-			root := embedProject(t, "pnpm")
+			root := embedProject(t)
 			writeBuildFile(t, root, "spinup.lock", "invalid JSON")
 			fake := &run.Fake{}
 			err := Local(t.Context(), Options{Dir: root, Image: image}, fake)
