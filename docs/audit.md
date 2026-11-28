@@ -12,8 +12,6 @@ Each event records the time, the actor, and the changed fields.
 You get a History page for each audited record, an HTTP endpoint, and an `audit` command.
 The module needs `auth` and the web app. It is off by default.
 
-Embed mode supports the audit module and both audit generators.
-
 Turn it on for a new app:
 
 ```console
@@ -127,10 +125,8 @@ $ go run ./cmd/api audit list --resource legacy_orders --json
 
 ## See history on a page
 
-In embed mode, the History page is a browser page that reads the Go API.
+The History page is a browser page that reads the Go API.
 It uses `+page.ts` and requires JavaScript.
-In node mode, it uses `+page.server.ts` and works without JavaScript.
-Both modes use the same `+page.svelte` view.
 The browser page checks the session and the required roles before it reads history.
 It reads 50 events and uses `before_id` for older events.
 

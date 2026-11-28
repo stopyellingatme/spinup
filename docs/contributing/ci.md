@@ -89,7 +89,7 @@ The test `TestInstallToolsBunGoodChecksum` in `internal/ci` runs the script agai
 
 The action then fills the bun cache with `scripts/ci/warm-cache.sh`.
 The target `bun` installs each `bun.lock` of `testdata/golden` and of `internal/gen/service/templates`.
-The default targets are `go node bun`.
+The default targets are `go bun`.
 The cache key hashes the bun lockfiles, so a lockfile change makes a new cache.
 To warm only the bun cache, run this command:
 

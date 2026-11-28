@@ -42,7 +42,7 @@ Visit [stopyellingatme.github.io/spinup][site] for the tutorial, the guides, and
   unknown fields in a JSON body. Each page of the web app has a Content-Security-Policy header.
 - **Operations in the same tool.** Secrets stay encrypted in git with sops and age. Backups use pgBackRest by
   default. Monitoring runs Grafana, Prometheus, Loki, and Alloy next to the app.
-- **Services in other languages.** A sidecar service in Rust, Python, or Node runs in its own container next
+- **Services in other languages.** A sidecar service in Rust, Python, or Bun runs in its own container next
   to the API. A Python service renders PDF reports.
 - **Guidance for AI agents.** Each new app has an `AGENTS.md` file with the generators, the file classes, and
   a finish checklist. The docs publish an [`llms.txt`][llms] index.
@@ -61,7 +61,7 @@ spinup dev                             # app http://localhost:5173, API http://l
 ```
 
 The first three lines build spinup from source. The build needs Go 1.27 or later, git, and `make`, and a full
-clone with no local changes. `spinup dev` also needs Node 24 or later, pnpm through corepack, and Docker.
+clone with no local changes. `spinup dev` also needs Bun 1.4.2 or later and Docker. spinup needs no Node.
 [Install spinup][install] lists each tool and its version.
 `make install` saves the templates of this build and prints the `SPINUP_TEMPLATES_DIR` value for a later upgrade.
 
@@ -86,15 +86,16 @@ update api/internal/routes/routes_gen.go (managed)
 create api/openapi/paths/todos.yaml (scaffold)
 create api/openapi/schemas/todo.yaml (scaffold)
 update web/src/lib/nav.gen.ts (managed)
-create web/src/routes/todos/+page.server.ts (scaffold)
 create web/src/routes/todos/+page.svelte (scaffold)
-create web/src/routes/todos/[id]/+page.server.ts (scaffold)
+create web/src/routes/todos/+page.ts (scaffold)
 create web/src/routes/todos/[id]/+page.svelte (scaffold)
-create web/src/routes/todos/[id]/edit/+page.server.ts (scaffold)
+create web/src/routes/todos/[id]/+page.ts (scaffold)
 create web/src/routes/todos/[id]/edit/+page.svelte (scaffold)
+create web/src/routes/todos/[id]/edit/+page.ts (scaffold)
 create web/src/routes/todos/fields.svelte (scaffold)
-create web/src/routes/todos/new/+page.server.ts (scaffold)
+create web/src/routes/todos/form.ts (scaffold)
 create web/src/routes/todos/new/+page.svelte (scaffold)
+create web/src/routes/todos/new/+page.ts (scaffold)
 create web/src/routes/todos/schema.ts (scaffold)
 ```
 
@@ -216,7 +217,6 @@ Do not use spinup for these needs:
 - **Several servers or Kubernetes.** spinup deploys to one VM that runs Docker Compose and Caddy.
 - **Another database, another web framework, or an ORM.** The stack is fixed: PostgreSQL through `sqlc`, and SvelteKit.
 - **Native Windows development.** `spinup dev`, `spinup deploy`, and `spinup server` need WSL2.
-- **One binary with sign-in pages.** Embed mode serves the web app from the Go binary. It does not accept the `auth` module yet.
 
 ## Documentation
 
@@ -225,7 +225,7 @@ Do not use spinup for these needs:
 | [Install spinup][install] | the tools that spinup needs, and their versions |
 | [Your first app][first-app] | a tutorial: create an app, run it, add a resource, and limit a page to a role |
 | [Concepts][concepts] | packs, modules, file classes, the lock, the three versions, and a glossary |
-| [Build your app][build] | the web app, sign-in, roles, mail, jobs, audit trail, feature flags, API keys, MCP, billing, live data, sidecar services, PDF reports, embed mode, and plugins |
+| [Build your app][build] | the web app, sign-in, roles, mail, jobs, audit trail, feature flags, API keys, MCP, billing, live data, sidecar services, PDF reports, and plugins |
 | [Deploy][deploy] | DigitalOcean, your own server, Hetzner Cloud with OpenTofu, environments, secrets, and generated CI |
 | [Operate][operate] | monitoring, the operator console, and backups |
 | [Upgrade][upgrade] | the plan, the merge, conflicts, and codemods |
@@ -268,7 +268,7 @@ The API of a package under `kit/x/` can change before 1.0.
 The release configuration signs each binary with cosign and adds an SBOM. No release has used it yet.
 
 spinup runs on Linux and macOS, on amd64 and arm64. On Windows, `spinup dev`, `spinup deploy`, and `spinup server` need WSL2.
-The stack is pinned: Go 1.27, Node 24, SvelteKit 3, Svelte 5, TypeScript 6, Tailwind 4, and PostgreSQL 18.
+The stack is pinned: Go 1.27, Bun 1.4, SvelteKit 3, Svelte 5, TypeScript 6, Tailwind 4, and PostgreSQL 18.
 [Pinned stack][stack] lists each exact version.
 [CHANGELOG.md](CHANGELOG.md) lists what changed, and the [v1.0 checklist][v1] lists what is still open.
 

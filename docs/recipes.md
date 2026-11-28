@@ -130,7 +130,7 @@ $ spinup test --dry-run
 go test ./...
 ```
 
-Remove `--dry-run` to run the Go tests. Run the web tests with `pnpm test` in `web/`. See [Test your app](build/testing.md).
+Remove `--dry-run` to run the Go tests. Run the web tests with `bun --bun run test` in `web/`. See [Test your app](build/testing.md).
 
 ## Database
 

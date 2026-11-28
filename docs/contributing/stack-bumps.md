@@ -6,7 +6,7 @@ nav_order: 5
 
 # Bump the sidecar pins
 
-The sidecar service templates pin their images, crates, Python packages, Node packages, and Bun packages.
+The sidecar service templates pin their images, crates, Python packages, and Bun packages.
 The pins are in `internal/stackversions/stackversions.yaml`.
 The lockfiles are in `internal/gen/service/templates/`: `rust/Cargo.lock`, `python/uv.lock`, `python-pdf/uv.lock`, and `bun/bun.lock`.
 Change them in one commit, with a person who reviews the result.
@@ -17,7 +17,7 @@ A dry run needs none of these tools.
 
 ## Report newer versions
 
-Run the `report` mode. It lists newer versions of the crates, Python packages, Node packages, and Bun packages. For each image, it prints the pinned tag and `manual check`.
+Run the `report` mode. It lists newer versions of the crates, Python packages, and Bun packages. For each image, it prints the pinned tag and `manual check`.
 It writes nothing.
 
 <!-- doctest: skip -->

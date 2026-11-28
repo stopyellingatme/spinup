@@ -24,15 +24,8 @@ make dind
 run.sh: PASS (releases <rel1>, <rel2>, <rel3>, <rel4>, <rel5>, <rel6>)
 ```
 
-To test a full app with the web image, set `DIND_WEB=1`:
-
-```sh
-DIND_WEB=1 bash testdata/dind/run.sh
-```
-
 | Option | Effect |
 | --- | --- |
-| `DIND_WEB=1` | Generate a full app (`api` and `web`). The web image build needs the network. |
 | `DIND_CONSOLE=1` | Run the console stage (`testdata/dind/console.sh`) instead of steps 2 to 8. The app adds the monitoring (lite), backups (pgdump), and console modules. |
 | `DIND_KEEP=1` | Keep the work directory and its logs. The trap still removes the VM. |
 | `GO=<path>` | Use this `go` binary. |
@@ -106,7 +99,7 @@ It checks the route through the published edge port of the VM:
 
 - `GET /svc/echo/healthz` and `GET /svc/echo/info` reach the service in the live color.
 - `GET /svc/echo` answers 308 with the header `Location: /svc/echo/`.
-- `GET /svc/unknown/healthz` and `GET /svc/unknown/info` do not reach the service. They get the web or API fallback.
+- `GET /svc/unknown/healthz` and `GET /svc/unknown/info` do not reach the service. They get the API fallback.
 - After each switch, the file `Caddyfile.d/spinup-services.caddy` in the live Caddy directory is the same as the file of the release.
 - After a rollback, the route answers with the greeting of the old release, and the live file is the file of the old release.
 

@@ -27,7 +27,6 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 ## Build your app
 
 - [The web app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web.md): `spinup new` creates a SvelteKit 3 app in `web/`, unless you pass `--api-only`.
-- [Package manager and API client](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web-variants.md): You choose two tools for the web app when you create it.
 - [Accounts and sign-in](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/auth.md): The `auth` module adds user accounts to your app.
 - [Roles](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/roles.md): Each user has one role, such as `manager` or `staff`.
 - [Sign-in security](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/auth-security.md): The `auth` module is safe by default.
@@ -39,7 +38,6 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Audit trail](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/audit.md): The audit trail answers "who changed this, and when?".
 - [API reference page](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/api-docs.md): Your API serves an interactive reference of its own routes at `/api/docs`.
 - [Test your app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/testing.md): A generated app comes with tests for the API, the web app, and each sidecar service.
-- [Embed mode](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/embed.md): In embed mode, the Go binary serves the API and the web app together.
 - [Plugins](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/plugins.md): A plugin adds your own files and generators to a spinup app.
 - [Web bundle budget](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web-bundle.md): `spinup doctor` measures all client JavaScript and CSS in a completed web build.
 - [Executable plugins](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/plugins-exec.md): An executable plugin is a program that adds generators and `spinup doctor` checks to your app.
@@ -146,10 +144,10 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Release spinup](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/release.md): A CLI release and its kit tag identify the same commit.
 - [v1.0 checklist](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/v1-checklist.md): This page lists what must be true before spinup v1.0, and how to check each item.
 - [Upgrade matrix](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/upgrade-matrix.md): This page has two jobs.
-- [Bump the sidecar pins](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/stack-bumps.md): The sidecar service templates pin their images, crates, Python packages, Node packages, and Bun packages.
+- [Bump the sidecar pins](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/stack-bumps.md): The sidecar service templates pin their images, crates, Python packages, and Bun packages.
 - [Docker-in-Docker deploy suite](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/dind.md): The suite checks `spinup deploy` and `spinup rollback` against a generated app on a containerized VM.
 - [Disaster-recovery drill](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/dr-drill.md): The drill proves that a backup can replace a lost server.
-- [Browser end-to-end suite](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/e2e.md): The suite checks that a user of a generated app can register, log in, keep the session across server-side rendering, use a resource, and log out.
+- [Browser end-to-end suite](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/e2e.md): The suite checks that a user of a generated app can register, log in, keep the session across a reload, use a resource, and log out.
 - [Monitoring stack boot test](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/monitoring-boot.md): The boot test keeps the promise of the monitoring pack: the `lite` profile runs on a VM with 2 GiB of RAM.
 - [Run the DigitalOcean live test](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/do-live-test.md): The script `scripts/do-live-test.sh` repeats the live test of `spinup deploy digital-ocean` on a real account.
 - [DigitalOcean OAuth client](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/digitalocean-client.md): `spinup deploy digital-ocean login` signs in with an OAuth public client that the maintainers registered once.
@@ -157,4 +155,4 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Performance loop](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/performance.md): The performance loop measures spinup and a generated app, and it finds regressions.
 - [CI workflows and their cost](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/ci.md): This page tells you which GitHub Actions workflows run, when they run, and how they keep runner minutes low.
 - [Repository rules](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/repository-rules.md): This page describes the rules that GitHub enforces on the spinup repository.
-- [Testing with bun](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/testing-bun.md): A bun embed app must install, check, test, and build with no Node on `PATH`.
+- [Testing with bun](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/testing-bun.md): A generated web app must install, check, test, and build with no Node on `PATH`.

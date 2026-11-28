@@ -161,7 +161,7 @@ The limit is for each client address. The API must find the true address behind 
 | The TCP peer is trusted | The first `X-Forwarded-For` entry from the right that is not trusted. A client cannot choose this entry. |
 | The peer is loopback | Not limited. `spinup dev`, tests, and health checks use loopback. |
 
-- Caddy replaces `X-Forwarded-For` with the address of its peer. The web service sends the client address to the API in the same header (`ADDRESS_HEADER=X-Forwarded-For` in `deploy/compose.yml`).
+- Caddy replaces `X-Forwarded-For` with the address of its peer. The API reads the client address from that header, because Caddy is a trusted proxy.
 - An IPv4 client has its own bucket. An IPv6 client has a bucket for its /64 network and a bucket for its /48 network. The /48 bucket has 8 times the budget.
 - A trusted proxy that does not tell the client address goes into one shared bucket for each class. The API writes a warning to the log when this happens.
 - An intranet app has private client addresses. Set `AUTH_TRUSTED_PROXIES=172.16.0.0/12` to trust only the Docker networks.
@@ -172,9 +172,8 @@ A CDN sends the client address in a header, and Caddy adds the address of the CD
 
 1. Set `trusted_proxies` in the global options of `deploy/Caddyfile` to the CDN ranges.
 2. Add the CDN ranges to `AUTH_TRUSTED_PROXIES` of the `api` service, for example `private,<CDN ranges>`.
-3. Change `XFF_DEPTH` of the `web` service from `"1"` to `"2"`.
 
-Steps 2 and 3 edit `deploy/compose.yml`. [Deploy to your own server](../deploy.md) shows the Caddy block.
+Step 2 edits `deploy/compose.yml`. [Deploy to your own server](../deploy.md) shows the Caddy block.
 
 ### Limits of the rate limit
 
@@ -245,12 +244,11 @@ $ go run ./cmd/api audit list --resource users --action auth.sign_in --since 202
 $ go run ./cmd/api audit list --resource users --actor operator:ada
 ```
 
-## The reset token in embed mode
+## The reset token
 
 A reset link must not put the token in a place that a server records.
-Node mode serves `/reset/<token>` from the Node server, and the Go API never sees that path.
-In embed mode, one Go binary serves every path, so a path token would reach the access log and the server trace.
-So the embed app passes `auth.WithResetURL(<origin>/reset/confirm)` and `auth.WithResetFragment()`.
+One Go binary serves every path, so a path token would reach the access log and the server trace.
+So the app passes `auth.WithResetURL(<origin>/reset/confirm)` and `auth.WithResetFragment()`.
 The mail link is `<origin>/reset/confirm#<token>`.
 
 - A browser does not send the fragment in a request. No access log, trace, proxy log, or `Referer` header holds the token.

@@ -18,16 +18,16 @@ $ spinup doctor --quick 2>/dev/null | grep mcp-wired
 ok	mcp-wired	mcp wiring is present
 ```
 
-## Embed mode
+## The web app
 
-The `mcp` module works in embed mode and needs `apikeys`.
+The `mcp` module needs `apikeys`.
 The module has no page of its own.
 The Caddy file has a flush block for `/api/mcp`.
 The Vite dev server proxies `/.well-known` for an app with `mcp`.
 
 ## How the endpoint works
 
-The endpoint is `POST /api/mcp`. It is under `/api/`, so Caddy sends it to the Go API in every frontend mode.
+The endpoint is `POST /api/mcp`. It is under `/api/`, so Caddy sends it to the Go API.
 The server is stateless. Each request is one POST, and each answer is one JSON document.
 Any replica can answer any request, so blue/green deploys need no sticky sessions.
 `GET` and `DELETE` on `/api/mcp` answer 405.
@@ -62,7 +62,6 @@ The module adds these files:
 | `api/internal/mcp/server.go` | scaffold | `New`, which makes the server and registers the tools. Change the name, the title, or the instructions here. |
 | `api/internal/mcp/tools_gen.go` | managed | `registerGenerated`, which calls the tools that the generators write. |
 | `api/internal/mcp/whoami.go` | seed | The tool `whoami`. |
-| `web/src/routes/.well-known/oauth-protected-resource/[...path]/+server.ts` | managed | Forwards the metadata request to the API. It is not in embed mode. |
 
 The module also adds these lines to `api/cmd/api/main.go`. The three-way merge adds them to an app that you changed.
 

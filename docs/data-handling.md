@@ -34,13 +34,13 @@ HTTP access logs contain the request path. Do not put secrets or personal data i
 ## Turn telemetry on or off
 
 Telemetry is on only when `OTEL_EXPORTER_OTLP_ENDPOINT` has a value.
-In production, Compose sets it for the API, the web service, and the jobs worker when the app has the `monitoring` module with the profile `lite` or `full`.
+In production, Compose sets it for the API and the jobs worker when the app has the `monitoring` module with the profile `lite` or `full`.
 In development, `spinup dev --lgtm` sets it to `http://localhost:4318`. Without that flag, development sends nothing.
 
 To turn it off, remove the variable from the API and restart. With no endpoint, the app installs no exporter and no background worker.
 Local logs and the default redaction stay active. A signal-specific endpoint alone does not turn kit telemetry on.
 
-Use a Compose override to remove it in production. Edit `deploy/compose.override.yml`, which is a seed file and stays yours. Repeat the setting for `web` and `worker` if you want them silent too:
+Use a Compose override to remove it in production. Edit `deploy/compose.override.yml`, which is a seed file and stays yours. Repeat the setting for `worker` if you want it silent too:
 
 ```yaml
 services:

@@ -209,7 +209,6 @@ An unreadable file stops config loading and reports its path with a `Try:` line.
 Both file forms remove one trailing newline, including CRLF.
 
 This needs no list in `spinup.toml` and no change to `deploy/compose.yml`.
-The web service does not use this rule.
 For a setting that is not a secret, edit `deploy/compose.yml`.
 Then run `spinup eject deploy/compose.yml` before deployment.
 After ejection, you maintain that file yourself.

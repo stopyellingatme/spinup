@@ -118,7 +118,7 @@ Created 1, updated 0 files
 ```
 
 Open `http://localhost:5173/about`. Edit the file and the browser updates at once.
-Add `--server` to also write a `+page.server.ts` file with a `load` function.
+Add `--server` to also write a `+page.ts` file with a `load` function.
 
 ## 5. Sign in and use a role
 
@@ -163,7 +163,7 @@ The API tests need a PostgreSQL database. They start one in Docker, or use the `
 <!-- doctest: skip -->
 ```console
 $ spinup test
-$ cd web && pnpm check
+$ cd web && bun --bun run check
 ```
 
 ## 7. Commit
@@ -198,7 +198,7 @@ $ git commit -m "Add tasks"
 | `/tasks` sends you to `/login` | You are not signed in | Register at `/register`, or sign in |
 | `/reports` shows `403` | Your role is not `manager` | Run `user set-role` as in step 5 |
 | `spinup module add` says the tree is not clean | You have uncommitted changes | Commit or stash them |
-| The generator fails in `pnpm install` | The web packages are missing or `pnpm` is not on `PATH` | Run `corepack enable`, then `spinup g openapi` |
+| The generator fails in `bun install` | The web packages are missing or `bun` is not on `PATH` | Install bun, then run `spinup g openapi` |
 
 ## See also
 

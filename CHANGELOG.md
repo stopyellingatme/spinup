@@ -6,6 +6,21 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and bun is the only JavaScript tool. spinup needs no Node binary at run time, build time, dev time, test time, or in CI. This is a hard cut with no flag alias.
+
+- The flags `--frontend-mode` and `--package-manager` of `spinup new` and `spinup module add` are gone. A call that uses one fails with a `Try:` line that names `docs/upgrade/remove-node.md`.
+- The answers `frontend_mode` and `package_manager` are gone from `spinup.lock`, the questions, and the answers of every pack. A plugin pack that names one in a `when` condition fails with `unknown answer key`. A plugin template that reads one fails with `map has no entry for key`. Delete the use. See [Plugins](docs/plugins.md#removed-answers).
+- A new web app has no `web/pnpm-lock.yaml`, no `web/pnpm-workspace.yaml`, no `deploy/Dockerfile.web`, no `web` container, and no SvelteKit server file (`hooks.server.ts`, `+page.server.ts`, `+layout.server.ts`, `+server.ts`, `src/lib/server/`). The `api` image holds the web app, and Caddy sends every path to the API. `spinup g page --server` and `spinup g resource` write `+page.ts` files that run in the browser.
+- The doctor check `node-version` is gone. The check `pnpm` is now `bun`, and it fails when bun is older than the `npm.bun` pin. The new check `web-server-files` fails when `web/` holds a server file or the folder `web/node-removed/`.
+- `spinup g service --lang node` fails. Use `--lang bun`. An old Node service must move to bun before `spinup ci services` and `spinup ci test-service` accept it.
+- `compat.json` has the key `bun` in place of `node`, and the stack file has no `node` and no `pnpm` pin.
+- Reset links in the form `/reset/<token>` stop working, because the Node server that served them is gone. The new link is `<origin>/reset/confirm#<token>`. A user who holds an old link requests a new one.
+- A rollback to a release that has a `web` container fails before it changes the VM. Pg maintenance, the pg_upgrade flow, and the in-place backup restore also refuse while the live release holds a `web` image. Run `spinup deploy` first.
+- The perf suites no longer measure the Node server. The metrics `web_ssr_rps_page`, `web_ssr_rps_login`, `web_latency_*`, `web_ttfb_page`, `web_idle_rss`, `web_rss_after_load`, `web_start_to_healthz`, and `web_api_requests_per_page` are gone.
+- An existing app that uses Node mode or pnpm stops most commands, until it moves. The commands `spinup upgrade` and `spinup doctor` still run. Run `spinup upgrade`. The codemods `0007_remove_node` and `0008_remove_node_report` drop the answers and move the server files to `web/node-removed/`. Then follow `docs/upgrade/remove-node.md`.
+
 ### Security
 
 - Dependency updates close the Dependabot alerts of 2026-11-25. No spinup code changed.

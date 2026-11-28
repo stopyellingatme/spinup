@@ -212,10 +212,24 @@ Edit `files/note.txt.tmpl`, then run `spinup plugin add` on your app to try it.
 Go files that a generator writes get the standard Go format.
 See [Create a plugin](commands/plugin-new.md) for every flag.
 
+## Removed answers
+
+The answers `frontend_mode` and `package_manager` are gone (ADR 0041).
+Every web app is an embed app that uses bun, so these answers have no meaning.
+A plugin pack no longer receives them.
+
+- A `when` condition that names one of them fails with `unknown answer key`. Delete the condition.
+- A template that reads `.frontend_mode` or `.package_manager` fails with `map has no entry for key`. Delete the use.
+- An old lock can still hold the two keys. The upgrade drops them.
+
+To find out whether the app has a web app, test the answer `api_client` or the list `modules`.
+The guide `docs/upgrade/remove-node.md` explains the move of an existing app.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| A `when` condition fails with `unknown answer key "frontend_mode"` | The plugin reads a removed answer. | Delete the condition. |
 | `plugin add` says the command needs `--trust` | There is no terminal to ask you. | Pass `--trust` after you read the source and hash. |
 | A plugin stops with a hash mismatch | The plugin files changed after approval. | Run `spinup plugin update <name> --trust` after you review them. |
 | The upgrade cannot find the OLD plugin | The cache has no copy of the rendered version. | Follow the `Try:` line, or restore the old version. |

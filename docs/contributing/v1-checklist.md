@@ -42,7 +42,7 @@ A maintainer must do these steps. They need accounts, secrets, or decisions that
 - [x] **The behavior version reaches the app.** `go test ./internal/devloop ./internal/deploy ./internal/project`. See [Behavior versions](../policy/behavior-version.md).
 - [x] **A deprecation window of one minor.** `TestKitAPI` and `TestKitDeprecations` in `internal/apicompat` enforce it.
 - [x] **The upgrade matrix passes.** `go test -race ./internal/upgrade/ -run 'Matrix|LockSchema'` passes for the synthetic corpus. See [Upgrade matrix](upgrade-matrix.md).
-- [x] **`pnpm test` passes in a new app with no test files.** The web `vite.config.js` sets `passWithNoTests: true`.
+- [x] **`bun --bun run test` passes in a new app with no test files.** The web `vite.config.js` sets `passWithNoTests: true`.
 
 ## Order of work
 
