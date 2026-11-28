@@ -30,7 +30,7 @@ from fw.dataset.httpc import Client, sign
 MAX_STATEMENTS = 6
 W1_MAX_BODY = 64  # bytes
 SIZE_TOLERANCE = 0.10  # W2 body size against the reference expect file
-SETTLE_SECONDS = 1.5  # pg_stat_database is flushed late
+SETTLE_SECONDS = 11  # an idle backend publishes its pg_stat_database counters up to 10 s late (runner STATS_SETTLE_S)
 WAL_WRITE_BYTES = 100  # more WAL than this for each request means a write on each request
 CHECKER_XACTS = 4  # psql sessions of the checker between the two reads: x0, WAL, reset, statements
 _SELF = re.compile(r"pg_stat_|pg_stat_statements", re.I)
