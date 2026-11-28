@@ -30,9 +30,7 @@ type Ctx struct {
 	// Lock is the lock of the step. Migrations do not write it; the runner records IDs.
 	// One exception: an After migration that moves a file can remove the orphan entry of that
 	// file from Lock.Orphans, and the Files entry of that file (0008_remove_node_report).
-	// A second exception: when 0002_validation_known_fields rewrites a handler test whose Files
-	// entry hash equals the hash of the old bytes, it sets that entry hash to the hash of the
-	// new bytes.
+	// The upgrade engine refreshes the lock hash of a pristine generator file after a rewrite.
 	Lock *manifest.Lock
 	// Runner runs every subprocess (go, gofmt, and similar).
 	Runner exec.Runner
