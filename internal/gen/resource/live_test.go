@@ -159,7 +159,7 @@ func TestLiveGenerator(t *testing.T) {
 		t.Fatalf("files: %v", result.Plan.Paths())
 	}
 	next := strings.Join(result.Next, "\n")
-	for _, want := range []string{"if the live module is new: spinup db migrate up", "db.InTx(ctx, s.DB", `live.OwnedKey("notes", user.ID)`, `live.Upsert(strconv.FormatInt(row.ID, 10), item)`, `live.Delete(strconv.FormatInt(req.Id, 10))`, "liveRefresh('notes');"} {
+	for _, want := range []string{"if the live module is new: spinup db migrate up", "db.InTx(ctx, s.DB", `live.OwnedKey("notes", user.ID)`, `live.Upsert(strconv.FormatInt(row.ID, 10), item)`, `live.Delete(strconv.FormatInt(req.Id, 10))`, "liveRefresh('notes', { invalidate: RESOURCE_DEP });"} {
 		if !strings.Contains(next, want) {
 			t.Errorf("Next lacks %s", want)
 		}

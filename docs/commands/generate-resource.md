@@ -159,6 +159,25 @@ create api/openapi/schemas/note.yaml (scaffold)
 The web pages are described in [generate page](generate-page.md#pages-for-a-resource).
 If the generator says the app lacks a web file or package, run `spinup upgrade` and run the generator again.
 
+## Regenerate only the pages
+
+Use `--pages-only` to regenerate the pages and the navigation for an existing resource.
+Supply the resource name and its fields again.
+The generator writes no API files and runs no API or client post-step.
+
+| Flag | What it does |
+| --- | --- |
+| `--pages-only` | Regenerate only the resource pages and the navigation. Requires the web app. |
+
+Keep `--role`, `--live`, `--audit`, and `--shared` consistent with the resource.
+Use `--force` to replace pages with different content, as with a full generation.
+You cannot combine `--pages-only` and `--api-only`.
+
+<!-- doctest: skip -->
+```sh
+spinup g resource notes title:string --pages-only --force
+```
+
 ## Add only a table
 
 `spinup g model` writes the migration, the queries, and the OpenAPI schemas, but no routes or handlers.

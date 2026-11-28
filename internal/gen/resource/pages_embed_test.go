@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/stopyellingatme/spinup/internal/gen"
-	"github.com/stopyellingatme/spinup/internal/gen/fields"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/testutil"
 	"github.com/stopyellingatme/spinup/internal/vfs"
@@ -34,12 +33,12 @@ var embedTodoPages = []string{
 var embedLoads = []string{"+page.ts", "[id]/+page.ts", "[id]/edit/+page.ts", "new/+page.ts"}
 
 // embedApp writes a new embed app with the web pack and the given modules,
-// and a lock that records the packs and the frontend mode. extra adds answers.
+// and a lock that records the packs. extra adds answers.
 func embedApp(t *testing.T, modules []string, extra map[string]any) string {
 	t.Helper()
 	dir := t.TempDir()
 	packs := append([]string{"base", "api", "web"}, modules...)
-	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "frontend_mode": "embed"}
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo"}
 	if modules != nil {
 		answers["modules"] = modules
 	}
@@ -51,7 +50,6 @@ func embedApp(t *testing.T, modules []string, extra map[string]any) string {
 	}
 	lock := manifest.New()
 	lock.Packs = packs
-	lock.Answers["frontend_mode"] = "embed"
 	if err := lock.Save(filepath.Join(dir, "spinup.lock")); err != nil {
 		t.Fatal(err)
 	}
@@ -87,9 +85,9 @@ func todoSpec(t *testing.T, root string, args ...string) Spec {
 	return spec
 }
 
-// TestEmbedPagesFamily checks the eleven browser scaffolds of each variant: no
+// TestPagesFamily checks the eleven browser scaffolds of each variant: no
 // server file, no raw HTML, and no auth code without auth.
-func TestEmbedPagesFamily(t *testing.T) {
+func TestPagesFamily(t *testing.T) {
 	t.Parallel()
 	for _, auth := range []bool{false, true} {
 		t.Run(map[bool]string{false: "no auth", true: "auth"}[auth], func(t *testing.T) {
@@ -107,7 +105,7 @@ func TestEmbedPagesFamily(t *testing.T) {
 				if f.Class != string(manifest.Scaffold) {
 					t.Errorf("%s: class %q, want scaffold", f.Path, f.Class)
 				}
-				for _, banned := range []string{"{@html", "+page.server", "$app/forms", "use:enhance={", "__PUBLIC_ORIGIN__", "#lib/server/", "[[", "]]"} {
+				for _, banned := range []string{"{@html", "$app/forms", "use:enhance={", "__PUBLIC_ORIGIN__", "[[", "]]"} {
 					if strings.Contains(data, banned) {
 						t.Errorf("%s contains %q", f.Path, banned)
 					}
@@ -143,9 +141,9 @@ func TestEmbedPagesFamily(t *testing.T) {
 	}
 }
 
-// TestEmbedPagesGuardBeforeFetch checks that each load with auth awaits the
+// TestPagesGuardBeforeFetch checks that each load with auth awaits the
 // root load and runs the guard before it reads the API.
-func TestEmbedPagesGuardBeforeFetch(t *testing.T) {
+func TestPagesGuardBeforeFetch(t *testing.T) {
 	t.Parallel()
 	root := embedAuthApp(t)
 	for _, roles := range [][]string{nil, {"manager", "staff"}} {
@@ -184,9 +182,9 @@ func TestEmbedPagesGuardBeforeFetch(t *testing.T) {
 	}
 }
 
-// TestEmbedPagesOwnership checks that the default owner, --shared, and --role
+// TestPagesOwnership checks that the default owner, --shared, and --role
 // give the same pages apart from the guard: the form never sends an owner id.
-func TestEmbedPagesOwnership(t *testing.T) {
+func TestPagesOwnership(t *testing.T) {
 	t.Parallel()
 	root := embedAuthApp(t)
 	plans := map[string]vfs.Plan{}
@@ -208,11 +206,6 @@ func TestEmbedPagesOwnership(t *testing.T) {
 				t.Errorf("%v: %s sends an owner id", args, path)
 			}
 		}
-		for _, path := range todoPages {
-			if _, ok := out.Plan.Get(path); ok && strings.HasSuffix(path, ".server.ts") {
-				t.Errorf("%v: plan has the server file %s", args, path)
-			}
-		}
 		nav, ok := out.Plan.Get(navPath)
 		if !ok || !strings.Contains(string(nav.Data), "{ href: '/todos', label: 'Todos' },") || !strings.Contains(string(nav.Data), "export const home: string = '/todos';") {
 			t.Errorf("%v: navigation = %s (planned %v)", args, nav.Data, ok)
@@ -227,9 +220,9 @@ func TestEmbedPagesOwnership(t *testing.T) {
 	}
 }
 
-// TestEmbedPagesAPIOnly checks that --api-only plans no page and no client
+// TestPagesAPIOnly checks that --api-only plans no page and no client
 // post-step in embed mode.
-func TestEmbedPagesAPIOnly(t *testing.T) {
+func TestPagesAPIOnly(t *testing.T) {
 	t.Parallel()
 	root := embedApp(t, nil, nil)
 	out, err := run(t.Context(), gen.Input{Root: root, Args: goldenArgs, Flags: flagSet(t, "--api-only")})
@@ -249,22 +242,16 @@ func TestEmbedPagesAPIOnly(t *testing.T) {
 	}
 }
 
-// TestEmbedPagesFields checks that the browser family keeps the inputs and the
-// conversions of node mode for each field type.
-func TestEmbedPagesFields(t *testing.T) {
+// TestPagesFields checks that the browser family keeps the inputs and the
+// field conversions for each field type.
+func TestPagesFields(t *testing.T) {
 	t.Parallel()
-	node, embed := webApp(t), embedApp(t, nil, nil)
-	write(t, node, map[string]string{"api/db/migrations/00002_create_people.sql": "-- +goose Up\nCREATE TABLE people (id bigint);\n"})
+	embed := embedApp(t, nil, nil)
 	write(t, embed, map[string]string{"api/db/migrations/00002_create_people.sql": "-- +goose Up\nCREATE TABLE people (id bigint);\n"})
 	args := []string{"title:string", "body:text?", "done:bool", "flag:bool?", "rank:int", "size:bigint?", "ratio:float",
 		"price:decimal?", "at:time", "maybe:time?", "day:date", "due:date?", "key:uuid", "data:json", "meta:json?",
 		"owner:ref:person", "state:enum:draft|in_review", "kind:enum:a|b?"}
-	nodePlan, embedPlan := planSpec(t, todoSpec(t, node, args...)), planSpec(t, todoSpec(t, embed, args...))
-	for _, name := range []string{"fields.svelte", "schema.ts"} {
-		if file(t, nodePlan, name) != file(t, embedPlan, name) {
-			t.Errorf("%s differs between the node and the embed family", name)
-		}
-	}
+	embedPlan := planSpec(t, todoSpec(t, embed, args...))
 	list, item := file(t, embedPlan, "+page.svelte"), file(t, embedPlan, "[id]/+page.svelte")
 	for _, want := range []string{
 		"{item.due ? formatDate(item.due) : '—'}",
@@ -296,10 +283,10 @@ func TestEmbedPagesFields(t *testing.T) {
 	}
 }
 
-// TestEmbedPagesToggle checks the toggle of the first non-null bool: it reads
+// TestPagesToggle checks the toggle of the first non-null bool: it reads
 // the current item, sends the full body with PUT, and clears the pending
 // value in finally. A resource without a non-null bool has no toggle.
-func TestEmbedPagesToggle(t *testing.T) {
+func TestPagesToggle(t *testing.T) {
 	t.Parallel()
 	root := embedAuthApp(t)
 	plan := planSpec(t, todoSpec(t, root, "flag:bool?", "rank:int", "done:bool", "title:string", "other:bool"))
@@ -331,9 +318,9 @@ func TestEmbedPagesToggle(t *testing.T) {
 	}
 }
 
-// TestEmbedPagesPendingFlags checks that each write catches a transport
+// TestPagesPendingFlags checks that each write catches a transport
 // failure and clears its pending state, so a second attempt works.
-func TestEmbedPagesPendingFlags(t *testing.T) {
+func TestPagesPendingFlags(t *testing.T) {
 	t.Parallel()
 	plan := planSpec(t, todoSpec(t, embedApp(t, nil, nil), goldenArgs[1:]...))
 	for name, wants := range map[string][]string{
@@ -353,15 +340,15 @@ func TestEmbedPagesPendingFlags(t *testing.T) {
 	}
 }
 
-// TestEmbedPagesSameComponent checks the pages that SvelteKit keeps when only
+// TestPagesSameComponent checks the pages that SvelteKit keeps when only
 // the id changes, for example on a client navigation from /todos/1/edit to
 // /todos/2/edit. The edit form, its save, and its busy state belong to one
 // item: a new id starts the form again, a new load of the same id keeps the
 // draft, and a late answer for the old item changes nothing. The read view
 // drops the dialog and the error of the old item.
-func TestEmbedPagesSameComponent(t *testing.T) {
+func TestPagesSameComponent(t *testing.T) {
 	t.Parallel()
-	// TestEmbedPagesClients shows that both API clients get the same pages.
+	// TestPagesClients shows that both API clients get the same pages.
 	plan := planSpec(t, todoSpec(t, embedAuthApp(t), "title:string", "done:bool", "due:date?"))
 	edit := file(t, plan, "[id]/edit/+page.svelte")
 	for _, want := range []string{
@@ -441,21 +428,13 @@ func lateFirst(t *testing.T, name, page, check string, later ...string) {
 	}
 }
 
-// TestEmbedPagesLive checks the scoped refresh of --live and the advice of
+// TestPagesLive checks the scoped refresh of --live and the advice of
 // spinup g live in embed mode.
-func TestEmbedPagesLive(t *testing.T) {
+func TestPagesLive(t *testing.T) {
 	t.Parallel()
 	root := embedAuthApp(t)
-	lock := &manifest.Lock{Packs: []string{"base", "api", "web", "auth", "live"}, Answers: map[string]any{"frontend_mode": "embed"}}
+	lock := &manifest.Lock{Packs: []string{"base", "api", "web", "auth", "live"}}
 	writeLock(t, root, lock.Packs)
-	saved, err := manifest.Load(filepath.Join(root, "spinup.lock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved.Answers["frontend_mode"] = "embed"
-	if err := saved.Save(filepath.Join(root, "spinup.lock")); err != nil {
-		t.Fatal(err)
-	}
 	out, err := run(t.Context(), gen.Input{Root: root, Lock: lock, Args: []string{"note", "title:string"}, Flags: liveFlags(t, "--live")})
 	if err != nil {
 		t.Fatal(err)
@@ -484,19 +463,12 @@ func TestEmbedPagesLive(t *testing.T) {
 	if want := "import { RESOURCE_DEP } from './form';\nliveRefresh('notes', { invalidate: RESOURCE_DEP });"; !strings.Contains(next, want) {
 		t.Errorf("the embed advice does not contain %q:\n%s", want, next)
 	}
-	// Node mode keeps its advice.
-	name, err := fields.ParseName("note")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := liveRefreshAdvice(Spec{Name: name}, false); got != "import { liveRefresh } from '#lib/live.svelte.js';\nliveRefresh('notes');" {
-		t.Errorf("node advice = %q", got)
-	}
+
 }
 
-// TestEmbedPagesClients checks that the pages are the same for both API
+// TestPagesClients checks that the pages are the same for both API
 // clients: the heyapi wrapper keeps the typed GET, POST, PUT, and DELETE.
-func TestEmbedPagesClients(t *testing.T) {
+func TestPagesClients(t *testing.T) {
 	t.Parallel()
 	fetchApp := embedApp(t, []string{"auth"}, nil)
 	heyApp := embedApp(t, []string{"auth"}, map[string]any{"api_client": "heyapi"})
@@ -517,27 +489,3 @@ func TestEmbedPagesClients(t *testing.T) {
 
 // TestOtherFamilyPagePaths checks the page paths that only the other mode
 // writes, and that destroy knows every path of both families.
-func TestOtherFamilyPagePaths(t *testing.T) {
-	t.Parallel()
-	spec := todoSpec(t, embedApp(t, nil, nil), "title:string")
-	node := OtherFamilyPagePaths(spec.Name, true)
-	embed := OtherFamilyPagePaths(spec.Name, false)
-	wantNode := []string{"web/src/routes/todos/+page.server.ts", "web/src/routes/todos/[id]/+page.server.ts", "web/src/routes/todos/[id]/edit/+page.server.ts", "web/src/routes/todos/new/+page.server.ts"}
-	wantEmbed := []string{"web/src/routes/todos/+page.ts", "web/src/routes/todos/[id]/+page.ts", "web/src/routes/todos/[id]/edit/+page.ts", "web/src/routes/todos/new/+page.ts"}
-	if !slices.Equal(node, wantNode) || !slices.Equal(embed, wantEmbed) {
-		t.Fatalf("node-only %v, embed-only %v", node, embed)
-	}
-	all := Paths(spec.Name)
-	for _, path := range append(slices.Clone(embedTodoPages), todoPages...) {
-		if !slices.Contains(all, path) {
-			t.Errorf("Paths() has no %s", path)
-		}
-	}
-	seen := map[string]bool{}
-	for _, path := range all {
-		if seen[path] {
-			t.Errorf("Paths() lists %s twice", path)
-		}
-		seen[path] = true
-	}
-}

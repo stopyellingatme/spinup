@@ -42,6 +42,7 @@ func init() {
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("live", false, "publish live changes (requires the live module)")
 			fs.Bool("mcp", false, "generate typed MCP tools (requires the mcp module)")
+			fs.Bool("pages-only", false, "regenerate only the resource pages and navigation")
 			fs.Bool("api-only", false, "skip the parts that other packs register, such as web pages")
 			fs.Bool("no-tests", false, "skip the handler test file")
 			fs.Bool("shared", false, "share rows between signed-in users (requires auth)")
@@ -73,6 +74,8 @@ type Spec struct {
 	Live bool
 	// Roles are the declared roles that can use the resource.
 	Roles []string
+	// pagesOnly permits the runner to apply the existing page overwrite rules.
+	pagesOnly bool
 	// ownerRefs are the ref fields that must refer to rows of the same user.
 	ownerRefs []ownerRef
 }
@@ -275,6 +278,9 @@ func build(ctx context.Context, in gen.Input, parts []Part) (*gen.Output, error)
 	if err != nil {
 		return nil, err
 	}
+	if Bool(in.Flags, "pages-only") {
+		return buildPagesOnly(ctx, in, spec, parts)
+	}
 	authenticated, err := hasAuth(in.Root)
 	if err != nil {
 		return nil, err
@@ -384,6 +390,45 @@ func build(ctx context.Context, in gen.Input, parts []Part) (*gen.Output, error)
 		return addMCP(spec, in, out)
 	}
 	return out, nil
+}
+
+// buildPagesOnly plans browser files without reading or changing the API configuration.
+func buildPagesOnly(ctx context.Context, in gen.Input, spec Spec, parts []Part) (*gen.Output, error) {
+	if Bool(in.Flags, "api-only") {
+		return nil, fmt.Errorf("cannot use --pages-only with --api-only\nTry: remove one of the flags")
+	}
+	lock, err := manifest.Load(filepath.Join(in.Root, "spinup.lock"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if lock == nil || !slices.Contains(lock.Packs, "web") {
+		return nil, fmt.Errorf("cannot generate pages: this app has no web app\nTry: remove --pages-only")
+	}
+	spec.pagesOnly = true
+	spec.Shared = Bool(in.Flags, "shared")
+	spec.Owned = slices.Contains(lock.Packs, "auth") && !spec.Shared
+	spec.Live = Bool(in.Flags, "live")
+	spec.Roles = commaList(flagString(in.Flags, "role"))
+	spec.Audit.On = (slices.Contains(lock.Packs, "audit") || Bool(in.Flags, "audit")) && !Bool(in.Flags, "no-audit")
+	spec.Audit.HistoryRoles = slices.Clone(spec.Roles)
+	if in.Flags != nil && in.Flags.Changed("history-role") {
+		spec.Audit.HistoryRoles = commaList(flagString(in.Flags, "history-role"))
+	}
+	for _, part := range parts {
+		if part.Name != "pages" {
+			continue
+		}
+		plan, _, err := part.Plan(ctx, spec)
+		if err != nil {
+			return nil, fmt.Errorf("resource part %q: %w", part.Name, err)
+		}
+		plan, err = PlanNav(in.Root, plan, nil)
+		if err != nil {
+			return nil, err
+		}
+		return &gen.Output{Plan: plan}, nil
+	}
+	return nil, fmt.Errorf("cannot generate pages: the pages part is not registered\nTry: use a spinup build with the pages generator")
 }
 
 // loadResourceConfig reads the project configuration or supplies its defaults
