@@ -24,13 +24,9 @@ env:
 
 jobs:
   dind:
-    name: dind (${{ matrix.app }})
+    name: dind
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [api-only, full]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +45,4 @@ jobs:
           go run ./cmd/spinup tools install
           echo "$SPINUP_TOOLS_DIR" >> "$GITHUB_PATH"
       - name: Run the DinD deploy suite
-        env:
-          DIND_WEB: ${{ matrix.app == 'full' && '1' || '' }}
         run: bash testdata/dind/run.sh

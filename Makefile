@@ -6,9 +6,8 @@ SHELL := /bin/bash
 
 # Pinned toolchain: never download a Go toolchain during a build.
 export GOTOOLCHAIN := local
-# Node 24 from Homebrew. The interactive shell "node" is an nvm function that does not work here.
-# scripts/bin holds pnpm (through corepack, pinned in stackversions.yaml).
-export PATH := $(HOME)/.spinup-ci/bin:$(CURDIR)/scripts/bin:/opt/homebrew/opt/node@24/bin:$(PATH)
+# $(HOME)/.spinup-ci/bin holds the pinned bun (scripts/ci/install-tools.sh bun).
+export PATH := $(HOME)/.spinup-ci/bin:$(PATH)
 
 MODULES := . ./kit ./plugin-sdk
 PKGS ?= ./...
@@ -21,6 +20,8 @@ help: ## List the targets
 build: ## Build every module
 	@for m in $(MODULES); do (cd $$m && go build ./...) || exit 1; done
 
+# scripts/ci/nonode holds spies named node, npm, npx, corepack, and pnpm. A test that calls one fails (ADR 0041).
+test: export PATH := $(CURDIR)/scripts/ci/nonode:$(PATH)
 test: ## Unit tests with the race detector (PKGS=./internal/x/... to narrow the root module)
 	@go test -race $(PKGS)
 	@cd kit && go test -race ./...
@@ -61,7 +62,7 @@ e2e: ## Playwright smoke on a generated app with auth (needs DATABASE_URL and th
 	@if [[ -z "$${DATABASE_URL:-}" ]]; then echo "e2e: DATABASE_URL is empty"; echo "Try: export DATABASE_URL=postgres://... (an empty database server you own)"; exit 1; fi
 	@bash testdata/e2e/web/run.sh
 
-dind: ## Docker-in-Docker deploy suite: bootstrap, deploy, auto rollback, rollback, lock, secrets (DIND_WEB=1 adds the web app)
+dind: ## Docker-in-Docker deploy suite: bootstrap, deploy, auto rollback, rollback, lock, secrets
 	@bash testdata/dind/run.sh
 
 tools-check: ## Fail when a required tool is missing or has the wrong version

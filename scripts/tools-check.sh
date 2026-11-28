@@ -26,7 +26,6 @@ need cosign         3.1.3   "cosign version"
 need promtool       3.15.0  "promtool --version"
 need sops           3.13.3  "sops --version"
 need age            1.3.2   "age --version"
-need node           24.0.0  "node --version"
 need bun            1.4.2   "bun --version"
 need docker         27.0.0  "docker version --format '{{.Server.Version}}'"
 

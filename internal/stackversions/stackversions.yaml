@@ -69,7 +69,6 @@ npm:
   svelte-check: 4.7.6
   "@types/bun": 1.4.2                     # types of the bun runtime for vite.config.js and playwright.config.ts; follows the bun pin
   sv: 1.1.1                               # `sv migrate` in upgrade codemods
-  pnpm: 12.11.2
   tailwindcss: 4.3.3
   "@tailwindcss/vite": 4.3.3
   shadcn-svelte: 1.7.0

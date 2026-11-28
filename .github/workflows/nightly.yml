@@ -48,8 +48,6 @@ jobs:
           bun-version: "1.4.2"
       - name: Run the browser end-to-end suite
         env:
-          E2E_PACKAGE_MANAGER: bun
-          E2E_FRONTEND_MODE: embed
           E2E_BROWSERS: all
         run: make e2e
 
