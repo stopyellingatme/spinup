@@ -63,11 +63,11 @@ def _signin(out, result):
             per = run_b.get("app_cpu_s_per_signin")
             rows.append([fw_id, core, _number(first.get("max")), _number(samples.get("p50")), _number(samples.get("max")),
                          _number(run_b.get("signins_per_s")), _number(per * 1000 if per is not None else None),
-                         _number(run_b.get("errors"))])
+                         _number(run_b.get("errors")) + (f" ({run_b['first_error']})" if run_b.get("errors") and run_b.get("first_error") else "")])
     _table(out, ["Framework", "Cores", "First sign-in ms", "Sign-in p50 ms (20)", "Sign-in max ms (20)",
                  "Sign-ins/s (c8)", "App CPU ms/sign-in", "Errors (c8)"], rows)
     out.extend(["Run (a) uses one connection: one first sign-in, five warmups, then 20 samples. "
-                "Run (b) is one closed window at 8 connections with 4 GiB of memory. "
+                "Run (b) is one closed window at 8 connections with 4 GiB of memory. Sign-ins/s counts only the good answers. "
                 "The password hash settings differ between frameworks, so read the hash record of each result.", ""])
 
 

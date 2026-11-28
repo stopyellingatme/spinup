@@ -605,12 +605,19 @@ class Protocol:
         rec = self.window(d, cores, cpus, w, c["id"], None, None, 0, True)
         tail = self.topo.stop_app()
         lg = rec.get("lg") or {}
-        rps = lg.get("rps")
-        cpu_s = rec["facts"].get("app_us_per_req")
+        # Count only the good sign-ins. An app that sheds load (503) answers fast, so rps alone
+        # would show the shed answers as sign-ins.
+        ok_status = [str(x) for x in m["signin"].get("ok_status", [200])]
+        counts = lg.get("status") or {}
+        ok = sum(int(counts.get(code, 0)) for code in ok_status) if counts else lg.get("requests", 0) - (lg.get("errors") or 0)
+        span = lg.get("duration_s") or w["length_s"]
+        app_cores = rec["facts"].get("app_cores")
         return {"status": "run", "app_cpus": cpus, "memory": W3_MEMORY, "seed_env": seed_env, "run_a": run_a,
-                "run_b": {"connections": W3_CONNECTIONS, "length_s": w["length_s"], "signins_per_s": rps,
-                          "app_cpu_s_per_signin": cpu_s / 1e6 if cpu_s is not None else None,
-                          "errors": lg.get("errors"), "window": rec},
+                "run_b": {"connections": W3_CONNECTIONS, "length_s": w["length_s"],
+                          "signins_per_s": round(ok / span, 2) if ok and span else 0.0, "ok": ok,
+                          "answers_per_s": lg.get("rps"), "status": counts,
+                          "app_cpu_s_per_signin": app_cores * span / ok if app_cores is not None and ok else None,
+                          "errors": lg.get("errors"), "first_error": lg.get("first_error"), "window": rec},
                 "hash": d.get("hash") or {}, "log_tail": tail[-10:]}
 
 
