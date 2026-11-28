@@ -274,6 +274,11 @@ class FakeTopo:
     def container_id(self, name):
         return name
 
+    running_names = ["spinup-orch-pg", "fwdev-a-pg", "other"]
+
+    def running(self):
+        return list(self.running_names)
+
     def monitor_samples(self, tail=60):
         return []
 
@@ -350,6 +355,14 @@ class RunTest(unittest.TestCase):
         self.assertEqual(data["W1"]["1"], 45000.0)
         self.assertEqual(data["W2"]["1"], 20000.1)
         self.assertEqual(data["loadgen_open_max"], 30000.0)  # nginx W1 at T1: 60 percent of 50000
+
+    def test_allow_prefix_is_checked_at_each_start(self):
+        docker = FakeDocker()
+        topo = FakeTopo(docker)
+        measure = FakeMeasure(topo, ce.Params.quick(), allow=["spinup-orch-pg"], allow_prefix=["fwdev-"],
+                              relaxed=True, log=lambda s: None, sleep=lambda s: None)
+        measure.run(cores_list=(1,), peers=("go",))
+        self.assertEqual(topo.ups[0][1]["allow"], ["spinup-orch-pg", "fwdev-a-pg"])  # "other" is not allowed
 
     def test_pgbench_runs_once_for_each_core_count_on_seeded_data(self):
         docker, *_ = self.run_all()

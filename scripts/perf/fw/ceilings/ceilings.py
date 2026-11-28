@@ -32,7 +32,7 @@ The file has this form (the key of a core count is a string):
      "loadgen_open_max": <req/s>, "preliminary": <bool>,
      "detail": {"loadgen": {...}, "pgbench": {...}, "body_bytes": {"W1": <n>, "W2": <n>}, ...}}
 
-A run that uses --allow-container, --relaxed, or --quick is a development measurement. The file
+A run that uses --allow-container, --allow-prefix, --relaxed, or --quick is a development measurement. The file
 then has "preliminary": true. The final run uses none of these flags on a quiet machine.
 
 The program uses the Python standard library only. Every docker call goes through fwlib.Docker
@@ -331,8 +331,9 @@ class Measure:
     """Runs the measures on a topology. `topo` is an fwlib.Topology. A test passes a fake."""
 
     def __init__(self, topo, params, allow=(), relaxed=False, verify=True, log=print, sleep=time.sleep,
-                 nginx_ref=NGINX_REF, gate=None):
+                 nginx_ref=NGINX_REF, gate=None, allow_prefix=()):
         self.topo, self.p, self.allow, self.relaxed = topo, params, list(allow), relaxed
+        self.allow_prefix = list(allow_prefix)  # development runs: other lanes start containers at any time
         self.verify, self.log, self.sleep, self.nginx_ref = verify, log, sleep, nginx_ref
         self.gate = gate  # a function that waits for a quiet host, or None
         self.docker = topo.docker
@@ -418,7 +419,11 @@ class Measure:
         """Starts the topology with the peer in the app slot. It calibrates once and reuses the layout."""
         self.topo.down()
         spec = self.peer_spec(peer, cores)
-        session = self.topo.up(cores, allow=self.allow, app_image=spec["image"], app_env=spec["env"],
+        allow = list(self.allow)
+        for name in self.topo.running() if self.allow_prefix else []:
+            if name not in allow and any(name.startswith(p) for p in self.allow_prefix):
+                allow.append(name)
+        session = self.topo.up(cores, allow=allow, app_image=spec["image"], app_env=spec["env"],
                                app_cmd=spec["cmd"], app_binary=spec["binary"], relaxed=self.relaxed,
                                reuse_layout=self.layout_ready)
         self.layout_ready = True
@@ -657,6 +662,9 @@ def build_parser():
     parser.add_argument("--allow-container", action="append", default=[], metavar="NAME",
                         help="a running container that does not share the measured vCPUs (repeatable). "
                              "The result is preliminary")
+    parser.add_argument("--allow-prefix", action="append", default=[], metavar="PREFIX",
+                        help="allow every running container whose name starts with PREFIX, checked at each start "
+                             "(for a development run on a shared machine). The result is preliminary")
     parser.add_argument("--relaxed", action="store_true",
                         help="a failed host state check is a warning. The result is preliminary")
     parser.add_argument("--quick", action="store_true",
@@ -703,9 +711,9 @@ def main(argv=None, docker=None, host=None):
             sample = lambda: fw.sample_host_cpu(host, ncpu, args.vm_process)  # noqa: E731
             gate = lambda: fw.load_gate(sample, log=print)  # noqa: E731
         measure = Measure(topo, params, allow=args.allow_container, relaxed=args.relaxed,
-                          verify=not args.no_verify, gate=gate)
+                          verify=not args.no_verify, gate=gate, allow_prefix=args.allow_prefix)
         results, pgbench = measure.run(cores_list, peers)
-        preliminary = bool(args.allow_container or args.relaxed or args.quick or args.no_verify)
+        preliminary = bool(args.allow_container or args.allow_prefix or args.relaxed or args.quick or args.no_verify)
         data = build_ceilings(
             git_commit(host, topo.repo),
             datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -715,7 +723,8 @@ def main(argv=None, docker=None, host=None):
                    "rules": {"open_loop_step": STEP, "lag_p99_limit_ms": params.lag_limit_ms,
                              "lag_p99_loose_limit_ms": params.lag_loose_ms,
                              "min_achieved": MIN_ACHIEVED, "connections": params.connections},
-                   "allowed_containers": args.allow_container, "quick": args.quick})
+                   "allowed_containers": args.allow_container, "allowed_prefixes": args.allow_prefix,
+                   "quick": args.quick})
     except fw.HarnessError as err:
         topo.down()
         print(f"ceilings.py: {err}", file=sys.stderr)
