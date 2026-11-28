@@ -12,7 +12,7 @@ func TestDeployFilesBackupBackend(t *testing.T) {
 	for _, backend := range []string{"pgdump", "pgbackrest", "walg", ""} {
 		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, true, "")
+			x := newFx(t, "")
 			name := filepath.Join(x.root, "spinup.toml")
 			data, err := os.ReadFile(name)
 			if err != nil {

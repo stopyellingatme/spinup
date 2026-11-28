@@ -14,7 +14,7 @@ import (
 // that the secrets of the environment do not hold (issue #37, review 4).
 func TestPreflightServiceSecretMissing(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	withService(t, x, false)
 	path := filepath.Join(x.root, "spinup.toml")
 	data, err := os.ReadFile(path)

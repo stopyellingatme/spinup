@@ -27,7 +27,7 @@ func (workflow) Plan(out io.Writer, cleanup bool) {
 	if cleanup {
 		steps = append(steps, "Verify the completed upgrade, active data directory, and repository changes", "Remove only the retained old data directory. Never start the old cluster")
 	} else {
-		steps = append(steps, "Build the helper image on the VM from both pinned PostgreSQL images", "Take a full backup with the configured backend", "Save recovery files and the exact backup restore command", "Stop api and web of both colors, then stop postgres", "Initialize the new data directory on the same volume", "Run pg_upgrade --check. Stop on any problem", "Run pg_upgrade --link. Never start the old cluster again", "Switch the PostgreSQL image and PGDATA", "Start postgres and upgrade the pgBackRest stanza, then take a full backup", "Run vacuumdb --all --analyze-in-stages", "Migrate, start the live color, and run the deploy smoke checks", "Commit the printed repository changes before the next deploy", "Retain the old data directory until --cleanup")
+		steps = append(steps, "Build the helper image on the VM from both pinned PostgreSQL images", "Take a full backup with the configured backend", "Save recovery files and the exact backup restore command", "Stop the app services of both colors, then stop postgres", "Initialize the new data directory on the same volume", "Run pg_upgrade --check. Stop on any problem", "Run pg_upgrade --link. Never start the old cluster again", "Switch the PostgreSQL image and PGDATA", "Start postgres and upgrade the pgBackRest stanza, then take a full backup", "Run vacuumdb --all --analyze-in-stages", "Migrate, start the live color, and run the deploy smoke checks", "Commit the printed repository changes before the next deploy", "Retain the old data directory until --cleanup")
 	}
 	for _, step := range steps {
 		fmt.Fprintln(out, "Plan: "+step)
@@ -156,7 +156,7 @@ func (workflow) Execute(ctx context.Context, s *pg.Session) (err error) {
 	if user == "" {
 		return fail("read cluster user", "POSTGRES_USER is missing")
 	}
-	fmt.Fprintln(d.Out, "Stop api and web of both colors, then stop postgres")
+	fmt.Fprintln(d.Out, "Stop the app services of both colors, then stop postgres")
 	stopping = true // A lost SSH response can hide a successful stop.
 	if err = s.StopColors(ctx); err != nil {
 		return err

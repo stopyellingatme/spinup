@@ -193,7 +193,7 @@ func TestRestoreFailureRecovery(t *testing.T) {
 			err := Restore(context.Background(), RestoreOptions{Options: Options{Dir: restoreProject(t), Env: "staging", Remote: vm}, Into: "in-place", IKnow: true, NoSafetyBackup: true,
 				Sleep: func(context.Context, time.Duration) error { return nil }, HTTPGet: func(context.Context, string) (int, []byte, error) { return 503, nil, nil },
 			})
-			want := "api and web are STOPPED"
+			want := "The api containers are STOPPED"
 			if safe {
 				want = "Restarted postgres and the live color"
 			}
@@ -296,7 +296,7 @@ func TestRestoreRecoveryReportsUnconfirmedServices(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			t.Parallel()
 			vm := &remote.Fake{}
-			config := &project.Config{Modules: []string{"web"}}
+			config := &project.Config{Modules: []string{"api"}}
 			s := &Session{Env: Env{App: "todo", Config: config, Remote: cleanupRunner{Runner: vm, t: t}}}
 			rel := deploy.Release{Release: liveRelease, Color: deploy.Green}
 			state := &restoreRemote{postgres: "STOPPED", touched: stage == "stop"}

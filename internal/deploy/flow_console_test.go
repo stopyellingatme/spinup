@@ -77,10 +77,10 @@ func expectConsoleInactive(x *fx) {
 }
 
 func TestConsoleResume(t *testing.T) {
-	images := []Image{{Service: "web", Ref: "todo-web:wrong"}, {Service: "api", Ref: "todo-api:recorded"}}
+	images := []Image{{Service: "ocr", Ref: "todo-ocr:wrong"}, {Service: "api", Ref: "todo-api:recorded"}}
 	for _, last := range []string{"record", "monitoring", "post", "old journal"} {
 		t.Run(last, func(t *testing.T) {
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.Resume = true
 			consoleFixture(t, x, "absent")
 			x.expectLocalGit()
@@ -158,7 +158,7 @@ func TestConsoleResume(t *testing.T) {
 func TestConsoleResumeRecoveryFailure(t *testing.T) {
 	for _, last := range []string{"monitoring", "post"} {
 		t.Run(last, func(t *testing.T) {
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.Resume = true
 			consoleFixture(t, x, "absent")
 			x.d.PostRelease = func() []Hook {
@@ -190,7 +190,7 @@ func TestConsoleResumeRecoveryFailure(t *testing.T) {
 }
 
 func TestConsoleResumeCompletedRejectsOtherSHA(t *testing.T) {
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.Resume = true
 	consoleFixture(t, x, "absent")
 	x.expectLocalGit()
@@ -215,7 +215,7 @@ func TestConsoleResumeCompletedRejectsOtherSHA(t *testing.T) {
 }
 
 func TestConsoleResumeFailureAndRetry(t *testing.T) {
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.Resume = true
 	consoleFixture(t, x, "absent")
 	x.expectLocalGit()
@@ -239,7 +239,7 @@ func TestConsoleResumeFailureAndRetry(t *testing.T) {
 		t.Fatalf("journal = %v", entries)
 	}
 	// Retry the failed step with the same recorded image and existing paths.
-	retry := newFx(t, false, "")
+	retry := newFx(t, "")
 	retry.o.Resume = true
 	consoleFixture(t, retry, "absent")
 	retry.expectLocalGit()
@@ -262,8 +262,8 @@ func TestConsoleResumeFailureAndRetry(t *testing.T) {
 }
 
 func TestConsoleResumeRejectsImages(t *testing.T) {
-	for _, images := range [][]Image{nil, {{Service: "web", Ref: "web:tag"}}, {{Service: "api", Tag: "api:tag"}}, {{Service: "api", Ref: "api:tag"}, {Service: "api", Ref: "api:other"}}, {{Service: "api", Ref: "api:tag;id"}}} {
-		x := newFx(t, false, "")
+	for _, images := range [][]Image{nil, {{Service: "ocr", Ref: "ocr:tag"}}, {{Service: "api", Tag: "api:tag"}}, {{Service: "api", Ref: "api:tag"}, {Service: "api", Ref: "api:other"}}, {{Service: "api", Ref: "api:tag;id"}}} {
+		x := newFx(t, "")
 		consoleFixture(t, x, "absent")
 		l, err := loadConsole(x.root, mustConsoleConfig(t, x.root), projectEnv(), "https://todo.example.com")
 		if err != nil {
@@ -284,7 +284,7 @@ func TestConsoleResumeRejectsImages(t *testing.T) {
 func TestConsoleDeployPreflight(t *testing.T) {
 	for _, name := range []string{"console/compose.console.yml", "console/compose.query.yml", "deploy/Dockerfile.api"} {
 		t.Run(name, func(t *testing.T) {
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			consoleFixture(t, x, "absent")
 			if err := os.WriteFile(filepath.Join(x.root, name), []byte("# missing required instruction\n"), 0644); err != nil {
 				t.Fatal(err)
@@ -300,7 +300,7 @@ func TestConsoleDeployPreflight(t *testing.T) {
 }
 
 func TestConsolePlan(t *testing.T) {
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.Plan = true
 	consoleFixture(t, x, "absent")
 	x.expectLocalGit()
@@ -325,7 +325,7 @@ func TestConsolePlan(t *testing.T) {
 }
 
 func TestConsoleDeployModuleAbsence(t *testing.T) {
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.expectLocalGit()
 	x.d.Dial = func(context.Context, project.Env, bool) (remote.Runner, error) {
 		return nil, errors.New("stop at connect")
@@ -374,7 +374,7 @@ func expectConsoleMonitoring(x *fx, fail bool) {
 func TestConsoleDeployMonitoring(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.Resume = true
 			consoleFixture(t, x, "lite")
 			x.expectLocalGit()
@@ -421,7 +421,7 @@ func TestConsoleDeployMonitoring(t *testing.T) {
 }
 
 func TestConsoleDeployFinalSampleFailure(t *testing.T) {
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.Resume = true
 	consoleFixture(t, x, "absent")
 	x.expectLocalGit()
@@ -452,7 +452,7 @@ func TestConsoleDeployFinalSampleFailure(t *testing.T) {
 }
 
 func TestConsoleDeploy(t *testing.T) {
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	consoleFixture(t, x, "absent")
 	x.expectLocalGit()
 	x.expectConnect()
@@ -481,7 +481,7 @@ func TestConsoleDeploy(t *testing.T) {
 	x.expectSwitch(string(PlaceholderUpstream), Blue, false)
 	x.journal(1)
 	x.journal(1)
-	x.expectSmoke(Blue)
+	x.expectSmoke()
 	x.journal(1)
 	x.journal(1)
 	x.expectRecord("", testRelease+"\n")

@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -47,7 +45,6 @@ type local struct {
 	envFile    EnvFile
 	sha        string
 	secrets    map[string]string
-	web        bool
 	sidecars   []services.Service // the [[services]] of spinup.toml (ADR 0022 §2)
 	backups    bool               // the backups module uses pgBackRest
 	jobs       bool               // the jobs module is on: compose.services.yml also feeds the worker
@@ -160,8 +157,6 @@ func preflight(ctx context.Context, o Options, d Deps, out io.Writer, confirm bo
 		slices.ContainsFunc(l.files, func(file releaseFile) bool { return file.Path == PublicRoutesFile }) {
 		return nil, preflightError("deploy/"+PublicRoutesFile+" is managed for public services", "rename your file in deploy/Caddyfile.d")
 	}
-	_, statErr := os.Stat(filepath.Join(root, "deploy", "Dockerfile.web"))
-	l.web = statErr == nil
 	if l.migrations, err = migrations(root); err != nil {
 		return nil, preflightError(stripTry(err.Error()), "check api/db/migrations")
 	}
@@ -205,10 +200,10 @@ func preflight(ctx context.Context, o Options, d Deps, out io.Writer, confirm bo
 	return l, nil
 }
 
-// targets returns the image targets of the release: api, web when present, then the
+// targets returns the image targets of the release: api, then the
 // sidecar services of spinup.toml. It is the order of the build and of release.json.
 func (l *local) targets() []string {
-	all := ColorServices(l.web, sidecarSpecs(l.sidecars))
+	all := ColorServices(sidecarSpecs(l.sidecars))
 	out := make([]string, len(all))
 	for i, s := range all {
 		out[i] = s.Name
@@ -234,7 +229,7 @@ func sidecarSpecs(list []services.Service) []ReleaseService {
 }
 
 // envPairs returns the variables of the release .env file in a fixed order.
-// Only api, web, and the worker (WORKER_REPLICAS, with the jobs module) read them. compose.services.yml holds the literal values of the
+// Only api and the worker (WORKER_REPLICAS, with the jobs module) read them. compose.services.yml holds the literal values of the
 // sidecar services, because rollback changes only SPINUP_COLOR in .env.
 func (l *local) envPairs(color string, images []Image, uid, gid string) [][2]string {
 	ref := func(service string) string {
@@ -255,7 +250,7 @@ func (l *local) envPairs(color string, images []Image, uid, gid string) [][2]str
 		}
 		return r
 	}
-	builtin := ColorServices(l.web, nil)
+	builtin := ColorServices(nil)
 	pairs := [][2]string{{"SPINUP_COLOR", color}}
 	for _, s := range builtin {
 		pairs = append(pairs, [2]string{strings.ToUpper(s.Name) + "_IMAGE", ref(s.Name)})

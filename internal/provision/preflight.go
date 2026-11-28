@@ -83,10 +83,6 @@ func (r *run) preflight(ctx context.Context) error {
 	if !strings.HasPrefix(r.image, "ubuntu-") {
 		return fail("use the image "+r.image, "the cloud-init template supports Ubuntu images only", "pass --image with an ubuntu-* slug such as "+def.Image)
 	}
-	// Only the web image holds PUBLIC_ORIGIN. An API-only app can reuse its images.
-	if r.o.Deploy.SkipBuild && r.hasWebImage() && r.publicURLWillChange() {
-		return fail("use --skip-build", "the public URL changes, and the web image holds PUBLIC_ORIGIN", "run the command again without --skip-build")
-	}
 	defSize := def.SizeDefault
 	if r.env == DefaultEnvName {
 		defSize = def.SizeProduction
@@ -141,18 +137,6 @@ func first(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// publicURLWillChange reports whether the run changes the public URL.
-func (r *run) publicURLWillChange() bool {
-	want := r.o.PublicURL
-	if want == "" && r.o.Domain != "" {
-		want = "https://" + r.o.Domain
-	}
-	if want == "" {
-		return r.envCfg.PublicURL == ""
-	}
-	return want != r.envCfg.PublicURL
 }
 
 func (r *run) checkTools(ctx context.Context) error {
@@ -419,10 +403,4 @@ func sizeAlternativeTry(sizes []digitalocean.Size, regions []string) string {
 
 func money(monthly, hourly float64) string {
 	return fmt.Sprintf("$%.2f/month ($%.5f/hour)", monthly, hourly)
-}
-
-// hasWebImage reports whether the app builds a web image (deploy/Dockerfile.web).
-func (r *run) hasWebImage() bool {
-	_, err := os.Stat(filepath.Join(r.root, "deploy", "Dockerfile.web"))
-	return err == nil
 }

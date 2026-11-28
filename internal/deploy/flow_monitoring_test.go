@@ -64,7 +64,7 @@ func TestMonitoringPreflight(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			monitoringFixture(t, x, tc.profile, tc.locked, true)
 			x.expectLocalGit()
 			err := x.run()
@@ -139,7 +139,7 @@ func TestMonitoringResume(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.Resume = true
 			if tc.module {
 				monitoringFixture(t, x, tc.profile, tc.profile, tc.compose)
@@ -247,7 +247,7 @@ func TestMonitoringPlan(t *testing.T) {
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.Plan = true
 			if tc.profile != "" {
 				monitoringFixture(t, x, tc.profile, tc.profile, tc.compose)
@@ -430,7 +430,7 @@ func TestMonitoringInvalidFilesAndValues(t *testing.T) {
 	for _, name := range []string{"symlink", "directory", "newline", "missing lock"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			monitoringFixture(t, x, "lite", "lite", true)
 			switch name {
 			case "symlink":

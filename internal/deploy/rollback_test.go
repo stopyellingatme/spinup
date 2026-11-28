@@ -18,7 +18,7 @@ func TestRollbackSequence(t *testing.T) {
 	for _, explicit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "previous", true: "to"}[explicit], func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			currentID := "20261015T090000Z-abcdef012345"
 			current := rollbackSnapshot{Release: Release{Release: currentID, Color: Green, MigrationVersion: "2"}, PreDeployBackupTime: testNow}
 			target := rollbackSnapshot{Release: Release{Release: testRelease, App: "todo", Env: "staging", GitSHA: testSHA, Color: Blue, MigrationVersion: "1", Images: []Image{{Service: "api", Ref: "todo-api:" + testRelease}}}}
@@ -80,7 +80,7 @@ func TestRollbackSequence(t *testing.T) {
 
 func TestRollbackLockContention(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	held, _ := json.Marshal(LockInfo{Owner: "other", Acquired: testNow, TTLSeconds: 3600})
 	x.vm.Expect(lockArgv("/opt/todo/deploy.lock")...).Return("", "exists", 1)
 	x.vm.Expect("sh", "-c").Return(string(held), "", 0)
@@ -95,7 +95,7 @@ func TestRollbackLockContention(t *testing.T) {
 
 func TestRollbackMissingBackupTime(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	writeDBPlan(RollbackOptions{Options: x.o}, "todo", &rollbackSnapshot{})
 	if !strings.Contains(x.errOut.String(), "no pre-deploy backup time") || strings.Contains(x.errOut.String(), "--target=") {
 		t.Fatal(x.errOut.String())
@@ -104,7 +104,7 @@ func TestRollbackMissingBackupTime(t *testing.T) {
 
 func TestRollbackProtectedEnvironment(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	appendFile(t, x.root, "spinup.toml", "protected = true\n")
 	err := Rollback(context.Background(), RollbackOptions{Options: x.o}, x.d)
 	if err == nil || !strings.Contains(err.Error(), "protected environment") || x.dialed != 0 {
@@ -114,7 +114,7 @@ func TestRollbackProtectedEnvironment(t *testing.T) {
 
 func TestReleasesPruneProtectedEnvironment(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	appendFile(t, x.root, "spinup.toml", "protected = true\n")
 	err := Releases(context.Background(), ReleasesOptions{Options: x.o, Action: "prune", Keep: 5}, x.d)
 	if err == nil || !strings.Contains(err.Error(), "protected environment") || x.dialed != 0 {
@@ -124,7 +124,7 @@ func TestReleasesPruneProtectedEnvironment(t *testing.T) {
 
 func TestRollbackSwitchFailureReleasesLock(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	currentID := "20261015T090000Z-abcdef012345"
 	current, _ := json.Marshal(Release{Release: currentID, Color: Green})
 	target, _ := json.Marshal(Release{Release: testRelease, GitSHA: testSHA, Color: Blue})
@@ -162,5 +162,62 @@ func TestRollbackSwitchFailureReleasesLock(t *testing.T) {
 	events := x.journalEvents()
 	if events[len(events)-1] != "rollback-switch:failed" {
 		t.Fatal(events)
+	}
+}
+
+// TestRollbackRefusesWebRelease checks the guard of ADR 0041 §15.2: a release from before
+// the cut has a web image, so the rollback fails in the select step and changes nothing.
+func TestRollbackRefusesWebRelease(t *testing.T) {
+	t.Parallel()
+	x := newFx(t, "")
+	currentID := "20261015T090000Z-abcdef012345"
+	current, _ := json.Marshal(Release{Release: currentID, Color: Green})
+	target, _ := json.Marshal(Release{Release: testRelease, GitSHA: testSHA, Color: Blue, Images: []Image{{Service: "api", Ref: "todo-api:" + testRelease}, {Service: "web", Ref: "todo-web:" + testRelease}}})
+	history, _ := json.Marshal([]ReleaseEntry{{Release: currentID}, {Release: testRelease}})
+	x.expectLock()
+	rollbackStepStart(x)
+	x.vm.Expect("sh", "-c", readRemoteFileScript, "spinup-read", testRoot+"/releases.json").Return(string(history), "", 0)
+	x.expectReadCurrent(string(current))
+	x.vm.Expect("sh", "-c", readRemoteFileScript, "spinup-read", testRelDir+"/release.json").Return(string(target), "", 0)
+	x.vm.Expect("sh", "-c", readRemoteFileScript, "spinup-read", testRoot+"/releases/"+currentID+"/release.json").Return(string(current), "", 0)
+	x.ok("sh", "-c")
+	x.expectUnlockAndClose()
+	err := Rollback(context.Background(), RollbackOptions{Options: x.o}, x.d)
+	want := "cannot roll back to release " + testRelease + ": it has a web container, and this app no longer runs one\nTry: deploy the previous source with the old spinup binary, or deploy a new release with spinup deploy"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	x.vm.AssertDone(t)
+	for _, u := range x.vm.Uploads() {
+		if !strings.HasSuffix(u.Path, "/owner.json") {
+			t.Fatal("the refused rollback uploaded", u.Path)
+		}
+	}
+	for _, call := range x.vm.Calls() {
+		if argv := strings.Join(call.Argv, " "); strings.Contains(argv, rollbackColorScript) || call.Argv[0] == "ln" {
+			t.Fatal("the refused rollback changed the VM:", call.Argv)
+		}
+	}
+	events := x.journalEvents()
+	if events[len(events)-1] != "rollback-select:failed" {
+		t.Fatal(events)
+	}
+	for _, e := range events {
+		if strings.HasPrefix(e, "rollback-configure") {
+			t.Fatal("the configure step ran:", events)
+		}
+	}
+}
+
+// TestRefuseWebRelease checks that a release with only api and sidecar images passes the guard.
+func TestRefuseWebRelease(t *testing.T) {
+	t.Parallel()
+	ok := &rollbackSnapshot{Release: Release{Release: testRelease, Images: []Image{{Service: "api"}, {Service: "ocr"}}}}
+	if err := refuseWebRelease(ok); err != nil {
+		t.Fatal(err)
+	}
+	old := &rollbackSnapshot{Release: Release{Release: testRelease, Images: []Image{{Service: "api"}, {Service: "web"}}}}
+	if err := refuseWebRelease(old); err == nil || !strings.Contains(err.Error(), "\nTry: ") {
+		t.Fatal(err)
 	}
 }

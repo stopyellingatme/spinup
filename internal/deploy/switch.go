@@ -137,14 +137,11 @@ type Service struct {
 // (ADR 0022 §2). Deploy writes it from spinup.toml. It is never a file of deploy/.
 const ServicesComposeFile = "compose.services.yml"
 
-// ColorServices returns the color services of a release, in a fixed order: api, web when
-// the app has it, then the sidecar services with their health paths (ADR 0022 §2).
-// Build, transport, the release .env file, and the readiness checks all use this list.
-func ColorServices(web bool, sidecars []ReleaseService) []Service {
+// ColorServices returns the color services of a release, in a fixed order: api, then the
+// sidecar services with their health paths (ADR 0022 §2). The api image serves the SPA
+// (ADR 0041 §15). Build, transport, the release .env file, and the readiness checks all use this list.
+func ColorServices(sidecars []ReleaseService) []Service {
 	services := []Service{{Name: "api", Port: 8080, Path: "/readyz"}}
-	if web {
-		services = append(services, Service{Name: "web", Port: 3000, Path: "/healthz"})
-	}
 	for _, s := range sidecars {
 		services = append(services, Service{Name: s.Name, Port: s.Port, Path: s.Health})
 	}
@@ -232,7 +229,7 @@ func (s *switcher) defaults() {
 		s.o.Sleep = sleepContext
 	}
 	if len(s.o.Services) == 0 {
-		s.o.Services = ColorServices(false, nil)
+		s.o.Services = ColorServices(nil)
 	}
 	if len(s.o.ComposeFiles) == 0 {
 		s.o.ComposeFiles = ColorComposeFiles(nil)

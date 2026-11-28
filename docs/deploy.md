@@ -76,6 +76,14 @@ Commit your work and run the same command. Each deploy builds a new release.
 | Remove a stale deploy lock | `spinup deploy unlock --force --env staging` |
 
 A rollback switches traffic back. It does not undo database migrations.
+A rollback to a release that has a `web` container fails before it changes the VM. See [the rollback guide](commands/rollback.md#releases-from-before-the-web-container-removal).
+
+### The first deploy after the web container removal
+
+An app made before the removal of Node.js had a `web` container. After the upgrade, the `api` image serves the web app.
+The first deploy after the upgrade starts only the `api` color, `postgres`, and your optional services.
+The old color keeps its `web` container until the next switch removes it.
+The deploy ignores `replicas.web` and `[resources.web]` in the environment file. You can remove them.
 The [deploy guide](commands/deploy.md#reference) has the table of all flags, such as `--allow-dirty`, `--skip-build`, and `--skip-backup`.
 The [rollback guide](commands/rollback.md) covers the rollback.
 
@@ -100,11 +108,11 @@ environments
 postgres
 ```
 
-`compose.dev.yml` and `Dockerfile.api` come from the `api` module. `Dockerfile.web` comes from the `web` module.
+`compose.dev.yml` and `Dockerfile.api` come from the `api` module. `Dockerfile.api` also builds the web app into the API binary, so the app has one image.
 
 | File | Class | Purpose |
 | --- | --- | --- |
-| `deploy/compose.yml` | managed | One version of the app: `api`, `web`, `worker` when jobs are on, and the one-shot `migrate`. |
+| `deploy/compose.yml` | managed | One version of the app: `api`, `worker` when jobs are on, and the one-shot `migrate`. The `api` service also serves the web app. |
 | `deploy/compose.edge.yml` | managed | The parts that never restart on a switch: `caddy` and `postgres`. |
 | `deploy/compose.override.yml` | seed | Your own services. `compose.yml` includes it. |
 | `deploy/Caddyfile` | managed | The site, the security headers, compression, and the routes. |
@@ -187,7 +195,6 @@ The deploy needs two secrets in `secrets/<env>.enc.yaml`:
 
 The deploy mounts `/opt/<app>/secrets` read-only at `/run/secrets` in `api`, `migrate`, and `postgres`.
 The files have mode 0600, so those services and `caddy` run as the deploy user.
-`web` runs as the `node` user of its image.
 See [Secrets](deploy/secrets.md).
 
 ## Jobs worker
@@ -243,16 +250,13 @@ A CDN has public addresses. Without these three steps, all users share the addre
 
    `Caddyfile.d/*.caddy` cannot hold global options.
    `spinup upgrade` shows a conflict in this managed file when the template changes. Keep this block when you resolve it.
-2. In `deploy/compose.yml`, trust the CDN. Add one line to the `environment` of the `api` service, and change `XFF_DEPTH` of the `web` service:
+2. In `deploy/compose.yml`, trust the CDN. Add one line to the `environment` of the `api` service:
 
    ```yaml
    services:
      api:
        environment:
          AUTH_TRUSTED_PROXIES: private,<CDN ranges>
-     web:
-       environment:
-         XFF_DEPTH: "2"
    ```
 
    Do not put these lines in `compose.override.yml`. `compose.yml` includes that file, and Compose rejects a service that both files define.
@@ -266,7 +270,6 @@ For an app secret, run `spinup secrets set NAME --env <env>`.
 Declare its field in the app config struct.
 Then deploy.
 The `api` and `worker` containers read `/run/secrets/NAME` through `config.Load`, without a Compose edit.
-The web service does not use this rule.
 See [Secrets](deploy/secrets.md#read-secrets-in-your-go-code).
 
 ## Hardening
@@ -287,7 +290,7 @@ To check the rendered files by hand:
 <!-- doctest: skip -->
 ```console
 $ cd deploy
-$ SPINUP_COLOR=blue API_IMAGE=todo-api:test WEB_IMAGE=todo-web:test PUBLIC_ORIGIN=https://todo.example.com docker compose -f compose.yml config -q
+$ SPINUP_COLOR=blue API_IMAGE=todo-api:test PUBLIC_ORIGIN=https://todo.example.com docker compose -f compose.yml config -q
 $ PUBLIC_HOST=todo.example.com docker compose -f compose.edge.yml config -q
 ```
 
@@ -313,7 +316,7 @@ The [deploy guide](commands/deploy.md#the-steps-of-a-deploy) lists every step of
 The app runs as the Compose project `<app>-blue` or `<app>-green`. These are the two colors.
 A third project, `<app>`, holds `caddy` and `postgres`, which never restart on a switch.
 The color projects join two networks of that base project:
-`<app>-app` connects Caddy, `api`, and `web`.
+`<app>-app` connects Caddy and `api`.
 `<app>-db` connects Postgres, `api`, and `migrate`. It is internal and has no outbound access.
 
 A switch does these things:
@@ -326,7 +329,7 @@ A switch does these things:
 Caddy reads `upstream.caddy` for the live color. Each route of the Caddyfile imports it with a service and a port:
 
 ```
-handle /api/* {
+handle {
 	import upstream.caddy api 8080
 }
 ```
@@ -334,10 +337,8 @@ handle /api/* {
 The deploy writes `upstream.caddy` and keeps a copy in each release for rollback.
 To add options to the proxy for one route, add a block: `import upstream.caddy api 8080 { ... }`.
 
-`web` uses `API_URL=http://api-<color>:8080` and never `http://api:8080`, because the plain name `api` resolves to both colors during a switch.
-
 `spinup deploy` sets the variables of the Compose files. You never set them by hand:
-`SPINUP_COLOR`, `API_IMAGE`, `WEB_IMAGE`, `PUBLIC_ORIGIN`, `PUBLIC_HOST`, `DEPLOY_UID`, `DEPLOY_GID`, the `*_REPLICAS`, `*_CPUS`, and `*_MEMORY` values from the environment file.
+`SPINUP_COLOR`, `API_IMAGE`, `PUBLIC_ORIGIN`, `PUBLIC_HOST`, `DEPLOY_UID`, `DEPLOY_GID`, the `*_REPLICAS`, `*_CPUS`, and `*_MEMORY` values from the environment file.
 
 For a public route of a sidecar service, the deploy writes a `handle_path` route in `Caddyfile.d/spinup-services.caddy`.
 See [Sidecar services](services.md).

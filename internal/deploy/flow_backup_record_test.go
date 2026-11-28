@@ -89,7 +89,7 @@ func TestBackupSecretsAfterFailedRelease(t *testing.T) {
 
 func testBackupSecretsAfterFailure(t *testing.T, failure string) {
 	t.Helper()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	backupFixture(t, x, "pgbackrest", "posix")
 	x.decrypted["PGBACKREST_REPO1_CIPHER_PASS"] = "credential-A"
 	x.expectLocalGit()
@@ -137,7 +137,7 @@ func testBackupSecretsAfterFailure(t *testing.T, failure string) {
 // TestBackupSecretsResumeUsesUploadedHashes keeps the applied record accurate when local secrets change after upload.
 func TestBackupSecretsResumeUsesUploadedHashes(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	backupFixture(t, x, "pgbackrest", "posix")
 	x.decrypted["PGBACKREST_REPO1_CIPHER_PASS"] = "uploaded-value"
 	uploaded := SecretHashes(x.decrypted)
@@ -195,7 +195,7 @@ func TestBackupSecretsResumeRejectsChangedVMSecrets(t *testing.T) {
 			if change == "invalid checksum" {
 				vm.remoteHashes = "invalid checksum\n"
 			}
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.fill()
 			f := &flow{o: x.o, l: &local{app: "todo", backups: true}, vm: vm, out: &x.out, release: testRelease, backupHashes: wanted}
 			_, err := f.edge(t.Context())
@@ -249,7 +249,7 @@ func TestRemoteBackupSecretHashes(t *testing.T) {
 // TestBackupSecretsEmptyAfterFailedRestart recovers a removed override without any remaining backup secrets.
 func TestBackupSecretsEmptyAfterFailedRestart(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.o.fill()
 	vm := &backupRecordVM{applied: []byte("{}"), failRestart: true}
 	l := &local{app: "todo", backups: true, secrets: map[string]string{"PGBACKREST_REPO1_PATH": "/new-backups"}}

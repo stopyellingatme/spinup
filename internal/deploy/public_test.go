@@ -139,11 +139,8 @@ func TestPublicRoutesCaddy(t *testing.T) {
 				"upstream.caddy": tt.upstream,
 				"Caddyfile": []byte(`:8080 {
 	import Caddyfile.d/*.caddy
-	handle /api/* {
-		import upstream.caddy api 8080
-	}
 	handle {
-		import upstream.caddy web 3000
+		import upstream.caddy api 8080
 	}
 }
 `),

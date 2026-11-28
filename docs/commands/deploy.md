@@ -298,7 +298,7 @@ This table is the full list. The [deploy overview](../deploy/index.md#how-a-depl
 | Step | What it does |
 | --- | --- |
 | `preflight` | Checks the git tree, `spinup check`, `db lint`, the environment, and the secrets. |
-| `build` | Builds the `api` and `web` images. The tag is the release ID. |
+| `build` | Builds the `api` image, which holds the web app, and the images of your sidecar services. The tag is the release ID. |
 | (lock) | Takes the lock on the VM. A held lock gives exit code 5. |
 | `hooks` | Runs pre-deploy hooks. Skips the backup before the first release or when pgBackRest storage hashes changed. |
 | `transport` | Moves the images to the VM. |
@@ -315,8 +315,12 @@ After post completes, deploy forces a console sample after it releases the deplo
 With the console selected, resume validates the recorded release and repeats the journaled monitoring and post steps, including completed releases.
 See [Operator console](../console.md) for installation, access, and delayed samples.
 
-An API-only app serves `/version` on `public_url`.
-In a full app, Caddy sends `/` to the web app, so the `smoke` step asks the API of the new color through the Caddy container.
+The API serves the web app and `/version` on `public_url`, so the `smoke` step requests `/version` on the public URL.
+
+An app made before the removal of Node.js had a `web` container.
+The first deploy after the upgrade starts only the `api` color, `postgres`, and your optional services.
+The old color keeps its `web` container until that switch removes it.
+A later rollback to a release that has a `web` container fails before it changes the VM. See [rollback](rollback.md#releases-from-before-the-web-container-removal).
 
 ## Secrets and files on the VM
 

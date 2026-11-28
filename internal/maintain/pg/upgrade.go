@@ -16,7 +16,6 @@ import (
 	"github.com/stopyellingatme/spinup/internal/deploy"
 	runexec "github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/maintain"
-	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/modules"
 	"github.com/stopyellingatme/spinup/internal/project"
 	"github.com/stopyellingatme/spinup/internal/remote"
@@ -222,13 +221,6 @@ func (u *upgrade) color(args ...string) []string {
 	}
 	return deploy.ComposeArgv(u.cfg.App.Name+"-"+u.rel.Color, u.dir, files, args...)
 }
-func (u *upgrade) services() []string {
-	lock, err := manifest.Load(filepath.Join(u.root, "spinup.lock"))
-	if err == nil && modules.WebEnabled(lock) {
-		return []string{"api", "web"}
-	}
-	return []string{"api"}
-}
 
 // serviceText names what a stop of both color projects stops. It only changes
 // the printed text: the stop itself always acts on the whole color projects.
@@ -236,7 +228,7 @@ func (u *upgrade) serviceText() string {
 	if modules.Enabled(u.cfg, "jobs") || len(u.rel.Services) > 0 || len(u.cfg.Services) > 0 {
 		return "the app services"
 	}
-	return "api and web"
+	return "api"
 }
 
 func (u *upgrade) operationDir() string {

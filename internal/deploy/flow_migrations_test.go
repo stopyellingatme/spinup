@@ -158,7 +158,7 @@ func TestKitPendingOnVM(t *testing.T) {
 
 func TestKitMigrationJournal(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	writeTree(t, x.root, map[string]string{"api/db/kit/00008_flags.sql": "-- +goose Up\nSELECT 1;"})
 	x.expectFirstDeploy(nil, func() { x.expectSSHTransport("todo-api:" + testRelease) })
 	if err := x.run(); err != nil {

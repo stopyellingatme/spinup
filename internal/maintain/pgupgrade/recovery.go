@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"github.com/stopyellingatme/spinup/internal/deploy"
 	"github.com/stopyellingatme/spinup/internal/maintain/pg"
-	"github.com/stopyellingatme/spinup/internal/manifest"
-	"github.com/stopyellingatme/spinup/internal/modules"
 )
 
 const removeUnlinkedScript = pathGuard + `old=$1; new=$2
@@ -67,11 +64,8 @@ func restartOriginal(ctx context.Context, s *pg.Session) error {
 	if rel.Color != deploy.Blue && rel.Color != deploy.Green {
 		return fail("read live color for recovery", "the release color is invalid")
 	}
-	services := []string{"api"}
-	if lock, err := manifest.Load(filepath.Join(d.Root, "spinup.lock")); err == nil && modules.WebEnabled(lock) {
-		services = append(services, "web")
-	}
-	args := deploy.ComposeArgv(d.Config.App.Name+"-"+rel.Color, d.Dir, []string{d.Dir + "/compose.yml"}, append([]string{"start", "--wait"}, services...)...)
+	// The api serves the SPA, so the live color restarts only api (ADR 0041 §9).
+	args := deploy.ComposeArgv(d.Config.App.Name+"-"+rel.Color, d.Dir, []string{d.Dir + "/compose.yml"}, "start", "--wait", "api")
 	_, err = s.Run(ctx, args...)
 	return err
 }

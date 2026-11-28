@@ -26,7 +26,7 @@ Plan: Take the deploy lock
 Plan: Build the helper image on the VM from both pinned PostgreSQL images
 Plan: Take a full backup with the configured backend
 Plan: Save recovery files and the exact backup restore command
-Plan: Stop api and web of both colors, then stop postgres
+Plan: Stop the app services of both colors, then stop postgres
 Plan: Initialize the new data directory on the same volume
 Plan: Run pg_upgrade --check. Stop on any problem
 Plan: Run pg_upgrade --link. Never start the old cluster again

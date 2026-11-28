@@ -15,21 +15,18 @@ import (
 func TestRestoreRecoveryServices(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name                               string
-		web, touched, starting, startFails bool
+		name                          string
+		touched, starting, startFails bool
 	}{
 		{name: "restart untouched"},
 		{name: "print restart", startFails: true},
 		{name: "changed database", touched: true},
-		{name: "partial start", web: true, touched: true, starting: true},
+		{name: "partial start", touched: true, starting: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			vm := &remote.Fake{}
 			cfg := &project.Config{Modules: []string{"jobs"}}
-			if tc.web {
-				cfg.Modules = append(cfg.Modules, "web")
-			}
 			// Use the release record even when the local declaration has no services.
 			rel := deploy.Release{Release: liveRelease, Color: deploy.Blue, Services: []deploy.ReleaseService{{Name: "ocr", Port: 8080, Health: "/healthz"}}}
 			s := &Session{Env: Env{App: "todo", Config: cfg, Remote: vm}}
@@ -55,7 +52,7 @@ func TestRestoreRecoveryServices(t *testing.T) {
 				if !strings.Contains(err.Error(), shellCommand(start)) {
 					t.Fatalf("missing recovery command: %v", err)
 				}
-				if strings.Contains(err.Error(), "api and web") {
+				if strings.Contains(err.Error(), "api containers") {
 					t.Fatalf("incomplete status: %v", err)
 				}
 			}

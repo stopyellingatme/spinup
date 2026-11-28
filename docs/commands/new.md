@@ -210,7 +210,7 @@ If you must edit a managed file, run [`spinup eject`](eject.md) first.
 
 Without `--api-only`, the app gets a SvelteKit 3 app in `web/`.
 It uses Tailwind CSS 4 and the shadcn-svelte components `button`, `card`, `input`, and `label`.
-`deploy/Dockerfile.web` builds the production image.
+`deploy/Dockerfile.api` builds the web app into the production image of the API.
 
 ```console
 $ spinup new shop --module example.com/shop --no-git --non-interactive
