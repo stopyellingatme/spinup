@@ -43,9 +43,12 @@ test_ceilings.py.
 import argparse
 import dataclasses
 import datetime
+import fcntl
 import hashlib
 import json
+import os
 import re
+import signal
 import statistics
 import sys
 import time
@@ -352,6 +355,8 @@ class Measure:
         self.pg_cpus = []
         self.images = {}
         self.sessions = {}
+        # Names of the containers that this run created. Only these are removed (never a general down).
+        self.owned = []
 
     # images
 
@@ -424,16 +429,25 @@ class Measure:
                 "cmd": ["-g", f"worker_processes {cores}; daemon off;"], "env": [], "binary": None}
 
     def start(self, cores, peer):
-        """Starts the topology with the peer in the app slot. It calibrates once and reuses the layout."""
-        self.topo.down()
-        spec = self.peer_spec(peer, cores)
+        """Starts the topology with the peer in the app slot. It calibrates once and reuses the layout.
+
+        The busy check runs first. A refusal removes nothing. Later starts remove only the containers
+        that this run created.
+        """
         allow = list(self.allow)
         for name in self.topo.running() if self.allow_prefix else []:
             if name not in allow and any(name.startswith(p) for p in self.allow_prefix):
                 allow.append(name)
+        if self.owned:
+            self.release()
+        else:
+            self.topo.refuse_if_busy(allow)
+        spec = self.peer_spec(peer, cores)
         session = self.topo.up(cores, allow=allow, app_image=spec["image"], app_env=spec["env"],
                                app_cmd=spec["cmd"], app_binary=spec["binary"], relaxed=self.relaxed,
                                reuse_layout=self.layout_ready)
+        # up() returned, so it created the containers. up() removes them itself when it fails.
+        self.owned = sorted(self.topo.bench_containers())
         self.layout_ready = True
         self.pg_cpus = list(session.get("pg_cpus") or [])
         self.sessions[f"T{cores}-{peer}"] = {k: session.get(k) for k in (
@@ -628,6 +642,23 @@ class Measure:
                 "script": "pgbench.sql", "database": DB_NAME,
                 "note": "pgbench runs inside the PostgreSQL container, so the client uses the same vCPUs"}
 
+    def release(self):
+        """Removes the containers that this run created, and the network when no other container uses it.
+
+        It never removes a container of another session. It does nothing when this run created none.
+        """
+        if not self.owned:
+            return
+        names, self.owned = self.owned, []
+        present = set(self.topo.bench_containers())
+        mine = [n for n in names if n in present]
+        if mine:
+            self.docker("rm", "-f", *mine, check=False)
+        left = [n for n in self.topo.bench_containers()]
+        if not left and fw.NET in self.docker("network", "ls", "--format", "{{.Name}}", check=False).stdout.split():
+            self.docker("network", "rm", fw.NET, check=False)
+        self.log(f"removed {len(mine)} containers of this run" + (f" ({', '.join(mine)})" if mine else ""))
+
     # the whole run
 
     def run(self, cores_list=(1, 2), peers=("go", "nginx")):
@@ -647,7 +678,7 @@ class Measure:
                     if position == 0:
                         pgbench[cores] = self.measure_pgbench(cores)
         finally:
-            self.topo.down()
+            self.release()
         return results, pgbench
 
 
@@ -698,49 +729,111 @@ def parse_list(text, allowed, what):
     return items
 
 
+class Stopped(KeyboardInterrupt):
+    """A SIGTERM or SIGHUP. It takes the path of the interrupt, so the cleanup is the same."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.name = name
+
+
+class WorkLock:
+    """The lock of the work directory. It is the file that fwbench.py locks, so the two programs never overlap.
+
+    It also turns SIGTERM and SIGHUP into an exception, so the cleanup runs.
+    """
+
+    SIGNALS = tuple(getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n))
+
+    def __init__(self, work):
+        self.path = Path(work) / "runner.lock"
+        self.fd = None
+        self.old = {}
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            raise fw.HarnessError("another fwbench program holds the lock",
+                                  f"{self.path} is locked by a running fwbench.py or ceilings.py process",
+                                  "wait for the other program to end, or use another --work directory") from None
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode())
+        self.fd = fd
+        for sig in self.SIGNALS:
+            self.old[sig] = signal.signal(sig, self.on_signal)
+        return self
+
+    @staticmethod
+    def on_signal(signum, _frame):
+        raise Stopped(signal.Signals(signum).name)
+
+    def __exit__(self, *exc):
+        for sig, handler in self.old.items():
+            signal.signal(sig, handler)
+        self.old = {}
+        if self.fd is not None:
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+            os.close(self.fd)
+            self.fd = None
+        return False
+
+
+def measure_all(args, topo, host):
+    """Runs the measures under the work lock. Returns (the ceiling data, preliminary)."""
+    cores_list = [int(c) for c in parse_list(args.cores, ["1", "2"], "cores")]
+    peers = parse_list(args.peers, ["go", "nginx"], "peers")
+    params = Params.quick() if args.quick else Params()
+    if args.repeats:
+        params.repeats = args.repeats
+    if args.duration:
+        params.duration = args.duration
+    if args.lag_limit_ms:
+        params.lag_limit_ms = args.lag_limit_ms
+    gate = None
+    if args.gate:
+        ncpu = int(host("sysctl", "-n", "hw.ncpu").stdout.strip())
+        sample = lambda: fw.sample_host_cpu(host, ncpu, args.vm_process)  # noqa: E731
+        gate = lambda: fw.load_gate(sample, log=print)  # noqa: E731
+    measure = Measure(topo, params, allow=args.allow_container, relaxed=args.relaxed,
+                      verify=not args.no_verify, gate=gate, allow_prefix=args.allow_prefix)
+    try:
+        results, pgbench = measure.run(cores_list, peers)
+    finally:
+        measure.release()
+    preliminary = bool(args.allow_container or args.allow_prefix or args.relaxed or args.quick or args.no_verify)
+    data = build_ceilings(
+        git_commit(host, topo.repo),
+        datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        results, pgbench, preliminary,
+        extra={"images": measure.images, "sessions": measure.sessions,
+               "parameters": dataclasses.asdict(params),
+               "rules": {"open_loop_step": STEP, "lag_p99_limit_ms": params.lag_limit_ms,
+                         "lag_p99_loose_limit_ms": params.lag_loose_ms,
+                         "min_achieved": MIN_ACHIEVED, "connections": params.connections},
+               "allowed_containers": args.allow_container, "allowed_prefixes": args.allow_prefix,
+               "quick": args.quick})
+    return data, preliminary
+
+
 def main(argv=None, docker=None, host=None):
     args = build_parser().parse_args(argv)
     docker = docker or fw.Docker()
     host = host or fw.Cmd()
     topo = fw.Topology(docker, host, work=args.work)
     try:
-        cores_list = [int(c) for c in parse_list(args.cores, ["1", "2"], "cores")]
-        peers = parse_list(args.peers, ["go", "nginx"], "peers")
-        params = Params.quick() if args.quick else Params()
-        if args.repeats:
-            params.repeats = args.repeats
-        if args.duration:
-            params.duration = args.duration
-        if args.lag_limit_ms:
-            params.lag_limit_ms = args.lag_limit_ms
-        gate = None
-        if args.gate:
-            ncpu = int(host("sysctl", "-n", "hw.ncpu").stdout.strip())
-            sample = lambda: fw.sample_host_cpu(host, ncpu, args.vm_process)  # noqa: E731
-            gate = lambda: fw.load_gate(sample, log=print)  # noqa: E731
-        measure = Measure(topo, params, allow=args.allow_container, relaxed=args.relaxed,
-                          verify=not args.no_verify, gate=gate, allow_prefix=args.allow_prefix)
-        results, pgbench = measure.run(cores_list, peers)
-        preliminary = bool(args.allow_container or args.allow_prefix or args.relaxed or args.quick or args.no_verify)
-        data = build_ceilings(
-            git_commit(host, topo.repo),
-            datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            results, pgbench, preliminary,
-            extra={"images": measure.images, "sessions": measure.sessions,
-                   "parameters": dataclasses.asdict(params),
-                   "rules": {"open_loop_step": STEP, "lag_p99_limit_ms": params.lag_limit_ms,
-                             "lag_p99_loose_limit_ms": params.lag_loose_ms,
-                             "min_achieved": MIN_ACHIEVED, "connections": params.connections},
-                   "allowed_containers": args.allow_container, "allowed_prefixes": args.allow_prefix,
-                   "quick": args.quick})
+        with WorkLock(topo.work):
+            data, preliminary = measure_all(args, topo, host)
     except fw.HarnessError as err:
-        topo.down()
         print(f"ceilings.py: {err}", file=sys.stderr)
         return 1
-    except KeyboardInterrupt:
-        topo.down()
-        print("ceilings.py: stopped by the user. Try: run 'topology.py down' to remove every fwbench container",
-              file=sys.stderr)
+    except KeyboardInterrupt as err:
+        what = f"stopped by {err.name}" if isinstance(err, Stopped) else "stopped by the user"
+        print(f"ceilings.py: {what}. The program removed only the containers that it created. "
+              "Try: run 'docker ps -a' and check that no fwbench container is left", file=sys.stderr)
         return 130
     problems = validate_file(data)
     if problems:
