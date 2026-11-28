@@ -115,9 +115,9 @@ Rules for all topologies:
 
 1. The harness calibrates all 10 vCPUs at session start. The calibration is a fixed integer loop of about 1 s, a static Go program, run 5 times, and the median counts.
 2. vCPU 0 and the slowest other vCPU form the system role. vCPU 0 is the default target of device interrupts and timers in Linux. The monitor, the probe, and the setup containers run on the system vCPUs.
-3. The other 8 vCPUs form the pools. The default layout is: app pool 2 vCPUs, PostgreSQL 3 vCPUs, load generator 3 vCPUs.
-4. A vCPU that is more than 5 percent slower than the median of the fast vCPUs does not enter a pool.
-5. If more than 2 vCPUs fail, the session stops. The harness prints the fallback: Docker Desktop with 8 vCPUs, the number of performance cores. The pilot writes the layout of the fallback in an amendment before anybody uses it.
+3. The other 8 vCPUs form the pools. The default layout is: app pool 2 vCPUs, PostgreSQL 3 vCPUs, load generator 3 vCPUs. The harness assigns the vCPU ids in id order after the system vCPUs: first the app pool, then PostgreSQL, then the load generator.
+4. A vCPU that is more than 5 percent slower than the median of all 10 calibration results does not enter a pool.
+5. If a vCPU fails, the load generator pool gives up vCPUs first, then the PostgreSQL pool. The app pool always keeps 2 vCPUs, and PostgreSQL keeps at least 2. If more than 2 vCPUs fail, the session stops. The harness prints the fallback: Docker Desktop with 8 vCPUs, the number of performance cores. The pilot writes the layout of the fallback in an amendment before anybody uses it.
 6. For one core, the app vCPU alternates between the two vCPUs of the app pool from one repeat to the next. The report shows the spread by placement. It flags a framework when its spread by placement is larger than its repeat spread.
 7. The harness runs the calibration on the pool vCPUs before and after every window. It rejects the window when either run differs by more than 5 percent from the session start. It repeats the calibration in the middle and at the end of the session as a drift check.
 8. After each container start, the harness waits until the calibration is within 3 percent of the session start, for at most 10 minutes. The session stops if it does not recover. The minimum pause is a fixed 60 s.
@@ -129,14 +129,14 @@ The runner proves these facts for every window. It reads the counters from the m
 
 1. `cpuset.cpus.effective`, `nproc`, and a 4-thread burn inside a container with the same cpuset. The burn must use 100 percent of N cores and not more.
 2. The calibration before and after the window (section 6, item 7).
-3. The app uses at least 90 percent of its cpuset. The PostgreSQL cpuset and the load generator cpuset stay below 70 percent.
+3. In saturation windows, the app uses at least 90 percent of its cpuset. The PostgreSQL cpuset and the load generator cpuset stay below 70 percent. In open-loop windows, only the 70 percent limits on PostgreSQL and the load generator apply, and the app stays at or below its cpuset.
 4. The non-app share of busy time (user, system, irq, softirq) on the app vCPUs is below 5 percent. The source is `/proc/stat`.
 5. No single PostgreSQL backend uses 100 percent of one vCPU.
 6. Host noise: a sampler reads the host CPU outside the Docker VM each second. A window fails when the value stays above 10 percent for 3 seconds in a row.
 7. Load gate before each window: the host CPU outside the Docker VM stays under 10 percent for 10 s. The runner waits for at most 15 minutes, then it fails the run. The old gate of load1 4.5 is too loose for this study.
 8. Memory: `memory.peak` exists in the VM kernel. If it does not exist, the harness uses a sampler at 100 ms as the fallback.
 
-A window that fails check 3 because of a pool wait or a lock wait is not discarded. The runner keeps it with the label `pool or I/O limited, not CPU bound`. It is not used for a CPU cost claim.
+A saturation window that fails check 3 because of a pool wait or a lock wait is not discarded. The runner keeps it with the label `pool or I/O limited, not CPU bound`. It is not used for a CPU cost claim.
 
 A result at 70 percent or more of a ceiling gets the label `limited by load generator or PostgreSQL`. The ceilings come from issue #83 (section 12).
 
@@ -166,11 +166,9 @@ These contracts bind the units of the foundation step (the load generator, the h
 -c shared_preload_libraries=pg_stat_statements
 -c pg_stat_statements.track=all
 -c pg_stat_statements.track_utility=on
--c max_connections=200
--c shared_buffers=512MB
 ```
 
-3. All other settings stay at the defaults of the image. The result file prints `fsync`, `synchronous_commit`, `wal_level`, and the checkpoint and autovacuum settings, so a reader sees them.
+3. All other settings stay at the defaults of the image. The default `max_connections` of 100 fits the cap of 40 connections for each framework. The result file prints `fsync`, `synchronous_commit`, `wal_level`, and the checkpoint and autovacuum settings, so a reader sees them.
 4. The dataset unit only connects. The monitor session uses a different role. The statement counts exclude that role.
 
 #### 8.4 Cookie file
@@ -215,7 +213,7 @@ The workloads share these rules: HTTP/1.1, keep-alive, 64 connections in saturat
 4. Each object has exactly five fields: `id` (integer), `title` (string), `body` (string of 200 characters), `created_at` and `updated_at` (strings).
 5. The shape is neutral. It does not follow the spinup golden file. The spinup response is checked against the same shape. No framework adapts to a spinup wire format.
 6. A timestamp may use any RFC 3339 form, with any number of fraction digits and any offset. The checker compares timestamps as instants. Key order and whitespace are free.
-7. The body size stays within 10 percent of the median body size of all conformant frameworks.
+7. The body size stays within 10 percent of the reference body size. The reference is the body size of the spinup response in its expect file.
 8. Without a cookie, the app answers 401.
 9. The session store is a table in PostgreSQL. Each framework keeps its own first-party session authentication unchanged. The number of statements can differ.
 10. A framework that runs more than 6 statements for each request fails conformance. A framework that writes on each request (a sliding session update) gets a label.
@@ -247,9 +245,13 @@ The workloads share these rules: HTTP/1.1, keep-alive, 64 connections in saturat
 
 ### 10. Fairness rules
 
-1. One machine, one session for each result, the same Docker Desktop settings, the same PostgreSQL image and settings, the same schema, the same data, and the same load generator build for every framework.
-2. Each framework runs alone on the app vCPUs and in its recommended production mode: no debug mode, no code reload, the production environment variable, eager loading, cached routes and configuration, OPcache on with timestamp validation off, YJIT on, release builds for Rust and Go, and a `mix release` for the BEAM.
-3. The same hot path: no proxy, no TLS, HTTP/1.1, no response compression, request logging at the warn level or off, no tracing, and no telemetry. The default production middleware stack stays in place for every route in every framework. The appendix lists it.
+1. Use one machine and one session for each result. Use the same Docker Desktop settings, PostgreSQL image, settings, schema, data, and load generator build for every framework.
+2. Each framework runs alone on the app vCPUs and in its recommended production mode. The mode has these parts:
+   - no debug mode, no code reload, and the production environment variable
+   - eager loading, and cached routes and configuration
+   - OPcache on with timestamp validation off, and YJIT on
+   - release builds for Rust and Go, and a `mix release` for the BEAM
+3. Use the same hot path: no proxy, no TLS, HTTP/1.1, no response compression, no tracing, and no telemetry. Request logging stays at the warn level or off. The default production middleware stack stays in place for every route. The appendix lists it.
 4. The process model follows the vendor advice for the core count (section 19). The harness sets every count by hand and verifies it inside the container.
 5. The connection budget is a tuning knob with one cap: each framework may use up to 40 PostgreSQL connections in total, at both core counts. The sweep chooses the number. The report prints the real number. A blocking runtime can then fill one core, and the report shows how well each runtime hides database waits. A row that does not reach 90 percent of its cpuset keeps the label `pool or I/O limited` and is not ranked on CPU cost.
 6. Two data paths. The headline row of each framework uses its normal data path: the ORM where the framework has one (ActiveRecord, Eloquent, the Django ORM, Ecto, Lucid, SeaORM, or Pop). Spinup uses `sqlc` and `pgx`, which is its normal path, and the row says so. Each Tier 1 framework also gets a labelled raw SQL row on its own database driver with the same query. For Tier 2 the raw SQL row is optional. The Go control is a raw SQL row by design.
@@ -257,7 +259,7 @@ The workloads share these rules: HTTP/1.1, keep-alive, 64 connections in saturat
 8. Serializer layers (Jbuilder, API Resources, DRF) are not allowed, unless every framework in the table has an equal layer. Each framework uses its plain way: `render json`, `JsonResponse`, or `Jason`.
 9. The password hash follows the two tables of section 9.3. The hash never enters W1 or W2, because the sessions exist before the measured start. A framework that overrides its default hash runs a non-default configuration, and Table 2 shows the default.
 10. Equal tuning effort: the same sweep budget, the same time box, and the same winner rule for every framework, including spinup (section 16). A hand-written part (the session layer of Loco, the whole app of corten, a Node cluster wrapper) is labelled in the table.
-11. The same memory limit for every app container: 2 GiB with no swap. W3 uses 4 GiB. Each runtime gets its recommended memory settings in the sweep (for example the Node heap size, `MALLOC_ARENA_MAX`, jemalloc, `memory_limit`, and the BEAM allocator flags). The report prints them beside the memory numbers.
+11. The same memory limit for every app container: 2 GiB with no swap. W3 uses 4 GiB. Each runtime gets its recommended memory settings in the sweep (for example the Node heap size, `MALLOC_ARENA_MAX`, jemalloc, `memory_limit`, the BEAM allocator flags, and `GOGC` and `GOMEMLIMIT` for the Go rows). The report prints them beside the memory numbers.
 12. The same warm-up rule for all (section 14, item 10). The report shows the time to steady state, because a slow start is a real cost.
 13. A support role must not limit a result without a label (section 7 and section 12).
 14. The omissions are stated. ASP.NET Core and Spring Boot are pending candidates (section 18). The report says that this limits any claim about the field.
@@ -272,7 +274,7 @@ The workloads share these rules: HTTP/1.1, keep-alive, 64 connections in saturat
 | Statements for each request | The delta of `calls` in `pg_stat_statements` for the app role and the run database, divided by the request count. `track_utility` is on, so BEGIN and COMMIT show. `pg_stat_statements_reset` runs before the window. |
 | Transactions, rows, and WAL | Transactions for each request (`pg_stat_database` after a pause of 1.5 s), rows for each request, and WAL bytes for each request (`pg_stat_wal`). A framework that writes on each request gets a label. |
 | Open-loop latency | p50, p90, p99, p99.9 (only with 10,000 samples or more), and the error count, for W2 and W1, at the rates of section 13. The report shows the median of the repeats and the percentiles of the merged histogram. The uncorrected service time is stored and is not in the main table. |
-| Sustainable rate | The highest rate in an open-loop sweep, in steps of 10 percent of the own saturation, where p99 stays under 100 ms and the errors stay at zero. It is part of the headline table, and the limit of 100 ms is written beside it. |
+| Sustainable rate | The highest step of the sustainable-rate sweep (section 14, item 11), in steps of 10 percent of the frozen own saturation, where p99 stays under 100 ms and the errors stay at zero. It comes from one run and the table says so. The limit of 100 ms is written beside it. |
 | Scaling efficiency | The saturation at 2 cores divided by the saturation at 1 core, and the req/s for each core. |
 | Sign-in | The latency of one hash (W3 run a) and the sign-ins for each second at 8 connections (W3 run b). The library, the backend, the version, the parameters, and the CPU-seconds for each sign-in sit beside the number. |
 | Memory | Anon (`memory.stat` anon plus shmem) and `memory.current`. Both are read at idle (2 s after the first healthy answer, after a drop of the VM page cache) and after the warm-up. The report also shows the peak (`memory.peak`, or the maximum of the 100 ms sampler) and the image size. |
@@ -291,16 +293,16 @@ The unit of issue #81 extends `scripts/perf/loadgen` and keeps the Go standard l
 2. A fixed-size histogram (HdrHistogram style, written in the repository) replaces the latency slice. `httptrace` leaves the hot path. The tool sets `GOGC` and a memory limit for itself. It writes the histogram to its output, so the runner can merge the histograms of the repeats.
 3. `-rate R` starts the open-loop mode (section 13).
 4. `-cookie-file` reads the cookie file of section 8.4. `-expect-file` reads the expect file of section 8.5.
-5. A wrapped dialer counts dials, redials after a server close, and connection reuse. The tool records the response framing (content-length or chunked). The window fails when the dials exceed the connections by more than 5, or when server-closed connections exceed 0.5 percent of the requests. Smaller counts are printed and labelled.
+5. A wrapped dialer counts dials, redials after a server close, and connection reuse. The tool records the response framing (content-length or chunked). The window fails when the dials exceed the connections by more than 5 (section 13, item 12 defines the connections in open-loop mode). The window also fails when server-closed connections exceed 0.5 percent of the requests. Smaller counts are printed and labelled.
 6. The old flags, the JSON fields, and the exit codes do not change. The unit adds new fields only. A golden test of the JSON keys guards this.
 7. Saturation mode stays the closed loop with `-c 64`.
-8. Validation: a stub server that stalls for 1 s every 1,000 requests must give a p99.9 of about 1 s in open-loop mode and a low p99.9 in the uncorrected view. The dispatcher must hold 30,000 req/s against a fast stub with low jitter. 30,000 req/s is the highest planned rate.
-9. Cross-check: for at least one framework of each runtime family (Go, Ruby, PHP, Python, BEAM, Node), a saturation run agrees within 5 percent with wrk2 or oha built for linux/arm64. The report publishes the differences. The first cross-check uses spinup. Source of the wrk2 method: https://github.com/giltene/wrk2.
+8. Validation: a stub server that stalls for 1 s every 1,000 requests must give a p99.9 of about 1 s in open-loop mode and a low p99.9 in the uncorrected view. The dispatcher must hold 60,000 req/s against a fast stub with low jitter. This is at least 50 percent of the highest expected W1 saturation. W1 rate B never exceeds the rate that the tool held in this test. If it would, the runner caps the rate and labels the row `rate capped by load generator`.
+9. Cross-check: for at least one framework of each runtime family (Go, Ruby, PHP, Python, BEAM, Node), a saturation run agrees within 5 percent with wrk2 built for linux/arm64. If the difference is larger, the report labels the load generator numbers of that family `cross-check failed`. The report publishes the differences. The first cross-check uses spinup. Source of the wrk2 method: https://github.com/giltene/wrk2.
 
 Ceilings (issue #83):
-1. Run the load generator against a static server that answers a fixed 15 KB body. Use a plain Go server and an Nginx container as two peers. Measure the ceiling in saturation mode and the highest open-loop rate with a low jitter.
+1. Run the load generator against a static server twice. The W1 ceiling uses a body of at most 64 bytes. The W2 ceiling uses a body of the W2 size (about 15 KB). Use a plain Go server and an Nginx container as two peers. Measure the ceiling in saturation mode and the highest open-loop rate with a low jitter.
 2. Run `pgbench` with a custom script of the two W2 queries (the session lookup and the list of 50 rows) at 40 clients on the PostgreSQL vCPUs. Record the transaction rate and the CPU use.
-3. Write both ceilings as W1 and W2 req/s in the result file and the report, for T1 and T2.
+3. Write both ceilings as W1 and W2 req/s in the result file and the report, for T1 and T2. Write the body size beside each ceiling.
 4. The labelling rule of section 7 uses these ceilings.
 
 ### 13. Open-loop method and rates
@@ -313,12 +315,13 @@ Ceilings (issue #83):
 6. The runner merges the histograms of the repeats. It reports the percentiles of the merged histogram beside the median of the repeats.
 7. Window length: an open-loop window lasts `max(30 s, 30,000 / rate)` and at most 120 s. At a rate of 83 req/s or less, a window of 120 s has fewer than 10,000 samples, so the report shows no p99.9.
 8. Rates:
-   - Rate A is one frozen common rate for each workload (W1 and W2) and each core count. It is 50 percent of the lowest pilot saturation of spinup and the Tier 1 frameworks that passed conformance, rounded down to 50 req/s. The amendment of the pilot writes the four values.
+   - Rate A is one frozen common rate for W2 and each core count. It is 50 percent of the lowest pilot saturation of spinup and the Tier 1 frameworks that passed conformance, rounded down to 50 req/s. The amendment of the pilot writes the two values.
    - Rate B is 50 percent of the own saturation of the framework.
    - Rate C is 80 percent of the own saturation of the framework. It is required.
-9. Two-pass method: the runner measures the saturation of W2 first. Then it computes B and C from that number and runs the open-loop windows in the same container start.
+9. Frozen rates: the own saturation is the median saturation of the 5 repeats of a rate-setting round. The round runs the saturation windows only, for each framework, each core count, and each workload (W1 and W2). The runner computes B and C once from these medians and writes them to the result file. All 5 measured repeats use these frozen rates.
 10. A framework below rate A is reported with no open-loop row at A. Rate A does not change for it.
-11. W1 runs open loop at rate B only.
+11. W1 runs open loop at rate B only. There is no W1 rate A.
+12. Connections in open-loop mode: the number of connections is the maximum pool size that the tool reached. The dial rule of section 12 counts only redials after a server close and dials above that maximum.
 
 ### 14. Run protocol
 
@@ -331,10 +334,11 @@ Ceilings (issue #83):
 7. Run the setup container of the framework with the seed driver (section 8.6). Stop it.
 8. Run `sync` and drop the page cache of the VM from a privileged helper. Start the measured container as a fresh start. The probe records the start time. The monitor records idle memory 2 s after the first 200.
 9. Conformance, on the fresh measured container (section 9). Each of the 100 cookies returns 200 and matches the contract. W2 without a cookie answers 401. W1 runs 0 statements. W3 signs in. Statements for each request are at most 6. The `EXPLAIN` shows the index scan. The checker records the body length and the CRC-32 of each cookie in the expect file. A failed conformance stops the run. The runner never records a zero.
-10. Warm-up: closed loop on W2 at 64 connections for 60 s. Then compare two windows of 10 s. If the rate differs by more than 5 percent, continue in steps of 30 s up to 180 s. Record the warm-up time and the memory after the warm-up.
-11. Window order in one container start: W1 saturation (30 s), W2 saturation (30 s), W2 open loop at rates A, B, and C, then W1 open loop at rate B. Pause 30 s between windows.
+10. Warm-up: closed loop on W2 at 64 connections for 60 s. Then compare two windows of 10 s. If the rate differs by more than 5 percent, continue in steps of 30 s up to 180 s. If the rate still differs after 180 s, label the row `warm-up not settled`. Record the warm-up time and the memory after the warm-up.
+11. Window order in one container start: W1 saturation (30 s), W2 saturation (30 s), W2 open loop at rates A, B, and C, then W1 open loop at rate B. Pause 30 s between windows. The rate-setting round (section 13, item 9) runs before the 5 measured repeats.
+    The sustainable-rate sweep runs once after the repeats, in one container start. It runs W2 open-loop windows of 30 s at 10, 20, 30, and so on up to 120 percent of the frozen own saturation. It stops at the first step where p99 is 100 ms or more or an error occurs. The table shows this value as `one run`.
 12. Before and after every window, run the calibration (section 6, item 7). The runner takes all counters from the monitor.
-13. W3 runs last (section 9.3).
+13. W3 runs last (section 9.3). W3 has 5 repeats for run (b) and one series of 20 samples for run (a).
 14. Scaling check: if the saturation at 2 cores is below 1.5 times the saturation at 1 core, the runner flags the row. The report explains the cause (PostgreSQL CPU, pool size, non-app share) before the row is public.
 15. Cool-down: section 6, item 8.
 16. Record: the result JSON for each window (the load generator JSON plus the monitor counters), the app log tail, the calibration numbers, the placement, the normalised SQL and the `EXPLAIN`, the statements for each request, and the git commit of the harness.
@@ -346,9 +350,18 @@ Ceilings (issue #83):
 1. Every row of the headline table has 5 repeats, in Tier 1 and in Tier 2. A row with fewer repeats is labelled `preliminary`.
 2. Each repeat is a new container start and a new database. For one core, the app vCPU alternates in the app pool between repeats.
 3. The report shows the median, the minimum, and the maximum of the repeats. It flags a coefficient of variation above 5 percent. If the flag stays after 5 repeats, the report says so.
-4. Do not drop a repeat for being slow. Drop a repeat only for a failed check (calibration, load gate, conformance, memory, or vCPU placement). Then run it again.
-5. Run in rounds. Every framework and every core count appears once in each round, in a random order. The seed of the order goes to the result file.
-6. A second session runs on another day, after a restart of Docker Desktop. It covers spinup and one Tier 1 framework (W1 and W2, saturation and open loop, 5 repeats). The report shows the difference of each metric between the sessions. It flags each difference that is larger than the repeat spread (issue #102).
+4. Do not drop a repeat for being slow. A failed check has the result in this table:
+
+   | Check | Result of a failure |
+   | --- | --- |
+   | Calibration, load gate, host noise, vCPU placement | Drop the repeat and run it again. At most 3 re-runs for each repeat, then the session stops. |
+   | Conformance | Stop the framework. Fix the app and start again. |
+   | Memory (the container hits the limit of 2 GiB, or `memory.peak` and the sampler are both missing) | Drop the repeat and run it again, at most 3 times, then label the row. |
+   | App below 90 percent of its cpuset in a saturation window | Keep the window. Label it `pool or I/O limited`. |
+   | Non-app share, PostgreSQL backend, load generator or PostgreSQL limit | Keep the window. Label it. |
+   | Dial limit or overload flag | Drop the window and run it again, at most 3 times, then label the row. |
+5. Run in rounds. Every framework and every core count appears once in each round, in a random order. The seed is the first 8 hex digits of the harness commit. It goes to the result file.
+6. A second session runs on another day, after a restart of Docker Desktop. It covers spinup and Django (W1 and W2, saturation and open loop, 5 repeats). The report shows the difference of each metric between the sessions. It flags each difference that is larger than the repeat spread (issue #102).
 7. Labels: `CPU bound`, `pool or I/O limited`, `limited by load generator or PostgreSQL`, `custom topology`, and `preliminary`. A row can have more than one label. A row that passed check 3 of section 7 gets the label `CPU bound`.
 
 ### 16. Tuning sweep
@@ -356,8 +369,8 @@ Ceilings (issue #83):
 1. Every framework gets the same budget: 6 sweep points for each core count, one run for each point.
 2. Every framework gets the same time box: 2 hours of sweep work after the app passes conformance. Spinup uses the same budget and the same time box.
 3. The sweep covers the concurrency knobs of the framework and its connection count up to 40 (section 19). The recommended memory settings are part of the sweep.
-4. The score of a point is its sustainable rate (section 11). The winner is the point with the highest open-loop rate where p99 stays under 100 ms and the errors stay at zero. The closed-loop p99 is not used.
-5. The main session repeats the winner check at its start.
+4. The score of a point is its sustainable rate (section 11), found with the step rule of section 14, item 11 and the saturation of that point. The winner is the point with the highest open-loop rate where p99 stays under 100 ms and the errors stay at zero. The closed-loop p99 is not used.
+5. The main session repeats the winner check at its start. The check passes when the winner score is within 5 percent of the sweep score. If it fails, the next best point is checked. A tie goes to the point with the lower connection count.
 6. The report publishes all sweep tables.
 7. The pilot runs the sweeps and writes the winners in the amendment (section 2).
 
@@ -374,11 +387,11 @@ Caches:
 GC and memory settings:
 1. Pull request #62 sets `NODE_OPTIONS=--max-semi-space-size=16` in `deploy/Dockerfile.web`. That setting belongs to the Node web server. ADR 0041 removed that server. The file `deploy/Dockerfile.web` no longer exists in the web pack, so the setting is not active in this study. A search of `internal/templates/packs` finds no `max-semi-space`.
 2. The Go API sets no GC option. The search finds no `GOGC`, `SetGCPercent`, or `SetMemoryLimit` in the kit or in the API templates. The runtime uses the Go defaults.
-3. The harness sets `GOMAXPROCS` to 1 or 2. It does not set `GOGC` or `GOMEMLIMIT`. The result file records the environment of the container and the Go version.
+3. The harness sets `GOMAXPROCS` to 1 or 2. It sets `GOGC` and `GOMEMLIMIT` only as sweep knobs, the same for spinup, the Go control, and Buffalo. The result file records the environment of the container and the Go version.
 4. Issue #87 names "the GC settings of PR #62". The line needs this correction: no GC setting of that pull request applies to the API.
 
 Rows:
-1. The headline row of spinup runs with the cache on (the normal path). The environment is `SPINUP_ENV=production`, `LOG_LEVEL=warn`, and `AUTH_RATE_LIMIT=off`. The pool size comes from `DATABASE_MAX_CONNS`. The kit default is 20.
+1. The headline row of spinup runs with the cache on (the normal path). The seed has 100 users, so the cache hit rate is 100 percent by design. The headline table also shows the cache-off row. The environment is `SPINUP_ENV=production`, `LOG_LEVEL=warn`, and `AUTH_RATE_LIMIT=off`. The pool size comes from `DATABASE_MAX_CONNS`. The kit default is 20.
 2. The harness adds a labelled row with the cache off. The kit has no switch for this. The harness builds a variant from a patched copy of `kit/auth/session_codec.go` where `sessionCacheMaxBytes` is 0. Every payload is then longer than the limit, so `Decode` skips the cache. The unit checks this effect before it uses the variant. This ADR and issue #87 change no kit file.
 3. The cache-on and cache-off rows exist for W2 at 1 and 2 cores.
 4. Issue #87 also takes a profile of the 1-core W2 run. It lists the top 5 costs, including the share of session decode. The share of the cost in the kit is a claim only when the profile supports it.
@@ -474,7 +487,7 @@ Notes for the app issues:
 1. Before any number is public, the owner publishes the apps and the configuration sheets (Dockerfile, environment, worker counts, pool sizes, and the hand-written parts) in the public repository of section 3.
 2. The owner asks each framework community for a review in its usual place: a forum thread, a discussion, or an issue. The post holds only the public repository and the method. It holds no private data.
 3. The review period ends after 14 days or when a maintainer answers, whichever comes first.
-4. Every misconfiguration that a reviewer shows leads to a fix and a re-run of the affected framework. The report appendix records each answer, each change, and each declined change with its reason.
+4. Every misconfiguration that a reviewer shows leads to a fix and a re-run of the affected framework. A re-run in a later session gets a session label in the table. Spinup and the calibration run again in that session, and the report shows the difference of sessions (section 15, item 6). The report appendix records each answer, each change, and each declined change with its reason.
 5. No framework row is public before its review period ended. The review step is a required issue (#100).
 6. Before publication, the report checks each configuration value against the official documentation and the review answers (issue #103). The owner reviews the report before it is public.
 
@@ -487,12 +500,12 @@ Notes for the app issues:
    3. The two sign-in tables with the hash library, the backend, and the parameters.
    4. The open-loop latency tables with p50, p99, and p99.9 at rates A, B, and C, with the sample counts.
    5. The tuning sweep tables.
-   6. The spinup rows with the cache on and off.
+   6. The spinup rows with the cache on and off, with the hit rate of 100 percent stated.
    7. The ceiling measurements.
    8. A configuration appendix with the middleware list, the Dockerfiles, the environment, the review links, and the check of each value against the official documentation.
    9. The limits section (section 22).
    10. The minimum, the median, and the maximum of the repeats, the spread by vCPU placement, the difference between sessions, and a flag for each result that failed a noise check.
-3. A short docs page holds the headline table, the commit of the numbers, the limits, and a link to the report. It has one bar chart for W2 at 1 and 2 cores and one latency chart at rate A. It passes `make doctest`, `TestDocsLint`, and `TestDocsFacts`.
+3. A short docs page holds the headline table (with the cache-on and cache-off rows of spinup), the commit of the numbers, the limits, and a link to the report. It has one bar chart for W2 at 1 and 2 cores and one latency chart at rate A. It passes `make doctest`, `TestDocsLint`, and `TestDocsFacts`.
 4. Every number in the docs names its commit (ADR 0034 section 7).
 5. The Make targets `make perf-fw` (full session) and `make perf-fw-quick` (one repeat, short windows, for tests) come from issue #86. The main loop adds them.
 
