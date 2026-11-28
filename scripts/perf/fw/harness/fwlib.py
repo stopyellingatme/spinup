@@ -549,7 +549,8 @@ def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=F
     A failed host state check (power, Low Power Mode, caffeinate, thermal) is a warning when
     `relaxed` is true. A relaxed session is not allowed for a headline run.
     """
-    checks, record = [], {"relaxed": relaxed}
+    checks: list[Check] = []
+    record: dict[str, object] = {"relaxed": relaxed}
     host_fail = "warn" if relaxed else "fail"
 
     info = docker("info", "--format", "{{json .}}", check=False)
@@ -601,7 +602,7 @@ def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=F
         throttled = bool(limit and int(limit.group(1)) < 100)
         record["thermal"] = "limited" if throttled else "nominal"
         checks.append(Check("thermal state", host_fail if throttled else "ok",
-                            f"CPU speed limit {limit.group(1)} percent" if throttled else "no thermal limit",
+                            f"CPU speed limit {limit.group(1)} percent" if throttled and limit else "no thermal limit",
                             "let the Mac cool down and run the preflight again"))
         awake = host("pgrep", "-x", "caffeinate", check=False).returncode == 0
         record["caffeinate"] = awake

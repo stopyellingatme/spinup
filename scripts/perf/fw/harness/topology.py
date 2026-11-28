@@ -24,10 +24,14 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# The harness runs from the source tree. Do not leave __pycache__ directories in it.
+sys.dont_write_bytecode = True
 
 
 def _load(name):
     spec = importlib.util.spec_from_file_location(name, HERE / (name + ".py"))
+    if spec is None or spec.loader is None:
+        sys.exit(f"cannot load {name}.py from {HERE}. Try: run the harness from a full checkout of the repository")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
