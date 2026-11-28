@@ -70,6 +70,21 @@ def header(headers, name):
     return [v for k, v in headers if k.lower() == name.lower()]
 
 
+def app_statements(stmts, monitor_role, app_role):
+    """The statements of the app: the monitor role and the statistics queries are out.
+
+    With an `app_role`, only the statements of that role count.
+    """
+    out = []
+    for s in stmts:
+        if s["role"] == monitor_role or _SELF.search(s["query"]):
+            continue
+        if app_role and s["role"] != app_role:
+            continue
+        out.append(s)
+    return out
+
+
 def expect_line(status, body):
     return f"{status} {len(body)} {zlib.crc32(body) & 0xFFFFFFFF:08x}"
 
@@ -96,14 +111,7 @@ class Run:
 
     def app_calls(self, stmts):
         """The statements of the app: the monitor role and the statistics queries are out."""
-        out = []
-        for s in stmts:
-            if s["role"] == self.monitor or _SELF.search(s["query"]):
-                continue
-            if self.m.get("app_role") and s["role"] != self.m["app_role"]:
-                continue
-            out.append(s)
-        return out
+        return app_statements(stmts, self.monitor, self.m.get("app_role"))
 
     def list_statements(self, stmts):
         """The statements that read the list: a SELECT on the table with LIMIT."""

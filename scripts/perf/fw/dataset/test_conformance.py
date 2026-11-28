@@ -156,6 +156,32 @@ class ConformanceTest(unittest.TestCase):
         sqls = [s["sql"] for s in res["statements"]]
         self.assertFalse(any("pg_stat" in s or s == "SELECT 1" for s in sqls))
 
+    def test_app_statements_equals_the_method_of_the_run(self):
+        stmts = [{"query": "SELECT * FROM notes WHERE user_id = $1 LIMIT $2", "calls": 5, "role": "app"},
+                 {"query": "SELECT pg_stat_statements_reset()", "calls": 1, "role": "postgres"},
+                 {"query": "SELECT 1", "calls": 2, "role": "monitor"},
+                 {"query": "SELECT token FROM sessions", "calls": 5, "role": "other"}]
+        for app_role in (None, "app"):
+            m = dict(MAPPING, app_role=app_role)
+            run = cf.Run(None, None, m, ["c"], monitor_role="monitor")
+            self.assertEqual(cf.app_statements(stmts, "monitor", app_role), run.app_calls(stmts))
+        self.assertEqual(len(cf.app_statements(stmts, "monitor", None)), 2)
+        self.assertEqual(len(cf.app_statements(stmts, "monitor", "app")), 1)
+
+    def test_the_db_constants_are_the_reads_of_psqldb(self):
+        from fw.dataset import db as dbm
+        seen = []
+        real = dbm.psql
+        dbm.psql = lambda url, sql, *a, **k: seen.append(sql) or ("[]" if sql == dbm.STATEMENTS_SQL else "7\n")
+        try:
+            d = dbm.PsqlDb("postgres://x/run_db", MAPPING)
+            self.assertEqual(d.statements(), [])
+            self.assertEqual(d.xact_total(), 7)
+            self.assertEqual(d.wal_bytes(), 7)
+        finally:
+            dbm.psql = real
+        self.assertEqual(seen, [dbm.STATEMENTS_SQL, dbm.XACTS_SQL, dbm.WAL_SQL])
+
 
 if __name__ == "__main__":
     unittest.main()

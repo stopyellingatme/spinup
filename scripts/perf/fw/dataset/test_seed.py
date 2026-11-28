@@ -151,6 +151,64 @@ class SeedTest(unittest.TestCase):
         self.assertEqual(dbm.psql(f"{BASE}/{name}_r", "SELECT count(*) FROM notes").strip(), "10000")
 
 
+class SeedSplitTest(unittest.TestCase):
+    """The runner additions: seed --no-template and the template command (stubbed psql, no server)."""
+
+    def setUp(self):
+        self.seen = []
+        real = dbm.psql
+
+        def fake(url, sql, *a, **k):
+            self.seen.append((url, sql if sql is not None else k.get("file")))
+            return "d41d8cd98f00b204e9800998ecf8427e\n" if sql and sql.startswith("SELECT md5") else ""
+
+        dbm.psql = fake
+        self.addCleanup(setattr, dbm, "psql", real)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.mfile = self.tmp / "m.json"
+        self.mfile.write_text(json.dumps(dict(MAPPING, schema="neutral")))
+
+    def test_no_template_skips_the_stop_command_and_the_template(self):
+        srv = _AuthStub()
+        self.addCleanup(srv.close)
+        calls = []
+        real = seed.create_template
+        seed.create_template = lambda *a: calls.append(a)
+        self.addCleanup(setattr, seed, "create_template", real)
+        flag = self.tmp / "stopped"
+        rc = seed.main(["seed", "--no-template", "--base-url", srv.url, "--mapping", str(self.mfile),
+                        "--db-url", "postgres://x/seed_a", "--admin-url", "postgres://x/postgres",
+                        "--cookie-file", str(self.tmp / "c.txt"), "--users", "3", "--stop-cmd", f"touch {flag}"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [])
+        self.assertFalse(flag.exists())
+        self.assertEqual(len((self.tmp / "c.txt").read_text().split("\n")), 5)  # header, 3 cookies, end
+        self.assertFalse(any("CREATE DATABASE" in str(q) for _, q in self.seen))
+
+    def test_template_freezes_then_copies_then_prints_the_digest(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = seed.main(["template", "--admin-url", "postgres://p:p@h:5432/postgres?sslmode=disable",
+                            "--source", "seed_a", "--template", "bench_seed_a", "--mapping", str(self.mfile)])
+        self.assertEqual(rc, 0)
+        sqls = [q for _, q in self.seen]
+        vac = sqls.index("VACUUM (ANALYZE, FREEZE)")
+        create = next(i for i, q in enumerate(sqls) if q.startswith("CREATE DATABASE"))
+        digest = next(i for i, q in enumerate(sqls) if q.startswith("SELECT md5"))
+        self.assertLess(vac, create)
+        self.assertLess(create, digest)
+        self.assertEqual(self.seen[vac][0], "postgres://p:p@h:5432/seed_a?sslmode=disable")
+        self.assertEqual(self.seen[digest][0], "postgres://p:p@h:5432/bench_seed_a?sslmode=disable")
+        self.assertIn('CREATE DATABASE "bench_seed_a" TEMPLATE "seed_a" STRATEGY file_copy', sqls)
+        self.assertIn("digest d41d8cd98f00b204e9800998ecf8427e", out.getvalue())
+
+    def test_db_url_refuses_a_bad_name(self):
+        with self.assertRaises(Failure):
+            seed.db_url("postgres://x/postgres", "a; DROP")
+
+
 class _AuthStub:
     def __init__(self, fail_signup=False):
         self.fail = fail_signup

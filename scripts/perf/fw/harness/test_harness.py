@@ -855,5 +855,139 @@ class ParserTest(unittest.TestCase):
         self.assertIn("\nTry: ", str(ctx.exception))
 
 
+
+class RunnerAdditionsTest(unittest.TestCase):
+    """The additions for the runner of issue #86 (design section 1.2, items 1 to 8)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.work = Path(self.tmp.name)
+        write_arm_tools(self.work / "bin")
+        self.layout = fw.assign_roles(GOOD_MS)
+        (self.work / "layout.json").write_text(json.dumps({"vcpus": 10, "runs": 5, "layout": self.layout.to_json()}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def topo(self, rules=()):
+        docker = FakeDocker(list(rules) + [("pg_isready", Result(0, "accepting")), ("{{.State.Running}}", "true\n")])
+        return fw.Topology(docker, FakeHost(), work=self.work, pg_image=PG_IMAGE, sleep=lambda s: None,
+                           out=lambda *a: None), docker
+
+    def test_stack_image_reads_any_key(self):
+        path = self.work / "stackversions.yaml"
+        path.write_text('images:\n  python:            { image: python, tag: "3.15.2-slim-trixie", digest: "sha256:'
+                        + "c" * 64 + '" }   # note\n  postgres:          { image: postgres, tag: "18.6-trixie",  '
+                        'digest: "sha256:' + "d" * 64 + '" }\n')
+        self.assertEqual(fw.stack_image("python", path), "python:3.15.2-slim-trixie@sha256:" + "c" * 64)
+        self.assertEqual(fw.postgres_image(path), "postgres:18.6-trixie@sha256:" + "d" * 64)
+        with self.assertRaises(fw.HarnessError) as ctx:
+            fw.stack_image("py.hon", path)  # the key is a literal, not a pattern
+        self.assertIn("Try:", str(ctx.exception))
+
+    def test_only_the_load_generator_mounts_the_data_directory(self):
+        topo, docker = self.topo()
+        topo.start_base(self.layout)
+        self.assertEqual(topo.datadir, self.work / "data")
+        self.assertTrue(topo.datadir.is_dir())
+        mount = f"{self.work / 'data'}:/fwdata:ro"
+        self.assertIn(mount, docker.lines("--name fwbench-lg")[0])
+        for name in ("fwbench-pg", "fwbench-monitor", "fwbench-probe"):
+            self.assertNotIn("/fwdata", docker.lines("--name " + name)[0])
+        self.assertTrue(docker.had("network create fwbench-net"))
+
+    def test_start_base_removes_everything_on_a_failure(self):
+        def boom(args):
+            raise fw.HarnessError("docker run failed", "boom", "try again")
+
+        topo, docker = self.topo([("ps -a", "fwbench-pg\n"), ("--name fwbench-monitor", boom)])
+        with self.assertRaises(fw.HarnessError):
+            topo.start_base(self.layout)
+        self.assertTrue(docker.had("rm -f fwbench-pg"))
+
+    def test_start_app_sets_the_memory_limit_and_returns_the_id(self):
+        topo, docker = self.topo([("--name fwbench-app", "f" * 64 + "\n")])
+        cid = topo.start_app([2, 3], "app:1", {"GOMAXPROCS": "2"}, ["serve"], memory="4g")
+        self.assertEqual(cid, "f" * 64)
+        line = docker.lines("--name fwbench-app")[0]
+        for part in ("--cpuset-cpus=2-3", "--memory=4g", "--memory-swap=4g", "-e GOMAXPROCS=2", "--pull=never",
+                     "app:1 serve"):
+            self.assertIn(part, line)
+        topo.start_app([2], "app:1", ["A=1"], [])
+        self.assertIn("--memory=2g --memory-swap=2g", docker.lines("--name fwbench-app")[1])
+
+    def test_stop_app_returns_the_log_tail_and_removes_the_container(self):
+        topo, docker = self.topo([("logs --tail 50 fwbench-app", "one\ntwo\n")])
+        self.assertEqual(topo.stop_app(), ["one", "two"])
+        self.assertTrue(docker.had("rm -f fwbench-app"))
+
+    def test_burn_check_gives_the_facts_as_data(self):
+        burn_id = "b" * 64
+        burn = {"mode": "burn", "nproc": 2, "cpuset": "2-3", "threads": 4, "start_ns": 1_000_000_000,
+                "end_ns": 6_000_000_000, "cores_used": 2.0}
+        samples = burn_samples(burn_id, 2_000_000)
+        topo, docker = self.topo([("logs fwbench-burn", json.dumps(burn)), ("--name fwbench-burn", burn_id + "\n"),
+                                  ("logs --tail", "\n".join(json.dumps(s) for s in samples))])
+        facts = topo.burn_check([2, 3], 2)
+        self.assertEqual(set(facts), {"nproc", "cpuset", "cores_used", "non_app_share", "irq_ticks", "busy_ticks",
+                                      "inner"})
+        self.assertEqual((facts["nproc"], facts["cpuset"], facts["cores_used"]), (2, "2-3", 2.0))
+        self.assertGreaterEqual(facts["inner"], 2)
+        self.assertLess(facts["non_app_share"], fw.NON_APP_LIMIT)
+        self.assertIn("-d 2s", docker.lines("--name fwbench-burn")[0])
+        self.assertTrue(docker.lines("rm -f fwbench-burn"))
+
+    def test_session_calibration_passes_the_tolerance(self):
+        ms = dict(GOOD_MS)
+        ms[9] = 900.0
+        ms[3] = 870.0  # 7.6 percent above the median: fails at 5 percent, passes at 25 percent
+        ms[4] = 870.0
+        ms[5] = 870.0
+        topo, _ = self.topo([("info --format {{.NCPU}}", "10\n"), ("-mode loop", loop_reply(ms))])
+        with self.assertRaises(fw.HarnessError):
+            topo.session_calibration(busy_check=False)
+        layout = topo.session_calibration(busy_check=False, tolerance=0.25)
+        self.assertEqual(layout.excluded, [])
+
+    def test_build_tools_with_jobs(self):
+        host = FakeHost()
+        topo = fw.Topology(FakeDocker(), host, work=self.work, pg_image=PG_IMAGE, sleep=lambda s: None,
+                           out=lambda *a: None)
+        seen = []
+        real = host.__call__
+
+        def spy(*args, **kw):
+            seen.append(kw.get("env"))
+            return real(*args, **kw)
+
+        topo.host = spy
+        topo.build_tools(force=True, jobs=2)
+        self.assertEqual(len(seen), 3)
+        self.assertTrue(all("-p=2" in env["GOFLAGS"] and "-mod=readonly" in env["GOFLAGS"] for env in seen))
+        seen.clear()
+        topo.build_tools(force=True)
+        self.assertTrue(all("-p=" not in env["GOFLAGS"] for env in seen))
+
+    def test_run_loadgen_keeps_the_json_of_a_failed_run(self):
+        topo, docker = self.topo([("exec fwbench-lg", Result(1, '{"errors": 3}\n', "loadgen: 3 errors"))])
+        self.assertEqual(topo.run_loadgen(["-url", "http://fwbench-app:8080/healthz"], timeout=30), (1, {"errors": 3}))
+        self.assertTrue(docker.had("exec fwbench-lg /fwbin/loadgen -url http://fwbench-app:8080/healthz"))
+
+    def test_run_loadgen_without_json_is_an_error(self):
+        topo, _ = self.topo([("exec fwbench-lg", Result(1, "", "panic"))])
+        with self.assertRaises(fw.HarnessError) as ctx:
+            topo.run_loadgen(["-url", "http://x"])
+        self.assertIn("Try:", str(ctx.exception))
+        topo, _ = self.topo([("exec fwbench-lg", Result(0, "not json", ""))])
+        with self.assertRaises(fw.HarnessError):
+            topo.run_loadgen(["-url", "http://x"])
+
+    def test_restart_lg_recreates_the_container(self):
+        topo, docker = self.topo()
+        topo.restart_lg(self.layout)
+        self.assertTrue(docker.had("rm -f fwbench-lg"))
+        self.assertIn(":/fwdata:ro", docker.lines("--name fwbench-lg")[0])
+
+
 if __name__ == "__main__":
     unittest.main()

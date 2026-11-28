@@ -43,6 +43,7 @@ BURN = PREFIX + "burn"
 CALIB = PREFIX + "calib"
 
 BIN_MOUNT = "/fwbin"
+DATA_MOUNT = "/fwdata"  # the data directory of the runner (cookie and expect files) in fwbench-lg
 CGROUP_MOUNT = "/hcg"
 OWNER_TEST_DB = "spinup-orch-pg"
 
@@ -136,21 +137,27 @@ class Docker(Cmd):
 # --- stack versions --------------------------------------------------------------------------
 
 
-def postgres_image(path=None):
-    """Returns image:tag@digest of PostgreSQL from internal/stackversions/stackversions.yaml."""
+def stack_image(key, path=None, label=None):
+    """Returns image:tag@digest of the image `key` from internal/stackversions/stackversions.yaml."""
     path = Path(path or REPO / "internal/stackversions/stackversions.yaml")
     pattern = re.compile(
-        r'^\s+postgres:\s*\{\s*image:\s*(\S+),\s*tag:\s*"([^"]+)",\s*digest:\s*"(sha256:[0-9a-f]{64})"'
+        r'^\s+' + re.escape(key)
+        + r':\s*\{\s*image:\s*(\S+),\s*tag:\s*"([^"]+)",\s*digest:\s*"(sha256:[0-9a-f]{64})"'
     )
     for line in path.read_text().splitlines():
         match = pattern.match(line)
         if match:
             return f"{match.group(1)}:{match.group(2)}@{match.group(3)}"
     raise HarnessError(
-        f"no PostgreSQL image in {path}",
-        "the images section has no 'postgres:' line with image, tag, and digest",
+        f"no {label or key} image in {path}",
+        f"the images section has no '{key}:' line with image, tag, and digest",
         "check internal/stackversions/stackversions.yaml",
     )
+
+
+def postgres_image(path=None):
+    """Returns image:tag@digest of PostgreSQL from internal/stackversions/stackversions.yaml."""
+    return stack_image("postgres", path, label="PostgreSQL")
 
 
 # --- cpusets ---------------------------------------------------------------------------------
@@ -665,6 +672,11 @@ class Topology:
         return self.work / "bin"
 
     @property
+    def datadir(self):
+        """The data directory of the runner. fwbench-lg mounts it read-only at DATA_MOUNT."""
+        return self.work / "data"
+
+    @property
     def layout_file(self):
         return self.work / "layout.json"
 
@@ -720,11 +732,14 @@ class Topology:
 
     # tools
 
-    def build_tools(self, force=False):
-        """Builds the static linux/arm64 programs calib, monitor, and loadgen into work/bin."""
+    def build_tools(self, force=False, jobs=None):
+        """Builds the static linux/arm64 programs calib, monitor, and loadgen into work/bin.
+
+        With `jobs`, the build runs at most that many compile jobs (GOFLAGS -p).
+        """
         self.bindir.mkdir(parents=True, exist_ok=True)
         env = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64", "GOTOOLCHAIN": "local",
-               "GOFLAGS": "-mod=readonly"}
+               "GOFLAGS": "-mod=readonly" + (f" -p={int(jobs)}" if jobs else "")}
         for name, package in (("calib", "./scripts/perf/fw/calib"),
                               ("monitor", "./scripts/perf/fw/harness/monitor"),
                               ("loadgen", "./scripts/perf/loadgen")):
@@ -758,7 +773,7 @@ class Topology:
             result[vcpu] = statistics.median(ms)
         return result
 
-    def session_calibration(self, runs=5, busy_check=True):
+    def session_calibration(self, runs=5, busy_check=True, tolerance=CALIB_TOLERANCE):
         """Calibrates all vCPUs and writes the layout file. Returns the Layout.
 
         A calibration on a busy machine gives wrong roles, so it refuses to start when another
@@ -773,7 +788,7 @@ class Topology:
         except BaseException:
             self.down()  # a stopped calibration leaves no fwbench- container
             raise
-        layout = assign_roles(ms)
+        layout = assign_roles(ms, tolerance=tolerance)
         self.work.mkdir(parents=True, exist_ok=True)
         self.layout_file.write_text(json.dumps({"vcpus": ncpu, "runs": runs, "layout": layout.to_json()}, indent=1))
         self.print_layout(layout)
@@ -855,9 +870,7 @@ class Topology:
                 layout = self.session_calibration(busy_check=False)
             app_cpus = [layout.app[repeat % 2]] if cores == 1 else list(layout.app[:2])
             self.drop_caches()
-            self.docker("network", "create", NET)
-            self._start_pg(layout)
-            self._start_helpers(layout)
+            self.start_base(layout)
             if app_image:
                 self._start_app(app_cpus, cores, app_image, app_env, app_cmd)
             session = {"cores": cores, "app_cpus": app_cpus, "pg_cpus": layout.pg, "lg_cpus": layout.lg,
@@ -871,6 +884,19 @@ class Topology:
         self.out(f"up: T{cores}, app vCPUs {cpuset_str(app_cpus)}, PostgreSQL {cpuset_str(layout.pg)}, "
                  f"load generator {cpuset_str(layout.lg)}, system {cpuset_str(layout.system)}")
         return session
+
+    def start_base(self, layout):
+        """Creates the network and starts PostgreSQL, the monitor, the probe, and the load generator.
+
+        A failure or an interrupt at any step removes every fwbench- container and the network.
+        """
+        try:
+            self.docker("network", "create", NET)
+            self._start_pg(layout)
+            self._start_helpers(layout)
+        except BaseException:
+            self.down()
+            raise
 
     def _start_pg(self, layout):
         settings = []
@@ -900,27 +926,72 @@ class Topology:
         self.docker(*argv)
         # The probe and the load generator wait with 'sleep'. The runner calls their tools with
         # 'docker exec' outside a window. The tools run inside the cpuset of the container.
-        for name, cpus, memory in ((PROBE, system, "128m"), (LG, cpuset_str(layout.lg), "1g")):
-            self.docker("run", "-d", "--pull=never", "--name", name, f"--cpuset-cpus={cpus}",
-                        f"--memory={memory}", "--network", NET, "-v", f"{self.bindir}:{BIN_MOUNT}:ro",
-                        "--entrypoint", "sleep", self.pg_image, "infinity")
+        self._start_waiter(PROBE, system, "128m")
+        self._start_lg(layout)
 
-    def _start_app(self, cpus, cores, image, env, cmd):
-        argv = ["run", "-d", "--pull=never", "--name", APP, "--network", NET, f"--cpuset-cpus={cpuset_str(cpus)}",
-                "--memory=2g", "--memory-swap=2g"]
-        for item in env:
+    def _start_waiter(self, name, cpus, memory, extra=()):
+        self.docker("run", "-d", "--pull=never", "--name", name, f"--cpuset-cpus={cpus}",
+                    f"--memory={memory}", "--network", NET, "-v", f"{self.bindir}:{BIN_MOUNT}:ro", *extra,
+                    "--entrypoint", "sleep", self.pg_image, "infinity")
+
+    def _start_lg(self, layout):
+        # Only the load generator mounts the data directory (the cookie and expect files).
+        self.datadir.mkdir(parents=True, exist_ok=True)
+        self._start_waiter(LG, cpuset_str(layout.lg), "1g", extra=["-v", f"{self.datadir}:{DATA_MOUNT}:ro"])
+
+    def restart_lg(self, layout):
+        """Removes and starts fwbench-lg again. A killed exec can leave the load generator running."""
+        self.docker("rm", "-f", LG, check=False)
+        self._start_lg(layout)
+
+    def start_app(self, cpus, image, env, cmd, memory="2g", name=APP):
+        """Starts the app container on `cpus`. Returns the container id.
+
+        `env` is a dict or a list of KEY=VALUE items. `memory` sets --memory and --memory-swap.
+        """
+        argv = ["run", "-d", "--pull=never", "--name", name, "--network", NET, f"--cpuset-cpus={cpuset_str(cpus)}",
+                f"--memory={memory}", f"--memory-swap={memory}"]
+        items = [f"{k}={v}" for k, v in env.items()] if isinstance(env, dict) else list(env)
+        for item in items:
             argv += ["-e", item]
-        self.docker(*argv, image, *cmd)
+        cid = self.docker(*argv, image, *cmd).stdout.strip()
         self.sleep(1)
-        state = self.docker("inspect", "--format", "{{.State.Running}}", APP, check=False).stdout.strip()
+        state = self.docker("inspect", "--format", "{{.State.Running}}", name, check=False).stdout.strip()
         if state != "true":
-            logs = self.docker("logs", "--tail", "10", APP, check=False)
+            logs = self.docker("logs", "--tail", "10", name, check=False)
             raise HarnessError(
                 "the app container does not run",
-                f"{APP} is not in the running state after the start. Last log lines: "
+                f"{name} is not in the running state after the start. Last log lines: "
                 + (" | ".join((logs.stdout + logs.stderr).strip().splitlines()[-5:]) or "none"),
-                f"read 'docker logs {APP}' and check the image, the command, and the environment",
+                f"read 'docker logs {name}' and check the image, the command, and the environment",
             )
+        return cid
+
+    def stop_app(self, name=APP, tail=50):
+        """Removes the app container. Returns its last `tail` log lines."""
+        logs = self.docker("logs", "--tail", str(tail), name, check=False)
+        self.docker("rm", "-f", name, check=False)
+        return (logs.stdout + logs.stderr).splitlines()[-tail:]
+
+    def _start_app(self, cpus, cores, image, env, cmd):
+        return self.start_app(cpus, image, env, cmd)
+
+    def run_loadgen(self, args, timeout=3600):
+        """Runs the load generator in fwbench-lg. Returns (exit code, the JSON result).
+
+        The load generator writes its JSON also when the run failed (exit 1). A run without
+        JSON raises HarnessError.
+        """
+        out = self.docker("exec", LG, f"{BIN_MOUNT}/loadgen", *args, timeout=timeout, check=False)
+        tail = (out.stderr or "").strip().splitlines()[-1:] or ["no message"]
+        try:
+            data = json.loads(out.stdout) if out.stdout.strip() else None
+        except json.JSONDecodeError:
+            data = None
+        if not isinstance(data, dict):
+            raise HarnessError(f"the load generator gave no result (exit {out.returncode})", tail[0],
+                               "check that 'topology.py up' ran, read the message, and run the command again")
+        return out.returncode, data
 
     def load_session(self):
         if not self.session_file.exists():
@@ -975,35 +1046,23 @@ class Topology:
             say("ok" if seen == expect else "fail", f"app container cpuset.cpus.effective {seen or 'unknown'} (expected {expect})")
 
         # 2. the burn in a container with the same cpuset
-        burn_args = ["-mode", "burn", "-threads", str(BURN_THREADS), "-d", f"{burn_seconds}s"]
-        argv = self.tool_argv("calib", burn_args, expect, BURN, memory="2g",
-                              extra=["-d", "--memory-swap=2g", "--network", "none"])
-        try:
-            burn_id = self.docker(*argv).stdout.strip()
-            self.docker("wait", BURN, timeout=burn_seconds + 60)
-            result = json.loads(self.docker("logs", BURN).stdout.strip().splitlines()[-1])
-            self.sleep(1.5)  # the monitor needs one more sample after the burn
-            samples = self.monitor_samples()
-        finally:
-            self.docker("rm", "-f", BURN, check=False)  # no burner stays on the app vCPUs
-
+        burn = self.burn_check(cpus, burn_seconds)
         n = len(cpus)
-        say("ok" if result["nproc"] == n else "fail", f"nproc {result['nproc']} (expected {n})")
-        say("ok" if result["cpuset"] == expect else "fail",
-            f"cpuset.cpus.effective {result['cpuset']} (expected {expect})")
-        used = result["cores_used"]
+        say("ok" if burn["nproc"] == n else "fail", f"nproc {burn['nproc']} (expected {n})")
+        say("ok" if burn["cpuset"] == expect else "fail",
+            f"cpuset.cpus.effective {burn['cpuset']} (expected {expect})")
+        used = burn["cores_used"]
         say("ok" if 0.95 * n <= used <= 1.05 * n else "fail",
             f"{BURN_THREADS} thread burn used {used:.2f} cores of {n} ({used / n * 100:.0f} percent)")
 
         # 3. the non-app share on the app vCPUs (the burn is the app)
-        inner = [s for s in inner_samples(samples, result["start_ns"], result["end_ns"]) if burn_id in s["cg"]]
-        if len(inner) >= 2:
-            share = non_app_share(inner[0], inner[-1], cpus, burn_id)
+        if burn["non_app_share"] is not None:
+            share = burn["non_app_share"]
             say("ok" if share < NON_APP_LIMIT else "fail",
                 f"non-app share of busy time on vCPUs {expect}: {share * 100:.1f} percent (limit {NON_APP_LIMIT * 100:.0f}), "
-                f"irq and softirq ticks {irq_ticks(inner[0], inner[-1], cpus)} of {busy_ticks(inner[0], inner[-1], cpus)}")
+                f"irq and softirq ticks {burn['irq_ticks']} of {burn['busy_ticks']}")
         else:
-            say("fail", f"the monitor has {len(inner)} samples inside the burn (needs 2)")
+            say("fail", f"the monitor has {burn['inner']} samples inside the burn (needs 2)")
 
         # 4. the calibration spread of the pool vCPUs now against the session start
         offenders, now = self.window_calibration(layout, calib_runs)
@@ -1013,6 +1072,36 @@ class Topology:
             f"calibration of the pool vCPUs: spread {spread_percent({v: now[v] for v in now}):.1f} percent, largest change "
             f"from the session start {worst:.1f} percent (limit {CALIB_TOLERANCE * 100:.0f})")
         return ok, lines
+
+
+    def burn_check(self, cpus, seconds=6):
+        """Runs the 4-thread burn on `cpus` and reads the monitor. Returns the facts as a dict.
+
+        The keys are nproc, cpuset, cores_used, non_app_share, irq_ticks, busy_ticks, and inner
+        (the count of monitor samples inside the burn). non_app_share, irq_ticks, and busy_ticks
+        are None when the monitor has fewer than 2 samples inside the burn.
+        """
+        expect = cpuset_str(cpus)
+        burn_args = ["-mode", "burn", "-threads", str(BURN_THREADS), "-d", f"{seconds}s"]
+        argv = self.tool_argv("calib", burn_args, expect, BURN, memory="2g",
+                              extra=["-d", "--memory-swap=2g", "--network", "none"])
+        self.docker("rm", "-f", BURN, check=False)
+        try:
+            burn_id = self.docker(*argv).stdout.strip()
+            self.docker("wait", BURN, timeout=seconds + 60)
+            result = json.loads(self.docker("logs", BURN).stdout.strip().splitlines()[-1])
+            self.sleep(1.5)  # the monitor needs one more sample after the burn
+            samples = self.monitor_samples()
+        finally:
+            self.docker("rm", "-f", BURN, check=False)  # no burner stays on the app vCPUs
+        inner = [s for s in inner_samples(samples, result["start_ns"], result["end_ns"]) if burn_id in s["cg"]]
+        facts = {"nproc": result["nproc"], "cpuset": result["cpuset"], "cores_used": result["cores_used"],
+                 "non_app_share": None, "irq_ticks": None, "busy_ticks": None, "inner": len(inner)}
+        if len(inner) >= 2:
+            facts["non_app_share"] = non_app_share(inner[0], inner[-1], cpus, burn_id)
+            facts["irq_ticks"] = irq_ticks(inner[0], inner[-1], cpus)
+            facts["busy_ticks"] = busy_ticks(inner[0], inner[-1], cpus)
+        return facts
 
 
 def _is_macos():
