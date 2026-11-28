@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The no-node environment of the e2e launcher (ADR 0039 sections 12.11.1 and 12.11.4).
-# run.sh sources this file in its bun branch. It is the shell form of NoNodeEnv in
-# internal/testutil/bun.go, without the proxy block: the launcher can need the network
+# run.sh sources this file before the CLI build. It is the shell form of NoNodeEnv in
+# internal/testutil/nonode.go, without the proxy block: the launcher can need the network
 # (E2E_ONLINE, E2E_INSTALL_BROWSER).
 #
 #   nonode_enter <dir>  finds a bun at or above the floor, builds <dir>/bin with a spy for each

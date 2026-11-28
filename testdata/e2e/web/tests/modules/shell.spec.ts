@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { adminEmail, baseURL, openSignOut, register, signIn, uniqueEmail, watchCSP } from '../helpers';
 
 // The embed shell with the module pages (ADR 0039 section 11.7). The user menu lists the links
-// under Account in the order of node mode: API keys, API plans (admin only), Billing.
+// under Account in this order: API keys, API plans (admin only), Billing.
 
 /** menuItems opens the user menu and returns the text of each item in order. */
 async function menuItems(page: Page, email: string): Promise<string[]> {

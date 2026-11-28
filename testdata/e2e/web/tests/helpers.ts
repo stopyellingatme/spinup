@@ -1,17 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, type Locator, type Page, type Response } from '@playwright/test';
 
-/**
- * embed is true when run.sh tests an app in embed mode (E2E_FRONTEND_MODE=embed): one Go binary
- * serves a static shell and the API. The default is node mode: a SvelteKit server renders the pages.
- */
-export const embed = process.env.E2E_FRONTEND_MODE === 'embed';
-if (!['node', 'embed', undefined].includes(process.env.E2E_FRONTEND_MODE)) {
-	throw new Error(
-		`E2E_FRONTEND_MODE=${process.env.E2E_FRONTEND_MODE} is not known: use node or embed.\n  Try: E2E_FRONTEND_MODE=node testdata/e2e/web/run.sh`
-	);
-}
-
 /** The password of every test user. */
 export const password = 'correct horse battery staple';
 
@@ -59,11 +48,6 @@ export async function watchCSP(page: Page): Promise<() => Promise<CSPViolation[]
 		page.evaluate(() => (window as unknown as { __cspViolations?: CSPViolation[] }).__cspViolations ?? []);
 }
 
-/** scriptNonce returns the nonce of script-src in a Content-Security-Policy header, or null. */
-export function scriptNonce(header: string | undefined): string | null {
-	return scriptSources(header).nonces[0] ?? null;
-}
-
 /** cspDirectives parses a Content-Security-Policy header into its directives and their tokens. */
 export function cspDirectives(header: string | undefined): Map<string, string[]> {
 	const directives = new Map<string, string[]>();
@@ -99,22 +83,18 @@ export function scriptSources(header: string | undefined): ScriptSources {
 }
 
 /**
- * expectStrictScriptSrc checks script-src of a policy for the mode: node mode needs a nonce,
- * and embed mode needs a SHA-256 source. Neither mode may allow unsafe-inline or unsafe-eval.
+ * expectStrictScriptSrc checks script-src of a policy: it needs a SHA-256 source of the static
+ * shell, and it may not allow unsafe-inline or unsafe-eval.
  */
 export function expectStrictScriptSrc(header: string | undefined): ScriptSources {
 	const sources = scriptSources(header);
 	expect(sources.tokens, `script-src of ${header}`).toContain("'self'");
 	expect(sources.unsafe, `script-src of ${header}`).toEqual([]);
-	if (embed) expect(sources.hashes.length, `script-src of ${header}`).toBeGreaterThan(0);
-	else expect(sources.nonces.length, `script-src of ${header}`).toBeGreaterThan(0);
+	expect(sources.hashes.length, `script-src of ${header}`).toBeGreaterThan(0);
 	return sources;
 }
 
-/**
- * The directives of the page policy besides script-src. Node mode sets them in vite.config.js,
- * and embed mode in app.WithSPA (stage 0 of ADR 0039).
- */
+/** The directives of the page policy besides script-src. app.WithSPA sets them (stage 0 of ADR 0039). */
 export const pagePolicy: Record<string, string[]> = {
 	'default-src': ["'self'"],
 	'style-src': ["'self'", "'unsafe-inline'"],
@@ -146,15 +126,11 @@ export function todoID(url: string): string {
 	return id;
 }
 
-/**
- * isToggleWrite matches the write request of a row toggle. Node mode posts the form action
- * ?/toggle at the list path. Embed mode sends PUT to the API path of the one todo.
- */
+/** isToggleWrite matches the write request of a row toggle: PUT to the API path of the one todo. */
 export function isToggleWrite(res: Response, id: string): boolean {
 	const url = new URL(res.url());
 	const method = res.request().method();
-	if (embed) return method === 'PUT' && url.pathname === `/api/todos/${id}` && url.search === '';
-	return method === 'POST' && url.pathname === '/todos' && url.search.startsWith('?/toggle');
+	return method === 'PUT' && url.pathname === `/api/todos/${id}` && url.search === '';
 }
 
 /** createTodo fills in the new page and submits it. The browser then shows the read view. */
@@ -165,10 +141,10 @@ export async function createTodo(page: Page, title: string): Promise<void> {
 	await expect(page).toHaveURL(/\/todos\/\d+/);
 }
 
-/** The origin of the pages. In embed mode the Go binary serves the pages and the API on it. */
+/** The origin of the pages. The Go binary serves the pages and the API on it. */
 export const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:4173';
 
-/** The account with the admin role of the flags module. run.sh creates it in embed mode. */
+/** The account with the admin role of the flags module. run.sh creates it. */
 export const adminEmail = process.env.E2E_ADMIN_EMAIL ?? '';
 
 /** signIn signs in on the sign-in page. The user then lands on the home route. */

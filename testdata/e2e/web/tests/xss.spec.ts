@@ -2,7 +2,6 @@ import { expect, test, type Page, type Response } from '@playwright/test';
 import {
 	createTodo,
 	cspDirectives,
-	embed,
 	expectStrictScriptSrc,
 	inlineScriptHashes,
 	pagePolicy,
@@ -23,8 +22,7 @@ async function expectSafe(page: Page, response: Response | null, dialogs: string
 	expect(await page.evaluate(() => (window as unknown as { __xss?: unknown }).__xss)).toBeUndefined();
 	expect(dialogs).toEqual([]);
 	if (response) {
-		// Node mode: SvelteKit renders the page with a new nonce in script-src (vite.config.js, csp
-		// mode auto). Embed mode: app.WithSPA sets the SHA-256 of the inline boot script.
+		// app.WithSPA sets the SHA-256 of the inline boot script in script-src.
 		expectStrictScriptSrc(response.headers()['content-security-policy']);
 	}
 }
@@ -68,7 +66,7 @@ test('a todo title with markup stays text on the list, read, and edit views', as
 	expect(await violations()).toEqual([]);
 });
 
-test('each page response has its own script nonce', async ({ page }) => {
+test('each page response has the hash of the inline script of the shell, and no nonce', async ({ page }) => {
 	const firstResponse = await page.goto('/');
 	const firstHeader = firstResponse?.headers()['content-security-policy'];
 	const secondResponse = await page.goto('/');
@@ -81,14 +79,7 @@ test('each page response has its own script nonce', async ({ page }) => {
 			expect(directives.get(name), `${name} of ${header}`).toEqual(tokens);
 		}
 	}
-	if (!embed) {
-		// Node mode renders each page on the server with a new nonce.
-		expect(first.nonces[0]).toBeTruthy();
-		expect(second.nonces[0]).toBeTruthy();
-		expect(second.nonces[0]).not.toBe(first.nonces[0]);
-		return;
-	}
-	// Embed mode serves one static shell. It has no nonce. Both responses carry the same hash, and
+	// The binary serves one static shell. It has no nonce. Both responses carry the same hash, and
 	// that hash is the SHA-256 of the inline boot script of the shell that the binary sent.
 	expect(first.nonces).toEqual([]);
 	expect(second.hashes).toEqual(first.hashes);
