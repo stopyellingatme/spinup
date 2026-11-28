@@ -26,6 +26,9 @@ W3_CONNECTIONS = 8
 W3_MEMORY = "4g"
 IDLE_WAIT_S = 60
 MEMORY_LIMIT = "2g"
+# About 50 s after the PostgreSQL start, autovacuum analyzes template1 (about 362 KB of WAL and CPU
+# work, measured with pg_walinspect). No measured window starts earlier than this after the start.
+PG_SETTLE_S = 90
 
 
 def spawn(docker, args):
@@ -280,10 +283,24 @@ class Protocol:
             args += ["-c", str(w.get("connections", SAT_CONNECTIONS)), "-d", f"{fmt_s(length)}s", "-warmup", "0s"]
         return args
 
+    def pg_settle(self):
+        """Waits until PG_SETTLE_S have passed since the PostgreSQL start. Returns the wait in seconds."""
+        try:
+            started = window.parse_docker_time(self.pg_started) / 1e9 if self.pg_started else None
+        except ValueError:
+            started = None
+        if started is None:
+            return 0.0
+        wait = PG_SETTLE_S - (self.clock.time() - started)
+        if wait <= 0:
+            return 0.0
+        self.sleep(wait)
+        return round(wait, 1)
+
     def window(self, d, cores, cpus, w, app_id, cookie, expect, attempt, conformance_writes):
         """W1 to W13 of one window. Returns the window record of window.build."""
         p = self.p
-        gate = {"waited_s": 0.0, "timed_out": False, "foreign": []}
+        gate = {"waited_s": 0.0, "timed_out": False, "foreign": [], "pg_settle_s": self.pg_settle()}
         try:  # W1
             gate["waited_s"] = round(fwlib.load_gate(self.sample, self.clock.monotonic, self.clock.sleep,
                                                      quiet=p.gate_quiet_s, timeout=p.gate_timeout_s), 1)

@@ -5,7 +5,8 @@ import tempfile
 import unittest
 
 from fw.harness import fwlib
-from fw.runner import guard, rules
+from fw.runner import guard, protocol, rules
+from fw.runner import window as window_mod
 from fw.runner.test_session import make, run_guarded
 
 FAST = ["sustainable", "starts", "w3"]
@@ -61,6 +62,13 @@ class StepOrderTest(unittest.TestCase):
         self.assertEqual(steps, sorted(steps))
         between = [" ".join(c) for c in calls[before + 1:lg]]
         self.assertFalse([c for c in between if "psql" in c and "-U postgres" in c], "no admin psql between W4 and W6")
+
+    def test_no_window_starts_before_the_postgres_settle_time(self):
+        s, st, _ = session(self)
+        windows = [w for r in s.res["frameworks"]["fakeapp"]["cores"]["1"]["rate_repeats"] for w in r["windows"]]
+        self.assertGreater(windows[0]["gate"]["pg_settle_s"], 0)  # the fake reaches the first window early
+        pg_start = window_mod.parse_docker_time(s.res["meta"]["pg_started_at"])
+        self.assertGreaterEqual(windows[0]["lg"]["start_ns"] - pg_start, protocol.PG_SETTLE_S * 10**9)
 
     def test_setup_and_migration_use_the_system_cpuset(self):
         s, st, _ = session(self)
