@@ -8,11 +8,11 @@ import (
 	"github.com/stopyellingatme/spinup/internal/vfs"
 )
 
-// TestPlanNavEmbed checks the navigation of an embed app (ADR 0039 §10.5): a
+// TestPlanNav checks the navigation of an embed app (ADR 0039 §10.5): a
 // resource has +page.svelte and form.ts. The sign-in, register, account, and
 // reset pages never enter the navigation, though login and reset have a
 // schema.ts. Planned files and removals count, and the list is sorted.
-func TestPlanNavEmbed(t *testing.T) {
+func TestPlanNav(t *testing.T) {
 	t.Parallel()
 	root := embedAuthApp(t)
 	write(t, root, map[string]string{
@@ -62,9 +62,9 @@ func TestPlanNavEmbed(t *testing.T) {
 	}
 }
 
-// TestPlanNavEmbedEmpty checks that an embed app without a resource has the
+// TestPlanNavEmpty checks that an embed app without a resource has the
 // home page / and an empty list, also with the sign-in pages on disk.
-func TestPlanNavEmbedEmpty(t *testing.T) {
+func TestPlanNavEmpty(t *testing.T) {
 	t.Parallel()
 	for name, root := range map[string]string{"no auth": embedApp(t, nil, nil), "auth": embedAuthApp(t)} {
 		got, err := PlanNav(root, vfs.Plan{}, nil)

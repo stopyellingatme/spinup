@@ -13,53 +13,13 @@ import (
 	"github.com/stopyellingatme/spinup/internal/vfs"
 )
 
-func TestPlanNav(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name   string
-		routes []string
-		want   string
-	}{
-		{"none", nil, "export const nav: NavItem[] = [\n];\nexport const home: string = '/';\n"},
-		{"one", []string{"todos"}, "\t{ href: '/todos', label: 'Todos' },\n];\nexport const home: string = '/todos';\n"},
-		{"sorted", []string{"zebras", "apples", "notes"}, "\t{ href: '/apples', label: 'Apples' },\n\t{ href: '/notes', label: 'Notes' },\n\t{ href: '/zebras', label: 'Zebras' },\n];\nexport const home: string = '/apples';\n"},
-		{"hyphenated", []string{"blog-posts"}, "\t{ href: '/blog-posts', label: 'Blog Posts' },\n];\nexport const home: string = '/blog-posts';\n"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			root := webApp(t)
-			for _, route := range tc.routes {
-				write(t, root, map[string]string{
-					"web/src/routes/" + route + "/+page.svelte": "<h1 />\n",
-					"web/src/routes/" + route + "/schema.ts":    "export {};\n",
-				})
-			}
-			plan, err := PlanNav(root, vfs.Plan{}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			file, ok := plan.Get(navPath)
-			if !ok {
-				t.Fatal("navigation file is missing")
-			}
-			if file.Class != string(manifest.Managed) {
-				t.Fatalf("class = %q, want managed", file.Class)
-			}
-			if !strings.HasSuffix(string(file.Data), tc.want) {
-				t.Fatalf("navigation =\n%s\nwant suffix:\n%s", file.Data, tc.want)
-			}
-		})
-	}
-}
-
 func TestBuildAddsManagedNav(t *testing.T) {
 	t.Parallel()
 	root := webApp(t)
 	pages := Part{Name: "pages", Plan: func(context.Context, Spec) (vfs.Plan, []gen.PostStep, error) {
 		return vfs.Plan{Files: []vfs.File{
 			{Path: "web/src/routes/todos/+page.svelte", Data: []byte("<h1 />\n"), Class: string(manifest.Scaffold)},
-			{Path: "web/src/routes/todos/schema.ts", Data: []byte("export {};\n"), Class: string(manifest.Scaffold)},
+			{Path: "web/src/routes/todos/form.ts", Data: []byte("export {};\n"), Class: string(manifest.Scaffold)},
 		}}, nil, nil
 	}}
 	out, err := build(context.Background(), gen.Input{Root: root, Args: []string{"todo", "title:string"}, Flags: flagSet(t)}, []Part{pages})

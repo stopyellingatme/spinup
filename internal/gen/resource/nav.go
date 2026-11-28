@@ -22,19 +22,13 @@ func PlanNav(root string, plan vfs.Plan, removed []string) (vfs.Plan, error) {
 	if err != nil || !web {
 		return plan, err
 	}
-	lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
-	if err != nil {
-		return vfs.Plan{}, err
-	}
-	embed := lock.Answers["frontend_mode"] == "embed"
-
 	files, err := navRouteFiles(root, plan, removed)
 	if err != nil {
 		return vfs.Plan{}, err
 	}
 	items := make([]navItem, 0, len(files))
 	for route, names := range files {
-		if isResourceRoute(names, embed) {
+		if isResourceRoute(names) {
 			items = append(items, navItem{href: "/" + route, label: navLabel(route)})
 		}
 	}
@@ -50,14 +44,10 @@ func PlanNav(root string, plan vfs.Plan, removed []string) (vfs.Plan, error) {
 }
 
 // isResourceRoute reports whether the files of a route folder mark a resource.
-// A node resource has +page.svelte and schema.ts (form.ts in older apps). An
-// embed resource has +page.svelte and form.ts. The sign-in and reset pages of
-// embed mode have a schema.ts, so schema.ts is no marker there (ADR 0039 §10.10).
-func isResourceRoute(names map[string]bool, embed bool) bool {
-	if embed {
-		return names["+page.svelte"] && names["form.ts"]
-	}
-	return names["+page.svelte"] && (names["schema.ts"] || names["form.ts"])
+// A resource has +page.svelte and form.ts. Authentication pages have schema.ts,
+// so schema.ts does not identify a resource (ADR 0039 §10.10).
+func isResourceRoute(names map[string]bool) bool {
+	return names["+page.svelte"] && names["form.ts"]
 }
 
 type navItem struct {

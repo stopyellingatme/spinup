@@ -194,33 +194,28 @@ func TestExistingResourceUsesRetrofit(t *testing.T) {
 	}
 }
 
-// TestAuditEmbed checks browser history and missing-module errors in embed mode.
-func TestAuditEmbed(t *testing.T) {
+// TestAuditPages checks browser history and missing-module errors in embed mode.
+func TestAuditPages(t *testing.T) {
 	t.Parallel()
 	const missingModule = "cannot audit the resource because the audit module is missing\nTry: spinup module add audit"
 	for _, tc := range []struct {
-		name                   string
-		packs                  []string
-		flags                  []string
-		want                   string
-		legacy, history, pages bool
+		name           string
+		packs          []string
+		flags          []string
+		want           string
+		history, pages bool
 	}{
-		{name: "plain embed lock", packs: []string{"base", "api", "web", "auth", "audit"}, flags: []string{"--audit"}, history: true, pages: true},
+		{name: "plain lock", packs: []string{"base", "api", "web", "auth", "audit"}, flags: []string{"--audit"}, history: true, pages: true},
+		{name: "api only", packs: []string{"base", "api", "web", "auth", "audit"}, flags: []string{"--audit", "--api-only"}, history: true},
 		{name: "missing module", packs: []string{"base", "api", "web", "auth"}, flags: []string{"--audit"}, want: missingModule},
 		{name: "missing module api-only", packs: []string{"base", "api", "web", "auth"}, flags: []string{"--audit", "--api-only"}, want: missingModule},
-		{name: "legacy lock with pages", packs: []string{"base", "api", "web", "auth", "audit"}, flags: []string{"--audit"}, legacy: true, history: true, pages: true},
-		{name: "legacy lock api-only", packs: []string{"base", "api", "web", "auth", "audit"}, flags: []string{"--audit", "--api-only"}, legacy: true, history: true},
 		{name: "no request", packs: []string{"base", "api", "web", "auth"}, flags: []string{"--api-only"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := embedApp(t, []string{"auth", "audit"}, nil)
-			if tc.legacy {
-				root = renderApp(t, tc.packs, []string{"auth", "audit"})
-			}
 			lock := manifest.New()
 			lock.Packs = tc.packs
-			lock.Answers = map[string]any{"frontend_mode": "embed"}
 			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 				t.Fatal(err)
 			}
@@ -237,8 +232,8 @@ func TestAuditEmbed(t *testing.T) {
 			if _, ok := out.Plan.Get("api/internal/handlers/notes_history.go"); ok != tc.history {
 				t.Fatalf("history handler = %v, want %v", ok, tc.history)
 			}
-			for _, path := range []string{"+page.ts", "+page.svelte", "+page.server.ts"} {
-				if _, ok := out.Plan.Get("web/src/routes/notes/[id]/history/" + path); ok != (tc.pages && path != "+page.server.ts") {
+			for _, path := range []string{"+page.ts", "+page.svelte"} {
+				if _, ok := out.Plan.Get("web/src/routes/notes/[id]/history/" + path); ok != tc.pages {
 					t.Errorf("history %s present = %v, pages = %v", path, ok, tc.pages)
 				}
 			}

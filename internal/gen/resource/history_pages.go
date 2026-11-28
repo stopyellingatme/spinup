@@ -14,26 +14,19 @@ func planHistoryPages(spec Spec) (vfs.Plan, error) {
 	if err != nil || !web {
 		return vfs.Plan{}, err
 	}
-	lock, err := manifest.Load(filepath.Join(spec.Root, "spinup.lock"))
-	if err != nil {
-		return vfs.Plan{}, err
-	}
 	if err := checkPageInputs(spec.Root, true); err != nil {
 		return vfs.Plan{}, err
 	}
 	data := newPageData(spec)
 	data.Roles = spec.Audit.HistoryRoles
 	data.RoleLiterals = roleLiterals(data.Roles)
-	files := []pageFile{{"+page.server.ts", historyServerTS}, {"+page.svelte", historySvelte}}
-	if lock.Answers["frontend_mode"] == "embed" {
-		files[0] = pageFile{"+page.ts", historyEmbedTS}
-	}
+	files := []pageFile{{"+page.ts", historyEmbedTS}, {"+page.svelte", historySvelte}}
 	var plan vfs.Plan
 	for _, file := range files {
 		path := pagesDir(spec.Name) + "/[id]/history/" + file.path
-		if _, err := os.Stat(filepath.Join(spec.Root, path)); err == nil {
+		if _, err := os.Stat(filepath.Join(spec.Root, path)); err == nil && !spec.pagesOnly {
 			return vfs.Plan{}, fmt.Errorf("cannot add history because %s already exists\nTry: review the existing history page", path)
-		} else if !os.IsNotExist(err) {
+		} else if err != nil && !os.IsNotExist(err) {
 			return vfs.Plan{}, fmt.Errorf("check %s: %w\nTry: check the file permissions", path, err)
 		}
 		out, err := renderPage(path, file.source, data)
@@ -46,40 +39,6 @@ func planHistoryPages(spec Spec) (vfs.Plan, error) {
 	}
 	return plan, nil
 }
-
-const historyServerTS = `import { error } from '@sveltejs/kit';
-import { api } from '#lib/api/client.js';
-[[ if .Roles -]]
-import { requireRole } from '#lib/server/auth.js';
-[[ else -]]
-import { requireUser } from '#lib/server/auth.js';
-[[ end -]]
-import type { PageServerLoad } from './$types';
-
-export const load: PageServerLoad = async ({ fetch, locals, url, params, setHeaders }) => {
-[[- if .Roles ]]
-	requireRole(locals, url, [[ .RoleLiterals ]]);
-[[- else ]]
-	requireUser(locals, url);
-[[- end ]]
-	setHeaders({ 'cache-control': 'no-store' });
-	const id = Number(params.id);
-	if (!Number.isSafeInteger(id) || id < 1) error(400, 'Invalid record ID. Try: use a positive whole number.');
-	const cursor = url.searchParams.get('before_id');
-	const before = cursor === null ? undefined : Number(cursor);
-	if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) {
-		error(422, 'Invalid history cursor. Try: open the newest events.');
-	}
-	const { data, response } = await api.GET('[[ .APIPath ]]/{id}/history', {
-		fetch,
-		baseUrl: __PUBLIC_ORIGIN__,
-		params: { path: { id }, query: { limit: 50, before_id: before } }
-	});
-	if (!data) error(response.status, 'Cannot read history. Try: retry the request.');
-	const events = data.items;
-	return { id, events, nextBeforeID: events.length === 50 ? events[events.length - 1].id : null };
-};
-`
 
 const historyEmbedTS = `import { error } from '@sveltejs/kit';
 import { api } from '#lib/api/client.js';

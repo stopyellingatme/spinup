@@ -29,28 +29,14 @@ func write(t *testing.T, root, path, data string) {
 
 func fixture(t *testing.T) string {
 	t.Helper()
-	return fixtureWithMode(t, "")
-}
-
-func fixtureWithMode(t *testing.T, mode string) string {
-	t.Helper()
 	root := t.TempDir()
-	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": []string{"auth", "audit"}, "frontend_mode": "node", "package_manager": "pnpm"}
-	if mode != "" {
-		answers["frontend_mode"] = mode
-	}
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": []string{"auth", "audit"}}
 	app := testutil.RenderPack(t, []string{"base", "api", "web", "auth", "audit"}, answers)
 	if err := os.CopyFS(root, app); err != nil {
 		t.Fatal(err)
 	}
 	lock := manifest.New()
-	lock.Packs = []string{"base", "api", "auth", "audit"}
-	lock.Answers["frontend_mode"] = "node"
-	lock.Answers["package_manager"] = "pnpm"
-	if mode != "" {
-		lock.Packs = append(lock.Packs, "web")
-		lock.Answers["frontend_mode"] = mode
-	}
+	lock.Packs = []string{"base", "api", "web", "auth", "audit"}
 	if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 		t.Fatal(err)
 	}
@@ -85,14 +71,6 @@ func TestGoldenGenAudit(t *testing.T) {
 		return
 	}
 	root := fixture(t)
-	lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lock.Packs = append(lock.Packs, "web")
-	if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
-		t.Fatal(err)
-	}
 	write(t, root, "web/src/lib/components/app/history-list.svelte", "<!-- Supplied by the audit pack. -->")
 	render := func() (fs.FS, error) {
 		out, err := run(t.Context(), gen.Input{Root: root, Args: []string{"note"}, Flags: flags(t)})
@@ -238,32 +216,27 @@ END $$;`)
 	}
 }
 
-// TestAuditEmbed checks browser history and missing-module errors in embed mode.
-func TestAuditEmbed(t *testing.T) {
+// TestAuditPages checks browser history and missing-module errors in embed mode.
+func TestAuditPages(t *testing.T) {
 	t.Parallel()
 	const missingModule = "cannot audit the table because the audit module is missing\nTry: spinup module add audit"
 	for _, tc := range []struct {
-		name          string
-		packs         []string
-		args          []string
-		want          string
-		legacy, pages bool
+		name  string
+		packs []string
+		args  []string
+		want  string
+		pages bool
 	}{
-		{name: "plain embed lock", packs: []string{"base", "api", "web", "auth", "audit"}, pages: true},
+		{name: "plain lock", packs: []string{"base", "api", "web", "auth", "audit"}, pages: true},
+		{name: "api only", packs: []string{"base", "api", "web", "auth", "audit"}, args: []string{"--api-only"}},
 		{name: "missing module", packs: []string{"base", "api", "web", "auth"}, want: missingModule},
 		{name: "missing module api-only", packs: []string{"base", "api", "web", "auth"}, args: []string{"--api-only"}, want: missingModule},
-		{name: "legacy lock with pages", packs: []string{"base", "api", "web", "auth", "audit"}, legacy: true, pages: true},
-		{name: "legacy lock api-only", packs: []string{"base", "api", "web", "auth", "audit"}, args: []string{"--api-only"}, legacy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := fixtureWithMode(t, "embed")
-			if tc.legacy {
-				root = fixture(t)
-			}
+			root := fixture(t)
 			lock := manifest.New()
 			lock.Packs = tc.packs
-			lock.Answers = map[string]any{"frontend_mode": "embed"}
 			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 				t.Fatal(err)
 			}
@@ -280,8 +253,8 @@ func TestAuditEmbed(t *testing.T) {
 			if _, ok := out.Plan.Get("api/internal/handlers/notes_history.go"); !ok {
 				t.Fatal("history handler is missing")
 			}
-			for _, path := range []string{"+page.ts", "+page.svelte", "+page.server.ts"} {
-				if _, ok := out.Plan.Get("web/src/routes/notes/[id]/history/" + path); ok != (tc.pages && path != "+page.server.ts") {
+			for _, path := range []string{"+page.ts", "+page.svelte"} {
+				if _, ok := out.Plan.Get("web/src/routes/notes/[id]/history/" + path); ok != tc.pages {
 					t.Errorf("history %s present = %v, pages = %v", path, ok, tc.pages)
 				}
 			}

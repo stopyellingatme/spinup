@@ -2,7 +2,6 @@ package resource
 
 import (
 	"bytes"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,11 +10,10 @@ import (
 
 	"github.com/stopyellingatme/spinup/internal/gen"
 	"github.com/stopyellingatme/spinup/internal/manifest"
-	"github.com/stopyellingatme/spinup/internal/testutil"
 	"github.com/stopyellingatme/spinup/internal/vfs"
 )
 
-func TestHistoryEmbedPages(t *testing.T) {
+func TestHistoryPages(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, guard string
@@ -44,9 +42,6 @@ func TestHistoryEmbedPages(t *testing.T) {
 				if !ok || f.Class != string(manifest.Scaffold) {
 					t.Fatalf("history %s = %+v, present = %v", path, f, ok)
 				}
-			}
-			if _, ok := out.Plan.Get(historyDir + "+page.server.ts"); ok {
-				t.Fatal("embed history has a server load")
 			}
 			load, _ := out.Plan.Get(historyDir + "+page.ts")
 			source := string(load.Data)
@@ -78,7 +73,7 @@ func TestHistoryEmbedPages(t *testing.T) {
 			if parent < 0 || guard < parent || fetch < guard {
 				t.Errorf("history guard must follow parent() and precede the fetch:\n%s", source)
 			}
-			for _, banned := range []string{"#lib/server/", "__PUBLIC_ORIGIN__", "setHeaders", "liveRefresh", "[[", "]]"} {
+			for _, banned := range []string{"__PUBLIC_ORIGIN__", "setHeaders", "liveRefresh", "[[", "]]"} {
 				if strings.Contains(source, banned) {
 					t.Errorf("history load contains %q", banned)
 				}
@@ -110,7 +105,7 @@ func TestHistoryEmbedPages(t *testing.T) {
 	}
 }
 
-func TestHistoryEmbedDestroy(t *testing.T) {
+func TestHistoryDestroy(t *testing.T) {
 	t.Parallel()
 	root := embedApp(t, []string{"auth", "audit"}, nil)
 	spec := todoSpec(t, root, "title:string")
@@ -143,7 +138,7 @@ func TestHistoryEmbedDestroy(t *testing.T) {
 	}
 }
 
-func TestHistoryEmbedExistingPage(t *testing.T) {
+func TestHistoryExistingPage(t *testing.T) {
 	t.Parallel()
 	for _, path := range []string{"+page.ts", "+page.svelte"} {
 		t.Run(path, func(t *testing.T) {
@@ -159,29 +154,4 @@ func TestHistoryEmbedExistingPage(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestGoldenGenResourceAuditEmbed(t *testing.T) {
-	t.Parallel()
-	const name = "gen-resource-audit-embed"
-	if !testutil.GoldenSelected(t, name) {
-		return
-	}
-	if _, err := os.Stat(filepath.Join(testutil.RepoRoot(t), "testdata/golden", name)); os.IsNotExist(err) && os.Getenv("SPINUP_GOLDEN_UPDATE") != "1" {
-		t.Skipf("golden tree %s is created by the main loop", name)
-	}
-	root := embedApp(t, []string{"auth", "audit"}, nil)
-	render := func() (fs.FS, error) {
-		out, err := run(t.Context(), gen.Input{Root: root, Args: []string{"note", "title:string", "api_token:string"}, Flags: flagSet(t, "--audit", "--role", "manager,staff", "--history-role", "manager")})
-		if err != nil {
-			return nil, err
-		}
-		return out.Plan.FS(), nil
-	}
-	got, err := render()
-	if err != nil {
-		t.Fatal(err)
-	}
-	testutil.Golden(t, name, got)
-	testutil.Deterministic(t, render)
 }
