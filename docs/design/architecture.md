@@ -1,3 +1,5 @@
+> Superseded in part by ADR 0041.
+
 # spinup: unified final plan (2026-10-13)
 
 ## 1. Scores

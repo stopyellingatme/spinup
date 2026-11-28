@@ -1,6 +1,8 @@
 # ADR 0036: Stricter quality gates
 
 Status: accepted (owner, 2026-11-13)
+
+Superseded in part by ADR 0041: the CSP of node mode is removed. Embed mode has the only CSP.
 Date: 2026-11-13
 Extends: ADR 0005 (doc tests), ADR 0008 (client generation), ADR 0012 section 4 (generated workflows), ADR 0014 (embed mode), ADR 0027 (strict JSON)
 

@@ -30,7 +30,7 @@ API      http://localhost:8080
 Mailpit  http://localhost:8025
 ```
 
-The first three lines build spinup from source. The install script and Homebrew work after the first release. You need Go, Node, and Docker. Read [Install spinup](get-started/install.md).
+The first three lines build spinup from source. The install script and Homebrew work after the first release. You need Go and Docker. Read [Install spinup](get-started/install.md).
 You want every step with its output? Read [Your first app](get-started/first-app.md).
 
 ## What you get
