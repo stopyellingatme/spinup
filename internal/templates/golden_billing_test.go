@@ -21,13 +21,9 @@ func TestGoldenBilling(t *testing.T) {
 	}
 	paths := []string{
 		"api/cmd/api/main.go", "api/cmd/worker/main.go", "deploy/compose.yml",
-		"web/src/lib/components/app/user-menu.svelte", "web/src/routes/+layout.server.ts",
+		"web/src/lib/components/app/user-menu.svelte", "web/src/routes/+layout.svelte", "web/src/routes/+layout.ts",
 	}
 	for _, file := range pack.Files {
-		// The embed entries render only in embed mode (ADR 0039, section 11.4). This render is node mode.
-		if file.When == "frontend_mode == 'embed'" {
-			continue
-		}
 		paths = append(paths, file.Path)
 	}
 	render := func() (fs.FS, error) {
@@ -41,7 +37,7 @@ func TestGoldenBilling(t *testing.T) {
 				modules += ",apikeys"
 				prefix = "apikeys"
 			}
-			all := testutil.RenderPack(t, packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": modules, "frontend_mode": "node", "package_manager": "pnpm"})
+			all := testutil.RenderPack(t, packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": modules})
 			for _, path := range paths {
 				data, err := fs.ReadFile(all, path)
 				if err != nil {
@@ -60,13 +56,14 @@ func TestGoldenBilling(t *testing.T) {
 	testutil.Deterministic(t, render)
 	for _, prefix := range []string{"", "apikeys"} {
 		for path, want := range map[string][]string{
-			"api/cmd/api/main.go":              {"kitbilling.New", "kitbilling.WithRoles(roles.Set)", "kitbilling.WithPublicOrigin(web.PublicOrigin)", "kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret)", "billingSvc.Routes(authn)", `app.WithCommand("billing", billingSvc.Command())`},
-			"api/cmd/worker/main.go":           {"kitbilling.New", "kitbilling.WithRoles(roles.Set)", "kitbilling.WithPublicOrigin(billingEnv.PublicOrigin)", "billingSvc.Register(w)"},
-			"deploy/compose.yml":               {"STRIPE_SECRET_KEY_FILE: /run/secrets/STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/STRIPE_WEBHOOK_SECRET"},
-			"web/src/routes/+layout.server.ts": {"locals.user ? await getBilling(fetch) : null"},
-			// SvelteKit 3 refuses a redirect to Stripe without this permission.
-			"web/src/routes/pricing/+page.server.ts":          {"redirect(303, result.data.url, { external: true })"},
-			"web/src/routes/settings/billing/+page.server.ts": {"redirect(303, result.data.url, { external: true })"},
+			"api/cmd/api/main.go":       {"kitbilling.New", "kitbilling.WithRoles(roles.Set)", "kitbilling.WithPublicOrigin(web.PublicOrigin)", "kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret)", "billingSvc.Routes(authn)", `app.WithCommand("billing", billingSvc.Command())`},
+			"api/cmd/worker/main.go":    {"kitbilling.New", "kitbilling.WithRoles(roles.Set)", "kitbilling.WithPublicOrigin(billingEnv.PublicOrigin)", "billingSvc.Register(w)"},
+			"deploy/compose.yml":        {"STRIPE_SECRET_KEY_FILE: /run/secrets/STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/STRIPE_WEBHOOK_SECRET"},
+			"web/src/routes/+layout.ts": {"billing: base.user ? await loadBilling(fetch) : null"},
+			// The browser leaves the app for Stripe only through redirectTo, which accepts http and https only.
+			"web/src/lib/billing.ts":                       {"window.location.assign(parsed.href)"},
+			"web/src/routes/pricing/+page.svelte":          {"redirectTo(result.data.url)"},
+			"web/src/routes/settings/billing/+page.svelte": {"redirectTo(result.data.url)"},
 		} {
 			data, err := fs.ReadFile(fsys, filepath.ToSlash(filepath.Join(prefix, path)))
 			if err != nil {

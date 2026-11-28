@@ -1,7 +1,6 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
 // The billing pages of embed mode call the billing endpoints of the Go API from the browser with
 // these helpers (ADR 0032, ADR 0039 section 11.4). The Go API checks the session on every call.
-// Node mode keeps the same helpers in lib/server/billing.ts.
 import { observedFetch } from '#lib/session-watch.js';
 
 /** BILLING_DEP is the dependency key of the billing reads. A sync invalidates it. */

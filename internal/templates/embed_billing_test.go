@@ -1,7 +1,6 @@
 package templates_test
 
 import (
-	"errors"
 	"io/fs"
 	"strings"
 	"testing"
@@ -12,7 +11,7 @@ import (
 // The packs of the billing render cases. The render does not check the requires list of a pack.
 var billingEmbedPacks = []string{"base", "api", "web", "auth", "apikeys", "billing"}
 
-// The files that only embed mode renders for the billing module (ADR 0039, section 11.4.2).
+// The files that the billing module renders for the browser (ADR 0039, section 11.4.2).
 var billingEmbedOnly = []string{
 	"web/src/lib/billing.ts",
 	"web/src/lib/billing.test.ts",
@@ -20,15 +19,7 @@ var billingEmbedOnly = []string{
 	"web/src/routes/settings/billing/+page.ts",
 }
 
-// The files that only node mode renders for the billing module.
-var billingEmbedNodeOnly = []string{
-	"web/src/lib/server/billing.ts",
-	"web/src/lib/server/billing.test.ts",
-	"web/src/routes/pricing/+page.server.ts",
-	"web/src/routes/settings/billing/+page.server.ts",
-}
-
-// The pages that both modes render with different sources.
+// The pages of the billing module.
 var billingEmbedPages = []string{
 	"web/src/routes/pricing/+page.svelte",
 	"web/src/routes/settings/billing/+page.svelte",
@@ -42,18 +33,9 @@ const (
 	billingEmbedWarn     = "console.warn('billing: the account cannot be read')"
 )
 
-func billingEmbedRender(t *testing.T, mode string) fs.FS {
+func billingEmbedRender(t *testing.T) fs.FS {
 	t.Helper()
-	answers := embedAuthAnswers("auth,apikeys,billing", false)
-	answers["frontend_mode"] = mode
-	return testutil.RenderPack(t, billingEmbedPacks, answers)
-}
-
-func billingEmbedAbsent(t *testing.T, tree fs.FS, mode, name string) {
-	t.Helper()
-	if _, err := fs.Stat(tree, name); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("%s render holds %s: %v", mode, name, err)
-	}
+	return testutil.RenderPack(t, billingEmbedPacks, webAppAnswers("auth,apikeys,billing"))
 }
 
 func billingEmbedContains(t *testing.T, tree fs.FS, wants map[string][]string) {
@@ -68,42 +50,16 @@ func billingEmbedContains(t *testing.T, tree fs.FS, wants map[string][]string) {
 	}
 }
 
-// TestEmbedBilling checks the browser pages of the billing module in embed mode (ADR 0039,
-// sections 11.4 and 11.10). Embed mode renders the pages, their loads, and the browser helpers,
-// and no server file. Node mode keeps its files and gets none of the embed files.
+// TestEmbedBilling checks the browser pages of the billing module (ADR 0039, sections 11.4 and
+// 11.10). The module renders the pages, their loads, and the browser helpers, and no server file.
 func TestEmbedBilling(t *testing.T) {
 	t.Parallel()
-	embed := billingEmbedRender(t, "embed")
-	node := billingEmbedRender(t, "node")
+	embed := billingEmbedRender(t)
 
 	t.Run("embed files", func(t *testing.T) {
-		// The walk of checkEmbedRender also sees the files of the apikeys pack. Before the embed pages
-		// of apikeys (unit M1.1) are in the tree, that pack still renders its server files.
-		if _, err := fs.Stat(embed, "web/src/lib/apikeys.ts"); err == nil {
-			checkEmbedRender(t, embed)
-		}
+		moduleNoServerFiles(t, embed)
 		for _, name := range append(append([]string{billingEmbedGen}, billingEmbedOnly...), billingEmbedPages...) {
 			embedFile(t, embed, name)
-		}
-		for _, name := range billingEmbedNodeOnly {
-			billingEmbedAbsent(t, embed, "embed", name)
-		}
-	})
-
-	t.Run("node files", func(t *testing.T) {
-		for _, name := range append(append([]string{billingEmbedGen}, billingEmbedNodeOnly...), billingEmbedPages...) {
-			embedFile(t, node, name)
-		}
-		for _, name := range billingEmbedOnly {
-			billingEmbedAbsent(t, node, "node", name)
-		}
-		if embedFile(t, embed, billingEmbedGen) != embedFile(t, node, billingEmbedGen) {
-			t.Errorf("%s differs between embed mode and node mode", billingEmbedGen)
-		}
-		for _, name := range billingEmbedPages {
-			if embedFile(t, embed, name) == embedFile(t, node, name) {
-				t.Errorf("%s is the node page in embed mode", name)
-			}
 		}
 	})
 

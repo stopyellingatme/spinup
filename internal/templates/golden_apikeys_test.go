@@ -20,7 +20,7 @@ func TestGoldenApikeys(t *testing.T) {
 	// render selects files of one pack set. The golden tree holds them under prefix.
 	render := func(packs []string, modules string, paths []string, prefix string) func() (fs.FS, error) {
 		return func() (fs.FS, error) {
-			all := testutil.RenderPack(t, packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": modules, "frontend_mode": "node", "package_manager": "pnpm"})
+			all := testutil.RenderPack(t, packs, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": modules})
 			selected := fstest.MapFS{}
 			for _, path := range paths {
 				data, err := fs.ReadFile(all, path)
@@ -38,14 +38,15 @@ func TestGoldenApikeys(t *testing.T) {
 		"api/internal/apikeys/apikeys.gen.go",
 		"api/openapi/openapi.yaml",
 		"web/src/lib/apikeys.gen.ts",
+		"web/src/lib/apikeys.test.ts",
+		"web/src/lib/apikeys.ts",
 		"web/src/lib/components/app/user-menu.svelte",
-		"web/src/lib/server/apikeys.ts",
 		"web/src/routes/+layout.svelte",
-		"web/src/routes/admin/apikeys/+page.server.ts",
 		"web/src/routes/admin/apikeys/+page.svelte",
+		"web/src/routes/admin/apikeys/+page.ts",
 		"web/src/routes/admin/apikeys/schema.ts",
-		"web/src/routes/settings/api-keys/+page.server.ts",
 		"web/src/routes/settings/api-keys/+page.svelte",
+		"web/src/routes/settings/api-keys/+page.ts",
 		"web/src/routes/settings/api-keys/schema.ts",
 	}
 	withFlags := []string{
