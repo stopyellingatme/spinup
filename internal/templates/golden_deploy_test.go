@@ -4,7 +4,9 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -17,11 +19,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// deployGoldenPath selects the files of the deploy pack. The api and web packs own the
+// deployGoldenPath selects the files of the deploy pack. The api pack owns the
 // other files under deploy/.
 func deployGoldenPath(name string) bool {
 	switch name {
-	case "deploy/compose.dev.yml", "deploy/Dockerfile.api", "deploy/Dockerfile.web":
+	case "deploy/compose.dev.yml", "deploy/Dockerfile.api":
 		return false
 	}
 	return strings.HasPrefix(name, "deploy/")
@@ -55,7 +57,7 @@ func renderDeploy(t *testing.T, packs []string, answers map[string]any) (fs.FS, 
 func TestGoldenDeploy(t *testing.T) {
 	t.Parallel()
 	testutil.GoldenSelected(t, "deploy")
-	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "frontend_mode": "node", "package_manager": "pnpm"}
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy"}
 	render := func() (fs.FS, error) {
 		return renderDeploy(t, []string{"base", "api", "web", "deploy"}, answers)
 	}
@@ -65,7 +67,7 @@ func TestGoldenDeploy(t *testing.T) {
 	}
 	testutil.Golden(t, "deploy", fsys)
 	testutil.Deterministic(t, render)
-	checkDeployTree(t, fsys, true)
+	checkDeployTree(t, fsys)
 
 	t.Run("api-only", func(t *testing.T) {
 		t.Parallel()
@@ -73,7 +75,7 @@ func TestGoldenDeploy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkDeployTree(t, fsys, false)
+		checkDeployTree(t, fsys)
 	})
 
 	for _, tc := range []struct{ version, image, volume string }{
@@ -82,7 +84,7 @@ func TestGoldenDeploy(t *testing.T) {
 	} {
 		t.Run("postgres-"+tc.version, func(t *testing.T) {
 			t.Parallel()
-			withVersion := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "frontend_mode": "node", "package_manager": "pnpm", "db_version": tc.version}
+			withVersion := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "db_version": tc.version}
 			fsys, err := renderDeploy(t, []string{"base", "api", "web", "deploy"}, withVersion)
 			if err != nil {
 				t.Fatal(err)
@@ -103,7 +105,7 @@ func TestGoldenDeploy(t *testing.T) {
 					}
 				}
 			}
-			checkDeployTree(t, fsys, true)
+			checkDeployTree(t, fsys)
 		})
 	}
 }
@@ -115,13 +117,13 @@ func TestGoldenDeployMonitoring(t *testing.T) {
 		t.Run(profile, func(t *testing.T) {
 			t.Parallel()
 			fsys, err := renderDeploy(t, []string{"base", "api", "web", "deploy", "monitoring"}, map[string]any{
-				"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy,monitoring", "frontend_mode": "node", "package_manager": "pnpm", "monitoring_profile": profile,
+				"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy,monitoring", "monitoring_profile": profile,
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			compose := readDeployFile(t, fsys, "deploy/compose.yml")
-			want := 2
+			want := 1
 			if profile == "none" {
 				want = 0
 			}
@@ -131,19 +133,21 @@ func TestGoldenDeployMonitoring(t *testing.T) {
 			if got := strings.Count(compose, "OTEL_RESOURCE_ATTRIBUTES: service.instance.id=${SPINUP_COLOR}"); got != want {
 				t.Errorf("color resource attributes = %d, want %d", got, want)
 			}
-			for _, service := range []string{"api", "web"} {
-				if got := strings.Contains(compose, "OTEL_SERVICE_NAME: todo-"+service); got != (profile != "none") {
-					t.Errorf("service name %s present = %v", service, got)
-				}
+			if got := strings.Contains(compose, "OTEL_SERVICE_NAME: todo-api"); got != (profile != "none") {
+				t.Errorf("service name api present = %v", got)
 			}
-			checkDeployTree(t, fsys, true)
+			if strings.Contains(compose, "OTEL_SERVICE_NAME: todo-web") {
+				t.Error("deploy/compose.yml names the service todo-web")
+			}
+			checkDeployTree(t, fsys)
 		})
 	}
 }
 
 // checkDeployTree checks the contracts of ADR 0003 and ADR 0009 §6 that a golden diff does
 // not explain: the Compose security lint, the blue/green aliases, the routes, and the pins.
-func checkDeployTree(t *testing.T, fsys fs.FS, web bool) {
+// The API serves the web app, so no tree has a web container (ADR 0041).
+func checkDeployTree(t *testing.T, fsys fs.FS) {
 	t.Helper()
 	for _, name := range deployComposeFiles {
 		findings, err := composelint.Lint(name, []byte(readDeployFile(t, fsys, name)))
@@ -204,17 +208,17 @@ func checkDeployTree(t *testing.T, fsys fs.FS, web bool) {
 			"[ufw, allow, 443/tcp]",
 		},
 	}
-	if web {
-		contains["deploy/compose.yml"] = append(contains["deploy/compose.yml"], "- web-${SPINUP_COLOR}\n", "API_URL: http://api-${SPINUP_COLOR}:8080\n")
-		contains["deploy/Caddyfile"] = append(contains["deploy/Caddyfile"], "handle /api/* {\n", "import upstream.caddy web 3000\n")
-	} else {
-		for _, absent := range []string{"WEB_IMAGE", "web-${SPINUP_COLOR}"} {
-			if strings.Contains(compose, absent) {
-				t.Errorf("deploy/compose.yml of an API-only app contains %q", absent)
-			}
+	for _, absent := range []string{"WEB_IMAGE", "WEB_REPLICAS", "WEB_CPUS", "WEB_MEMORY", "web-${SPINUP_COLOR}", "\n  web:\n"} {
+		if strings.Contains(compose, absent) {
+			t.Errorf("deploy/compose.yml contains %q", absent)
 		}
-		if strings.Contains(caddyfile, "handle /api/*") || strings.Contains(caddyfile, "upstream.caddy web") {
-			t.Error("deploy/Caddyfile of an API-only app routes to the web service")
+	}
+	if strings.Contains(caddyfile, "handle /api/* {") || strings.Contains(caddyfile, "upstream.caddy web") {
+		t.Error("deploy/Caddyfile routes to a web service")
+	}
+	for _, name := range []string{"deploy/environments/staging.toml", "deploy/environments/production.toml"} {
+		if data, err := fs.ReadFile(fsys, name); err == nil && (strings.Contains(string(data), "\nweb = ") || strings.Contains(string(data), "[resources.web]")) {
+			t.Errorf("%s has settings for a web container", name)
 		}
 	}
 	for name, needles := range contains {
@@ -241,9 +245,9 @@ func checkDeployTree(t *testing.T, fsys fs.FS, web bool) {
 
 	dir := writeDeployTree(t, fsys)
 	composeConfig(t, dir, "compose.yml", "SPINUP_COLOR=blue", "API_IMAGE=todo-api:20261015T000000Z-0123456789ab",
-		"WEB_IMAGE=todo-web:20261015T000000Z-0123456789ab", "PUBLIC_ORIGIN=https://todo.example.com")
+		"PUBLIC_ORIGIN=https://todo.example.com")
 	composeConfig(t, dir, "compose.edge.yml", "PUBLIC_HOST=todo.example.com")
-	caddyAdapt(t, dir, web)
+	caddyAdapt(t, dir)
 }
 
 func readDeployFile(t *testing.T, fsys fs.FS, name string) string {
@@ -300,7 +304,7 @@ func composeConfig(t *testing.T, dir, file string, env ...string) {
 }
 
 // caddyAdapt parses the rendered Caddyfile with a sample upstream.caddy when caddy is on PATH.
-func caddyAdapt(t *testing.T, dir string, web bool) {
+func caddyAdapt(t *testing.T, dir string) {
 	t.Helper()
 	if _, err := spexec.LookPath("caddy"); err != nil {
 		t.Logf("skip caddy adapt: caddy is not on PATH")
@@ -329,15 +333,15 @@ func caddyAdapt(t *testing.T, dir string, web bool) {
 			t.Errorf("caddy adapt output does not contain %s", want)
 		}
 	}
-	if got := strings.Contains(config, `"name":"web-green"`); got != web {
-		t.Errorf("caddy adapt routes to web-green = %v, want %v", got, web)
+	if strings.Contains(config, `"name":"web-green"`) {
+		t.Error("caddy adapt routes to web-green")
 	}
 }
 
 func TestDeployIgnoresUnselectedMonitoring(t *testing.T) {
 	t.Parallel()
 	fsys, err := renderDeploy(t, []string{"base", "api", "web", "deploy"}, map[string]any{
-		"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "frontend_mode": "node", "package_manager": "pnpm", "monitoring_profile": "full",
+		"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "monitoring_profile": "full",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -392,5 +396,52 @@ func TestMonitoringConfigLabelsAndSecrets(t *testing.T) {
 				t.Error("postgres-exporter uses the wrong secret")
 			}
 		})
+	}
+}
+
+// TestRenderedAppHasNoNode checks that a new app with a web app has no web container and
+// names no Node tool (ADR 0041 section 3). The allow list holds the words that are not Node.
+func TestRenderedAppHasNoNode(t *testing.T) {
+	t.Parallel()
+	tree := testutil.RenderPack(t, []string{"base", "api", "web", "ci", "deploy"}, webAppAnswers("ci,deploy"))
+	word := regexp.MustCompile(`(?i)node|pnpm|corepack|npx`)
+	allowed := regexp.MustCompile(`(?i)node_modules|node-exporter|@types/node|\bnode:[a-z_/]+|` +
+		// The oven/bun image links node to bun. Dockerfile.api removes the link.
+		`bun-node-fallback-bin/node|links node to bun|` +
+		// web/src/lib/api/client.ts (web pack) explains a relative URL. Not a tool call.
+		`Node's Request needs an absolute one`)
+	// The lockfile lists the dependency tree of the web app, which holds packages that
+	// name node in their own names. The Go checksum files hold base64 hashes.
+	skip := func(name string) bool {
+		return name == "web/bun.lock" || strings.HasSuffix(name, ".sum")
+	}
+	count := 0
+	err := fs.WalkDir(tree, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		count++
+		if path.Base(name) == "Dockerfile.web" {
+			t.Errorf("the app has %s", name)
+		}
+		if skip(name) {
+			return nil
+		}
+		data, err := fs.ReadFile(tree, name)
+		if err != nil {
+			return err
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if word.MatchString(allowed.ReplaceAllString(line, "")) {
+				t.Errorf("%s:%d names a Node tool: %s", name, i+1, strings.TrimSpace(line))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count == 0 {
+		t.Fatal("the render holds no file")
 	}
 }

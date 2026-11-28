@@ -1,4 +1,3 @@
-[[- $web := and (index . "api_client") (ne (index . "frontend_mode") "embed") -]]
 # Deploy settings of the staging environment. `spinup deploy --env staging` reads this file.
 # The host, the SSH user, public_url, and the protected flag are in spinup.toml
 # under [env.staging]. The secrets are in secrets/staging.enc.yaml.
@@ -11,21 +10,12 @@
 # so the VM needs memory for two sets.
 [replicas]
 api = 1
-[[- if $web ]]
-web = 1
-[[- end ]]
 
 # The resource limits of each container. cpus is a fraction of the CPUs of the VM.
 # memory uses Docker units: 512m, 1g.
 [resources.api]
 cpus = "0.5"
 memory = "256m"
-[[- if $web ]]
-
-[resources.web]
-cpus = "0.5"
-memory = "256m"
-[[- end ]]
 
 [resources.postgres]
 cpus = "1.0"

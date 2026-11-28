@@ -1,4 +1,3 @@
-[[- $web := and (index . "api_client") (ne (index . "frontend_mode") "embed") -]]
 # Managed by spinup: `spinup upgrade` keeps this file current.
 # Put your own site directives in Caddyfile.d/*.caddy.
 #
@@ -56,34 +55,13 @@
 	}
 
 	import Caddyfile.d/*.caddy
-[[- if $web ]]
-
 [[- if has "mcp" .modules ]]
+
 	handle /api/mcp {
 		import upstream.caddy api 8080 { flush_interval -1 }
 	}
 [[- end ]]
 [[- if has "live" .modules ]]
-	handle /api/live/* {
-		import upstream.caddy api 8080 { flush_interval -1 }
-	}
-[[- end ]]
-
-	handle /api/* {
-		import upstream.caddy api 8080
-	}
-
-	handle {
-		import upstream.caddy web 3000
-	}
-[[- else ]]
-[[- if and (eq (index . "frontend_mode") "embed") (has "mcp" .modules) ]]
-
-	handle /api/mcp {
-		import upstream.caddy api 8080 { flush_interval -1 }
-	}
-[[- end ]]
-[[- if and (eq (index . "frontend_mode") "embed") (has "live" .modules) ]]
 
 	handle /api/live/* {
 		import upstream.caddy api 8080 { flush_interval -1 }
@@ -93,5 +71,4 @@
 	handle {
 		import upstream.caddy api 8080
 	}
-[[- end ]]
 }

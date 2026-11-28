@@ -3,7 +3,7 @@
 #
 # The API alerts. The kit sends HTTP RED metrics over OTLP (otelhttp):
 # http_server_request_duration_seconds, with the API service name as the job label (<app>-api).
-# The web service exports traces only. Web request metrics are out of scope.
+# The API serves the web app too, so these metrics include the requests for web pages.
 groups:
   - name: app
     rules:

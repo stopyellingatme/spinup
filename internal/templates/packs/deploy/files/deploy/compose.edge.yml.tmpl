@@ -120,7 +120,7 @@ services:
     logging: *logging
 
 networks:
-  # Caddy, api, and web. It must not be internal: Docker publishes no port on an internal
+  # Caddy and the color services. It must not be internal: Docker publishes no port on an internal
   # network, and the apps need outbound access.
   app:
     name: [[ .app_name ]]-app
