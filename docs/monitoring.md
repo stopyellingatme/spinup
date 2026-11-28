@@ -150,7 +150,7 @@ In Grafana, a log line links to its trace, and a span links to its log lines.
 
 ## How the data flows
 
-1. The API, worker, and web service send OpenTelemetry data to `http://alloy:4318` on the private app network. `spinup deploy` sets this endpoint.
+1. The API and the worker send OpenTelemetry data to `http://alloy:4318` on the private app network. `spinup deploy` sets this endpoint.
 2. Alloy removes secrets from the data. Metrics go to Prometheus, logs go to Loki, and traces go to Tempo (`full` only).
 3. Prometheus evaluates the alert rules. Grafana sends the notifications. The stack has no Alertmanager.
 
@@ -158,12 +158,12 @@ In Grafana, a log line links to its trace, and a span links to its log lines.
 | --- | --- |
 | `<app>-api` | HTTP and database traces, HTTP and Go runtime metrics, and application logs. |
 | `<app>-worker` (jobs module) | Go runtime metrics, worker and job logs, and database traces. |
-| `<app>-web` (Node mode) | Server traces, and each `console.error` and `console.warn` line as a log. The web service does not export metrics. |
 
 The API and worker also write JSON logs to stderr.
 
-The web service sends its error and warning lines only. The `handleError` hook in `web/src/hooks.server.ts` prints each error that the code did not expect, with the method and the path of the request. To read these lines, run `spinup monitor logs --env production --service web`.
-Without `OTEL_EXPORTER_OTLP_ENDPOINT`, they do not export telemetry.
+The Go binary serves the web app, so the API traces and logs also cover the requests for web files.
+The browser sends no telemetry.
+Without `OTEL_EXPORTER_OTLP_ENDPOINT`, the API and the worker do not export telemetry.
 The `lite` profile accepts OTLP traces and discards every span. Senders receive success, so the missing Tempo service causes no export error.
 The `full` profile stores traces in Tempo.
 
@@ -248,7 +248,7 @@ Fix the problem, then run `spinup deploy --resume --env production`.
 | `WalArchiveLag`, `WalArchiveFailing` | full | The last WAL archive is older than 15 minutes, or an archive fails. |
 | `PublicURLDown`, `CertificateExpiresSoon` | full | The public URL fails, or its certificate expires in under 14 days. |
 
-The alerts cover the API. The web service sends no metrics, so no alert watches web requests.
+The alerts cover the API. The API serves the web files, so they cover those requests too.
 
 ### Add your own alert
 
@@ -292,7 +292,7 @@ What the stack dashboards show:
 
 | Dashboard | Shows |
 | --- | --- |
-| HTTP RED | Request rate, errors, and duration of the API. It does not cover web requests. |
+| HTTP RED | Request rate, errors, and duration of the API, which also serves the web files. |
 | Go runtime | Goroutines, memory, and garbage collection of the API. |
 | Caddy | Requests that the edge proxy handles. |
 | Backups | The backup age, size, and verification results. See [Backup metrics](#backup-metrics). |

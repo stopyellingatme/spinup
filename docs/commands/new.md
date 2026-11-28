@@ -89,7 +89,7 @@ $ spinup new pg17 --api-only --module example.com/pg17 --db-version 17 --no-git 
 ```
 
 Use the heyapi client with `--api-client heyapi`. The default is `openapi-fetch`.
-Read [Package manager and API client](../web-variants.md) for the trade-offs.
+Read [The API client](../web.md#the-api-client) for the trade-offs.
 
 ```console
 $ spinup new fast --module example.com/fast --api-client heyapi --no-git --non-interactive

@@ -29,17 +29,16 @@ spinup runs these tools on your machine. `spinup doctor` checks that they are pr
 | Tool | Version | Why you need it |
 | --- | --- | --- |
 | Go | 1.27 or later | Builds and runs the API |
-| Node | 24 or later | Builds and runs the web app |
-| pnpm | 12, through corepack | Installs the web packages |
+| Bun | The `npm.bun` pin of `stackversions.yaml` or later | Installs the web packages, builds the web app, and runs its tests |
 | Docker | 27 or later. `spinup doctor` checks only that the daemon runs. | Runs PostgreSQL and Mailpit in development, and builds images for a deploy |
 | git | 2.44 or later | Tracks your app, and `spinup module add` and `spinup upgrade` need it |
 | make | Any version | Runs `make install`, which builds spinup from source |
 
-Node 24 includes corepack. Run `corepack enable` once, and `pnpm` works at the version that your app pins.
+spinup needs no Node binary. Bun runs every JavaScript tool of the web app.
 You do not install the Go tools of the app (`sqlc`, `goose`, `oapi-codegen`, `air`) yourself. The app pins them in `api/tools.mod`, and `go tool` runs them.
 
 {: .note }
-You build only an API? Then you do not need Node or pnpm. Create the app with `--api-only`.
+You build only an API? Then you do not need Bun. Create the app with `--api-only`.
 
 ## Build from source
 
@@ -116,7 +115,7 @@ brew install --cask stopyellingatme/tap/spinup
 
 `spinup version` prints the version of the binary.
 `spinup doctor` checks your tools. Run it in an app folder to check all of them.
-Outside an app, the Node and pnpm checks print `skip`, because only an app with a web part needs them.
+Outside an app, the `bun` check prints `skip`, because only an app with a web part needs it.
 
 <!-- doctest: skip -->
 ```console
@@ -125,8 +124,7 @@ spinup v0.9.0 (commit 1a2b3c4, built 2026-11-01T12:00:00Z, go1.27.2)
 $ spinup doctor
 ok	docker	Docker daemon is available
 ok	go-version	go version go1.27.2 linux/amd64
-ok	node-version	v24.21.0
-ok	pnpm	pnpm 12.11.2
+ok	bun	bun 1.4.2
 ...
 ```
 
@@ -186,7 +184,7 @@ Read the [Windows policy](../policy/windows.md) for the details.
 | --- | --- | --- |
 | `spinup: command not found` | The install folder is not on your `PATH` | Add `~/.local/bin` to `PATH`, or use `--dir` with a folder that is on it |
 | The script says `cannot install spinup` | A tool, the network, or the version is wrong | Read the line that starts with `Try:` |
-| `doctor` says pnpm is missing | corepack is off | Run `corepack enable` |
+| `doctor` says bun is missing or too old | Bun is not on `PATH`, or it is older than the pin | Run `bun upgrade`, or follow the `Try:` line of the check |
 | `doctor` says Docker is not available | The Docker daemon is not running | Start Docker Desktop or the Docker service |
 
 ## See also

@@ -196,6 +196,7 @@ $ echo '{"jsonrpc":"2.0","id":1,"method":"handshake"}' | ./bin/hello_darwin_arm6
 | `check` | `check` | `findings` |
 
 - The host sends a `handshake` before each call. It must return the approved name, version, and API 1. The capabilities are `generator` and `check`. Any other capability is an error.
+- The `answers` of `plan` hold no `frontend_mode` and no `package_manager`. ADR 0041 removed both answers. See [Plugins](plugins.md#removed-answers).
 - A generator has `name`, `short`, `usage`, and `args`. A check has `name` and `title`.
 - A file has `path`, `data_base64`, `class`, and `mode`. The SDK encodes `Data` as base64 for you.
 - `class` is `managed`, `scaffold`, or `seed`. `mode` is a number: `420` is `0644`. A zero mode means `0644`. Special permission bits are rejected.

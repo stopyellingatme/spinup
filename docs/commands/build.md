@@ -48,7 +48,7 @@ Error: Cannot build the web frontend
 
 If the app has a web app, the command first runs `bun install --frozen-lockfile` and `bun --bun run build` in `web/`.
 Then it copies `web/build` into `api/internal/webdist/dist` and builds the binary with the tag `embedweb`.
-One binary holds both the API and the web app. See [Embed mode](../embed.md).
+One binary holds both the API and the web app. See [The web app](../web.md#build-and-run).
 
 ## Build container images
 
@@ -125,6 +125,6 @@ Sign in first with `docker login <registry>`.
 ## See also
 
 - [`deploy`](deploy.md) builds the images and ships them to a server.
-- [Embed mode](../embed.md) builds the web app into the binary.
+- [The web app](../web.md#build-and-run) builds the web app into the binary.
 - [Generated CI](../ci.md) builds and pushes images for a release.
 - Flag reference: [`build`](../site/commands/build.md)

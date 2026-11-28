@@ -116,9 +116,9 @@ memory = "1g"
 | --- | --- | --- |
 | `smoke_urls` | Paths that the deploy requests after the switch. Each path starts with `/` and must answer 2xx. `/healthz` and `/version` are always checked. | `["/", "/login"]` |
 | `[replicas]` | How many containers of a service run in one version. Every service defaults to `1`, including `worker`. | `api = 2` |
-| `[resources.<service>]` | The `cpus` and `memory` limits of `api`, `web`, `postgres`, and each [sidecar service](../services.md). A service with no entry has no limit. | `memory = "512m"` |
+| `[resources.<service>]` | The `cpus` and `memory` limits of `api`, `postgres`, and each [sidecar service](../services.md). A service with no entry has no limit. | `memory = "512m"` |
 
-During a switch both versions run, so the VM needs memory for two sets of `api` and `web`.
+During a switch both versions run, so the VM needs memory for two sets of `api`.
 Docker units apply to `memory` (`512m`, `1g`). `cpus` is a fraction of the CPUs of the VM.
 
 A new environment with no settings file fails the deploy and names the file to create.

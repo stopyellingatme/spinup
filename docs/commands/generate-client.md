@@ -64,7 +64,7 @@ $ cd web && bun --bun run check
 
 If `web/node_modules` is missing, the command runs `bun install --frozen-lockfile` first.
 If you chose the heyapi client for the web app, the output goes to `web/src/lib/api/client` instead.
-See [the API client choice](../web-variants.md).
+See [the API client choice](../web.md#the-api-client).
 
 Commit the file together with the OpenAPI bundle.
 The lock does not track it, because the command rebuilds it from its inputs.

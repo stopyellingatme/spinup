@@ -65,9 +65,9 @@ A port that your own app already uses is not a problem. The check warns with `po
 
 ### A tool is missing
 
-**Error:** `run age-keygen: the secrets tool failed`, or a doctor line such as `fail pnpm`
+**Error:** `run age-keygen: the secrets tool failed`, or a doctor line such as `fail bun`
 
-spinup runs the tools that your app needs, for example `sops`, `age-keygen`, `pnpm`, and `docker`.
+spinup runs the tools that your app needs, for example `sops`, `age-keygen`, `bun`, and `docker`.
 **Fix:** run `spinup doctor` to see which tool is missing. For `sops`, `age`, and `tofu`, run `spinup tools install`:
 
 <!-- doctest: skip -->
@@ -76,7 +76,7 @@ $ spinup tools list
 $ spinup tools install sops
 ```
 
-For `pnpm`, run `corepack enable`. See [tools](commands/tools.md).
+For `bun`, run `bun upgrade`, or install the version that the `Try:` line names. See [tools](commands/tools.md).
 
 ### A command needs a flag and has no terminal
 

@@ -139,25 +139,27 @@ Add `--role` and `--server` to the page generator. Only a server `load` can guar
 spinup g page reports --server --role manager
 ```
 
-The generated page calls `requireRole(locals, url, ...roles)`.
-You can call the same helper in any `load` function or form action:
+The generated page calls `requireRole(user, url, ...roles)` after `await parent()`.
+You can call the same helper in any `load` function:
 
+<!-- doctest: skip -->
 ```ts
-import { requireRole } from '#lib/server/auth.js';
-import type { PageServerLoad } from './$types';
+import { requireRole } from '#lib/auth.js';
+import type { PageLoad } from './$types';
 
-export const load: PageServerLoad = ({ locals, url }) => {
-	requireRole(locals, url, 'manager');
+export const load: PageLoad = async ({ parent, url }) => {
+	const { user } = await parent();
+	requireRole(user, url, 'manager');
 	return { title: 'Reports' };
 };
 ```
 
-Without a user, the helper redirects with status 303 to `/login?redirectTo=<path>`.
+Without a user, the helper redirects to `/login?redirectTo=<path>`.
 If the role is not in the list, it answers 403 with the text `Your role cannot open this page. Try: sign in with an account that has a required role.`
 See [spinup g page](../site/commands/generate-page.md).
 
 {: .note }
-The navigation does not hide items by role. The Go guard and `requireRole` enforce access. `App.User` has the field `role`, so a page can hide a link for a better look.
+The navigation does not hide items by role. The Go guard enforces access. `requireRole` only controls navigation. `App.User` has the field `role`, so a page can hide a link for a better look.
 
 ## Give a user a role
 

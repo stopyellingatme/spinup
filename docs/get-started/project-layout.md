@@ -76,7 +76,7 @@ Write the rules of your app for a coding agent in `AGENTS.project.md`, because s
 | Module | What it adds | Example |
 | --- | --- | --- |
 | `console` | `api/cmd/console/` and `console/` with the isolated Compose files | `spinup module add console` |
-| `auth` | `api/internal/roles/`, the pages `login`, `register`, and `account` in `web/src/routes/`, and `web/src/lib/server/auth.ts` | `spinup module add auth` |
+| `auth` | `api/internal/roles/`, the pages `login`, `register`, and `account` in `web/src/routes/`, and the browser session files `web/src/lib/auth.ts` and `session.svelte.ts` | `spinup module add auth` |
 | `jobs` | `api/cmd/worker/` and `api/internal/jobs/` | `spinup module add jobs` |
 | `mail` | `api/internal/mail/` | `spinup module add mail` |
 | `monitoring` | `monitoring/` with the Grafana, Prometheus, Loki, and Alloy files | `spinup module add monitoring` |

@@ -7,7 +7,7 @@ nav_order: 2
 # Operator console
 
 The `console` module gives you an overview of one deployed app on one VM.
-It works with API-only, embed, and node apps. It continues to serve when the app fails or rolls back.
+It works with API-only apps and apps with a web app. It continues to serve when the app fails or rolls back.
 
 ```console
 $ spinup console --help

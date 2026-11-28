@@ -6,9 +6,9 @@ nav_order: 20
 
 # Testing with bun
 
-A bun embed app must install, check, test, and build with no Node on `PATH`.
+A generated web app must install, check, test, and build with no Node on `PATH`.
 This page tells you how to write a test that needs bun, and how to prove that the test called no Node.
-The contract is section 12.11 of [ADR 0039](../adr/0039-embed-auth-spa.md).
+The contracts are section 12.11 of [ADR 0039](../adr/0039-embed-auth-spa.md) and section 17.7 of [ADR 0041](../adr/0041-remove-node.md).
 
 ```sh
 go test -race -run 'Bun|NoNode|WarmCache' ./internal/testutil/...
@@ -108,13 +108,12 @@ go test -race -run TestNoNodeScript ./internal/testutil/scripttest/
 ## Tests that spawned Node
 
 The rule: a test that needs a JavaScript tool runs it under bun with the no-node environment.
-These four tests spawned Node before. Section 12.9 of [ADR 0039](../adr/0039-embed-auth-spa.md) lists the fixes.
+These tests spawned Node before. Section 12.9 of [ADR 0039](../adr/0039-embed-auth-spa.md) lists the fixes.
 
 | Test | What it does now |
 | --- | --- |
 | `TestPageSchemaRoundTrip` in `internal/gen/resource` | Installs zod offline with a minimal `bun.lock`, then runs `bun --no-install test.ts`. It ends with `AssertNoNodeCalls`. |
-| `TestEmbedWebCheckBun` in `internal/templates` | Renders a bun embed app. Then it runs `bun install --frozen-lockfile --offline`, `bun --bun run check`, and `bun --bun run test`. It ends with `AssertNoNodeCalls`. |
-| `TestWebResponseSecurity` and `TestWebHandleFetch` in `internal/templates` | These node-mode tests skip when `node` is missing. M3 deletes them. |
+| `TestEmbedWebCheckBun` in `internal/templates` | Renders an app. Then it runs `bun install --frozen-lockfile --offline`, `bun --bun run check`, and `bun --bun run test`. It ends with `AssertNoNodeCalls`. |
 | The `postAuth` case of `web/src/lib/auth.test.ts` (embed pack) | Asserts the `credentials` of the fetch init. The bun `Request` ignores that init field. |
 
 `TestEmbedWebCheckBun` runs only when you set `SPINUP_WEB_CHECK=1`.
@@ -126,10 +125,10 @@ SPINUP_WEB_CHECK=1 SPINUP_WEB_CHECK_MODULES=ci,auth go test -race -run TestEmbed
 
 ## Scripts
 
-A script that runs a bun embed app uses this order: `[!bun] skip`, `bunwarm`, `nonode`, the commands, and `nonode-check`.
+A script that runs a web app uses this order: `[!bun] skip`, `bunwarm`, `nonode`, the commands, and `nonode-check`.
 Section 12.11.3 of [ADR 0039](../adr/0039-embed-auth-spa.md) gives the rule.
 
-Two scripts prove that the CLI path of a bun embed app calls no Node:
+Two scripts prove that the CLI path of a web app calls no Node:
 
 | Script | What it does |
 | --- | --- |
@@ -149,8 +148,10 @@ The app gate script runs only when you set `SPINUP_APP_GATE=1`:
 SPINUP_APP_GATE=1 make script RUN='app_gate_bun'
 ```
 
-The scripts `web_variants.txtar` and `embed.txtar` hold node-mode apps.
-They keep Node on `PATH`, so they cannot use `nonode`.
+Every other script that runs a web tool uses the same order.
+The permanent guard `testutil.NoNodeGuard` also covers every Go package that runs tools.
+It puts a spy for `node`, `npm`, `npx`, `corepack`, and `pnpm` first on `PATH`, and it fails the package when a spy is called.
+The Makefile target `test` also puts `scripts/ci/nonode` first on `PATH`.
 
 ## See also
 

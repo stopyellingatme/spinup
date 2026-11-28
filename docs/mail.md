@@ -84,7 +84,6 @@ For a deployed app, store the password as a secret with `spinup secrets set NAME
 The mail module already loads a config field for `SMTP_PASSWORD`.
 For another app secret, declare its field in the app config struct.
 Then deploy. Both `api` and `worker` read each secret from `/run/secrets/<NAME>`.
-The web service does not use this rule.
 
 For settings that are not secrets, add the variables to the `api` service in `deploy/compose.yml`.
 With the `jobs` module, add the same variables to `worker`, because the worker sends the mail.
@@ -139,18 +138,17 @@ Protect the River tables. A queued message can hold a password reset link.
 With `auth` and `mail`, the app has a reset flow:
 
 1. The user opens `/reset` and enters an email.
-2. The app mails a link to `/reset/[token]`.
+2. The app mails a link to `/reset/confirm`, with the token in the URL fragment.
 3. The user sets a new password on that page.
 
 The link uses `PUBLIC_ORIGIN`, which your app controls.
 The reset page turns off caching and referrer disclosure.
 
-In [embed mode](embed.md), the link is `<origin>/reset/confirm#<token>`.
+The link is `<origin>/reset/confirm#<token>`.
 The token is in the URL fragment, so a browser never sends it to a server.
 Then the Go access log, the traces, a proxy log, and the `Referer` header do not hold the token.
 The page `/reset/confirm` reads the fragment once and removes it from the address bar.
 It sends the token only in the JSON body of `POST /api/auth/reset/confirm`.
-Node mode keeps the path link `/reset/<token>`.
 
 You can call the routes yourself:
 
@@ -206,7 +204,7 @@ msg := cap.Messages()[0]
 If you wire the kit yourself, call `Auth.ResetRoutes` with `auth.WithMailer`, `auth.WithResetURL`, and `auth.WithResetFrom`.
 Add `auth.WithResetFragment()` for a single-page app. Then the link is the URL of `auth.WithResetURL`, a `#`, and the token.
 The page at that URL must read the token from `window.location.hash`, remove it from the address bar, and send it in the confirm call.
-A generated embed app needs a kit version that has this option.
+A generated app needs a kit version that has this option.
 Install the auth middleware on these routes.
 Use `auth.WithResetTemplates` for your own templates.
 Without a mailer option, `ResetRoutes` registers no routes.

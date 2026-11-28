@@ -8,7 +8,7 @@ nav_order: 3
 
 The `auth` module adds user accounts to your app.
 Users can register, sign in, and sign out.
-The Go API owns the session. The web app shows the sign-in pages and reads the session on the server.
+The Go API owns the session. The web app shows the sign-in pages and reads the session from the API in the browser.
 
 To add the module to an app that exists, run [`spinup module add auth`](site/commands/module-add.md).
 To start a new app with it, use `--modules`:
@@ -64,7 +64,6 @@ Open `http://localhost:5173/register`, create an account, and you land on your f
 | --- | --- |
 | `/register` | Creates an account and signs the user in. |
 | `/login` | Signs the user in. A failure shows the field errors and keeps the email. |
-| `/logout` | Signs the user out and goes to `/login`. It has no page of its own. |
 | `/account` | Shows the email of the signed-in user. Without a user, it goes to `/login`. |
 
 After a sign-in, the user goes to the page they wanted, or to the first resource page.
@@ -94,18 +93,23 @@ You do not add `RequireUser` to them.
 
 ## Protect a web page
 
-Call `requireUser(locals, url)` first in each protected `load` function and form action.
+Wait for the root load with `await parent()`, then call `requireUser(user, url)` in each protected `load` function.
 It returns the signed-in user.
-Without a user, it redirects to `/login?redirectTo=<path>` with status 303.
+Without a user, it redirects to `/login?redirectTo=<path>`.
 
+<!-- doctest: skip -->
 ```ts
-import { requireUser } from '#lib/server/auth.js';
-import type { PageServerLoad } from './$types';
+import { requireUser } from '#lib/auth.js';
+import type { PageLoad } from './$types';
 
-export const load: PageServerLoad = ({ locals, url }) => {
-	return { user: requireUser(locals, url) };
+export const load: PageLoad = async ({ parent, url }) => {
+	const { user } = await parent();
+	return { user: requireUser(user, url) };
 };
 ```
+
+A guard controls navigation only.
+The Go API checks the session on every call, so protect the data in the Go handler.
 
 The encoded path in `redirectTo` includes the query string.
 The login and register pages keep `redirectTo` when the user moves between them.
@@ -117,8 +121,8 @@ In a Go handler, call `auth.UserFrom(r.Context())`.
 It returns the user with the fields `ID`, `Email`, and `Role`.
 
 In a Svelte page, the user comes from the `load` function above.
-In `hooks.server.ts`, the app reads the user from `GET /api/session` on every request.
-The user is then in `locals.user`, with the fields `id`, `email`, and `role`.
+The root load in the browser reads the user from `GET /api/session`.
+The user is then `data.user`, with the fields `id`, `email`, and `role`.
 
 ### Send the user to a safe path
 
@@ -171,7 +175,6 @@ For an app secret, run `spinup secrets set NAME --env <env>`.
 Declare its field in the app config struct.
 Then deploy.
 The `api` and `worker` containers read `/run/secrets/NAME` through `config.Load`.
-The web service does not use this rule.
 See [Secrets](deploy/secrets.md).
 
 ### Secure a public site
@@ -242,29 +245,21 @@ $ curl -b jar http://localhost:8080/api/session
 
 ## How the web app talks to the API
 
-The form actions post to the API with the `fetch` of the action.
-`handleFetch` in `hooks.server.ts` sends these requests to `API_URL` with the browser cookie.
-It also sends the client address in `X-Forwarded-For` for the rate limit, when `ADDRESS_HEADER` is set.
+The pages post JSON to `/api/auth/*` from the browser.
+The browser and the API share one origin, so the session cookie is a first-party cookie.
+The API sets and clears the cookie. The web app never reads it.
+`web/src/lib/session.svelte.ts` reads `GET /api/session` and keeps the user in memory.
+A sign-in, a sign-out, or a password reset in one tab makes the other tabs read the session again.
+See [The web app](web.md#the-browser-session).
 
-A server-side fetch does not pass `Set-Cookie` to the browser by itself.
-So the helper `forwardSessionCookie()` copies the cookie from the API response with `cookies.set()`.
+The API checks the `Origin` of each write request.
+To call the routes with `curl`, send the header `Origin` with the public origin of the app.
 
-SvelteKit checks the `Origin` of form posts in production builds. A post without an `Origin` gets 403.
-To run the flow with `curl` against a production build, send the `Origin` and `Accept` headers as a browser does:
-
-<!-- doctest: skip -->
-```console
-$ curl -c jar -b jar -H 'Origin: http://localhost:3000' -H 'Accept: text/html' --data-urlencode 'email=ada@example.com' --data-urlencode 'password=correct horse battery' -o /dev/null -w '%{http_code} %{redirect_url}\n' http://localhost:3000/login
-303 http://localhost:3000/
-$ curl -b jar -s http://localhost:3000/account | grep -o 'ada@example.com' | head -1
-ada@example.com
-```
-
-Run the tests of the web helper in `web/`:
+Run the tests of the web helpers in `web/`:
 
 <!-- doctest: skip -->
 ```console
-$ pnpm test
+$ bun --bun run test
 ```
 
 ## Files the module adds
@@ -276,11 +271,11 @@ $ pnpm test
 | `api/db/kit/00007_users_auth_version.sql` | seed | The `auth_version` column of `users` and the `user_id` column of `sessions`. See [Sign-in security](build/auth-security.md#sessions). |
 | `api/cmd/api/main.go` | scaffold | Your API main file. The module adds the auth middleware, the routes, and the `user` command. |
 | `api/internal/roles/roles.gen.go` | managed | The role set of the app. See [Roles](build/roles.md). |
-| `web/src/lib/server/auth.ts` | managed | The page guards, redirect check, API requests, and session cookies. |
-| `web/src/lib/server/auth.test.ts` | managed | The vitest tests of the helper. |
-| `web/src/routes/login/` | scaffold | The sign-in page and its form action. |
-| `web/src/routes/register/` | scaffold | The registration page and its form action. |
-| `web/src/routes/logout/+page.server.ts` | scaffold | The sign-out action. |
+| `web/src/lib/auth.ts` | managed | The page guards `requireUser`, `requireRole`, and `requireGuest`, and the redirect check. |
+| `web/src/lib/session.svelte.ts`, `session-watch.ts`, `sign-out.ts` | managed | The browser session, the watch across tabs, and the sign-out. |
+| `web/src/lib/auth.test.ts`, `session-watch.test.ts`, `sign-out.test.ts` | managed | The vitest tests of the helpers. |
+| `web/src/routes/login/` | scaffold | The sign-in page. It posts JSON to the API. |
+| `web/src/routes/register/` | scaffold | The registration page. It posts JSON to the API. |
 | `web/src/routes/account/` | scaffold | The account page. |
 
 The API main file wires in the module with these lines:
@@ -300,7 +295,7 @@ A `managed` file is replaced on upgrade. A `scaffold` file is yours, and upgrade
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Every form action answers 403 | The API and the web build have different `PUBLIC_ORIGIN` values. | Set the same `PUBLIC_ORIGIN` for both. |
+| Every form post answers 403 | The API and the web build have different `PUBLIC_ORIGIN` values. | Set the same `PUBLIC_ORIGIN` for both. |
 | Login answers 500 after an upgrade | The `role` column does not exist yet. | Run `spinup db migrate up`. |
 | The sign-in answers 429 | The lockout or the rate limit applies. | Read [Sign-in security](build/auth-security.md). |
 | A new account cannot register | `AUTH_REGISTRATION` is `closed`, or `first-user` and an account exists. | Create the account with `user create`. |
