@@ -47,7 +47,7 @@ func TestBuildImages(t *testing.T) {
 			t.Parallel()
 			root := imageProject(t, "module github.com/acme/todo/api\n")
 			runner := &metadataRunner{digest: "sha256:api"}
-			images, err := BuildImages(context.Background(), runner, ImageOptions{Root: root, App: "todo", Tag: "v1", Push: tc.push, Registry: tc.registry, PublicOrigin: "https://todo.example"})
+			images, err := BuildImages(context.Background(), runner, ImageOptions{Root: root, App: "todo", Tag: "v1", Push: tc.push, Registry: tc.registry})
 			if err != nil {
 				t.Fatal(err)
 			}

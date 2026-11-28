@@ -83,7 +83,7 @@ func TestFlowSSHFirstDeploy(t *testing.T) {
 	if got := x.journalEvents(); !reflect.DeepEqual(got, allSteps) {
 		t.Fatalf("journal = %v", got)
 	}
-	if len(x.built) != 1 || x.built[0].Tag != testRelease || x.built[0].Push || !reflect.DeepEqual(x.built[0].Targets, []string{"api"}) || x.built[0].PublicOrigin != "https://todo.example.com" || x.built[0].Platform != "linux/amd64" {
+	if len(x.built) != 1 || x.built[0].Tag != testRelease || x.built[0].Push || !reflect.DeepEqual(x.built[0].Targets, []string{"api"}) || x.built[0].Platform != "linux/amd64" {
 		t.Fatalf("build = %#v", x.built)
 	}
 	// The hook sees the deploy flags and all migrations as pending on the first deploy.

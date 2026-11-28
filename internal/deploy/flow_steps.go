@@ -239,7 +239,7 @@ func (f *flow) prepare(ctx context.Context) error {
 	targets := f.l.targets()
 	built, err := f.d.Build(ctx, f.d.Exec, build.ImageOptions{
 		Root: f.l.root, App: f.l.app, Tag: f.release, Platform: f.o.Platform,
-		Push: f.l.env.Transport == TransportRegistry, Targets: targets, Services: f.l.sidecars, PublicOrigin: f.l.origin,
+		Push: f.l.env.Transport == TransportRegistry, Targets: targets, Services: f.l.sidecars,
 	})
 	if err != nil {
 		return err

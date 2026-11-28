@@ -19,9 +19,6 @@ type ImageOptions struct {
 	Registry                 string
 	Targets                  []string
 	Services                 []services.Service
-	// PublicOrigin is ignored. It was the build argument of the web image,
-	// which ADR 0041 removed. The field stays for the deploy flow.
-	PublicOrigin string
 }
 
 // Image identifies an image and its immutable digest when it was pushed.
