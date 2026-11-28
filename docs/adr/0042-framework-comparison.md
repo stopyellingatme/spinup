@@ -43,6 +43,15 @@ The first step raised two open questions:
 
 Section 14, item 14 holds the rule that follows from question 2.
 
+### The development check of the tools (2026-11-28)
+
+The foundation step ran the tools once against a real spinup app (the scenario app of `scripts/perf`). This was not a measurement: the app ran on the host, and PostgreSQL published a loopback port.
+- The seed driver signed up 100 users and loaded 10,000 notes. The template restored in 0.14 s.
+- The conformance checker passed: 2 statements for each W2 request (the session lookup and the list query with its `count(*)` subquery), 1 WAL byte for each request (read only).
+- Each W2 body is about 16.4 kB. Spinup sends it with chunked framing, not with `Content-Length`.
+- The load generator held 1,500 req/s in open-loop mode with the cookie file and the expect file: 7,500 requests, 0 errors, 0 body mismatches.
+- The harness started T1 with the app as a container. `verify` showed one effective vCPU, `nproc` 1, and a burn of 1.00 cores. An open-loop W1 run held 19,996 req/s with 0 errors. `down` left no `fwbench-` container.
+
 ## Decision
 
 ### 1. Purpose and how to read the results
@@ -192,6 +201,13 @@ The dataset unit writes the file. The option `-expect-file` of the load generato
 1. The table `notes` has these columns: `id` bigint identity, `user_id` bigint, `title` text, `body` text, `created_at` timestamptz, and `updated_at` timestamptz. The index is on `(user_id, id)`.
 2. The seed inserts 100 notes with a body of 200 characters for each of 100 users. This gives 10,000 rows. The timestamps are fixed, so the data is the same on every run.
 3. The seed driver calls the sign-up and the sign-in of the framework for 100 users with the same password. The secret keys are fixed values that the measured container shares. The driver writes the cookie file and stops the container. The database template `bench_seed` holds the result. It restores in under 5 seconds.
+
+#### 8.7 Setup tools
+
+1. The seed driver and the conformance checker need Python 3 and `psql`. They reach the app and PostgreSQL only on `fwbench-net`, because no container publishes a port.
+2. The image of PostgreSQL has `psql` but no Python. The image `python:3.12-slim` has Python but no `psql`. The runner (issue #86) therefore builds one local image `fwbench-tools:local` from a pinned Python image and the Debian package `postgresql-client`. The build needs the network once, before a session. The preflight checks that the image is in the local store, and a run never pulls.
+3. The tools container runs on the system vCPUs, mounts `scripts/perf` read-only, and never runs during a measured window.
+4. The pin of the Python image goes to `internal/stackversions/stackversions.yaml` with the runner change.
 
 ### 9. Workloads
 

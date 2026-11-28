@@ -542,7 +542,9 @@ class UpTest(unittest.TestCase):
         for flag in ("--cpuset-cpus=2-3", "--memory=2g", "--memory-swap=2g", "--network fwbench-net", "-e GOMAXPROCS=2"):
             self.assertIn(flag, app)
         self.assertTrue(app.endswith("app:1 /api serve"))
-        self.assertTrue(json.loads((self.work / "session.json").read_text())["pg_settings"]["max_connections"] == "200")
+        settings = json.loads((self.work / "session.json").read_text())["pg_settings"]
+        self.assertEqual(settings["pg_stat_statements.track"], "all")
+        self.assertNotIn("max_connections", settings)  # ADR 0042, section 8.3: the image default
 
     def test_an_x86_app_image_stops_the_start_before_any_container(self):
         self.docker.rules.insert(0, ("image inspect app:1", "linux/amd64 sha256:" + "1" * 64))

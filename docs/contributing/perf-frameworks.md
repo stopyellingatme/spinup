@@ -37,7 +37,7 @@ A run never pulls an image. Every `docker run` has `--pull=never`.
 | Probe | `fwbench-probe` | the system vCPUs |
 
 PostgreSQL has the image and the digest of `internal/stackversions/stackversions.yaml`.
-It starts with `shared_preload_libraries=pg_stat_statements`, `pg_stat_statements.track=all`, `pg_stat_statements.track_utility=on`, `max_connections=200`, and `shared_buffers=512MB`.
+It starts with `shared_preload_libraries=pg_stat_statements`, `pg_stat_statements.track=all`, and `pg_stat_statements.track_utility=on`. All other settings stay at the defaults of the image (ADR 0042, section 8.3).
 The harness creates the extension `pg_stat_statements` in the databases `postgres` and `template1`.
 Each new database has the extension.
 

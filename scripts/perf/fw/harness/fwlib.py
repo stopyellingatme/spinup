@@ -56,13 +56,12 @@ NON_APP_LIMIT = 0.05  # share of busy time on the app vCPUs that is not the app
 BURN_THREADS = 4
 USER_HZ = 100
 
-# The settings of the PostgreSQL server of the benchmark. The first three are fixed by the contract.
+# The settings of the PostgreSQL server of the benchmark (ADR 0042, section 8.3). All other
+# settings stay at the defaults of the image.
 PG_SETTINGS = [
     ("shared_preload_libraries", "pg_stat_statements"),
     ("pg_stat_statements.track", "all"),
     ("pg_stat_statements.track_utility", "on"),
-    ("max_connections", "200"),
-    ("shared_buffers", "512MB"),
 ]
 
 # top reports the VM of Docker Desktop as one process. Its CPU is not host noise.
