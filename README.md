@@ -174,31 +174,32 @@ func (s *Server) CreateTodo(ctx context.Context, req gen.CreateTodoRequestObject
 ## Performance
 
 These numbers come from the committed baseline [`perf/baseline/apple-m1-max.md`](perf/baseline/apple-m1-max.md).
-The run measured commit `3d475d30c8cd` on 2026-11-13.
-The machine was one Apple M1 Max with 10 cores and 64 GiB, with macOS 26.4.1 and Go 1.27.3.
+The run measured commit `184d9adeb09f` on 2026-11-28.
+The machine was one Apple M1 Max with 10 cores and 64 GiB, with macOS 26.4.1, Go 1.27.4, and bun 1.4.2.
 
 | What | Median |
 |---|---:|
-| The stripped `spinup` binary | 21.1 MB |
-| `spinup --help` | 11.5 ms |
-| `spinup new --api-only --modules ci,jobs,mail --no-git` | 42.6 ms |
-| `spinup g resource` for one resource, with no database steps | 111 ms |
-| `spinup upgrade` with no template change | 37.9 ms |
-| Generated API: cold build | 11.3 s |
-| Generated API: build after a one-line edit | 1.23 s |
-| Generated API: start to the first 200 from `/healthz` | 11.9 ms |
-| Generated API: `GET /healthz` | 77,188 requests per second |
-| Generated API: signed-in list of 50 rows as JSON | 5,395 requests per second, p50 5.73 ms |
+| The stripped `spinup` binary | 21.6 MB |
+| `spinup --help` | 13.0 ms |
+| `spinup new --api-only --modules ci,jobs,mail --no-git` | 45.6 ms |
+| `spinup g resource` for one resource, with no database steps | 107 ms |
+| `spinup upgrade` with no template change | 42.8 ms |
+| Generated API: cold build | 12.5 s |
+| Generated API: build after a one-line edit | 1.29 s |
+| Generated API: start to the first 200 from `/healthz` | 14.5 ms |
+| Generated API: `GET /healthz` | 66,938 requests per second |
+| Generated API: signed-in list of 50 rows as JSON | 4,555 requests per second, p50 6.66 ms |
 | Generated API: memory when idle | 22.3 MiB |
-| Web app: client bundle, brotli | 158,359 bytes |
-| Web app: JavaScript of the sign-in page, brotli (CSS not counted) | 101,034 bytes |
-| Web app: server render of the sign-in page | 4,987 requests per second |
-| Web app: server render of a signed-in list page | 824 requests per second |
+| Web app: client bundle, brotli | 172,938 bytes |
+| Web app: JavaScript of the sign-in page, brotli (CSS not counted) | 101,863 bytes |
+| Web app: build with `bun --bun run build` | 3.45 s |
+| One binary with the web app inside, not stripped | 37.4 MB |
+| One binary: `GET /` with brotli | 48,654 requests per second |
 
 Read the limits before you use a number.
 The load generator is `scripts/perf/loadgen` with 32 connections for 5 seconds.
 It ran on the same machine as the server, on all cores.
-The web numbers come from one Node process.
+Other work used the machine during the run. The load average before each suite was 4.1 to 5.4.
 Each timed number is the median of 2 to 30 samples.
 
 The table shows one commit on one laptop. It does not show the current code.
