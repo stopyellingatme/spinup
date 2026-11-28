@@ -12,9 +12,9 @@ import (
 	"github.com/stopyellingatme/spinup/internal/testutil"
 )
 
-// webOutput selects the files that the web pack owns in a rendered tree.
+// webOutput selects the files under web/ in a rendered tree.
 func webOutput(path string) bool {
-	return strings.HasPrefix(path, "web/") || path == "deploy/Dockerfile.web"
+	return strings.HasPrefix(path, "web/")
 }
 
 func TestGoldenWeb(t *testing.T) {
@@ -53,14 +53,13 @@ func TestGoldenWeb(t *testing.T) {
 func TestWebPins(t *testing.T) {
 	t.Parallel()
 	stack := stackversions.MustLoad()
-	fsys := testutil.RenderPack(t, []string{"base", "api", "web"}, map[string]any{"app_name": "todo", "module": "example.com/todo", "frontend_mode": "node", "package_manager": "pnpm"})
+	fsys := testutil.RenderPack(t, []string{"base", "api", "web"}, map[string]any{"app_name": "todo", "module": "example.com/todo"})
 
 	data, err := fs.ReadFile(fsys, "web/package.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var pkg struct {
-		PackageManager  string            `json:"packageManager"`
 		Dependencies    map[string]string `json:"dependencies"`
 		DevDependencies map[string]string `json:"devDependencies"`
 	}
@@ -77,23 +76,6 @@ func TestWebPins(t *testing.T) {
 			if version != want {
 				t.Errorf("%s = %q, want the stack pin %q", name, version, want)
 			}
-		}
-	}
-
-	docker, err := fs.ReadFile(fsys, "deploy/Dockerfile.web")
-	if err != nil {
-		t.Fatal(err)
-	}
-	node, err := stack.Image("node")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Count(string(docker), "FROM "+node.Ref()); got != 2 {
-		t.Errorf("Dockerfile.web has %d stages on %s, want 2", got, node.Ref())
-	}
-	for _, want := range []string{"ARG PUBLIC_ORIGIN", "pnpm exec svelte-kit sync", "USER node", "HEALTHCHECK", "BODY_SIZE_LIMIT=", "SHUTDOWN_TIMEOUT="} {
-		if !strings.Contains(string(docker), want) {
-			t.Errorf("Dockerfile.web does not contain %q", want)
 		}
 	}
 }
@@ -116,16 +98,16 @@ func TestWebPackClasses(t *testing.T) {
 		"web/src/app.html":                           "scaffold",
 		"web/src/app.css":                            "scaffold",
 		"web/src/app.d.ts":                           "scaffold",
-		"web/src/hooks.server.ts":                    "scaffold",
 		"web/src/lib/utils.ts":                       "scaffold",
 		"web/src/lib/api/client.ts":                  "scaffold",
 		"web/src/lib/api/schema.d.ts":                "seed",
 		"web/src/routes/+layout.svelte":              "scaffold",
-		"web/src/routes/+layout.server.ts":           "scaffold",
+		"web/src/routes/+layout.ts":                  "scaffold",
 		"web/src/routes/+page.svelte":                "scaffold",
-		"web/src/routes/healthz/+server.ts":          "managed",
-		"deploy/Dockerfile.web":                      "managed",
-		"web/pnpm-lock.yaml":                         "seed",
+		"web/src/routes/+page.ts":                    "scaffold",
+		"web/src/lib/auth.ts":                        "managed",
+		"web/bun.lock":                               "seed",
+		"api/internal/webdist/embed.go":              "managed",
 		"web/src/lib/components/ui/card/card.svelte": "seed",
 	} {
 		if got := classes[path]; got != want {

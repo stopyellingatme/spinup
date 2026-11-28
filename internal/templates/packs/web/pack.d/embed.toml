@@ -1,35 +1,32 @@
-# Alternate path expressions keep metadata keys unique before conditional rendering.
+# The static app that the Go binary serves (ADR 0041, section 5.1). The sources stay under embed/.
 
 [[files]]
-path = '[[ "web/vite.config.js" ]]'
+path = "web/vite.config.js"
 source = "embed/vite.config.js.tmpl"
 class = "managed"
-when = "frontend_mode == 'embed'"
 
-# The root layout of embed mode (ADR 0039, section 10.2). With auth it reads the session in the
+# The root layout of the app (ADR 0039, section 10.2). With auth it reads the session in the
 # browser. Without auth the template renders the plain single-page app layout.
 [[files]]
-path = '[[ "web/src/routes/+layout.ts" ]]'
+path = "web/src/routes/+layout.ts"
 source = "embed/layout.ts.tmpl"
 class = "scaffold"
-when = "frontend_mode == 'embed'"
 
 [[files]]
-path = '[[ "web/src/routes/+layout.svelte" ]]'
+path = "web/src/routes/+layout.svelte"
 source = "embed/layout.svelte.tmpl"
 class = "scaffold"
-when = "frontend_mode == 'embed'"
 
-# Signed-in users go from / to home. Node mode does this in +page.server.ts.
+# Signed-in users go from / to home.
 [[files]]
 path = "web/src/routes/+page.ts"
 source = "embed/routes/+page.ts"
 class = "scaffold"
-when = "frontend_mode == 'embed' && modules contains 'auth'"
+when = "modules contains 'auth'"
 
-# The user menu signs out through the Go API. The node menu posts to /logout.
+# The user menu signs out through the Go API.
 [[files]]
-path = '[[ "web/src/lib/components/app/user-menu.svelte" ]]'
+path = "web/src/lib/components/app/user-menu.svelte"
 source = "embed/components/app/user-menu.svelte"
 class = "scaffold"
-when = "frontend_mode == 'embed' && modules contains 'auth'"
+when = "modules contains 'auth'"

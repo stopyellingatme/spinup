@@ -14,7 +14,6 @@ func TestGoldenBunEmbed(t *testing.T) {
 	render := func() (fs.FS, error) {
 		all := testutil.RenderPack(t, []string{"base", "api", "web", "ci", "deploy"}, map[string]any{
 			"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy",
-			"package_manager": "bun", "frontend_mode": "embed",
 		})
 		selected := fstest.MapFS{}
 		for _, path := range []string{
