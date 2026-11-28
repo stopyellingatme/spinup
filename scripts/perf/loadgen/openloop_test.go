@@ -128,8 +128,12 @@ func TestOpenLoopHTTP(t *testing.T) {
 	if res.Errors != 0 || res.Requests != 300 || res.Scheduled != 300 || res.Overload || res.WindowFailed {
 		t.Fatalf("result = %+v, want 300 good requests", res)
 	}
-	if res.TargetRate != 1000 || res.AchievedRate < 500 || res.AchievedRate > 1100 {
+	if res.TargetRate != 1000 || res.AchievedRate <= 0 || res.AchievedRate > 1100 {
 		t.Errorf("target %v and achieved %v req/s, want about 1000", res.TargetRate, res.AchievedRate)
+	}
+	// The race detector slows the dispatcher on a shared runner, so the lower limit applies only without it.
+	if !raceEnabled && res.AchievedRate < 500 {
+		t.Errorf("achieved %v req/s, want about 1000", res.AchievedRate)
 	}
 	l := res.Latency
 	if l.P50 <= 0 || l.P50 > l.P90 || l.P90 > l.P99 || l.P99 > l.Max || res.Service.P50 <= 0 || res.Service.Max > l.Max+0.001 {
