@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/stopyellingatme/spinup/internal/manifest"
+	"github.com/stopyellingatme/spinup/internal/migrate"
 	"github.com/stopyellingatme/spinup/internal/ui"
 )
 
@@ -30,12 +31,19 @@ func guardCommand(path string) *cobra.Command {
 // answers. It returns an App that runs in that directory.
 func guardApp(t *testing.T, packs []string, answers map[string]any) *App {
 	t.Helper()
+	return guardAppAt(t, "", packs, answers)
+}
+
+// guardAppAt is guardApp with the template version of the lock.
+func guardAppAt(t *testing.T, version string, packs []string, answers map[string]any) *App {
+	t.Helper()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "spinup.toml"), []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if packs != nil {
 		lock := manifest.New()
+		lock.TemplateVersion = version
 		lock.Packs = packs
 		lock.Answers = answers
 		if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
@@ -73,6 +81,8 @@ func TestLegacyGuard(t *testing.T) {
 		{"skip completion", "completion zsh", web, map[string]any{"frontend_mode": "node"}, false},
 		{"skip help", "help", web, map[string]any{"frontend_mode": "node"}, false},
 		{"skip module list", "module list", web, map[string]any{"frontend_mode": "node"}, false},
+		{"skip shell completion", cobra.ShellCompRequestCmd, web, map[string]any{"frontend_mode": "node"}, false},
+		{"skip shell completion without descriptions", cobra.ShellCompNoDescRequestCmd, web, map[string]any{"package_manager": "pnpm"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -91,6 +101,39 @@ func TestLegacyGuard(t *testing.T) {
 			want := "cannot run spinup " + tc.command + ": this app uses Node mode or pnpm, which spinup no longer supports"
 			if ue.Error() != want || ue.Try != "run spinup upgrade, then follow docs/upgrade/remove-node.md" {
 				t.Fatalf("guard error = %q, Try = %q", ue.Error(), ue.Try)
+			}
+		})
+	}
+}
+
+// TestLegacyGuardOldLocks covers the locks with no answer frontend_mode or package_manager
+// (review finding 14). Before alpha.302 a web app used Node mode and pnpm.
+func TestLegacyGuardOldLocks(t *testing.T) {
+	t.Parallel()
+	web := []string{"base", "api", "web"}
+	for _, tc := range []struct {
+		name, version string
+		packs         []string
+		answers       map[string]any
+		blocked       bool
+	}{
+		{"web lock before alpha.302", "0.1.0-alpha.250", web, map[string]any{"app_name": "demo"}, true},
+		{"web lock before alpha.302 with bun only", "0.1.0-alpha.250", web, map[string]any{"package_manager": "bun"}, true},
+		{"web lock before alpha.302 with embed only", "0.1.0-alpha.250", web, map[string]any{"frontend_mode": "embed"}, true},
+		{"API-only lock before alpha.302", "0.1.0-alpha.250", []string{"base", "api"}, map[string]any{}, false},
+		{"web lock at RemoveNodeSince with node", migrate.RemoveNodeSince, web, map[string]any{"frontend_mode": "node", "package_manager": "pnpm"}, false},
+		{"web lock after alpha.302 without the answers", "0.1.0-alpha.900", web, map[string]any{}, false},
+		{"dev web lock without the answers", "0.0.0-dev", web, map[string]any{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := legacyGuard(guardCommand("generate resource"), guardAppAt(t, tc.version, tc.packs, tc.answers))
+			var ue *ui.Error
+			if blocked := errors.As(err, &ue); blocked != tc.blocked {
+				t.Fatalf("guard error = %v, want blocked %v", err, tc.blocked)
+			}
+			if tc.blocked && ue.Try != "run spinup upgrade, then follow docs/upgrade/remove-node.md" {
+				t.Fatalf("Try = %q", ue.Try)
 			}
 		})
 	}

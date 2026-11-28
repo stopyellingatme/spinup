@@ -26,7 +26,9 @@ exec spinup upgrade --yes --no-verify --offline --to $REMOVE_NODE_SINCE
 stdout '^Migration 0007_remove_node: drop the answer frontend_mode$'
 stdout '^Migration 0007_remove_node: drop the answer package_manager$'
 stdout '^Migration 0007_remove_node: delete the seed web/pnpm-lock.yaml \(bun writes web/bun.lock\)$'
-stdout '^Migration 0007_remove_node: delete the seed web/pnpm-workspace.yaml \(bun writes web/bun.lock\)$'
+# The pristine managed web/pnpm-workspace.yaml: the engine deletes it with no manual step.
+! stdout 'node-removed/pnpm-workspace.yaml'
+! stdout 'Manual step: move the overrides'
 stdout '^Migration 0008_remove_node_report: move deploy/Dockerfile.web to web/node-removed/deploy/Dockerfile.web$'
 stdout '^Migration 0008_remove_node_report: move web/src/hooks.server.ts to web/node-removed/src/hooks.server.ts$'
 stdout '^Migration 0008_remove_node_report: move web/src/lib/server/auth.ts to web/node-removed/src/lib/server/auth.ts$'
@@ -49,6 +51,7 @@ grep '"0008_remove_node_report"' spinup.lock
 ! exists web/pnpm-lock.yaml web/pnpm-workspace.yaml
 ! grep '"web/pnpm-lock.yaml"' spinup.lock
 ! grep '"web/pnpm-workspace.yaml"' spinup.lock
+! exists web/node-removed/pnpm-workspace.yaml
 # The dependency step refreshed web/bun.lock with the real bun, offline.
 exists web/bun.lock
 grep '"lockfileVersion"' web/bun.lock
@@ -108,9 +111,11 @@ func main() {
  if err := os.Remove("web/bun.lock"); err != nil { panic(err) }
  delete(files, "web/bun.lock")
  write("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
- write("web/pnpm-workspace.yaml", "packages: []\n")
  files["web/pnpm-lock.yaml"] = map[string]any{"class": "seed"}
- files["web/pnpm-workspace.yaml"] = map[string]any{"class": "seed"}
+ // The old web pack rendered web/pnpm-workspace.yaml as a managed file. This one is pristine.
+ workspace := "allowBuilds:\n  esbuild: true\n"
+ write("web/pnpm-workspace.yaml", workspace)
+ files["web/pnpm-workspace.yaml"] = map[string]any{"class": "managed", "template": "web/files/web/pnpm-workspace.yaml", "hash": hash(workspace), "mode": "0644"}
  // Tracked files of the old templates that the user edited: the engine orphans them.
  hook, err := os.ReadFile("../want/hooks.server.ts")
  if err != nil { panic(err) }

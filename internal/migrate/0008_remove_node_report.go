@@ -35,6 +35,10 @@ var webServerFiles = []string{
 // webServerRouteFiles are the route file names, with any extension, that need a server.
 var webServerRouteFiles = []string{"+page.server.", "+layout.server.", "+server."}
 
+// pnpmWorkspace is the managed pnpm file of the old web pack. The engine deletes a pristine
+// copy. 0008 moves an edited copy, because it can hold overrides and allowBuilds entries.
+const pnpmWorkspace = "web/pnpm-workspace.yaml"
+
 // removedWebPackages are the names that web/package.json must not hold after the upgrade.
 var removedWebPackages = []string{"@sveltejs/adapter-node", "@opentelemetry/sdk-node", "pnpm", "packageManager"}
 
@@ -54,6 +58,7 @@ func removeNodeReport(out io.Writer) Migration {
 		},
 		Apply: func(c *Ctx) error {
 			changes, moves := planNodeReport(c)
+			defer dropMovedOrphans(c)
 			if len(changes) == 0 {
 				return nil
 			}
@@ -95,7 +100,7 @@ func planNodeReport(c *Ctx) ([]Change, []nodeReportMove) {
 	}
 	defer root.Close()
 	var changes, manual []Change
-	candidates, problems := nodeCandidates(root)
+	candidates, problems := nodeCandidates(root, c.Lock)
 	manual = append(manual, problems...)
 	moves := make([]nodeReportMove, 0, len(candidates))
 	regenerate := map[string]bool{}
@@ -120,6 +125,10 @@ func planNodeReport(c *Ctx) ([]Change, []nodeReportMove) {
 			ported = append(ported, Change{Path: to, Desc: "Manual step: move your changes of " + to + " to deploy/Dockerfile.api (see docs/upgrade/remove-node.md, \"deploy\")"})
 			continue
 		}
+		if from == pnpmWorkspace {
+			ported = append(ported, Change{Path: to, Desc: "Manual step: move the overrides of " + to + " to the overrides key of web/package.json. bun reads trustedDependencies in web/package.json in place of allowBuilds."})
+			continue
+		}
 		ported = append(ported, Change{Path: to, Desc: "Manual step: port " + to + " to a +page.ts load or a client call (see docs/upgrade/remove-node.md, \"" + nodePattern(root, from) + "\")"})
 	}
 	manual = append(manual, ported...)
@@ -134,10 +143,18 @@ func planNodeReport(c *Ctx) ([]Change, []nodeReportMove) {
 }
 
 // nodeCandidates returns the sorted candidate files and a manual step for each path that
-// it cannot inspect.
-func nodeCandidates(root *os.Root) ([]string, []Change) {
+// it cannot inspect. web/pnpm-workspace.yaml is a candidate when lock does not track it with
+// its current hash: the engine orphaned it, or the planned delete has not happened yet.
+func nodeCandidates(root *os.Root, lock *manifest.Lock) ([]string, []Change) {
 	var found []string
 	var problems []Change
+	if data, err := root.ReadFile(pnpmWorkspace); err == nil {
+		if lock == nil || lock.Files[pnpmWorkspace].Hash != manifest.Hash(data) {
+			found = append(found, pnpmWorkspace)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		problems = append(problems, Change{Path: pnpmWorkspace, Desc: fmt.Sprintf("Manual step: check %s by hand (%v)", pnpmWorkspace, err)})
+	}
 	for _, name := range webServerFiles {
 		info, err := root.Lstat(name)
 		switch {
@@ -177,6 +194,75 @@ func nodeCandidates(root *os.Root) ([]string, []Change) {
 	})
 	slices.Sort(found)
 	return slices.Compact(found), problems
+}
+
+// nodeCandidatePath reports whether name is a path that 0008 moves.
+func nodeCandidatePath(name string) bool {
+	if name == pnpmWorkspace || slices.Contains(webServerFiles, name) || strings.HasPrefix(name, "web/src/lib/server/") {
+		return true
+	}
+	return strings.HasPrefix(name, "web/src/routes/") && slices.ContainsFunc(webServerRouteFiles, func(prefix string) bool {
+		return strings.HasPrefix(path.Base(name), prefix)
+	})
+}
+
+// dropMovedOrphans removes from the lock each orphan that is a candidate path and that is
+// gone from the tree, so the next lock names no moved file. The engine records an orphan for
+// each edited file that the new templates drop, before 0008 moves the file.
+func dropMovedOrphans(c *Ctx) {
+	if c.Lock == nil || len(c.Lock.Orphans) == 0 {
+		return
+	}
+	root, err := os.OpenRoot(c.Root)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	kept := make([]string, 0, len(c.Lock.Orphans))
+	for _, name := range c.Lock.Orphans {
+		if nodeCandidatePath(name) {
+			if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+		}
+		kept = append(kept, name)
+	}
+	c.Lock.Orphans = kept
+}
+
+// RemoveNodeReportInputs returns the sorted regular files under dir that 0008 reads: the
+// candidates, web/pnpm-workspace.yaml, and the files under web/node-removed/ that decide the
+// free targets. The upgrade preview copies them, so its plan names the same moves as the run.
+func RemoveNodeReportInputs(dir string) ([]string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	candidates, _ := nodeCandidates(root, nil)
+	var inputs []string
+	for _, name := range candidates {
+		if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() {
+			inputs = append(inputs, name)
+		}
+	}
+	err = fs.WalkDir(root.FS(), nodeRemovedDir, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if name == nodeRemovedDir && errors.Is(err, fs.ErrNotExist) {
+				return fs.SkipDir
+			}
+			return err
+		}
+		if entry.Type().IsRegular() {
+			inputs = append(inputs, name)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(inputs)
+	return slices.Compact(inputs), nil
 }
 
 // nodeRemovedTarget returns the free path under web/node-removed/ for from. A path that

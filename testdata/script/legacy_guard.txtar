@@ -33,11 +33,24 @@ exec spinup module list
 exec spinup upgrade --plan --offline
 ! stderr 'cannot run'
 exists .spinup/plan.json
+# Shell completion works, so the user can complete spinup upgrade.
+exec spinup __complete upg
+stdout '^upgrade'
+! stderr 'cannot run'
+exec spinup __completeNoDesc upgrade --
+stdout '^--plan$'
 
 # The lock of an old Node-mode app gets the same answer.
 exec go run ../legacy.go node
 ! exec spinup g page about
 stderr 'cannot run spinup generate page: this app uses Node mode or pnpm'
+
+# A web app before alpha.302 has no answers: it used Node mode and pnpm.
+exec go run ../legacy.go old
+! grep 'frontend_mode' spinup.lock
+! exec spinup g page about
+stderr 'cannot run spinup generate page: this app uses Node mode or pnpm'
+stderr 'Try: run spinup upgrade, then follow docs/upgrade/remove-node.md'
 
 -- legacy.go --
 package main
@@ -60,6 +73,10 @@ func main() {
  case "node":
   answers["frontend_mode"] = "node"
   answers["package_manager"] = "bun"
+ case "old":
+  lock["template_version"] = "0.1.0-alpha.250"
+  delete(answers, "frontend_mode")
+  delete(answers, "package_manager")
  }
  data, err = json.MarshalIndent(lock, "", "  ")
  if err != nil { panic(err) }

@@ -53,14 +53,15 @@ func TestRemoveNodeKinds(t *testing.T) {
 				"web/package.json": pkg, "web/pnpm-lock.yaml": "lockfileVersion: '9.0'\n", "web/pnpm-workspace.yaml": "packages: []\n",
 				"web/src/hooks.server.ts": "export const handle = 1;\n", "deploy/environments/production.toml": "[replicas]\nweb = 2\n",
 			},
+			// web/pnpm-workspace.yaml is a managed file: the engine deletes or orphans it.
 			after: map[string]string{
-				"web/package.json": pkg, "web/src/hooks.server.ts": "export const handle = 1;\n", "deploy/environments/production.toml": "[replicas]\nweb = 2\n",
+				"web/package.json": pkg, "web/pnpm-workspace.yaml": "packages: []\n",
+				"web/src/hooks.server.ts": "export const handle = 1;\n", "deploy/environments/production.toml": "[replicas]\nweb = 2\n",
 			},
 			lines: []string{
 				"Migration 0007_remove_node: drop the answer frontend_mode",
 				"Migration 0007_remove_node: drop the answer package_manager",
 				"Migration 0007_remove_node: delete the seed web/pnpm-lock.yaml (bun writes web/bun.lock)",
-				"Migration 0007_remove_node: delete the seed web/pnpm-workspace.yaml (bun writes web/bun.lock)",
 			},
 		},
 		{
@@ -140,6 +141,70 @@ func TestRemoveNodeKinds(t *testing.T) {
 				t.Fatalf("the codemod changed the lock answers: %v", lock.Answers)
 			}
 		})
+	}
+}
+
+// TestRemoveNodeOldLocks covers the locks that hold no answer frontend_mode or package_manager
+// (review finding 14). A web app before alpha.302 used Node mode and pnpm, so 0007 deletes its
+// pnpm seed and the legacy guard blocks it. A dev or test version, a lock at RemoveNodeSince,
+// and an API-only lock are not legacy.
+func TestRemoveNodeOldLocks(t *testing.T) {
+	t.Parallel()
+	web := []string{"base", "api", "web"}
+	for _, tc := range []struct {
+		name    string
+		version string
+		packs   []string
+		answers map[string]any
+		legacy  bool
+	}{
+		{"before alpha.302 with no answers", "0.1.0-alpha.250", web, map[string]any{"app_name": "demo"}, true},
+		{"before alpha.302 with no frontend_mode", "0.1.0-alpha.250", web, map[string]any{"package_manager": "bun"}, true},
+		{"before alpha.302 with no package_manager", "0.1.0-alpha.250", web, map[string]any{"frontend_mode": "embed"}, true},
+		{"before alpha.302 with embed and bun", "0.1.0-alpha.250", web, map[string]any{"frontend_mode": "embed", "package_manager": "bun"}, false},
+		{"after alpha.302 with no answers", "0.1.0-alpha.302", web, map[string]any{"app_name": "demo"}, false},
+		{"node answer", "0.1.0-alpha.1000", web, map[string]any{"frontend_mode": "node", "package_manager": "pnpm"}, true},
+		{"pnpm answer", "0.1.0-alpha.1000", web, map[string]any{"frontend_mode": "embed", "package_manager": "pnpm"}, true},
+		{"API-only before alpha.302", "0.1.0-alpha.250", []string{"base", "api"}, map[string]any{}, false},
+		{"API-only with node", "0.1.0-alpha.1000", []string{"base", "api"}, map[string]any{"frontend_mode": "node"}, false},
+		{"at RemoveNodeSince with node", migrate.RemoveNodeSince, web, map[string]any{"frontend_mode": "node", "package_manager": "pnpm"}, false},
+		{"after RemoveNodeSince with no answers", "0.1.0-alpha.5000", web, map[string]any{}, false},
+		{"dev version with no answers", "0.0.0-dev", web, map[string]any{}, false},
+		{"test version with no answers", "0.0.1", web, map[string]any{}, false},
+		{"no version with no answers", "", web, map[string]any{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lock := &manifest.Lock{TemplateVersion: tc.version, Packs: tc.packs, Answers: tc.answers}
+			if got := migrate.LegacyNodeLock(lock); got != tc.legacy {
+				t.Fatalf("LegacyNodeLock = %v, want %v", got, tc.legacy)
+			}
+			root := writeTree(t, map[string]string{"web/pnpm-lock.yaml": "lockfileVersion: '9.0'\n"})
+			c := &migrate.Ctx{Root: root, Answers: maps.Clone(tc.answers), Lock: lock}
+			changes, err := migrate.RemoveNodeWith(&bytes.Buffer{}).Plan(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deletes := slices.ContainsFunc(changes, func(change migrate.Change) bool { return change.Path == "web/pnpm-lock.yaml" })
+			if deletes != tc.legacy {
+				t.Fatalf("0007 deletes web/pnpm-lock.yaml = %v, want %v: %+v", deletes, tc.legacy, changes)
+			}
+		})
+	}
+}
+
+// TestRemoveNodeOldLockIdempotent runs 0007 twice on an app before alpha.302. The lock holds
+// no answer, so the second run must still see a Node app and find nothing to do.
+func TestRemoveNodeOldLockIdempotent(t *testing.T) {
+	t.Parallel()
+	lock := &manifest.Lock{TemplateVersion: "0.1.0-alpha.250", Packs: []string{"base", "api", "web"}, Answers: map[string]any{"app_name": "demo"}}
+	before := writeTree(t, map[string]string{"web/package.json": "{}\n", "web/pnpm-lock.yaml": "lockfileVersion: '9.0'\n"})
+	after := writeTree(t, map[string]string{"web/package.json": "{}\n"})
+	var out bytes.Buffer
+	migratetest.Run(t, migrate.RemoveNodeWith(&out), before, after, migratetest.WithAnswers(map[string]any{"app_name": "demo"}), migratetest.WithLock(lock))
+	want := []string{"Migration 0007_remove_node: delete the seed web/pnpm-lock.yaml (bun writes web/bun.lock)"}
+	if got := nonEmptyLines(out.String()); !slices.Equal(got, want) {
+		t.Fatalf("printed %q, want %q", got, want)
 	}
 }
 
