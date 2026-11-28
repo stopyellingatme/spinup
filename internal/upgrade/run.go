@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"charm.land/huh/v2"
 
@@ -38,6 +40,11 @@ type Runner struct {
 	Interactive bool
 	// CLIVersion is checked against the minimum version in the lock.
 	CLIVersion string
+
+	// skipManualSteps hides the "Manual step:" lines of 0008_remove_node_report in the preview.
+	// Run sets it, because the apply step of that codemod prints the same lines. The other
+	// codemods print their manual steps only in the preview.
+	skipManualSteps bool
 }
 
 func (r *Runner) defaults() error {
@@ -89,8 +96,10 @@ func (r *Runner) confirm(ctx context.Context, o Options, action string) error {
 	if o.Yes {
 		return nil
 	}
+	// The prompt label starts with a capital letter. An error sentence needs a lower-case action.
+	verb := lowerFirst(action)
 	if !r.Interactive {
-		return fmt.Errorf("cannot %s: confirmation requires a terminal\nTry: pass --yes", action)
+		return fmt.Errorf("cannot %s: confirmation requires a terminal\nTry: pass --yes", verb)
 	}
 	accepted := false
 	field := huh.NewConfirm().Title(action + "?").Value(&accepted)
@@ -98,9 +107,18 @@ func (r *Runner) confirm(ctx context.Context, o Options, action string) error {
 		return fmt.Errorf("read upgrade confirmation: %w\nTry: use a terminal or pass --yes", err)
 	}
 	if !accepted {
-		return fmt.Errorf("cannot %s: confirmation declined\nTry: pass --yes when ready", action)
+		return fmt.Errorf("cannot %s: confirmation declined\nTry: pass --yes when ready", verb)
 	}
 	return nil
+}
+
+// lowerFirst returns text with a lower-case first letter.
+func lowerFirst(text string) string {
+	if text == "" {
+		return text
+	}
+	r, size := utf8.DecodeRuneInString(text)
+	return string(unicode.ToLower(r)) + text[size:]
 }
 
 // Run applies the version chain in an isolated branch and worktree.
@@ -150,7 +168,11 @@ func (r *Runner) Run(ctx context.Context, o Options) error {
 		return err
 	}
 	// Preview every step before confirmation. The preview writes only temporary files.
-	if _, err := r.preview(ctx, lock, versions, o); err != nil {
+	// The apply step of 0008_remove_node_report prints its manual steps, so the preview skips them.
+	r.skipManualSteps = true
+	_, err = r.preview(ctx, lock, versions, o)
+	r.skipManualSteps = false
+	if err != nil {
 		return err
 	}
 	if err := r.confirm(ctx, o, "Apply upgrade"); err != nil {

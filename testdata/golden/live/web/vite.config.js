@@ -97,7 +97,9 @@ export default defineConfig(({ mode }) => {
 		test: {
 			// A fresh app has no test files. Do not fail on that.
 			passWithNoTests: true,
-			exclude: ['e2e/**', ...configDefaults.exclude]
+			// node-removed/ holds the server files that the upgrade moved out of the app (ADR 0041). It is
+			// a quarantine: no check of the app reads it.
+			exclude: ['e2e/**', 'node-removed/**', ...configDefaults.exclude]
 		},
 		define: {
 			__PUBLIC_ORIGIN__: JSON.stringify(origin)

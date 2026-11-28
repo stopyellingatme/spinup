@@ -103,7 +103,8 @@ func planNodeReport(c *Ctx) ([]Change, []nodeReportMove) {
 	candidates, problems := nodeCandidates(root, c.Lock)
 	manual = append(manual, problems...)
 	moves := make([]nodeReportMove, 0, len(candidates))
-	regenerate := map[string]bool{}
+	routeFiles := map[string][]string{}
+	changedRoute := map[string]bool{}
 	var ported []Change
 	for _, from := range candidates {
 		to, err := nodeRemovedTarget(root, from)
@@ -114,10 +115,10 @@ func planNodeReport(c *Ctx) ([]Change, []nodeReportMove) {
 		moves = append(moves, nodeReportMove{from: from, to: to})
 		changes = append(changes, Change{Path: from, Desc: "move " + from + " to " + to})
 		if route := generatorRoute(c.Lock, from); route != "" {
-			if !regenerate[route] {
-				regenerate[route] = true
-				name := strings.TrimPrefix(route, "web/src/routes/")
-				manual = append(manual, Change{Path: route, Desc: "Manual step: regenerate the pages of " + route + ": spinup g resource " + name + " <fields> --pages-only --force (or spinup g page ... --force)"})
+			routeFiles[route] = append(routeFiles[route], from)
+			if !generatedFileUnchanged(root, c.Lock, from) {
+				changedRoute[route] = true
+				ported = append(ported, Change{Path: to, Desc: portByHand(root, from, to)})
 			}
 			continue
 		}
@@ -129,7 +130,23 @@ func planNodeReport(c *Ctx) ([]Change, []nodeReportMove) {
 			ported = append(ported, Change{Path: to, Desc: "Manual step: move the overrides of " + to + " to the overrides key of web/package.json. bun reads trustedDependencies in web/package.json in place of allowBuilds."})
 			continue
 		}
-		ported = append(ported, Change{Path: to, Desc: "Manual step: port " + to + " to a +page.ts load or a client call (see docs/upgrade/remove-node.md, \"" + nodePattern(root, from) + "\")"})
+		ported = append(ported, Change{Path: to, Desc: portByHand(root, from, to)})
+	}
+	routes := make([]string, 0, len(routeFiles))
+	for route := range routeFiles {
+		routes = append(routes, route)
+	}
+	slices.Sort(routes)
+	for _, route := range routes {
+		name := strings.TrimPrefix(route, "web/src/routes/")
+		switch {
+		case changedRoute[route]:
+			manual = append(manual, Change{Path: route, Desc: "Manual step: do not regenerate the pages of " + route + " with --force. A regenerate replaces your changes with the default pages."})
+		case generatorTemplate(c.Lock, route) == "gen/page":
+			manual = append(manual, Change{Path: route, Desc: "Manual step: regenerate the pages of " + route + ": spinup g page ... --force"})
+		default:
+			manual = append(manual, Change{Path: route, Desc: "Manual step: regenerate the pages of " + route + ": spinup g resource " + name + " <fields> --pages-only --force"})
+		}
 	}
 	manual = append(manual, ported...)
 	if len(moves) > 0 {
@@ -347,6 +364,39 @@ func generatorRoute(lock *manifest.Lock, from string) string {
 		}
 	}
 	return ""
+}
+
+// portByHand returns the manual step for a moved file that the user must port.
+func portByHand(root *os.Root, from, to string) string {
+	return "Manual step: port " + to + " to a +page.ts load or a client call (see docs/upgrade/remove-node.md, \"" + nodePattern(root, from) + "\")"
+}
+
+// generatedFileUnchanged reports whether from still has the hash of its lock entry. A file
+// with no entry, or a file that cannot be read, counts as changed.
+func generatedFileUnchanged(root *os.Root, lock *manifest.Lock, from string) bool {
+	entry, ok := lock.Files[from]
+	if !ok {
+		return false
+	}
+	data, err := root.ReadFile(from)
+	return err == nil && entry.Hash == manifest.Hash(data)
+}
+
+// generatorTemplate returns gen/page when the lock entries below route name no gen/resource
+// entry and at least one gen/page entry. It returns gen/resource otherwise.
+func generatorTemplate(lock *manifest.Lock, route string) string {
+	template := "gen/resource"
+	for name, entry := range lock.Files {
+		if strings.HasPrefix(name, route+"/") {
+			switch entry.Template {
+			case "gen/resource":
+				return "gen/resource"
+			case "gen/page":
+				template = "gen/page"
+			}
+		}
+	}
+	return template
 }
 
 // nodePattern names the section of docs/upgrade/remove-node.md for a moved file.

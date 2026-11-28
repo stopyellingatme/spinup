@@ -346,7 +346,7 @@ func TestGoldenCIWebScaffold(t *testing.T) {
 			}
 			testutil.Golden(t, "ci/web-scaffold/"+name, selected)
 			config := readCIFile(t, tree, "web/vite.config.js")
-			for _, want := range []string{"import { configDefaults } from 'vitest/config'", "exclude: ['e2e/**', ...configDefaults.exclude]"} {
+			for _, want := range []string{"import { configDefaults } from 'vitest/config'", "exclude: ['e2e/**', 'node-removed/**', ...configDefaults.exclude]"} {
 				if !strings.Contains(config, want) {
 					t.Errorf("Vitest config lacks %s", want)
 				}
