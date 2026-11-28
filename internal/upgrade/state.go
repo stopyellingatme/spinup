@@ -30,6 +30,10 @@ type runState struct {
 	Options            Options        `json:"options"`
 	Module             *moduleChange  `json:"module,omitempty"`
 	UI                 bool           `json:"ui,omitempty"`
+	// Pristine maps each generator file that matched its lock hash at the start of the
+	// step to that hash. The lock write of the step refreshes these hashes. A state from
+	// an older CLI has no such field, and the refresh then covers nothing.
+	Pristine map[string]string `json:"pristine,omitempty"`
 }
 
 func statePath(root string) string                 { return filepath.Join(root, ".spinup", "upgrade.json") }
@@ -82,6 +86,12 @@ func (s *runState) validate(root string) error {
 		return err
 	}
 	for _, name := range append(slices.Clone(s.Conflicts), s.CommittedConflicts...) {
+		clean, err := vfs.CleanPath(name)
+		if err != nil || clean != name {
+			return invalid()
+		}
+	}
+	for name := range s.Pristine {
 		clean, err := vfs.CleanPath(name)
 		if err != nil || clean != name {
 			return invalid()

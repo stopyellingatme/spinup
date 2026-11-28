@@ -103,6 +103,8 @@ Without a terminal, it needs `--yes`.
 
 The worktree is `.spinup/upgrade/<target>` and the branch is `spinup/upgrade-<target>`.
 Each step commits the template changes and the lock as separate commits.
+If a codemod or `go fix` rewrites a generator file that you did not edit, the lock commit records the new hash of that file.
+`spinup destroy` then still deletes the file.
 
 Before verification, the upgrade regenerates billing, API keys, flags, and roles from `spinup.toml` for your modules.
 It rebuilds MCP registrations from the tool files in `api/internal/mcp/` and records the generated hashes in `spinup.lock`.
