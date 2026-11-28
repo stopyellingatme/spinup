@@ -109,6 +109,50 @@ class SeedTest(unittest.TestCase):
         for q in creates:
             self.assertTrue(q.endswith("STRATEGY file_copy"), q)
 
+    def test_vacuum_runs_before_the_template_copy(self):
+        seen = []
+        real = dbm.psql
+        dbm.psql = lambda url, sql, *a, **k: seen.append((url, sql)) or ""
+        try:
+            seed.prepare_template("postgres://x/app", "postgres://x/postgres", "app", "bench_seed")
+        finally:
+            dbm.psql = real
+        sqls = [q for _, q in seen]
+        vac = [i for i, q in enumerate(sqls) if q.startswith("VACUUM")]
+        create = [i for i, q in enumerate(sqls) if q.startswith("CREATE DATABASE")]
+        # Pass 1 analyzes. Pass 2 freezes the new rows of pg_statistic. Both come before the template copy.
+        self.assertEqual([sqls[i] for i in vac], ["VACUUM (FREEZE, ANALYZE)", "VACUUM (FREEZE)"])
+        self.assertEqual(len(create), 1)
+        self.assertLess(vac[-1], create[0])
+        for i in vac:
+            self.assertEqual(seen[i][0], "postgres://x/app")  # the seeded database, not the admin database
+
+    def test_seed_steps_run_in_order(self):
+        steps = []
+        saved = (seed.sign_up_all, seed.load_data, seed.write_cookie_file, seed.table_digest, seed.subprocess.run, dbm.psql)
+        seed.sign_up_all = lambda *a, **k: steps.append("signup") or ([1], ["c=1"])
+        seed.load_data = lambda *a, **k: steps.append("load")
+        seed.write_cookie_file = lambda *a, **k: steps.append("cookies")
+        seed.table_digest = lambda *a, **k: "digest"
+
+        class Done:
+            returncode, stderr = 0, ""
+        seed.subprocess.run = lambda *a, **k: steps.append("stop") or Done()
+
+        def fake_psql(url, sql, *a, **k):
+            steps.append("vacuum" if sql.startswith("VACUUM") else "template" if sql.startswith("CREATE DATABASE") else "other")
+            return ""
+        dbm.psql = fake_psql
+        try:
+            code = seed.main(["seed", "--base-url", "http://x", "--mapping", str(Path(__file__).parent / "mappings" / "spinup.json"),
+                              "--db-url", "postgres://x/app", "--admin-url", "postgres://x/postgres",
+                              "--cookie-file", "c.txt", "--users", "1", "--stop-cmd", "true"])
+        finally:
+            seed.sign_up_all, seed.load_data, seed.write_cookie_file, seed.table_digest, seed.subprocess.run, dbm.psql = saved
+        self.assertEqual(code, 0)
+        order = [s for s in steps if s != "other"]
+        self.assertEqual(order, ["signup", "load", "cookies", "stop", "vacuum", "vacuum", "template"])
+
     def test_template_restores_fast(self):
         name, url = self.newdb()
         seed.load_data(url, self.m, list(range(11, 111)))

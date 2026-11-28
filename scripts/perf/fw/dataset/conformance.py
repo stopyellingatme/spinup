@@ -78,12 +78,12 @@ class Run:
     """One conformance run. `db` is a PsqlDb or a stub with the same methods."""
 
     def __init__(self, client, db, m, cookies, requests=1000, monitor_role=None, settle=SETTLE_SECONDS, sleep=time.sleep,
-                 reference_lengths=None):
+                 reference_lengths=None, clock=time.monotonic):
         self.c, self.db, self.m, self.cookies = client, db, m, cookies
         self.reference = reference_lengths  # body lengths of the reference expect file, or None
         self.n = requests
         self.monitor = monitor_role
-        self.settle, self.sleep = settle, sleep
+        self.settle, self.sleep, self.clock = settle, sleep, clock
         self.result = {"framework": m["framework"], "protocol": m["protocol"], "users": len(cookies),
                        "requests": requests, "checks": [], "passed": False}
         self.expect = []
@@ -215,17 +215,45 @@ class Run:
         self.ok("W3", f"200, Set-Cookie, user id {uid}")
 
     # the window: statements, transactions, WAL -----------------------------------------------
-    def window(self):
+    def idle_window(self, seconds):
+        """Measures the WAL of a window without requests. It has the same length and the same checker sessions.
+
+        The WAL position is cluster wide. Autovacuum, a checkpoint, or another database adds WAL to the
+        request window too. This value is the part of the request window that the requests did not cause.
+        """
+        self.sleep(self.settle)
+        w0 = self.db.wal_bytes()
+        self.db.reset_statements()
+        self.sleep(seconds)
+        self.sleep(self.settle)
+        self.db.statements()
+        self.db.xact_total()
+        return self.db.wal_bytes() - w0
+
+    def request_window(self):
+        """Sends the requests and reads the counters. Returns the counters of one window."""
         self.sleep(self.settle)
         x0, w0 = self.db.xact_total(), self.db.wal_bytes()
         self.db.reset_statements()
+        t0 = self.clock()
         for i in range(self.n):
             st, _, _ = self.get(self.m["list_path"], self.cookies[i % len(self.cookies)])
             if st != 200:
                 raise Failure(f"W2 answered {st} in request {i + 1} of the window", "read the app log")
+        seconds = self.clock() - t0
         self.sleep(self.settle)
         stmts = self.app_calls(self.db.statements())
         x1, w1 = self.db.xact_total(), self.db.wal_bytes()
+        return {"x": x1 - x0, "wal": w1 - w0, "stmts": stmts, "seconds": seconds}
+
+    def window(self):
+        first = self.request_window()
+        # A second window of the same kind. One burst of background WAL (the first autovacuum of the
+        # template databases, a checkpoint) falls in one window only, and so do the hint bits of the first
+        # read of a page. A write on each request shows in both windows, so the label uses the lower one.
+        second = self.request_window()
+        stmts, seconds = first["stmts"], first["seconds"]
+        idle = self.idle_window(seconds)
         total = sum(s["calls"] for s in stmts)
         spr = total / self.n
         r = self.result
@@ -234,12 +262,21 @@ class Run:
                                    "rows": s.get("rows", 0)} for s in stmts), key=lambda s: (-s["calls"], s["sql"]))
         r["rows_per_request"] = round(sum(s.get("rows", 0) for s in stmts) / self.n, 3)
         # The checker commits CHECKER_XACTS psql sessions between the two reads. They are not app work.
-        r["xacts_per_request"] = round(max(0, x1 - x0 - CHECKER_XACTS) / self.n, 3)
-        r["wal_bytes_per_request"] = round((w1 - w0) / self.n, 1)
+        r["xacts_per_request"] = round(max(0, first["x"] - CHECKER_XACTS) / self.n, 3)
+        # The label uses the net WAL: the lower request window minus the idle window of the same length.
+        r["wal_bytes_windows"] = [first["wal"], second["wal"]]
+        raw = min(first["wal"], second["wal"])
+        net = max(0, raw - idle)
+        r["wal_window_seconds"] = round(seconds, 3)
+        r["wal_bytes_window_raw"], r["wal_bytes_window_idle"], r["wal_bytes_window_net"] = raw, idle, net
+        r["wal_bytes_per_request_raw"] = round(raw / self.n, 1)
+        r["wal_bytes_per_request_idle"] = round(idle / self.n, 1)
+        r["wal_bytes_per_request"] = round(net / self.n, 1)  # the net value
         r["writes_each_request"] = r["wal_bytes_per_request"] > WAL_WRITE_BYTES
         r["label"] = "writes on each request" if r["writes_each_request"] else "read only"
         print(f"statements per request: {spr:.3f} (limit {MAX_STATEMENTS}), rows per request: {r['rows_per_request']}, "
-              f"transactions per request: {r['xacts_per_request']}, WAL bytes per request: {r['wal_bytes_per_request']} ({r['label']})")
+              f"transactions per request: {r['xacts_per_request']}, WAL bytes per request: {r['wal_bytes_per_request']} net "
+              f"({r['wal_bytes_per_request_raw']} raw, {r['wal_bytes_per_request_idle']} idle) ({r['label']})")
         reads = sum(s["calls"] for s in self.list_statements(stmts))
         r["list_calls"] = reads
         if reads < self.n:

@@ -129,6 +129,85 @@ class ConformanceTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(res["label"], "writes on each request")
 
+    def run_wal(self, mode, background=300, seconds=10, burst=0):
+        """Runs the stub with a background WAL of `background` bytes for each second, also during the requests."""
+        db = FakeDb(make_notes(3))
+        stub = Stub(db, mode)
+        self.addCleanup(stub.close)
+        sleeps, ticks = [], iter([0.0, float(seconds), 0.0, float(seconds)])
+        calls = []
+
+        def sleep(s):
+            sleeps.append(s)
+            db.wal += background * s
+
+        def clock():
+            t = next(ticks)
+            calls.append(t)
+            if t:  # the end of the request loop: the background WAL of the loop
+                db.wal += background * t
+            if t and len(calls) == 2:  # the end of the first window: one burst of background WAL
+                db.wal += burst
+            return t
+
+        run = cf.Run(Client(stub.url), db, MAPPING, stub.cookies(), requests=30, monitor_role="monitor",
+                     settle=1, sleep=sleep, clock=clock)
+        code = cf.execute(run)
+        return code, run.result, sleeps
+
+    def test_idle_wal_is_subtracted(self):
+        # The raw value is 3,300 bytes for 30 requests: 110 for each request, over the threshold of 100.
+        code, res, _ = self.run_wal("good")
+        self.assertEqual(code, 0, res.get("error"))
+        self.assertEqual((res["wal_bytes_window_raw"], res["wal_bytes_window_idle"], res["wal_bytes_window_net"]),
+                         (3300, 3300, 0))
+        self.assertEqual(res["wal_bytes_windows"], [3300, 3300])
+        self.assertEqual(res["wal_bytes_per_request_raw"], 110.0)
+        self.assertEqual(res["wal_bytes_per_request_idle"], 110.0)
+        self.assertEqual(res["wal_bytes_per_request"], 0.0)
+        self.assertEqual(res["label"], "read only")
+        self.assertFalse(res["writes_each_request"])
+
+    def test_idle_window_has_the_length_of_the_request_window(self):
+        code, res, sleeps = self.run_wal("good")
+        self.assertEqual(code, 0, res.get("error"))
+        # The request window pauses once before and once after. The idle window pauses in the same way
+        # and waits for the measured length of the request loop between the two pauses.
+        self.assertEqual(sleeps, [1, 1, 1, 1, 1, 10.0, 1])
+        self.assertEqual(res["wal_window_seconds"], 10.0)
+
+    def test_writes_stay_labelled_after_the_subtraction(self):
+        code, res, _ = self.run_wal("writes")
+        self.assertEqual(code, 0, res.get("error"))
+        self.assertEqual(res["wal_bytes_window_raw"], 3300 + 4000 * 30)
+        self.assertEqual(res["wal_bytes_window_net"], 4000 * 30)
+        self.assertEqual(res["wal_bytes_per_request"], 4000.0)
+        self.assertEqual(res["label"], "writes on each request")
+        self.assertTrue(res["writes_each_request"])
+
+    def test_one_burst_of_background_wal_does_not_set_the_label(self):
+        # Autovacuum of a template database writes 300 KB once. It falls in the first window only.
+        code, res, _ = self.run_wal("good", burst=300_000)
+        self.assertEqual(code, 0, res.get("error"))
+        self.assertEqual(res["wal_bytes_windows"], [3300 + 300_000, 3300])
+        self.assertEqual(res["wal_bytes_window_raw"], 3300)
+        self.assertEqual(res["wal_bytes_window_net"], 0)
+        self.assertEqual(res["label"], "read only")
+        # The same burst in the second window gives the same result: the lower window counts.
+        code, res, _ = self.run_wal("writes", burst=300_000)
+        self.assertEqual(res["label"], "writes on each request")
+
+    def test_idle_wal_above_raw_gives_net_zero(self):
+        db = FakeDb(make_notes(3))
+        stub = Stub(db, "good")
+        self.addCleanup(stub.close)
+        run = cf.Run(Client(stub.url), db, MAPPING, stub.cookies(), requests=30, monitor_role="monitor",
+                     settle=0, sleep=lambda s: setattr(db, "wal", db.wal + 50), clock=iter([0.0, 1.0, 0.0, 1.0]).__next__)
+        # The first sleep before the window and the last sleep add the same amount, so the net value is not negative.
+        self.assertEqual(cf.execute(run), 0, run.result.get("error"))
+        self.assertGreaterEqual(run.result["wal_bytes_window_net"], 0)
+        self.assertEqual(run.result["label"], "read only")
+
     def test_app_role_equals_monitor_role_fails(self):
         db = FakeDb(make_notes(3))
         stub = Stub(db, "good")

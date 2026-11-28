@@ -7,8 +7,10 @@
     python3 -m fw.dataset.seed restore --admin-url postgres://.../postgres --target app
 
 `seed` signs up and signs in 100 users with the HTTP API of the framework, fills the notes table with
-seed.sql, writes the cookie file, stops the app (the --stop-cmd), and copies the database to the template
-bench_seed. `restore` makes a new database from the template. Run both from scripts/perf.
+seed.sql, writes the cookie file, stops the app (the --stop-cmd), runs two vacuum passes (VACUUM (FREEZE, ANALYZE), then VACUUM (FREEZE)), and copies
+the database to the template bench_seed. The vacuum sets the hint bits and the visibility map before the
+copy, so the first read of a page after a restore writes no WAL. `restore` makes a new database from the
+template. Run both from scripts/perf.
 The app must run with a new empty database and the fixed secret keys that the measured container shares.
 """
 
@@ -78,6 +80,23 @@ def table_digest(db_url, m):
                             f"{c['created']}, {c['updated']}), E'\\n' ORDER BY id)) FROM {m['table']}").strip()
 
 
+def vacuum_freeze(db_url):
+    """Freezes and analyzes the seeded database, in two passes. A read of the template then writes no WAL.
+
+    The first pass freezes the tables and writes the planner statistics. The new rows of pg_statistic have
+    no hint bits yet, and the first read of them writes a full page image (data checksums are on). The second
+    pass freezes these rows too. Measured on the Next app: 3 pages of pg_statistic after the first pass, 0 after the second.
+    """
+    dbm.psql(db_url, "VACUUM (FREEZE, ANALYZE)")
+    dbm.psql(db_url, "VACUUM (FREEZE)")
+
+
+def prepare_template(db_url, admin_url, source, template):
+    """The last two seed steps, in this order: the vacuum on the seeded database, then the template copy."""
+    vacuum_freeze(db_url)
+    create_template(admin_url, source, template)
+
+
 def create_template(admin_url, source, template):
     """Copies the database `source` to the template database. No other session may use `source`."""
     source, template = _name(source), _name(template)
@@ -126,7 +145,7 @@ def main(argv=None):
             if r.returncode:
                 raise Failure(f"the stop command failed: {r.stderr.strip()[:200]}", "stop the app and run the template step again")
         name = a.db_url.rsplit("/", 1)[-1].split("?")[0]
-        create_template(a.admin_url, name, a.template)
+        prepare_template(a.db_url, a.admin_url, name, a.template)
         print(f"seeded {a.users} users, {a.users * a.per_user} notes, digest {table_digest(a.admin_url.rsplit('/', 1)[0] + '/' + a.template, m)}")
         return 0
     except Failure as e:
