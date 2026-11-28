@@ -65,6 +65,10 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Backups with WAL-G](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/backups-walg.md): WAL-G is a backup backend that archives PostgreSQL continuously to S3-compatible storage.
 - [Telemetry and data handling](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/data-handling.md): Your generated API sends traces, metrics, and logs to your own collector, and only when you set an endpoint.
 
+## Upgrade
+
+- [Remove Node](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/upgrade/remove-node.md): spinup no longer uses Node.js or pnpm.
+
 ## Command guides
 
 - [backup restore — recover data](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/backup-restore.md): Three commands protect you after a backup exists.

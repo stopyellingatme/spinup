@@ -223,7 +223,7 @@ A plugin pack no longer receives them.
 - An old lock can still hold the two keys. The upgrade drops them.
 
 To find out whether the app has a web app, test the answer `api_client` or the list `modules`.
-The guide `docs/upgrade/remove-node.md` explains the move of an existing app.
+The guide [Remove Node](upgrade/remove-node.md) explains the move of an existing app.
 
 ## Troubleshooting
 

@@ -113,7 +113,7 @@ spinup refuses every `+server.*` file, also a file with `export const prerender 
 In quick mode, `web/node-removed/` alone gives a warning, so `spinup dev` still starts. The full `spinup doctor` fails on it.
 `spinup build` runs the same check and refuses to build the web app when `web/` has a server file.
 The check skips an app without a web app.
-**Fix:** follow the guide `docs/upgrade/remove-node.md`. Move the server code into the Go API, then delete the files.
+**Fix:** follow the guide [Remove Node](../upgrade/remove-node.md). Move the server code into the Go API, then delete the files.
 
 ### docker
 
