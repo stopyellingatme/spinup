@@ -1,13 +1,12 @@
 <script lang="ts">
-	import { enhance, type ActionResult, type SubmitFunction } from '$app/forms';
-	import { afterNavigate, goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { invalidate } from '$app/navigation';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import InboxIcon from '@lucide/svelte/icons/inbox';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { toast } from 'svelte-sonner';
+	import { api } from '#lib/api/client.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import RowMenu, { RowMenuState } from '#lib/components/app/row-menu.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
@@ -15,30 +14,19 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Pagination from '#lib/components/ui/pagination/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { itemTitle, type Item } from './schema';
+	import { observedFetch } from '#lib/session-watch.js';
+	import { RESOURCE_DEP, unreachable } from './form';
+	import { itemTitle, problemMessage, type Item } from './schema';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	// Show the toast of a redirect once, then remove its flag from the address bar.
-	afterNavigate(({ to }) => {
-		if (!to?.url.searchParams.has('deleted')) return;
-		toast.success('Note deleted.');
-		const url = new URL(to.url);
-		url.searchParams.delete('deleted');
-		void goto(url, { replace: true, shallow: true, state: page.state });
-	});
+	// The writes go through the session watch: a 401 asks for a new session read.
+	const apiFetch = observedFetch(fetch);
 
 	// pageHref returns the address of a page of the list.
 	function pageHref(n: number): string {
 		return n > 1 ? `?page=${n}` : '/notes';
-	}
-
-	// failureText returns the message of a failed action.
-	function failureText(result: ActionResult, fallback: string): string {
-		if (result.type === 'failure' && typeof result.data?.message === 'string') return result.data.message;
-		if (result.type === 'error') return result.error.message;
-		return fallback;
 	}
 
 	// The one menu of the row buttons (see RowMenu). The page renders it once, outside the rows.
@@ -54,18 +42,31 @@
 		confirming = target !== null;
 	}
 
-	const remove: SubmitFunction = () => {
+	async function remove(event: SubmitEvent) {
+		event.preventDefault();
+		if (!target || deleting) return;
 		deleting = true;
-		return async ({ result, update }) => {
-			if (result.type === 'failure' || result.type === 'error') {
-				toast.error(failureText(result, 'The note was not deleted.'));
-			} else {
-				await update();
+		try {
+			const { error: problem, response } = await api.DELETE('/api/notes/{id}', {
+				fetch: apiFetch,
+				params: { path: { id: target.id } }
+			});
+			// A note that is already gone is not an error.
+			if (!response.ok && response.status !== 404) {
+				toast.error(problemMessage(problem, response.status));
+				return;
 			}
+			toast.success('Note deleted.');
+			// The list reads the same page again. A page past the end shows the last page.
+			await invalidate(RESOURCE_DEP);
+		} catch (err) {
+			console.error('notes: the delete failed:', err);
+			toast.error(unreachable);
+		} finally {
 			deleting = false;
 			confirming = false;
-		};
-	};
+		}
+	}
 </script>
 
 <svelte:head>
@@ -184,7 +185,7 @@
 			menu.anchor?.focus();
 		}}
 	>
-		<form method="POST" action="?/delete&page={data.page}" use:enhance={remove} class="grid gap-4">
+		<form method="POST" onsubmit={remove} class="grid gap-4">
 			<input type="hidden" name="id" value={target?.id} />
 			<AlertDialog.Header>
 				<AlertDialog.Title>Delete this note?</AlertDialog.Title>

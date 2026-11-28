@@ -1,13 +1,12 @@
 <script lang="ts">
-	import { enhance, type ActionResult, type SubmitFunction } from '$app/forms';
-	import { afterNavigate, goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { invalidate } from '$app/navigation';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import InboxIcon from '@lucide/svelte/icons/inbox';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { toast } from 'svelte-sonner';
+	import { api } from '#lib/api/client.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import RowMenu, { RowMenuState } from '#lib/components/app/row-menu.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
@@ -16,51 +15,59 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Pagination from '#lib/components/ui/pagination/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { priorityLabels, formatDate, itemTitle, type Item } from './schema';
+	import { observedFetch } from '#lib/session-watch.js';
+	import { RESOURCE_DEP, unreachable } from './form';
+	import { priorityLabels, formatDate, fromItem, itemTitle, problemMessage, toBody, type Item } from './schema';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	// Show the toast of a redirect once, then remove its flag from the address bar.
-	afterNavigate(({ to }) => {
-		if (!to?.url.searchParams.has('deleted')) return;
-		toast.success('Todo deleted.');
-		const url = new URL(to.url);
-		url.searchParams.delete('deleted');
-		void goto(url, { replace: true, shallow: true, state: page.state });
-	});
+	// The writes go through the session watch: a 401 asks for a new session read.
+	const apiFetch = observedFetch(fetch);
 
 	// pageHref returns the address of a page of the list.
 	function pageHref(n: number): string {
 		return n > 1 ? `?page=${n}` : '/todos';
 	}
 
-	// failureText returns the message of a failed action.
-	function failureText(result: ActionResult, fallback: string): string {
-		if (result.type === 'failure' && typeof result.data?.message === 'string') return result.data.message;
-		if (result.type === 'error') return result.error.message;
-		return fallback;
-	}
-
 	// The done values that a toggle has sent and the API has not saved yet, by id.
 	let pending: Record<number, boolean> = $state({});
 
-	// The checkbox is a submit button. Without JavaScript, a click posts the form. With JavaScript, the
-	// checkbox shows the new value at once, and goes back with an error toast when the save fails.
-	// A second click while the first save runs does nothing. The button stays enabled, so it keeps the focus.
-	const toggle: SubmitFunction = ({ formData, cancel }) => {
-		const id = Number(formData.get('id'));
-		if (id in pending) return cancel();
-		pending[id] = formData.get('value') === 'true';
-		return async ({ result, update }) => {
-			if (result.type === 'failure' || result.type === 'error') {
-				toast.error(failureText(result, 'The todo was not saved.'));
-			} else {
-				await update({ reset: false, navigate: false });
+	// The checkbox shows the new value at once, and goes back with an error toast when the save fails.
+	// PUT replaces the whole todo, so the page reads the current todo first. A second click while
+	// the first save runs does nothing. The button stays enabled, so it keeps the focus.
+	async function toggle(event: SubmitEvent) {
+		event.preventDefault();
+		const form = new FormData(event.currentTarget as HTMLFormElement);
+		const id = Number(form.get('id'));
+		if (id in pending) return;
+		const value = form.get('value') === 'true';
+		pending[id] = value;
+		const path = { id };
+		try {
+			const current = await api.GET('/api/todos/{id}', { fetch: apiFetch, params: { path } });
+			if (!current.data) {
+				toast.error(problemMessage(current.error, current.response.status));
+				return;
 			}
+			const saved = await api.PUT('/api/todos/{id}', {
+				fetch: apiFetch,
+				params: { path },
+				body: { ...toBody(fromItem(current.data)), done: value }
+			});
+			if (!saved.data) {
+				toast.error(problemMessage(saved.error, saved.response.status));
+				return;
+			}
+			await invalidate(RESOURCE_DEP);
+		} catch (err) {
+			// The request did not complete. The checkbox goes back, and the user can click again.
+			console.error('todos: the toggle failed:', err);
+			toast.error(unreachable);
+		} finally {
 			delete pending[id];
-		};
-	};
+		}
+	}
 
 	// The one menu of the row buttons (see RowMenu). The page renders it once, outside the rows.
 	const menu = new RowMenuState();
@@ -75,18 +82,31 @@
 		confirming = target !== null;
 	}
 
-	const remove: SubmitFunction = () => {
+	async function remove(event: SubmitEvent) {
+		event.preventDefault();
+		if (!target || deleting) return;
 		deleting = true;
-		return async ({ result, update }) => {
-			if (result.type === 'failure' || result.type === 'error') {
-				toast.error(failureText(result, 'The todo was not deleted.'));
-			} else {
-				await update();
+		try {
+			const { error: problem, response } = await api.DELETE('/api/todos/{id}', {
+				fetch: apiFetch,
+				params: { path: { id: target.id } }
+			});
+			// A todo that is already gone is not an error.
+			if (!response.ok && response.status !== 404) {
+				toast.error(problemMessage(problem, response.status));
+				return;
 			}
+			toast.success('Todo deleted.');
+			// The list reads the same page again. A page past the end shows the last page.
+			await invalidate(RESOURCE_DEP);
+		} catch (err) {
+			console.error('todos: the delete failed:', err);
+			toast.error(unreachable);
+		} finally {
 			deleting = false;
 			confirming = false;
-		};
-	};
+		}
+	}
 </script>
 
 <svelte:head>
@@ -138,10 +158,10 @@
 					{#each data.items as item (item.id)}
 						<Table.Row>
 							<Table.Cell>
-								<form method="POST" action="?/toggle&page={data.page}" use:enhance={toggle} class="flex items-center">
+								<form method="POST" onsubmit={toggle} class="flex items-center">
 									<input type="hidden" name="id" value={item.id} />
 									<input type="hidden" name="value" value={String(!item.done)} />
-									<!-- A submit button with the checkbox role. It works without JavaScript, and it looks like the Checkbox component. -->
+									<!-- A submit button with the checkbox role. It looks like the Checkbox component. The page sends the change to the Go API. -->
 									<button
 										type="submit"
 										role="checkbox"
@@ -226,7 +246,7 @@
 			menu.anchor?.focus();
 		}}
 	>
-		<form method="POST" action="?/delete&page={data.page}" use:enhance={remove} class="grid gap-4">
+		<form method="POST" onsubmit={remove} class="grid gap-4">
 			<input type="hidden" name="id" value={target?.id} />
 			<AlertDialog.Header>
 				<AlertDialog.Title>Delete this todo?</AlertDialog.Title>
