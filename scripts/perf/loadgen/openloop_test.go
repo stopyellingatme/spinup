@@ -90,18 +90,18 @@ func TestDispatcherThroughput(t *testing.T) {
 	factory := func(context.Context) sender {
 		return func(int64) outcome { return outcome{code: http.StatusOK, ttfb: time.Microsecond} }
 	}
-	res := execute(context.Background(), Config{URL: "http://stub/", Rate: 30000, Duration: 1500 * time.Millisecond,
+	res := execute(context.Background(), Config{URL: "http://stub/", Rate: 60000, Duration: 1500 * time.Millisecond,
 		PoolStart: 64, PoolMax: 512, KeepGoing: true, Expect: http.StatusOK, Timeout: time.Second}.withDefaults(), factory, &connStats{})
 	t.Logf("scheduled %d, samples %d, achieved %.0f req/s, lag p50 %.3f p99 %.3f max %.3f ms, in flight %d",
 		res.Scheduled, res.Samples, res.AchievedRate, res.Jitter.P50, res.Jitter.P99, res.Jitter.Max, res.MaxInFlight)
-	if res.Scheduled != 45000 || res.Samples != 45000 {
-		t.Errorf("scheduled %d and samples %d, want 45000 for 30000 req/s and 1.5 s", res.Scheduled, res.Samples)
+	if res.Scheduled != 90000 || res.Samples != 90000 {
+		t.Errorf("scheduled %d and samples %d, want 90000 for 60000 req/s and 1.5 s", res.Scheduled, res.Samples)
 	}
-	if res.AchievedRate < 29000 || res.AchievedRate > 31000 {
-		t.Errorf("achieved rate = %.0f req/s, want 30000 within 3 percent", res.AchievedRate)
+	if res.AchievedRate < 58200 || res.AchievedRate > 61800 {
+		t.Errorf("achieved rate = %.0f req/s, want 60000 within 3 percent", res.AchievedRate)
 	}
-	if res.Jitter.P99 > 250 {
-		t.Errorf("the dispatch lag p99 is %.3f ms, want under 250 ms", res.Jitter.P99)
+	if res.Jitter.P99 > 50 {
+		t.Errorf("the dispatch lag p99 is %.3f ms, want under 50 ms", res.Jitter.P99)
 	}
 	if res.Errors != 0 {
 		t.Errorf("errors = %d, want a good run", res.Errors)
@@ -112,8 +112,14 @@ func TestOpenLoopHTTP(t *testing.T) {
 	srv := startTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }))
 	defer srv.Close()
 
+	before := time.Now()
 	res := Run(context.Background(), Config{URL: srv.URL, Rate: 1000, Requests: 300, Warmup: 100 * time.Millisecond,
 		PoolStart: 64, PoolMax: 512, Expect: http.StatusOK, Timeout: 5 * time.Second})
+	after := time.Now()
+	// The window times are wall-clock times of the measured phase, after the warm-up.
+	if res.StartNS < before.Add(100*time.Millisecond).UnixNano() || res.EndNS <= res.StartNS || res.EndNS > after.UnixNano() {
+		t.Errorf("start_ns %d and end_ns %d, want a window inside [%d, %d] that follows the warm-up", res.StartNS, res.EndNS, before.UnixNano(), after.UnixNano())
+	}
 	if res.Errors != 0 || res.Requests != 300 || res.Scheduled != 300 || res.Overload || res.WindowFailed {
 		t.Fatalf("result = %+v, want 300 good requests", res)
 	}
@@ -360,8 +366,8 @@ var goldenLatencyKeys = []string{"max", "mean", "p50", "p90", "p99", "p999"}
 
 // goldenAllKeys is the full key list of a closed-loop run. A new key needs a change here on purpose.
 var goldenAllKeys = []string{"body_mismatches", "bytes_received", "concurrency", "connections", "cookies", "dispatch_lag_ms",
-	"duration_s", "errors", "first_error", "framing", "gomaxprocs", "histogram", "latency_ms", "max_in_flight", "mode", "overload",
-	"overload_reason", "p999_reliable", "requests", "rps", "samples", "scheduled", "service_histogram", "service_ms", "status",
+	"duration_s", "end_ns", "errors", "first_error", "framing", "gomaxprocs", "histogram", "latency_ms", "max_in_flight", "mode", "overload",
+	"overload_reason", "p999_reliable", "requests", "rps", "samples", "scheduled", "service_histogram", "service_ms", "start_ns", "status",
 	"target_rate", "achieved_rate", "ttfb_ms", "url", "warmup_s", "window_failed", "window_failure"}
 
 func keysOf(m map[string]any) []string {

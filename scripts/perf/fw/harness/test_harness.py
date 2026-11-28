@@ -829,5 +829,31 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(self.parse("up", "t1", "--reuse-layout").reuse_layout)
 
 
+    def run_lg(self, reply):
+        import contextlib
+        import io
+        docker = FakeDocker([("exec", reply)])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.top.run(self.parse("lg", "--", "-url", "http://app"), docker=docker, host=FakeHost())
+        return code, out.getvalue(), err.getvalue(), docker
+
+    def test_lg_keeps_the_json_of_a_failed_run_and_its_exit_code(self):
+        code, out, err, docker = self.run_lg(Result(1, '{"errors": 3}\n', "loadgen: 3 errors"))
+        self.assertEqual(code, 1)
+        self.assertEqual(out, '{"errors": 3}\n')
+        self.assertIn("Try:", err)
+        self.assertTrue(docker.had("fwbench-lg"))
+
+    def test_lg_passes_on_a_good_run(self):
+        code, out, _, _ = self.run_lg(Result(0, '{"errors": 0}\n', ""))
+        self.assertEqual((code, out), (0, '{"errors": 0}\n'))
+
+    def test_lg_without_a_result_is_an_error_with_a_try_line(self):
+        with self.assertRaises(self.top.fw.HarnessError) as ctx:
+            self.run_lg(Result(125, "", "Error: no such container"))
+        self.assertIn("\nTry: ", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

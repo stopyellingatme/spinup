@@ -163,6 +163,7 @@ func execute(ctx context.Context, cfg Config, factory senderFactory, stats *conn
 
 	before := stats.snapshot()
 	rec := newRecorder(open)
+	windowStart := time.Now() // wall clock of the measured window, for the monitor lines of the runner
 	var op openOutcome
 	var elapsed time.Duration
 	if open {
@@ -184,7 +185,10 @@ func execute(ctx context.Context, cfg Config, factory senderFactory, stats *conn
 		elapsed = time.Since(start)
 	}
 	after := stats.snapshot()
-	return summarize(cfg, rec, op, elapsed, before, after)
+	windowEnd := time.Now()
+	res := summarize(cfg, rec, op, elapsed, before, after)
+	res.StartNS, res.EndNS = windowStart.UnixNano(), windowEnd.UnixNano()
+	return res
 }
 
 // runClosed runs cfg.Concurrency workers until ctx ends or the budget is spent. With a

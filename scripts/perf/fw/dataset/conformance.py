@@ -28,6 +28,8 @@ from fw.dataset.errors import Failure
 from fw.dataset.httpc import Client, sign
 
 MAX_STATEMENTS = 6
+W1_MAX_BODY = 64  # bytes
+SIZE_TOLERANCE = 0.10  # W2 body size against the reference expect file
 SETTLE_SECONDS = 1.5  # pg_stat_database is flushed late
 WAL_WRITE_BYTES = 100  # more WAL than this for each request means a write on each request
 CHECKER_XACTS = 4  # psql sessions of the checker between the two reads: x0, WAL, reset, statements
@@ -46,6 +48,28 @@ def read_cookies(path):
     return lines
 
 
+def read_expect_lengths(path):
+    """The body length of each line of an expect file."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        raise Failure(f"cannot read the reference expect file {path}: {e.strerror}",
+                      "pass the expect file of the spinup run") from None
+    out = []
+    for ln in text.split("\n"):
+        if ln.strip() and not ln.startswith("#"):
+            parts = ln.split()
+            if len(parts) != 3 or not parts[1].isdigit():
+                raise Failure(f"the reference expect file has a bad line {ln!r}", "write each line as: status length crc32")
+            out.append(int(parts[1]))
+    return out
+
+
+def header(headers, name):
+    """The values of the response headers with this name, in order."""
+    return [v for k, v in headers if k.lower() == name.lower()]
+
+
 def expect_line(status, body):
     return f"{status} {len(body)} {zlib.crc32(body) & 0xFFFFFFFF:08x}"
 
@@ -53,8 +77,10 @@ def expect_line(status, body):
 class Run:
     """One conformance run. `db` is a PsqlDb or a stub with the same methods."""
 
-    def __init__(self, client, db, m, cookies, requests=1000, monitor_role=None, settle=SETTLE_SECONDS, sleep=time.sleep):
+    def __init__(self, client, db, m, cookies, requests=1000, monitor_role=None, settle=SETTLE_SECONDS, sleep=time.sleep,
+                 reference_lengths=None):
         self.c, self.db, self.m, self.cookies = client, db, m, cookies
+        self.reference = reference_lengths  # body lengths of the reference expect file, or None
         self.n = requests
         self.monitor = monitor_role
         self.settle, self.sleep = settle, sleep
@@ -99,10 +125,16 @@ class Run:
     def w1(self):
         self.db.reset_statements()
         for _ in range(self.n):
-            st, _, _ = self.get(self.m["healthz_path"])
+            st, body, headers = self.get(self.m["healthz_path"])
             if st != 200:
                 raise Failure(f"W1 GET {self.m['healthz_path']} answered {st}, the contract needs 200",
                               "serve the health route without authentication")
+            if len(body) > W1_MAX_BODY:
+                raise Failure(f"W1 body has {len(body)} bytes, the contract needs at most {W1_MAX_BODY}",
+                              "answer the health route with a short body, for example ok")
+            if header(headers, "Set-Cookie"):
+                raise Failure("W1 answered with a Set-Cookie header, the contract needs none",
+                              "turn off the session middleware for the health route")
         calls = sum(s["calls"] for s in self.app_calls(self.db.statements()))
         if calls:
             raise Failure(f"W1 made {calls} database calls in {self.n} requests, the contract needs 0",
@@ -126,13 +158,32 @@ class Run:
         self.owners = owners[:len(self.cookies)]
         for i, cookie in enumerate(self.cookies):
             who = f"cookie {i + 1} ({cookie.split('=', 1)[0]}, user id {self.owners[i]})"
-            st, body, _ = self.get(self.m["list_path"], cookie)
+            st, body, headers = self.get(self.m["list_path"], cookie)
             if st != 200:
                 raise Failure(f"W2 for {who} answered {st}, the contract needs 200",
                               "check that the seed cookie still works with the same secrets")
+            types = header(headers, "Content-Type")
+            if not types or types[0].split(";", 1)[0].strip().lower() != "application/json":
+                raise Failure(f"W2 for {who} has the Content-Type {types[0] if types else 'none'!r}, "
+                              "the contract needs application/json",
+                              "send the list as JSON with the header Content-Type: application/json")
             contract.check_w2(body, who, want[self.owners[i]])
+            self.check_size(i, who, len(body))
             self.expect.append(expect_line(st, body))
         self.ok("W2", f"{len(self.cookies)} cookies match the contract")
+
+    def check_size(self, i, who, length):
+        """The W2 body stays within 10 percent of the reference body (section 9.2, item 7)."""
+        if self.reference is None:
+            return
+        if i >= len(self.reference):
+            raise Failure(f"the reference expect file has {len(self.reference)} lines, the cookie file has more",
+                          "use the expect file of the spinup run for the same cookie count")
+        ref = self.reference[i]
+        if abs(length - ref) > SIZE_TOLERANCE * ref:
+            raise Failure(f"W2 for {who} has a body of {length} bytes, the reference has {ref} bytes. "
+                          f"The limit is {int(SIZE_TOLERANCE * 100)} percent",
+                          "remove extra fields, whitespace, or a long wrapper from the list answer")
 
     def cache_probe(self):
         """Changes one title in the database and checks that the next answer shows it."""
@@ -179,15 +230,16 @@ class Run:
         spr = total / self.n
         r = self.result
         r["statements_per_request"] = round(spr, 3)
-        r["statements"] = sorted(({"sql": dbm.normalise_sql(s["query"]), "calls": s["calls"], "role": s["role"]}
-                                  for s in stmts), key=lambda s: (-s["calls"], s["sql"]))
+        r["statements"] = sorted(({"sql": dbm.normalise_sql(s["query"]), "calls": s["calls"], "role": s["role"],
+                                   "rows": s.get("rows", 0)} for s in stmts), key=lambda s: (-s["calls"], s["sql"]))
+        r["rows_per_request"] = round(sum(s.get("rows", 0) for s in stmts) / self.n, 3)
         # The checker commits CHECKER_XACTS psql sessions between the two reads. They are not app work.
         r["xacts_per_request"] = round(max(0, x1 - x0 - CHECKER_XACTS) / self.n, 3)
         r["wal_bytes_per_request"] = round((w1 - w0) / self.n, 1)
         r["writes_each_request"] = r["wal_bytes_per_request"] > WAL_WRITE_BYTES
         r["label"] = "writes on each request" if r["writes_each_request"] else "read only"
-        print(f"statements per request: {spr:.3f} (limit {MAX_STATEMENTS}), transactions per request: "
-              f"{r['xacts_per_request']}, WAL bytes per request: {r['wal_bytes_per_request']} ({r['label']})")
+        print(f"statements per request: {spr:.3f} (limit {MAX_STATEMENTS}), rows per request: {r['rows_per_request']}, "
+              f"transactions per request: {r['xacts_per_request']}, WAL bytes per request: {r['wal_bytes_per_request']} ({r['label']})")
         reads = sum(s["calls"] for s in self.list_statements(stmts))
         r["list_calls"] = reads
         if reads < self.n:
@@ -280,6 +332,7 @@ def main(argv=None):
     ap.add_argument("--requests", type=int, default=1000)
     ap.add_argument("--monitor-role", required=True,
                     help="the role of --db-url. The counts leave it out. It must differ from the role of the app")
+    ap.add_argument("--reference-expect", help="the expect file of the spinup run. W2 bodies stay within 10 percent of it")
     a = ap.parse_args(argv)
     try:
         m = mp.load(a.mapping)
@@ -292,7 +345,8 @@ def main(argv=None):
         if role != a.monitor_role:
             raise Failure(f"--db-url connects as {role!r}, not as the monitor role {a.monitor_role!r}",
                           "put the monitor role in --db-url")
-        run = Run(Client(a.base_url), db, m, cookies, a.requests, a.monitor_role)
+        ref = read_expect_lengths(a.reference_expect) if a.reference_expect else None
+        run = Run(Client(a.base_url), db, m, cookies, a.requests, a.monitor_role, reference_lengths=ref)
     except Failure as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1

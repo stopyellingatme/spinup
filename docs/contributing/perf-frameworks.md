@@ -21,7 +21,9 @@ $ python3 -I scripts/perf/fw/harness/topology.py down
 
 Docker Desktop runs all containers in one Linux VM with 10 vCPUs.
 The harness does not use `--cpus`. It gives each role its own vCPUs with `--cpuset-cpus`.
-No container publishes a port. All containers use the network `fwbench-net`, and all names start with `fwbench-`.
+No container publishes a port. PostgreSQL, the app, the load generator, and the probe use the network `fwbench-net`.
+The monitor and the burn container have no network. The calibration containers use the default network and open no port.
+All names start with `fwbench-`.
 
 The harness has no image to download.
 It builds three static linux/arm64 programs and mounts them in the PostgreSQL image with `--entrypoint`.
@@ -82,7 +84,7 @@ If a step fails, the command removes the containers that it started.
 $ python3 -I scripts/perf/fw/harness/topology.py up t2 \
     --app-image myapp:bench --app-binary build/api --app-env GOMAXPROCS=2 -- /api
 ...
-up: T2, app vCPUs 2-3, PostgreSQL 4-6, load generator 7-9, system 0,3
+up: T2, app vCPUs 1-2, PostgreSQL 3-5, load generator 6-8, system 0,9
 ```
 
 | Option | Meaning |
@@ -162,7 +164,9 @@ This is the maximum of a sampler that reads `memory.current` every 100 ms.
 The preflight tells which case you have.
 
 The runner reads the lines after the window with `docker logs`.
-It selects the lines inside the window by the start and end times of the load generator.
+The load generator writes `start_ns` and `end_ns` in its JSON result. They are the Unix time in nanoseconds of the measured window, on the clock of the VM.
+The window starts after the warm-up, so the runner never counts the lines of the warm-up.
+The runner selects the lines inside this window.
 The functions `inner_samples`, `non_app_share`, and `cgroup_cores` in `fwlib.py` do this.
 No process starts in a measured container during a window.
 
@@ -209,6 +213,9 @@ $ python3 -I scripts/perf/fw/harness/topology.py noise --seconds 10
 ```console
 $ python3 -I scripts/perf/fw/harness/topology.py lg -- -url http://fwbench-app:8080/healthz -c 64 -warmup 5s -d 20s
 ```
+
+The command prints the JSON result of the load generator. It returns the exit code of the load generator.
+If the run has errors or an overload, the exit code is 1, and the JSON still shows the failed window.
 
 ## Stop a topology
 

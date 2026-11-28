@@ -28,7 +28,13 @@ class Client:
             if self.conn is None:
                 self.conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
             try:
-                self.conn.request(method, path, body=data, headers=headers)
+                # No Accept-Encoding header: the workloads send none (ADR 0042, section 9).
+                self.conn.putrequest(method, path, skip_accept_encoding=True)
+                if data is not None:
+                    headers["Content-Length"] = str(len(data))
+                for k, v in headers.items():
+                    self.conn.putheader(k, v)
+                self.conn.endheaders(data)
                 r = self.conn.getresponse()
                 return r.status, r.read(), r.getheaders()
             except (http.client.HTTPException, OSError) as e:

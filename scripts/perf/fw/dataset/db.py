@@ -51,7 +51,7 @@ class PsqlDb:
 
     def statements(self):
         return query_json(self.url, """SELECT coalesce(json_agg(t), '[]') FROM (
-            SELECT s.query, s.calls, r.rolname AS role FROM pg_stat_statements s
+            SELECT s.query, s.calls, s.rows, r.rolname AS role FROM pg_stat_statements s
             JOIN pg_roles r ON r.oid = s.userid
             WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())) t""")
 

@@ -83,7 +83,7 @@ def create_template(admin_url, source, template):
     source, template = _name(source), _name(template)
     dbm.psql(admin_url, f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{source}' AND pid <> pg_backend_pid()")
     dbm.psql(admin_url, f'DROP DATABASE IF EXISTS "{template}"')
-    dbm.psql(admin_url, f'CREATE DATABASE "{template}" TEMPLATE "{source}"')
+    dbm.psql(admin_url, f'CREATE DATABASE "{template}" TEMPLATE "{source}" STRATEGY file_copy')
 
 
 def restore(admin_url, template, target):
@@ -91,7 +91,7 @@ def restore(admin_url, template, target):
     template, target = _name(template), _name(target)
     t0 = time.monotonic()
     dbm.psql(admin_url, f'DROP DATABASE IF EXISTS "{target}" WITH (FORCE)')
-    dbm.psql(admin_url, f'CREATE DATABASE "{target}" TEMPLATE "{template}"')
+    dbm.psql(admin_url, f'CREATE DATABASE "{target}" TEMPLATE "{template}" STRATEGY file_copy')
     return time.monotonic() - t0
 
 

@@ -61,7 +61,7 @@ class FakeDb:
         counts = {}
         for q, r in self.calls:
             counts[(q, r)] = counts.get((q, r), 0) + 1
-        return ([{"query": q, "calls": c, "role": r} for (q, r), c in counts.items()]
+        return ([{"query": q, "calls": c, "role": r, "rows": c * 25} for (q, r), c in counts.items()]
                 + [{"query": "SELECT * FROM pg_stat_statements", "calls": 99, "role": "app"},
                    {"query": "SELECT 1", "calls": 99, "role": "monitor"}])
 
@@ -105,6 +105,7 @@ class Stub:
     def __init__(self, db, mode="good", requests_per_call=2):
         self.db, self.mode, self.k = db, mode, requests_per_call
         self.cache = {}
+        self.accept_encodings = []  # the Accept-Encoding header of each GET, or None
         stub = self
 
         class H(BaseHTTPRequestHandler):
@@ -148,9 +149,14 @@ class Stub:
         return h.send(200, json.dumps({"user": {"id": 10 + n}}).encode(), [("Set-Cookie", f"session=c{n}; Path=/; HttpOnly")])
 
     def get(self, h):
+        self.accept_encodings.append(h.headers.get("Accept-Encoding"))
         if h.path == "/healthz":
             if self.mode == "w1_db":
                 self.db.record("SELECT 1")
+            if self.mode == "w1_big":
+                return h.send(200, b"x" * 65)
+            if self.mode == "w1_cookie":
+                return h.send(200, b"ok", [("Set-Cookie", "session=anon; Path=/")])
             return h.send(200, b"ok")
         cookie = h.headers.get("Cookie")
         if not cookie and self.mode != "no_401":
@@ -180,4 +186,8 @@ class Stub:
         if self.mode == "writes":
             self.db.wal += 4000
         self.db.xacts += 1
-        return h.send(200, data)
+        if self.mode == "w2_text":
+            return h.send(200, data, [("Content-Type", "text/plain")])
+        if self.mode == "w2_no_type":
+            return h.send(200, data)
+        return h.send(200, data, [("Content-Type", "application/json; charset=utf-8")])

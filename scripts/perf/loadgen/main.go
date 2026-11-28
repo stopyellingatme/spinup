@@ -173,6 +173,8 @@ type Result struct {
 	FirstError  string         `json:"first_error"`
 	WarmupS     float64        `json:"warmup_s"`
 	GOMAXPROCS  int            `json:"gomaxprocs"`
+	StartNS     int64          `json:"start_ns"` // Unix time in ns of the start of the measured window, after the warm-up
+	EndNS       int64          `json:"end_ns"`   // Unix time in ns of the end of the measured window
 
 	Mode             string        `json:"mode"` // "closed" or "open"
 	TargetRate       float64       `json:"target_rate"`

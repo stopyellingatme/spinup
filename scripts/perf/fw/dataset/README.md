@@ -21,7 +21,8 @@ The list route answers `200` with a JSON object that has the key `items`. The ar
 objects with exactly the fields `id`, `title`, `body`, `created_at`, and `updated_at`. The timestamps are
 RFC 3339 strings in any offset form. The checker compares them as instants. The items are the first 50
 notes of the cookie owner in `id` order. Other top-level keys, such as `total`, are allowed.
-A request without a cookie answers `401`.
+The size rule limits them: the body stays within 10 percent of the reference body (`--reference-expect`).
+The `Content-Type` is `application/json`. A request without a cookie answers `401`.
 
 ## How a framework author supplies a mapping
 
@@ -51,7 +52,7 @@ python3 -m fw.dataset.seed seed --base-url http://127.0.0.1:8080 --mapping spinu
   --cookie-file cookies.txt --stop-cmd "docker stop fwbench-app"
 ```
 
-Before each measured run, restore a fresh database from the template.
+Before each repeat, restore a fresh database from the template. The restore uses `STRATEGY file_copy`.
 
 ```
 python3 -m fw.dataset.seed restore --admin-url postgres://postgres:postgres@127.0.0.1:5432/postgres --target app
@@ -65,15 +66,16 @@ and `track_utility=on`.
 
 ```
 python3 -m fw.dataset.conformance --base-url http://127.0.0.1:8080 --db-url postgres://monitor:monitor@127.0.0.1:5432/app \
-  --monitor-role monitor --cookie-file cookies.txt --mapping spinup --result result.json --expect-file expect.txt
+  --monitor-role monitor --cookie-file cookies.txt --mapping spinup --result result.json --expect-file expect.txt \
+  --reference-expect spinup-expect.txt
 ```
 
 The checks run in this order. The first failure stops the run and writes the failure in the result file.
 
 0. Start: `pg_stat_statements.track` must be `all` and `pg_stat_statements.track_utility` must be `on`.
-1. W1: 1,000 health requests answer `200` and make 0 database calls.
+1. W1: 1,000 health requests answer `200` with a body of at most 64 bytes and no `Set-Cookie` header. They make 0 database calls.
 2. W2 without a cookie answers `401`.
-3. W2 matches the contract for each cookie. The checker writes `expect.txt` here.
+3. W2 matches the contract for each cookie, with `Content-Type: application/json`. With `--reference-expect FILE`, each body is within 10 percent of the length in the same line of that file. The checker writes `expect.txt` here.
 4. No response cache: the checker changes one title in the database, and the next answer must show it.
 5. W3: the sign-in answers `200` with `Set-Cookie` and a user id.
 6. The window: 1,000 W2 requests. The checker resets `pg_stat_statements` before the window and leaves out the monitor role.
@@ -83,7 +85,7 @@ The checks run in this order. The first failure stops the run and writes the fai
    and WAL bytes from `pg_stat_wal`, each after a pause of 1.5 s. A framework with more than 100 WAL bytes for each request has the label `writes on each request`.
 7. The plan: the list query of the app (it must exist) and the neutral query uses an index scan on `(user_id, id)` with a `Limit` step.
 
-The result file has the checks, the normalised SQL with the call counts, the `EXPLAIN` text, the protocol, and the label.
+The result file has the checks, the normalised SQL with the call counts and the rows (from `pg_stat_statements`), the rows for each request, the `EXPLAIN` text, the protocol, and the label.
 The transaction count leaves out the 4 sessions of the checker between the two reads. The error is below one transaction in the window.
 
 ## Tests

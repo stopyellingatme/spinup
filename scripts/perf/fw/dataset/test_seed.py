@@ -95,6 +95,20 @@ class SeedTest(unittest.TestCase):
         self.assertIn("has no index", str(cm.exception))
         self.assertIn("\nTry: ", str(cm.exception))
 
+    def test_copy_statements_use_file_copy(self):
+        seen = []
+        real = dbm.psql
+        dbm.psql = lambda url, sql, *a, **k: seen.append(sql) or ""
+        try:
+            seed.create_template("postgres://x/postgres", "app", "bench_seed")
+            seed.restore("postgres://x/postgres", "bench_seed", "run_db")
+        finally:
+            dbm.psql = real
+        creates = [q for q in seen if q.startswith("CREATE DATABASE")]
+        self.assertEqual(len(creates), 2)
+        for q in creates:
+            self.assertTrue(q.endswith("STRATEGY file_copy"), q)
+
     def test_template_restores_fast(self):
         name, url = self.newdb()
         seed.load_data(url, self.m, list(range(11, 111)))

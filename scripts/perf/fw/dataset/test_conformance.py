@@ -44,6 +44,51 @@ class ConformanceTest(unittest.TestCase):
         self.assertEqual((status, len(crc)), ("200", 8))
         self.assertGreater(int(length), 1000)
 
+    def test_w1_body_over_64_bytes(self):
+        self.fails("w1_big", "W1 body has 65 bytes")
+
+    def test_w1_set_cookie(self):
+        self.fails("w1_cookie", "W1 answered with a Set-Cookie header")
+
+    def test_w2_content_type(self):
+        self.fails("w2_text", "text/plain")
+        self.fails("w2_no_type", "Content-Type 'none'")
+
+    def test_rows_per_request(self):
+        code, res = self.run_stub("good")
+        self.assertEqual(code, 0, res.get("error"))
+        self.assertEqual(res["rows_per_request"], 50.0)
+        self.assertEqual({s["rows"] for s in res["statements"]}, {750})
+
+    def test_no_accept_encoding_header(self):
+        db = FakeDb(make_notes(3))
+        stub = Stub(db, "good")
+        self.addCleanup(stub.close)
+        c = Client(stub.url)
+        self.addCleanup(c.close)
+        c.request("GET", "/healthz")
+        c.request("GET", "/api/notes?limit=50", cookie="session=c1")
+        self.assertEqual(stub.accept_encodings, [None, None])
+
+    def run_reference(self, lengths):
+        db = FakeDb(make_notes(3))
+        stub = Stub(db, "good")
+        self.addCleanup(stub.close)
+        run = cf.Run(Client(stub.url), db, MAPPING, stub.cookies(), requests=30, monitor_role="monitor",
+                     settle=0, sleep=lambda s: None, reference_lengths=lengths)
+        return cf.execute(run), run.result
+
+    def test_size_within_10_percent_of_the_reference(self):
+        code, res = self.run_stub("good")
+        self.assertEqual(code, 0)
+        real = [int(ln.split()[1]) for ln in self.expect_file.read_text().split("\n") if ln and not ln.startswith("#")]
+        code, res = self.run_reference([n + n // 20 for n in real])
+        self.assertEqual(code, 0, res.get("error"))
+        code, res = self.run_reference([n * 2 for n in real])
+        self.assertEqual(code, 1)
+        self.assertIn("The limit is 10 percent", res["error"])
+        self.assertIn("\nTry: ", res["error"])
+
     def test_instants_in_another_offset_pass(self):
         code, res = self.run_stub("other_offset")
         self.assertEqual(code, 0, res.get("error"))
