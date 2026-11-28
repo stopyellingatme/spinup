@@ -88,12 +88,6 @@ pattern = "^[0-9]+\\.[0-9]+\\.[0-9]+$"
 # pack.d/shadcn.toml (main loop only).
 
 [[files]]
-path = "web/vite.config.js"
-when = "frontend_mode != 'embed'"
-source = "files/web/vite.config.js"
-class = "managed"
-
-[[files]]
 path = "web/tsconfig.json"
 source = "files/web/tsconfig.json"
 class = "managed"
@@ -134,12 +128,6 @@ source = "files/web/src/env.ts"
 class = "scaffold"
 
 [[files]]
-path = "web/src/hooks.server.ts"
-when = "frontend_mode != 'embed'"
-source = "files/web/src/hooks.server.ts.tmpl"
-class = "scaffold"
-
-[[files]]
 path = "web/src/lib/utils.ts"
 source = "files/web/src/lib/utils.ts"
 class = "scaffold"
@@ -157,33 +145,9 @@ source = "files/web/src/lib/api/schema.d.ts"
 class = "seed"
 
 [[files]]
-path = "web/src/routes/+layout.svelte"
-when = "frontend_mode != 'embed'"
-source = "files/web/src/routes/+layout.svelte.tmpl"
-class = "scaffold"
-
-[[files]]
-path = "web/src/routes/+layout.server.ts"
-when = "frontend_mode != 'embed'"
-source = "files/web/src/routes/+layout.server.ts.tmpl"
-class = "scaffold"
-
-[[files]]
 path = "web/src/routes/+page.svelte"
 source = "files/web/src/routes/+page.svelte.tmpl"
 class = "scaffold"
-
-[[files]]
-path = "web/src/routes/healthz/+server.ts"
-when = "frontend_mode != 'embed'"
-source = "files/web/src/routes/healthz/+server.ts"
-class = "managed"
-
-[[files]]
-path = "deploy/Dockerfile.web"
-when = "frontend_mode != 'embed'"
-source = "files/deploy/Dockerfile.web.tmpl"
-class = "managed"
 -- overlay/packs/web/files/web/src/lib/components/ui/button/button.svelte --
 <script lang="ts" module>
 	import { type VariantProps, tv } from "tailwind-variants";

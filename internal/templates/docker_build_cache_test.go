@@ -36,20 +36,6 @@ func TestDockerBuildCache(t *testing.T) {
 					t.Error(err)
 				}
 			}
-
-			web := readDeployFile(t, tree, "deploy/Dockerfile.web")
-			prod := "pnpm install --prod --frozen-lockfile --ignore-scripts --offline"
-			if pm == "bun" {
-				prod = "bun install --production --frozen-lockfile --ignore-scripts"
-			}
-			want := "FROM dependencies AS production-dependencies\n" +
-				"RUN rm -rf node_modules && " + prod + "\n\nFROM dependencies AS build\n"
-			if !strings.Contains(web, want) || strings.Count(web, prod) != 1 {
-				t.Error("production install must run once in the manifest-only stage")
-			}
-			if !strings.Contains(web, "\nCOPY --from=production-dependencies /app/node_modules ./node_modules\n") {
-				t.Error("runtime image must copy node_modules from the production stage")
-			}
 		})
 	}
 }

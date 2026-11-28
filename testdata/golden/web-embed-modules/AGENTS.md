@@ -72,8 +72,8 @@ Find the row that matches your task. Run its command. Read the page when the com
 | Read the signed-in user in a page | `await parent()` in `+page.ts`, then `requireUser(user, url)` from `#lib/auth` | [Embed mode](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/embed.md) |
 | Add a shadcn-svelte component. This needs the network. | `spinup g component <name>` | [generate component](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-component.md) |
 | Rebuild the TypeScript client after an OpenAPI change | `spinup g client` | [generate client](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-client.md) |
-| Check the types and run the web tests | `cd web && pnpm run check`, then `cd web && pnpm run test` | [Test your app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/testing.md) |
-| Check the size of the web bundle | `cd web && pnpm run build`, then `spinup doctor --json` | [Web bundle budget](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web-bundle.md) |
+| Check the types and run the web tests | `cd web && bun run check`, then `cd web && bun run test` | [Test your app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/testing.md) |
+| Check the size of the web bundle | `cd web && bun run build`, then `spinup doctor --json` | [Web bundle budget](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web-bundle.md) |
 | Fix the doctor check `client-drift` | `spinup g client` | [Doctor checks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/reference/doctor-checks.md) |
 | Change the plans or quotas of API keys. Edit `[apikeys]` in `spinup.toml` first. | `spinup g apikeys` | [API keys and plans](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/api-keys.md) |
 | Create an API key. The owner runs this command, because it prints the secret token. Do not run it yourself. | `cd api && go run ./cmd/api apikeys create <email> --name <name>` | [API keys and plans](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/api-keys.md) |
@@ -107,7 +107,7 @@ Find the row that matches your task. Run its command. Read the page when the com
 Do each step. Do not report the task as done until each step passes.
 
 1. Run `spinup test`.
-2. If you changed `web/`, run `cd web && pnpm run check` and `cd web && pnpm run test`.
+2. If you changed `web/`, run `cd web && bun run check` and `cd web && bun run test`.
 3. If you changed a file in `api/db/migrations/`, run `spinup db lint`.
 4. Run `spinup check`. If it reports a managed file that you edited, undo your edit. For a file with `.gen.` or `_gen.` in its name, run `git checkout -- <path>`. For another file, run `spinup restore <path> --force`. If you are not sure, ask the owner.
 5. Run `spinup doctor --json`. Fix each `fail` and each `warn` that names a file of this app. Report each other `fail` to the owner.

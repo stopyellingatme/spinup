@@ -251,7 +251,7 @@ func TestCIWorkflowRegressions(t *testing.T) {
 	t.Parallel()
 	tree := renderCI(t, true, map[string]any{"modules": "ci,deploy,backups", "app_name": "todo", "ci_deploy_on_push": true, "frontend_mode": "node", "package_manager": "pnpm"})
 	nodeMajor, _, _ := strings.Cut(stackversions.MustLoad().Images["node"].Tag, "-")
-	for _, name := range []string{"ci", "e2e", "upgrade-check"} {
+	for _, name := range []string{"ci", "upgrade-check"} {
 		t.Run(name+"-node", func(t *testing.T) {
 			t.Parallel()
 			var workflow struct {

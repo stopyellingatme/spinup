@@ -64,7 +64,7 @@ func TestWebdistFromWebPack(t *testing.T) {
 	for _, tc := range []struct {
 		mode string
 		want bool
-	}{{"embed", true}, {"node", false}} {
+	}{{"embed", true}} {
 		t.Run(tc.mode, func(t *testing.T) {
 			t.Parallel()
 			fsys := testutil.RenderPack(t, []string{"base", "api", "web"}, presenceAnswers(map[string]any{"frontend_mode": tc.mode}))

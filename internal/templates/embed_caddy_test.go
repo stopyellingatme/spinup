@@ -1,7 +1,6 @@
 package templates_test
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -12,18 +11,18 @@ func TestEmbedCaddy(t *testing.T) {
 	const mcp = "\n\thandle /api/mcp {\n\t\timport upstream.caddy api 8080 { flush_interval -1 }\n\t}\n"
 	const live = "\n\thandle /api/live/* {\n\t\timport upstream.caddy api 8080 { flush_interval -1 }\n\t}\n"
 	for _, tc := range []struct {
-		name, mode, modules, golden string
-		live, mcp                   bool
+		name, mode, modules string
+		live, mcp           bool
 	}{
-		{"embed", "embed", "", "web-embed", false, false},
-		{"embed-auth", "embed", "auth", "web-embed", false, false},
-		{"embed-mail", "embed", "mail", "web-embed", false, false},
-		{"embed-live", "embed", "auth,live", "web-embed", true, false},
+		{"embed", "embed", "", false, false},
+		{"embed-auth", "embed", "auth", false, false},
+		{"embed-mail", "embed", "mail", false, false},
+		{"embed-live", "embed", "auth,live", true, false},
 		// The reset link holds the token in the fragment, so the Caddyfile has no reset block.
-		{"embed-reset", "embed", "auth,mail", "web-embed", false, false},
-		{"embed-all", "embed", "auth,mail,live", "web-embed", true, false},
-		{"embed-mcp", "embed", "auth,apikeys,mcp", "web-embed", false, true},
-		{"embed-mcp-live", "embed", "auth,apikeys,mcp,live", "web-embed", true, true},
+		{"embed-reset", "embed", "auth,mail", false, false},
+		{"embed-all", "embed", "auth,mail,live", true, false},
+		{"embed-mcp", "embed", "auth,apikeys,mcp", false, true},
+		{"embed-mcp-live", "embed", "auth,apikeys,mcp,live", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fsys := testutil.RenderPack(t, []string{"base", "api", "web", "deploy"}, map[string]any{
@@ -55,16 +54,12 @@ func TestEmbedCaddy(t *testing.T) {
 					got = strings.Replace(got, live, "", 1)
 				}
 			}
-			want, err := os.ReadFile("../../testdata/golden/" + tc.golden + "/deploy/Caddyfile")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.name == "node-mcp" {
-				got = strings.Replace(got, mcp, "", 1)
-				want = []byte(strings.Replace(string(want), live, "", 1))
-			}
-			if got != string(want) {
-				t.Errorf("Caddyfile differs from %s baseline after removing expected blocks", tc.golden)
+			// The baseline is the Caddyfile of the same app with no module.
+			want := readDeployFile(t, testutil.RenderPack(t, []string{"base", "api", "web", "deploy"}, map[string]any{
+				"app_name": "todo", "module": "example.com/todo", "frontend_mode": tc.mode, "modules": "",
+			}), "deploy/Caddyfile")
+			if got != want {
+				t.Error("Caddyfile differs from the baseline with no module after removing expected blocks")
 			}
 			if tc.name == "embed-all" {
 				t.Run("caddy-adapt", func(t *testing.T) { liveCaddyAdapt(t, writeDeployTree(t, fsys)) })
