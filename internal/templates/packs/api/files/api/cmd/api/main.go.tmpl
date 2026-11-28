@@ -41,7 +41,7 @@ import (
 [[ end ]] "[[ .module ]]/api/db/migrations"
  "[[ .module ]]/api/internal/routes"
  "[[ .module ]]/api/openapi"
-[[- if and (index . "api_client") (eq (index . "frontend_mode") "embed") ]]
+[[- if index . "api_client" ]]
  "[[ .module ]]/api/internal/webdist"
 [[- end ]]
 [[- if has "mail" .modules ]]
@@ -218,7 +218,7 @@ func run() (err error) {
   app.WithVersion(version),
   app.WithConfig(cfg),
   app.WithAPIDocs(openapi.FS),
-[[- if and (index . "api_client") (eq (index . "frontend_mode") "embed") ]]
+[[- if index . "api_client" ]]
   app.WithSPA(webdist.FS),
 [[- end ]]
   app.WithRoutes(func(mux *http.ServeMux) { routes.Register(mux, routes.Deps{DB: pool}) }),

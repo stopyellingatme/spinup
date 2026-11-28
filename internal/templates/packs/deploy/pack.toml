@@ -9,7 +9,7 @@ type = "enum"
 choices = ["18", "17", "16"]
 default = "18"
 
-# The color project: api, web, and the one-shot migrate (ADR 0003). spinup deploy runs it as
+# The color project: api and the one-shot migrate (ADR 0003). spinup deploy runs it as
 # <app>-blue or <app>-green.
 [[files]]
 path = "deploy/compose.yml"

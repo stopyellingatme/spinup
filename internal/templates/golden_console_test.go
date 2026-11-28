@@ -35,7 +35,6 @@ func renderConsole(t *testing.T, mode, profile string, enabled, prior bool) fs.F
 	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "agent_guidance": true}
 	if mode != "api" {
 		names = append(names, "web")
-		answers["frontend_mode"] = mode
 	}
 	if enabled {
 		names = append(names, "console")
@@ -201,7 +200,7 @@ func TestGoldenConsole(t *testing.T) {
 			}
 		})
 		for _, profile := range []string{"absent", "none", "lite", "full"} {
-			for _, mode := range []string{"api", "embed", "node"} {
+			for _, mode := range []string{"api", "embed"} {
 				t.Run(profile+"/"+mode, func(t *testing.T) {
 					renderTree := func() (fs.FS, error) { return renderConsole(t, mode, profile, true, false), nil }
 					tree, _ := renderTree()
@@ -229,7 +228,7 @@ func TestGoldenConsole(t *testing.T) {
 						api := renderConsole(t, "api", profile, true, false)
 						for name, file := range selected {
 							if string(file.Data) != readDeployFile(t, api, name) {
-								t.Errorf("%s depends on frontend mode", name)
+								t.Errorf("%s depends on the web app", name)
 							}
 						}
 					}
@@ -239,7 +238,7 @@ func TestGoldenConsole(t *testing.T) {
 		}
 	})
 	t.Run("Image", func(t *testing.T) {
-		for _, mode := range []string{"api", "embed", "node"} {
+		for _, mode := range []string{"api", "embed"} {
 			t.Run(mode, func(t *testing.T) {
 				tree := renderConsole(t, mode, "absent", true, false)
 				main := readDeployFile(t, tree, "api/cmd/console/main.go")
@@ -262,7 +261,7 @@ func TestGoldenConsole(t *testing.T) {
 		}
 	})
 	t.Run("ExplicitOff", func(t *testing.T) {
-		for _, mode := range []string{"api", "embed", "node"} {
+		for _, mode := range []string{"api", "embed"} {
 			for _, profile := range []string{"absent", "none", "lite", "full"} {
 				t.Run(mode+"/"+profile, func(t *testing.T) {
 					tree := renderConsole(t, mode, profile, false, false)

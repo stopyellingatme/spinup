@@ -1,4 +1,3 @@
-[[- $bunEmbed := and (eq (index . "package_manager") "bun") (eq (index . "frontend_mode") "embed") -]]
 # Managed by spinup. Add extensions in a separate workflow file.
 name: Check for spinup upgrades
 
@@ -33,24 +32,9 @@ jobs:
           go-version-file: api/go.mod
           cache-dependency-path: api/go.sum
 [[- if index . "shadcn_registry" ]]
-[[- if $bunEmbed ]]
       - uses: [[ uses "oven-sh/setup-bun" ]]
         with:
           bun-version: [[ npm "bun" ]]
-[[- else ]]
-      - uses: [[ uses "actions/setup-node" ]]
-        with:
-          node-version: '[[ printf "%.2s" (index .Stack.Images "node").Tag ]]'
-[[- if eq (index . "package_manager") "bun" ]]
-      - run: |
-          set -euo pipefail
-          npm install --global bun@[[ npm "bun" ]]
-[[- else ]]
-      - uses: [[ uses "pnpm/action-setup" ]]
-        with:
-          package_json_file: web/package.json
-[[- end ]]
-[[- end ]]
 [[- end ]]
       - uses: ./.github/actions/setup-spinup
         id: setup

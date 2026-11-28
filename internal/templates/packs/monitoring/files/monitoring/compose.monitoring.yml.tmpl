@@ -346,7 +346,7 @@ services:
 [[- end ]]
 
 networks:
-  # The app network of compose.edge.yml: api, web, and Caddy.
+  # The app network of compose.edge.yml: api and Caddy.
   app:
     name: [[ .app_name ]]-app
     external: true
