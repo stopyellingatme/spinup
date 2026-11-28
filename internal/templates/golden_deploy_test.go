@@ -408,8 +408,8 @@ func TestRenderedAppHasNoNode(t *testing.T) {
 	allowed := regexp.MustCompile(`(?i)node_modules|node-exporter|@types/node|\bnode:[a-z_/]+|` +
 		// The oven/bun image links node to bun. Dockerfile.api removes the link.
 		`bun-node-fallback-bin/node|links node to bun|` +
-		// web/src/lib/api/client.ts (web pack) explains a relative URL. Not a tool call.
-		`Node's Request needs an absolute one`)
+		// web/node-removed/ is the quarantine of the upgrade. The web configuration files skip it.
+		`node-removed`)
 	// The lockfile lists the dependency tree of the web app, which holds packages that
 	// name node in their own names. The Go checksum files hold base64 hashes.
 	skip := func(name string) bool {
