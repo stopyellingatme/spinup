@@ -2,6 +2,8 @@
 
 Status: accepted (2026-10-15)
 
+Superseded in part by ADR 0041: embed mode and bun are the only mode (sections on embed and bun).
+
 M10 is opt-in work that the core does not depend on. The critique wanted these items out of v1. The plan keeps them, so each one ships behind an explicit flag or module, with the limits below written in its docs. These decisions fix the contracts between the parallel units.
 
 ## 1. Tier-2 plugins (units M10.1 and M10.2)

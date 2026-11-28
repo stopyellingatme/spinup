@@ -156,7 +156,7 @@ An upgrade does these things in the worktree, in this order:
 1. It runs the codemods that belong before the template change. A codemod is a small script that rewrites your code for a new version. Each one prints its ID and a description, and the lock records it, so it runs once.
 2. It applies the template changes to the files, then runs the codemods that belong after them.
 3. It runs `go mod tidy`, which can need the network for modules that are not cached.
-4. If the app has `web/package.json`, it runs `pnpm install --lockfile-only` in `web/` to refresh the lockfile. If `web/package.json` has a conflict, it skips this. Run `pnpm install` after you fix the conflict.
+4. If the app has `web/package.json`, it runs `bun install --lockfile-only` in `web/` to refresh the lockfile. If `web/package.json` has a conflict, it skips this. Run `bun install` after you fix the conflict.
 5. It runs `go fix ./...` in `api/` and commits those changes on their own.
 6. If the app has `api/sqlc.yaml` and a query, it runs `sqlc generate` in `api/`, as `spinup db sqlc` does. New kit migrations can change the schema, so the old query code can be stale. The step commits changed output on its own. If sqlc fails, fix the cause in the worktree and run `spinup upgrade --continue --yes`. That command runs the step again.
 7. It checks the result: `go build`, `go vet`, and `go test` in `api/`, then every local doctor check.

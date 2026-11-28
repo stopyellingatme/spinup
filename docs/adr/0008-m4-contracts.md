@@ -2,6 +2,8 @@
 
 Status: accepted (2026-10-15)
 
+Superseded in part by ADR 0041: pnpm, corepack, the node web server, and the session cookie hooks are removed. The embed layout stays.
+
 The M4 units run in parallel. These decisions fix the contracts between them. ADR 0002 (SvelteKit 3, ten web-pack rules) stays binding.
 
 ## 1. Tooling

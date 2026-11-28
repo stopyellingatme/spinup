@@ -2,6 +2,8 @@
 
 Status: accepted (2026-10-13)
 
+Superseded in part by ADR 0041: SvelteKit runs with adapter-static only. The adapter-node rules no longer apply.
+
 ## Decision
 
 Use **SvelteKit 3.0.1** (stable on the npm `latest` tag since 2026-10-01) with adapter-node 6.0.0,

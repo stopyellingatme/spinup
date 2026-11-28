@@ -1,6 +1,8 @@
 # ADR 0034: Web performance and the performance gate
 
 Status: accepted (owner, 2026-11-13)
+
+Superseded in part by ADR 0041: the web server perf phase is removed. The baseline is measured with bun.
 Date: 2026-11-13
 Extends: ADR 0008 (web layout), ADR 0014 (embed mode), ADR 0027 (JSON v2 and the perf loop)
 

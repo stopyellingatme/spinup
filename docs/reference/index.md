@@ -25,7 +25,7 @@ $ spinup --help
 | Fix a failed `spinup doctor` check | [Doctor checks](doctor-checks.md) |
 | Run `migrate`, `user`, or `audit` in my app | [App binary commands](app-commands.md) |
 | Find the kit package for auth, jobs, mail, or tests | [The kit library](kit.md) |
-| Check the Go, Node, and PostgreSQL versions that spinup supports | [Compatibility matrix](../site/compat.md) |
+| Check the Go, Bun, and PostgreSQL versions that spinup supports | [Compatibility matrix](../site/compat.md) |
 | Find the pinned version of an image | [Pinned stack](../site/stack.md) |
 | Look up a flag of one command | [CLI reference](../site/commands/index.md) |
 

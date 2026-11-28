@@ -1,6 +1,8 @@
 # ADR 0039: embed mode with sign-in and resource pages (spike)
 
 Status: accepted (2026-11-25). The owner confirmed the ruling of section 6 on 2026-11-25. Stage 0 of section 7 is done. Stages 1 to 3 are in work under section 10. Stage 4 remains approved for later work.
+
+Superseded in part by ADR 0041: embed is the only mode. Section 14 (the migration) is replaced by sections 13 and 14 of ADR 0041.
 Extends: ADR 0014 (embed mode), ADR 0038 (Solid 2 investigation, section E10)  
 Spike: branch `spike/embed-auth`, commit `a89ba5d`. The branch is a reference. Do not merge it. Do not delete it.
 
