@@ -17,8 +17,18 @@ import (
 // adapter-static SPA that the Go binary serves, so a SvelteKit server file
 // never runs. The check finds these files and the quarantine directory
 // web/node-removed/ that the remove-Node codemod writes.
+//
+// The quick run (spinup dev) fails only on the server files under web/src,
+// because they break the web app. Vite never reads web/node-removed/, so the
+// quick run only warns about it. The user can then run spinup dev to check the
+// ported app before the quarantine is deleted. The full run (spinup doctor)
+// fails on both.
 
-const webServerFilesTry = "follow docs/upgrade/remove-node.md"
+// ServerFilesTry is the Try line of every failure of the check and of spinup build.
+const ServerFilesTry = "follow docs/upgrade/remove-node.md"
+
+// nodeRemovedDir is the quarantine directory under web/.
+const nodeRemovedDir = "node-removed"
 
 func init() {
 	doctor.Register(doctor.Check{ID: "web-server-files", Title: "Web server files", Scope: doctor.Local, Quick: true, Run: webServerFiles})
@@ -31,12 +41,16 @@ var webServerFilePaths = []string{
 	"src/instrumentation.server.ts",
 	"src/instrumentation.server.js",
 	"src/lib/server",
-	"node-removed",
+	nodeRemovedDir,
 }
 
 // webServerRoutePrefixes are the route file names under web/src/routes/ that
 // the check refuses, with any extension.
 var webServerRoutePrefixes = []string{"+page.server.", "+layout.server.", "+server."}
+
+// webServerFilesWhy explains a failure. It says what spinup refuses and why. It
+// makes no claim about a prerendered +server.* file: spinup refuses every one.
+const webServerFilesWhy = ". The Go binary serves only the static build of web/, so spinup refuses every SvelteKit server file, also a +server.* file with export const prerender = true. Move the server code to the Go API"
 
 func webServerFiles(_ context.Context, c *doctor.Context) doctor.Result {
 	if c.Root == "" || !web(c) {
@@ -46,13 +60,49 @@ func webServerFiles(_ context.Context, c *doctor.Context) doctor.Result {
 	if err != nil {
 		return fail(fmt.Sprintf("cannot inspect web/ for server files: %v", err), "check the permissions of web/ and repeat spinup doctor")
 	}
-	if len(found) == 0 {
-		return doctor.Result{Status: doctor.OK, Message: "web/ has no server files"}
+	quarantine := false
+	if c.Quick {
+		found, quarantine = withoutQuarantine(found)
 	}
-	return fail(
-		"web/ has server files that the static web app cannot run: "+strings.Join(found, ", ")+
-			". adapter-static cannot run a +server.* file, even with export const prerender = true",
-		webServerFilesTry)
+	if len(found) > 0 {
+		return fail(ServerFilesMessage(found), ServerFilesTry)
+	}
+	if quarantine {
+		return doctor.Result{Status: doctor.Warn, Message: "web/node-removed/ holds the server files of the old app. Vite does not read it. Delete it when the app works", Try: ServerFilesTry}
+	}
+	return doctor.Result{Status: doctor.OK, Message: "web/ has no server files"}
+}
+
+// withoutQuarantine removes web/node-removed from found and reports whether it was there.
+func withoutQuarantine(found []string) ([]string, bool) {
+	kept := found[:0:0]
+	quarantine := false
+	for _, path := range found {
+		if path == "web/"+nodeRemovedDir {
+			quarantine = true
+			continue
+		}
+		kept = append(kept, path)
+	}
+	return kept, quarantine
+}
+
+// ServerFiles returns the sorted slash paths, relative to root, of the
+// SvelteKit server files under root/web/src that the static web app cannot
+// run. It does not list the quarantine web/node-removed/, because the web
+// build never reads it. spinup build calls it before the web build.
+func ServerFiles(root string) ([]string, error) {
+	found, err := findWebServerFiles(filepath.Join(root, "web"))
+	if err != nil {
+		return nil, err
+	}
+	found, _ = withoutQuarantine(found)
+	return found, nil
+}
+
+// ServerFilesMessage is the message of a failure for the paths that ServerFiles returns.
+func ServerFilesMessage(found []string) string {
+	return "web/ has server files that the static web app cannot run: " + strings.Join(found, ", ") + webServerFilesWhy
 }
 
 // findWebServerFiles returns the sorted slash paths, relative to the project

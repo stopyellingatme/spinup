@@ -45,9 +45,12 @@ func PlanNav(root string, plan vfs.Plan, removed []string) (vfs.Plan, error) {
 
 // isResourceRoute reports whether the files of a route folder mark a resource.
 // A resource has +page.svelte and form.ts. Authentication pages have schema.ts,
-// so schema.ts does not identify a resource (ADR 0039 §10.10).
+// so schema.ts alone does not identify a resource (ADR 0039 §10.10). A former
+// Node resource has +page.svelte, schema.ts, and fields.svelte and no form.ts,
+// and it stays a resource after the upgrade (ADR 0041). No authentication page
+// has fields.svelte.
 func isResourceRoute(names map[string]bool) bool {
-	return names["+page.svelte"] && names["form.ts"]
+	return names["+page.svelte"] && (names["form.ts"] || names["schema.ts"] && names["fields.svelte"])
 }
 
 type navItem struct {
@@ -119,7 +122,7 @@ func navRoutePath(path string) (string, string, bool) {
 }
 
 func addNavRouteFile(routes map[string]map[string]bool, route, name string) {
-	if name != "+page.svelte" && name != "schema.ts" && name != "form.ts" {
+	if name != "+page.svelte" && name != "schema.ts" && name != "form.ts" && name != "fields.svelte" {
 		return
 	}
 	if routes[route] == nil {

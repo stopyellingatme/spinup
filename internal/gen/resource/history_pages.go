@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,10 +10,23 @@ import (
 	"github.com/stopyellingatme/spinup/internal/vfs"
 )
 
-func planHistoryPages(spec Spec) (vfs.Plan, error) {
+// planHistoryPages plans the History page of a resource. Its load imports
+// RESOURCE_DEP and unreachable from the form.ts of the resource pages, so
+// form.ts must exist. formPlanned tells that the caller plans form.ts with the
+// pages. Otherwise form.ts must be on disk (spinup g audit on a resource made
+// with --api-only, or on pages that a former Node app ported by hand).
+func planHistoryPages(spec Spec, formPlanned bool) (vfs.Plan, error) {
 	web, err := hasWeb(spec.Root)
 	if err != nil || !web {
 		return vfs.Plan{}, err
+	}
+	if !formPlanned {
+		form := pagesDir(spec.Name) + "/form.ts"
+		if _, err := os.Stat(filepath.Join(spec.Root, filepath.FromSlash(form))); errors.Is(err, os.ErrNotExist) {
+			return vfs.Plan{}, fmt.Errorf("cannot add the history page because %s is missing, and the page imports it\nTry: run spinup g resource %s <field:type>... --pages-only first, or pass --api-only", form, spec.Name.Snake())
+		} else if err != nil {
+			return vfs.Plan{}, fmt.Errorf("check %s: %w\nTry: check the file permissions", form, err)
+		}
 	}
 	if err := checkPageInputs(spec.Root, true); err != nil {
 		return vfs.Plan{}, err

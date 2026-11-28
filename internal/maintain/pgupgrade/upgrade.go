@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stopyellingatme/spinup/internal/maintain"
 	"github.com/stopyellingatme/spinup/internal/maintain/pg"
 	"github.com/stopyellingatme/spinup/internal/remote"
 	"github.com/stopyellingatme/spinup/internal/stackversions"
@@ -27,7 +28,7 @@ func (workflow) Plan(out io.Writer, cleanup bool) {
 	if cleanup {
 		steps = append(steps, "Verify the completed upgrade, active data directory, and repository changes", "Remove only the retained old data directory. Never start the old cluster")
 	} else {
-		steps = append(steps, "Build the helper image on the VM from both pinned PostgreSQL images", "Take a full backup with the configured backend", "Save recovery files and the exact backup restore command", "Stop the app services of both colors, then stop postgres", "Initialize the new data directory on the same volume", "Run pg_upgrade --check. Stop on any problem", "Run pg_upgrade --link. Never start the old cluster again", "Switch the PostgreSQL image and PGDATA", "Start postgres and upgrade the pgBackRest stanza, then take a full backup", "Run vacuumdb --all --analyze-in-stages", "Migrate, start the live color, and run the deploy smoke checks", "Commit the printed repository changes before the next deploy", "Retain the old data directory until --cleanup")
+		steps = append(steps, maintain.WebReleaseStep, "Build the helper image on the VM from both pinned PostgreSQL images", "Take a full backup with the configured backend", "Save recovery files and the exact backup restore command", "Stop the app services of both colors, then stop postgres", "Initialize the new data directory on the same volume", "Run pg_upgrade --check. Stop on any problem", "Run pg_upgrade --link. Never start the old cluster again", "Switch the PostgreSQL image and PGDATA", "Start postgres and upgrade the pgBackRest stanza, then take a full backup", "Run vacuumdb --all --analyze-in-stages", "Migrate, start the live color, and run the deploy smoke checks", "Commit the printed repository changes before the next deploy", "Retain the old data directory until --cleanup")
 	}
 	for _, step := range steps {
 		fmt.Fprintln(out, "Plan: "+step)

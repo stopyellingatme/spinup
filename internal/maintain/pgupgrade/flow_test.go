@@ -17,6 +17,7 @@ import (
 	"github.com/stopyellingatme/spinup/internal/maintain/pg"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/remote"
+	"github.com/stopyellingatme/spinup/internal/ui"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -497,5 +498,52 @@ func TestRecoveryRestartHasNoWeb(t *testing.T) {
 	}
 	if restarts != 1 {
 		t.Fatalf("restarts = %d", restarts)
+	}
+}
+
+// TestUpgradeRefusesWebRelease refuses the link upgrade while the live release still
+// holds a web image (ADR 0041 §15.1). The refusal comes before the helper build, the
+// backup, and the stop of both colors, so the recovery restart never runs.
+func TestUpgradeRefusesWebRelease(t *testing.T) {
+	t.Parallel()
+	o, f, out := fixture(t)
+	lock(f)
+	f.Expect("cat", "/opt/demo/current/release.json").Return(`{"release":"20261015T062420Z-abcdef123456","color":"blue","git_sha":"abcdef123456abcdef","images":[{"service":"api","tag":"demo-api:r1","ref":"demo-api:r1"},{"service":"web","tag":"demo-web:r1","ref":"demo-web:r1"}]}`, "", 0)
+	f.Expect("docker", "ps", "-q").Return("old-pg\n", "", 0)
+	doc := map[string]any{"Image": "sha256:old", "Config": map[string]any{"Image": "demo-postgres:17.11", "User": "1000:1000", "Env": []string{"POSTGRES_USER=app", "POSTGRES_DB=app", "PGDATA=/var/lib/postgresql/data/pgdata"}, "Labels": map[string]string{"com.docker.compose.project.config_files": release + "/compose.edge.yml"}}, "Mounts": []any{map[string]any{"Type": "volume", "Name": "demo_postgres_data", "Destination": "/var/lib/postgresql/data"}}}
+	raw, _ := json.Marshal(doc)
+	f.Expect("docker", "inspect").Return(string(raw), "", 0)
+	f.Expect("docker", "exec", "-i", "old-pg").Return("17.11\n", "", 0)
+	f.Expect("sh", "-c") // release lock
+	err := Run(context.Background(), o, pg.Deps{Remote: f})
+	if err == nil || !strings.Contains(err.Error(), "the live release 20261015T062420Z-abcdef123456 has a web container") || !strings.Contains(err.Error(), "from before the Node removal") {
+		t.Fatalf("error = %v, want the web release refusal", err)
+	}
+	var ue *ui.Error
+	if !errors.As(err, &ue) || ue.Try != "run spinup deploy first" {
+		t.Fatalf("error = %#v, want Try: run spinup deploy first", err)
+	}
+	f.AssertDone(t)
+	for _, c := range f.Calls() {
+		if slices.Contains(c.Argv, "stop") || slices.Contains(c.Argv, "start") || slices.Contains(c.Argv, "build") || slices.Contains(c.Argv, "pg_upgrade") {
+			t.Errorf("the refused upgrade ran %v", c.Argv)
+		}
+	}
+	if len(f.Uploads()) != 1 || strings.Contains(out.String(), "Restarted") {
+		t.Fatalf("uploads = %v, output:\n%s", f.Uploads(), out)
+	}
+}
+
+// TestPlanNamesWebReleaseGuard prints the guard as a plan step: a plan does not read
+// the VM, so it names the check and its Try line.
+func TestPlanNamesWebReleaseGuard(t *testing.T) {
+	t.Parallel()
+	o, f, out := fixture(t)
+	o.Plan = true
+	if err := Run(context.Background(), o, pg.Deps{Remote: f}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Plan: Read the live release and stop if it has a web container (Try: run spinup deploy first)\nPlan: Build the helper image") || len(f.Calls()) != 0 {
+		t.Fatalf("plan:\n%s", out)
 	}
 }

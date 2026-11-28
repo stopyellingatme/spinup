@@ -90,13 +90,14 @@ $ spinup maintenance pg-major-upgrade --env production --to 18 --i-know
 
 The command works in this order:
 
-1. It stops `api` and `web` of both colors.
-2. It takes a `pgdump` backup, also when your backend is pgBackRest.
-3. It starts the target image on a new volume `<app>_pgdata_<major>`. If that volume exists, the command refuses.
-4. It restores the dump and runs `ANALYZE`.
-5. It compares the migration table and the exact row count of every user table. A mismatch stops the command before the swap.
-6. It swaps the image and the volume, and starts the new server. With pgBackRest, it also runs `stanza-upgrade`, which tells the repository about the new major.
-7. It runs the migrations, starts the live color, and runs the deploy smoke checks.
+1. It reads the live release on the VM. If that release has a `web` container, the command stops with no change. See [A release from before the Node removal](#a-release-from-before-the-node-removal).
+2. It stops the app services of both colors.
+3. It takes a `pgdump` backup, also when your backend is pgBackRest.
+4. It starts the target image on a new volume `<app>_pgdata_<major>`. If that volume exists, the command refuses.
+5. It restores the dump and runs `ANALYZE`.
+6. It compares the migration table and the exact row count of every user table. A mismatch stops the command before the swap.
+7. It swaps the image and the volume, and starts the new server. With pgBackRest, it also runs `stanza-upgrade`, which tells the repository about the new major.
+8. It runs the migrations, starts the live color, and runs the deploy smoke checks.
 
 The command keeps the old volume and image after it succeeds.
 Recovery files are in `/opt/<app>/pg-upgrade`. The command refuses another major upgrade while this directory exists.
@@ -108,6 +109,26 @@ Recovery files are in `/opt/<app>/pg-upgrade`. The command refuses another major
 | `--plan` | Print the steps and the repository changes | `--to 18 --plan` |
 | `--now` | Run outside the window | `--to 18 --i-know --now` |
 | `--cleanup` | Remove the old volume after a finished upgrade | `--cleanup --i-know` |
+
+### A release from before the Node removal
+
+After `spinup upgrade` removes Node from an app, the VM keeps the old release until the next deploy.
+That release has a `web` container, and its Caddyfile sends the pages and `/version` to it.
+This spinup cannot restart that container.
+So `pg-major-upgrade` and [`pg-upgrade-in-place`](maintenance-pgupgrade.md) refuse to start, before they stop a container:
+
+<!-- doctest: skip -->
+```console
+$ spinup maintenance pg-major-upgrade --env production --to 18 --i-know
+Error: Cannot upgrade PostgreSQL
+  the live release 20261015T062420Z-abcdef123456 has a web container. The VM still runs a release from before the Node removal, and this spinup cannot restart its web container
+  Try: run spinup deploy first
+[exit 1]
+```
+
+Run `spinup deploy` first, then run the upgrade again.
+`--plan` does not read the VM, so it lists this check as a step.
+`pg-minor-upgrade` recreates only `postgres`, so it has no such check.
 
 ## After the upgrade: update the repository
 

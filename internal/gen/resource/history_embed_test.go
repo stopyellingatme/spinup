@@ -147,11 +147,42 @@ func TestHistoryExistingPage(t *testing.T) {
 			path := "web/src/routes/todos/[id]/history/" + path
 			write(t, root, map[string]string{path: "// existing history"})
 			spec := todoSpec(t, root, "title:string")
-			plan, err := planHistoryPages(spec)
+			plan, err := planHistoryPages(spec, true)
 			want := "cannot add history because " + path + " already exists\nTry: review the existing history page"
 			if err == nil || err.Error() != want || len(plan.Files) != 0 {
 				t.Fatalf("plan = %v, error = %v, want %q", plan.Paths(), err, want)
 			}
 		})
+	}
+}
+
+// TestHistoryNeedsForm refuses the History page of spinup g audit when the
+// resource has no form.ts: the load imports RESOURCE_DEP and unreachable from
+// it. A resource made with --api-only, or pages that a former Node app ported
+// by hand, have none. --api-only (pages false) needs no form.ts.
+func TestHistoryNeedsForm(t *testing.T) {
+	t.Parallel()
+	root := embedApp(t, []string{"auth", "audit"}, nil)
+	spec := todoSpec(t, root, "title:string")
+	spec.Audit.On = true
+	write(t, root, map[string]string{
+		"web/src/routes/todos/+page.svelte": "<h1 />\n",
+		"web/src/routes/todos/schema.ts":    "export {};\n",
+	})
+	plan, _, err := PlanHistory(spec, true)
+	want := "cannot add the history page because web/src/routes/todos/form.ts is missing, and the page imports it\nTry: run spinup g resource todo <field:type>... --pages-only first, or pass --api-only"
+	if err == nil || err.Error() != want || len(plan.Files) != 0 {
+		t.Fatalf("plan = %v, error = %v, want %q", plan.Paths(), err, want)
+	}
+	if _, _, err := PlanHistory(spec, false); err != nil {
+		t.Fatalf("history without pages: %v", err)
+	}
+	write(t, root, map[string]string{"web/src/routes/todos/form.ts": "export const RESOURCE_DEP = 'app:todos';\n"})
+	plan, _, err = PlanHistory(spec, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := plan.Get("web/src/routes/todos/[id]/history/+page.ts"); !ok {
+		t.Fatalf("plan = %v, want the history load", plan.Paths())
 	}
 }

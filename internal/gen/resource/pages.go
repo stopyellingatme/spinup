@@ -100,7 +100,7 @@ func planPages(_ context.Context, spec Spec) (vfs.Plan, []gen.PostStep, error) {
 		}
 	}
 	if spec.Audit.On {
-		history, err := planHistoryPages(spec)
+		history, err := planHistoryPages(spec, true)
 		if err != nil {
 			return vfs.Plan{}, nil, err
 		}

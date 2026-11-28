@@ -63,7 +63,7 @@ If your app uses an [executable plugin](../plugins-exec.md), the plugin can add 
 | [`git-version`](#git-version) | yes | Your Git is version 2.44 or newer. | Git is missing or too old. |
 | [`go-version`](#go-version) | yes | Go is version 1.27 or newer. | Go is missing or too old. |
 | [`bun`](#bun) | yes | Bun runs, at the `npm.bun` pin or newer. | `bun` is not on `PATH`, or it is too old. |
-| [`web-server-files`](#web-server-files) | yes | `web/` has no SvelteKit server file. | `web/` has a server file or `web/node-removed/`. |
+| [`web-server-files`](#web-server-files) | yes | `web/` has no SvelteKit server file. | `web/` has a server file (fails), or only `web/node-removed/` (fails, but warns in quick mode). |
 | [`docker`](#docker) | yes | The Docker daemon answers. | Docker is not running. |
 | [`ports`](#ports) | yes | The development ports are free. | Another program uses port 8080, or port 5173 for an app with a web app. |
 | [`env-file`](#env-file) | yes | The file `.env` exists. | `.env` is missing. |
@@ -108,7 +108,10 @@ The check fails when `web/` has one of these:
 - a `+page.server.*`, `+layout.server.*`, or `+server.*` file under `src/routes/`
 - the directory `node-removed/`, where the upgrade puts the server files of an old app
 
-The message lists each path. `adapter-static` cannot run a `+server.*` file, even with `export const prerender = true`.
+The message lists each path.
+spinup refuses every `+server.*` file, also a file with `export const prerender = true`. Move that code to the Go API.
+In quick mode, `web/node-removed/` alone gives a warning, so `spinup dev` still starts. The full `spinup doctor` fails on it.
+`spinup build` runs the same check and refuses to build the web app when `web/` has a server file.
 The check skips an app without a web app.
 **Fix:** follow the guide `docs/upgrade/remove-node.md`. Move the server code into the Go API, then delete the files.
 
