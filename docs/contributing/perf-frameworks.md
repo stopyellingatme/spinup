@@ -1,0 +1,249 @@
+---
+title: Framework benchmark harness
+parent: Contributing
+nav_order: 21
+---
+
+# Framework benchmark harness
+
+The harness starts the container topology of the framework comparison (epic 79, ADR 0042).
+It also proves that the CPU limits hold and that the machine is quiet.
+Use it before every session that measures a framework on one core (T1) or on two cores (T2).
+
+<!-- doctest: skip -->
+```console
+$ python3 -I scripts/perf/fw/harness/topology.py up t1
+$ python3 -I scripts/perf/fw/harness/topology.py verify
+$ python3 -I scripts/perf/fw/harness/topology.py down
+```
+
+## How it works
+
+Docker Desktop runs all containers in one Linux VM with 10 vCPUs.
+The harness does not use `--cpus`. It gives each role its own vCPUs with `--cpuset-cpus`.
+No container publishes a port. All containers use the network `fwbench-net`, and all names start with `fwbench-`.
+
+The harness has no image to download.
+It builds three static linux/arm64 programs and mounts them in the PostgreSQL image with `--entrypoint`.
+The programs are `calib` (`scripts/perf/fw/calib`), `monitor` (`scripts/perf/fw/harness/monitor`), and the load generator (`scripts/perf/loadgen`).
+A run never pulls an image. Every `docker run` has `--pull=never`.
+
+| Role | Container | vCPUs |
+|---|---|---|
+| PostgreSQL | `fwbench-pg` | the PostgreSQL pool, `--memory=2g` |
+| App (optional) | `fwbench-app` | one vCPU (T1) or two vCPUs (T2) of the app pool, `--memory=2g --memory-swap=2g` |
+| Load generator | `fwbench-lg` | the load generator pool, `--memory=1g` |
+| Monitor | `fwbench-monitor` | the system vCPUs, `--cgroupns=host`, `/sys/fs/cgroup` read-only |
+| Probe | `fwbench-probe` | the system vCPUs |
+
+PostgreSQL has the image and the digest of `internal/stackversions/stackversions.yaml`.
+It starts with `shared_preload_libraries=pg_stat_statements`, `pg_stat_statements.track=all`, `pg_stat_statements.track_utility=on`, `max_connections=200`, and `shared_buffers=512MB`.
+The harness creates the extension `pg_stat_statements` in the databases `postgres` and `template1`.
+Each new database has the extension.
+
+## Prepare the machine
+
+These steps are manual. The harness checks only some of them.
+Do them once for each session. A headline run needs all of them.
+
+1. Connect the power adapter. The preflight fails on battery power.
+2. Turn Low Power Mode off. Use System Settings, Battery. The preflight reads `pmset -g`.
+3. Start `caffeinate -dimsu` in a separate terminal. Keep it open for the whole session. The preflight looks for the process.
+4. Turn Spotlight indexing off for the build directory and the data directory. Use System Settings, Siri and Spotlight, or `sudo mdutil -i off <volume>`.
+5. Turn Time Machine off for the session.
+6. Turn automatic updates off. Use System Settings, General, Software Update.
+7. Close other applications. The load gate fails when the host stays busy.
+8. Stop all containers that are not part of the study. Use `docker ps` to list them.
+9. Optional: run `sudo powermetrics --samplers cpu_power,thermal -i 1000 -n 600 > powermetrics.txt` in another terminal during a window. Keep the file with the result. The harness does not need it.
+
+The test database of the owner (`spinup-orch-pg`) runs on this machine.
+The harness refuses to start while it runs.
+Stop it with `docker stop spinup-orch-pg` and start it again after the session.
+
+If a container cannot share the measured vCPUs, you can keep it with `--allow-container NAME`.
+The container still takes memory and host CPU. `verify` fails the session unless `--relaxed` is set, so a headline run cannot use the option.
+The harness writes the names in `session.json`, so a report can label the run.
+
+## Start a topology
+
+`up` does these steps in order:
+
+1. It refuses to start when another container runs. It prints the names, and it names `spinup-orch-pg` when that container runs.
+2. It runs the preflight and stops on a failed check.
+3. It builds `calib`, `monitor`, and `loadgen` for linux/arm64 in the work directory.
+4. It calibrates all vCPUs and assigns the roles. The calibration refuses to run when another container runs.
+5. It drops the page cache of the VM from a privileged helper on the system vCPUs.
+6. It creates the network, starts PostgreSQL, the monitor, the probe, and the load generator, and starts the app when you give `--app-image`.
+
+If a step fails, the command removes the containers that it started.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I scripts/perf/fw/harness/topology.py up t2 \
+    --app-image myapp:bench --app-binary build/api --app-env GOMAXPROCS=2 -- /api
+...
+up: T2, app vCPUs 2-3, PostgreSQL 4-6, load generator 7-9, system 0,3
+```
+
+| Option | Meaning |
+|---|---|
+| `t1`, `t2` | One core or two cores for the app |
+| `--app-image IMAGE` | Start the app container. Without it, only the infrastructure starts |
+| `--app-binary PATH` | The main binary on the host. The preflight checks that its ELF machine type is AArch64 |
+| `--app-env KEY=VALUE` | An environment variable of the app (repeatable). The harness never guesses `GOMAXPROCS` or worker counts |
+| `--repeat N` | For T1, the app vCPU alternates between the two app vCPUs for each repeat |
+| `--allow-container NAME` | Keep a known container (repeatable). `verify` fails a session that uses it, unless `--relaxed` is set |
+| `--relaxed` | A failed host state check (power, Low Power Mode, caffeinate, thermal) is a warning. Not for a headline run |
+| `--reuse-layout` | Load the layout of the last calibration, only for the same VM vCPU count. Without it, `up` calibrates in each session |
+| `--work DIR` | The work directory (before the command). The default is `fwbench` in the temporary directory |
+
+The work directory holds `bin/` (the static programs), `layout.json` (the calibration and the roles), `session.json`, and `preflight.json`.
+The directory must be one that Docker Desktop shares with the VM. The default is below `/private`, which it shares.
+
+## Calibrate the vCPUs
+
+The M1 Max has 8 performance cores and 2 efficiency cores, and macOS has no affinity API.
+So the 10 vCPUs do not have the same speed.
+`calib` runs a fixed integer loop of about 1 second in one container for each vCPU.
+It runs the loop 5 times for each vCPU and keeps the median.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I scripts/perf/fw/harness/topology.py calib
+calibration: 10 vCPUs, 5 runs each, one vCPU at a time
+  vCPU 0:    831.0 ms  system
+  vCPU 1:    786.8 ms  app
+...
+```
+
+The rules are these:
+
+- vCPU 0 and the slowest other vCPU form the system role. The monitor and the probe run there.
+- A vCPU that is more than 5 percent slower than the median of all vCPUs does not enter a pool.
+- If more than 2 vCPUs fail, the command stops. It prints the fallback: Docker Desktop with 8 vCPUs.
+- The pools take the remaining vCPUs in index order. The app gets 2 vCPUs. PostgreSQL gets 3 vCPUs and the load generator gets 3 vCPUs. A failed vCPU reduces the load generator first. PostgreSQL keeps at least 2 vCPUs.
+
+Before and after each window, the runner calls `Topology.window_calibration()`.
+It runs a short calibration on the pool vCPUs and returns the vCPUs that differ by more than 5 percent from the session start.
+The runner rejects the window when the list is not empty.
+
+## Verify the limits
+
+`verify` needs a running topology. It checks four things:
+
+1. The effective cpuset of the app container, read by the monitor. A `docker exec` into the app container is never used.
+2. A burn in a container with the same cpuset. The burn runs 4 threads. It must use 100 percent of N cores and not more (95 to 105 percent). It also prints `nproc` and `cpuset.cpus.effective` as the burn sees them.
+3. The non-app share of busy time on the app vCPUs. The monitor reads `/proc/stat` (user, system, irq, and softirq) and the `usage_usec` of the cgroup. The share must be below 5 percent.
+4. The calibration spread of the pool vCPUs against the session start. No vCPU may change by more than 5 percent.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I scripts/perf/fw/harness/topology.py verify
+[ok  ] nproc 2 (expected 2)
+[ok  ] cpuset.cpus.effective 2-3 (expected 2-3)
+[ok  ] 4 thread burn used 2.00 cores of 2 (100 percent)
+[ok  ] non-app share of busy time on vCPUs 2-3: 0.8 percent (limit 5), irq and softirq ticks 3 of 402
+[ok  ] calibration of the pool vCPUs: spread 1.1 percent, largest change from the session start 0.9 percent (limit 5)
+```
+
+The command exits 1 when a check fails.
+Run `verify` when the app is idle, because the burn uses the app vCPUs.
+
+## The monitor
+
+The monitor container reads the cgroup files of all containers and the CPU counters of the VM.
+It prints one JSON line each second with `docker logs` as the transport.
+The time of each line is the clock of the VM, the same clock as the load generator.
+A line has `cpu.stat`, `memory.current`, `memory.peak`, `memory.stat` (anon, shmem, file), and `cpuset.cpus.effective` for each container.
+It also has the counters of each vCPU from `/proc/stat`, with irq and softirq.
+
+If the kernel has no `memory.peak`, the line has `mem_max_sampled`.
+This is the maximum of a sampler that reads `memory.current` every 100 ms.
+The preflight tells which case you have.
+
+The runner reads the lines after the window with `docker logs`.
+It selects the lines inside the window by the start and end times of the load generator.
+The functions `inner_samples`, `non_app_share`, and `cgroup_cores` in `fwlib.py` do this.
+No process starts in a measured container during a window.
+
+The monitor also has a `probe` mode. It calls a URL with a new connection every 2 ms and prints the time of the first 200.
+Run it in the probe container: `docker exec fwbench-probe /fwbin/monitor probe -url http://fwbench-app:8080/healthz -interval 2ms`.
+
+## Check the host
+
+The preflight records `docker info` (CPUs, memory, server version), the VM manager, the macOS version, the power source, Low Power Mode, the thermal state, and `caffeinate`.
+It checks that each image is linux/arm64 (`docker image inspect`) and that the main binary of the app is an ELF file for AArch64.
+It checks that the kernel has `memory.peak`.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I scripts/perf/fw/harness/topology.py preflight
+[ok  ] docker: server 27.4.0, Docker Desktop, kernel 6.10.14-linuxkit, 10 vCPUs, 12.16 GiB
+[ok  ] power: power adapter connected
+...
+[ok  ] memory.peak: the kernel of the VM has memory.peak
+```
+
+The host noise sampler measures the host CPU outside the Docker VM.
+It runs `top -l 2 -s 1`, reads the second sample (one second of each process), and adds the CPU of all processes.
+It leaves out the VM process (`com.apple.Virtualization.VirtualMachine`, set by `--vm-process`), `top`, and the harness itself.
+The sum is divided by the number of host cores. The result is a percentage of the whole host.
+The processes of Docker Desktop on the host (`com.docker.backend`) are counted. They are host noise.
+
+- Window rule: the window fails when 3 samples in a row (3 seconds) are above 10 percent. The function is `NoiseSampler`, and `noise_violation` holds the rule.
+- Load gate: the gate opens when the host stays at or below 10 percent for 10 seconds. It waits for at most 15 minutes and then fails. The command is `gate`.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I scripts/perf/fw/harness/topology.py gate
+load gate: host CPU 14.2 percent (limit 10)
+load gate open after 31 s
+$ python3 -I scripts/perf/fw/harness/topology.py noise --seconds 10
+```
+
+## Run the load generator
+
+`lg` runs the load generator in its container. The load generator talks to the app by its network name.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I scripts/perf/fw/harness/topology.py lg -- -url http://fwbench-app:8080/healthz -c 64 -warmup 5s -d 20s
+```
+
+## Stop a topology
+
+`down` removes the containers with the prefix `fwbench-` and the network `fwbench-net`.
+It removes nothing else. It leaves no container behind.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I scripts/perf/fw/harness/topology.py down
+down: removed 4 containers (fwbench-lg, fwbench-probe, fwbench-monitor, fwbench-pg) and the network fwbench-net
+```
+
+## Tests
+
+The unit tests use a fake docker command. They need no Docker.
+Set `FWBENCH_DOCKER` to use another docker command, for example a wrapper.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I -B -m unittest discover -s scripts/perf -p 'test_*.py'
+$ go test ./scripts/perf/fw/...
+```
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `the topology does not start: other containers run` | A container that is not ours runs | Stop the container, or use `--allow-container` for a test run |
+| `the topology is already up` | `fwbench-` containers exist | Run `down` |
+| `image postgres` fails: not in the local image store | The harness never pulls | Run `docker pull` for the image of `stackversions.yaml` before the session |
+| `N vCPUs differ by more than 5 percent` | The vCPUs have different speeds | Close other applications and run `calib` again, or use Docker Desktop with 8 vCPUs |
+| `the load gate did not open` | The host stays busy | Find the process with `top -o cpu` and close it |
+| `calibration of the pool vCPUs` fails in `verify` | Another process used the host | Wait for a quiet host and run `verify` again |
+
+## See also
+
+- [Performance loop](performance.md)
+- ADR 0042, the benchmark contract (`docs/adr/0042-framework-comparison.md`)
