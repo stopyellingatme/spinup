@@ -1,7 +1,6 @@
 package templates_test
 
 import (
-	"errors"
 	"io/fs"
 	"strings"
 	"testing"
@@ -9,7 +8,7 @@ import (
 	"github.com/stopyellingatme/spinup/internal/testutil"
 )
 
-// The files that only embed mode renders for the apikeys module (ADR 0039, section 11.3.2).
+// The files that the apikeys module renders for the browser (ADR 0039, section 11.3.2).
 var apikeysEmbedOnly = []string{
 	"web/src/lib/apikeys.ts",
 	"web/src/lib/apikeys.test.ts",
@@ -17,14 +16,7 @@ var apikeysEmbedOnly = []string{
 	"web/src/routes/admin/apikeys/+page.ts",
 }
 
-// The files that only node mode renders for the apikeys module.
-var apikeysEmbedNodeOnly = []string{
-	"web/src/lib/server/apikeys.ts",
-	"web/src/routes/settings/api-keys/+page.server.ts",
-	"web/src/routes/admin/apikeys/+page.server.ts",
-}
-
-// The files that both modes render. The two pages differ, the other files are the same.
+// The files that the pages read.
 var apikeysEmbedShared = []string{
 	"web/src/routes/settings/api-keys/schema.ts",
 	"web/src/routes/admin/apikeys/schema.ts",
@@ -47,60 +39,38 @@ func apikeysEmbedRender(t *testing.T, modules string) fs.FS {
 	if strings.Contains(","+modules+",", ",mcp,") {
 		packs = append(packs, "mcp")
 	}
-	return testutil.RenderPack(t, packs, embedAuthAnswers(modules, false))
+	return testutil.RenderPack(t, packs, webAppAnswers(modules))
 }
 
-func apikeysEmbedNodeRender(t *testing.T) fs.FS {
+// moduleNoServerFiles fails when the web tree of a render holds a SvelteKit server file.
+func moduleNoServerFiles(t *testing.T, tree fs.FS) {
 	t.Helper()
-	answers := embedAuthAnswers("auth,apikeys", false)
-	answers["frontend_mode"] = "node"
-	return testutil.RenderPack(t, []string{"base", "api", "web", "auth", "apikeys"}, answers)
-}
-
-func apikeysEmbedAbsent(t *testing.T, tree fs.FS, mode, name string) {
-	t.Helper()
-	if _, err := fs.Stat(tree, name); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("%s render holds %s: %v", mode, name, err)
+	if err := fs.WalkDir(tree, "web", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		base := name[strings.LastIndex(name, "/")+1:]
+		if strings.HasSuffix(base, ".server.ts") || base == "+server.ts" || strings.HasPrefix(name, "web/src/lib/server/") {
+			t.Errorf("render holds the server file %s", name)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// TestEmbedApikeys checks the browser pages of the apikeys module in embed mode (ADR 0039,
-// sections 11.3 and 11.10). Embed mode renders the pages, their loads, and the browser helpers,
-// and no server file. Node mode keeps its files and gets none of the embed files.
+// TestEmbedApikeys checks the browser pages of the apikeys module (ADR 0039, sections 11.3 and
+// 11.10). The module renders the pages, their loads, and the browser helpers, and no server file.
 func TestEmbedApikeys(t *testing.T) {
 	t.Parallel()
 	embed := apikeysEmbedRender(t, "auth,apikeys")
 	withMCP := apikeysEmbedRender(t, "auth,apikeys,mcp")
-	node := apikeysEmbedNodeRender(t)
 
 	t.Run("embed files", func(t *testing.T) {
-		checkEmbedRender(t, embed)
-		checkEmbedRender(t, withMCP)
 		for _, tree := range []fs.FS{embed, withMCP} {
+			moduleNoServerFiles(t, tree)
 			for _, name := range append(append(append([]string{}, apikeysEmbedOnly...), apikeysEmbedPages...), apikeysEmbedShared...) {
 				embedFile(t, tree, name)
-			}
-			for _, name := range apikeysEmbedNodeOnly {
-				apikeysEmbedAbsent(t, tree, "embed", name)
-			}
-		}
-	})
-
-	t.Run("node files", func(t *testing.T) {
-		for _, name := range append(append(append([]string{}, apikeysEmbedNodeOnly...), apikeysEmbedPages...), apikeysEmbedShared...) {
-			embedFile(t, node, name)
-		}
-		for _, name := range apikeysEmbedOnly {
-			apikeysEmbedAbsent(t, node, "node", name)
-		}
-		for _, name := range apikeysEmbedShared {
-			if embedFile(t, embed, name) != embedFile(t, node, name) {
-				t.Errorf("%s differs between embed mode and node mode", name)
-			}
-		}
-		for _, name := range apikeysEmbedPages {
-			if embedFile(t, embed, name) == embedFile(t, node, name) {
-				t.Errorf("%s is the node page in embed mode", name)
 			}
 		}
 	})

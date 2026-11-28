@@ -16,9 +16,3 @@ class = "managed"
 path = "api/internal/mcp/whoami.go"
 source = "files/api/internal/mcp/whoami.go.tmpl"
 class = "seed"
-
-[[files]]
-path = "web/src/routes/.well-known/oauth-protected-resource/[...path]/+server.ts"
-when = "frontend_mode != 'embed'"
-source = "files/web/src/routes/.well-known/oauth-protected-resource/[...path]/+server.ts"
-class = "managed"

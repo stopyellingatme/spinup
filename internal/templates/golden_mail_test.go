@@ -95,7 +95,7 @@ func TestMailLoginTemplate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			auth.Files = []templates.FileSpec{{Path: "web/src/routes/login/+page.svelte", Source: "files/web/src/routes/login/+page.svelte.tmpl", Class: "scaffold"}}
+			auth.Files = []templates.FileSpec{{Path: "web/src/routes/login/+page.svelte", Source: "embed/routes/login/+page.svelte.tmpl", Class: "scaffold"}}
 			modules := "auth"
 			if enabled {
 				modules += ",mail"

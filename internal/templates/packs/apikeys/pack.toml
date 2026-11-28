@@ -19,42 +19,11 @@ path = "api/db/kit/00009_api_keys.sql"
 source = "files/api/db/kit/00009_api_keys.sql"
 class = "seed"
 
-# Node mode calls the key endpoints from the server. Embed mode calls them from the browser with the
-# pages of pack.d/embed.toml (ADR 0039, section 11.3). The schemas and apikeys.gen.ts serve both modes.
-[[files]]
-path = "web/src/lib/server/apikeys.ts"
-source = "files/web/src/lib/server/apikeys.ts"
-class = "managed"
-when = "frontend_mode != 'embed'"
-
-[[files]]
-path = "web/src/routes/settings/api-keys/+page.server.ts"
-source = "files/web/src/routes/settings/api-keys/+page.server.ts"
-class = "scaffold"
-when = "frontend_mode != 'embed'"
-
-[[files]]
-path = "web/src/routes/settings/api-keys/+page.svelte"
-source = "files/web/src/routes/settings/api-keys/+page.svelte.tmpl"
-class = "scaffold"
-when = "frontend_mode != 'embed'"
-
+# The schemas serve the embed pages of pack.d/embed.toml (ADR 0039, section 11.3).
 [[files]]
 path = "web/src/routes/settings/api-keys/schema.ts"
 source = "files/web/src/routes/settings/api-keys/schema.ts"
 class = "scaffold"
-
-[[files]]
-path = "web/src/routes/admin/apikeys/+page.server.ts"
-source = "files/web/src/routes/admin/apikeys/+page.server.ts"
-class = "scaffold"
-when = "frontend_mode != 'embed'"
-
-[[files]]
-path = "web/src/routes/admin/apikeys/+page.svelte"
-source = "files/web/src/routes/admin/apikeys/+page.svelte"
-class = "scaffold"
-when = "frontend_mode != 'embed'"
 
 [[files]]
 path = "web/src/routes/admin/apikeys/schema.ts"
