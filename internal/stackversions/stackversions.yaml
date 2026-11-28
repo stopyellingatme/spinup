@@ -1,7 +1,7 @@
 # Pinned stack versions. The single source for templates, `spinup doctor`, `tools install`, and docs.
 # Only the main loop edits this file (see CLAUDE.md). Lanes read it and never fetch versions from the network.
 #
-# Verified on 2026-10-13 with go list, npm view, docker buildx imagetools inspect, and the GitHub API.
+# Verified on 2026-10-13 with go list, the npm registry, docker buildx imagetools inspect, and the GitHub API.
 # Images are pinned by multi-arch index digest. Actions are pinned by full commit SHA.
 
 schema: 1

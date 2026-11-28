@@ -1,5 +1,5 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
-// The tests of lib/auth.ts. The safeRedirect cases are those of node mode.
+// The tests of lib/auth.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	loadFlags,
@@ -156,7 +156,7 @@ describe('the guards on a session that is not verified', () => {
 	}
 	const answer = (status: number, body?: unknown) => async () => response(status, body);
 
-	function expectNoDecision(guards: typeof import('./auth.js'), body: { message: string }) {
+	function expectUndecided(guards: typeof import('./auth.js'), body: { message: string }) {
 		for (const run of [
 			() => guards.requireUser(null, url),
 			() => guards.requireUser(ada, url),
@@ -175,7 +175,7 @@ describe('the guards on a session that is not verified', () => {
 		const { guards, state } = await fresh();
 		await expect(state.readSession(serve(answer(500)))).rejects.toMatchObject(unverified);
 		expect(state.session.unverified).toBe(unverified.body.message);
-		expectNoDecision(guards, unverified.body);
+		expectUndecided(guards, unverified.body);
 	});
 
 	it('shows the message of the failed read', async () => {
@@ -184,14 +184,14 @@ describe('the guards on a session that is not verified', () => {
 			throw new TypeError('Failed to fetch');
 		});
 		await expect(state.readSession(down)).rejects.toMatchObject({ status: 503 });
-		expectNoDecision(guards, { message: 'The server is not available. Try again later.' });
+		expectUndecided(guards, { message: 'The server is not available. Try again later.' });
 	});
 
 	it('counts the first read as not verified until it answers', async () => {
 		const { guards, state } = await fresh();
 		let open: (res: Response) => void = () => {};
 		const read = state.readSession(serve(() => new Promise<Response>((done) => (open = done))));
-		expectNoDecision(guards, unverified.body);
+		expectUndecided(guards, unverified.body);
 		// A 401 is a verified answer: the visitor is signed out.
 		open(response(401));
 		await read;
@@ -212,7 +212,7 @@ describe('the guards on a session that is not verified', () => {
 		// A later failed read keeps the last verified user, and the guards stop deciding again.
 		await expect(state.readSession(fetch)).rejects.toMatchObject(unverified);
 		expect(state.session.data.user).toEqual(ada);
-		expectNoDecision(guards, unverified.body);
+		expectUndecided(guards, unverified.body);
 	});
 });
 

@@ -69,7 +69,7 @@ Find the row that matches your task. Run its command. Read the page when the com
 | Check the migrations for unsafe changes | `spinup db lint` | [db lint](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/db-lint.md) |
 | Fix the doctor checks `openapi-drift` and `sqlc-drift` | `spinup g openapi`, then `spinup db sqlc` | [Doctor checks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/reference/doctor-checks.md) |
 | Add a page | `spinup g page <route>` | [generate page](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-page.md) |
-| Read the signed-in user in a page | `await parent()` in `+page.ts`, then `requireUser(user, url)` from `#lib/auth` | [Embed mode](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/embed.md) |
+| Read the signed-in user in a page | `await parent()` in `+page.ts`, then `requireUser(user, url)` from `#lib/auth` | [The web app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web.md) |
 | Add a shadcn-svelte component. This needs the network. | `spinup g component <name>` | [generate component](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-component.md) |
 | Rebuild the TypeScript client after an OpenAPI change | `spinup g client` | [generate client](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-client.md) |
 | Check the types and run the web tests | `cd web && bun run check`, then `cd web && bun run test` | [Test your app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/testing.md) |

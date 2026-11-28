@@ -33,6 +33,7 @@ const ruleProse = `(?i)` +
 
 // ruleProseFiles are the files whose prose states the rule. Each file gets one row.
 var ruleProseFiles = []string{
+	"CLAUDE.md",
 	"CONTRIBUTING.md",
 	"README.md",
 	"docs/ci.md",
@@ -208,32 +209,8 @@ func buildRows() []row {
 
 // ml12Rows are the hits that the main loop fixes (ML12). Each row is one line.
 var ml12Rows = []row{
-	// CLAUDE.md is a shared file.
-	ml12("CLAUDE.md", "The M4 contracts (pnpm through corepack,"),
-	ml12("CLAUDE.md", "the Node template,"),
-	ml12("CLAUDE.md", "the CSP of node mode and embed mode"),
-	ml12("CLAUDE.md", "the contract of bun without Node"),
-	ml12("CLAUDE.md", "the no-node test harness). Node mode must keep its bytes."),
-	ml12("CLAUDE.md", "`pnpm` (scripts/bin) uses the real home through `SPINUP_PNPM_HOME`"),
-	ml12("CLAUDE.md", "| Node | 24.x | `/opt/homebrew/opt/node@24/bin`. The Makefile puts it on `PATH`. Do not call a bare `node` in an interactive shell. It is a broken nvm function. |"),
-	ml12("CLAUDE.md", "| pnpm | 12.11.2 | `scripts/bin/pnpm` runs it through corepack (no global install). The Makefile puts `scripts/bin` on `PATH`. Use `$REPO/scripts/bin/pnpm` outside make. Offline installs: `pnpm install --frozen-lockfile --offline`. |"),
-	ml12("CLAUDE.md", "If you need a module or npm package that is not in `go.mod` or the lockfile, stop. Report `blocked: <module>`. Do not add dependencies. Do not run `go get`, `go mod tidy`, `npm install`, or `pnpm add`."),
-	ml12("CLAUDE.md", "`pnpm-lock.yaml` under `internal/templates/packs/`"),
-	ml12("CLAUDE.md", "`templates/node/package.json`, and `pnpm-lock.yaml`"),
-	ml12("CLAUDE.md", "`web/pnpm-lock.yaml`, `web/bun.lock`, `web/pnpm-workspace.yaml`"),
-	// The M3 contract file of the generators is a shared file.
-	ml12("internal/gen/contract.go", "// Commands are external generator commands (such as `pnpm dlx shadcn-svelte@<v> add"),
-	// The stack pins are a shared file.
-	ml12("internal/stackversions/stackversions.yaml", "# Verified on 2026-10-13 with go list, npm view,"),
-	// scripts/ is shared: Python names the host name platform.node().
-	ml12("scripts/perf/lib.py", `"hostname": platform.node()}`),
 	// The README table holds the numbers of the old node baseline. The fix needs the new one.
 	ml12("README.md", "The web numbers come from one Node process."),
-	// The golden trees follow the pack edits of this unit. The main loop regenerates them.
-	ml12("testdata/golden/**/+layout.svelte", "The order matches node mode."),
-	ml12("testdata/golden/**/auth.test.ts", "The safeRedirect cases are those of node mode."),
-	ml12("testdata/golden/**/auth.test.ts", "expectNoDecision"),
-	ml12("testdata/golden/**/client.ts", "(Node's Request needs an absolute one)"),
 	// The old perf baseline (ML8 writes the bun baseline).
 	ml12("perf/baseline/apple-m1-max.*", "pnpm build (vite build with adapter-node and precompress)"),
 	ml12("perf/baseline/apple-m1-max.*", "node --import <instrumentation> build (the start command of Dockerfile.web), NODE_ENV=production"),

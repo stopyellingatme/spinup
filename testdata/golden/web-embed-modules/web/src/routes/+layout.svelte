@@ -31,7 +31,7 @@
 	const verified = $derived(!session.changingUser && data.sessionError === null);
 	const shell = $derived(verified && data.user !== null);
 
-	// The links under Account in the user menu. The order matches node mode. Admins get more.
+	// The links under Account in the user menu. Admins get more.
 	const menuLinks = $derived.by(() => {
 		const links: { href: string; label: string }[] = [];
 		links.push({ href: '/settings/api-keys', label: 'API keys' });
