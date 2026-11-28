@@ -95,7 +95,7 @@ func newRoot(app *App, in io.Reader, out, errOut io.Writer, entered *bool) *cobr
 			*app.UI = *ui.New(in, out, errOut, app.Flags.options())
 			printUpdateNotice(cmd, app, errOut)
 			printPinNotice(cmd, app, errOut)
-			return nil
+			return legacyGuard(cmd, app)
 		},
 		RunE: func(*cobra.Command, []string) error {
 			app.UI.Printf("%s", gettingStarted)
@@ -152,6 +152,7 @@ func Execute(ctx context.Context, args []string, in io.Reader, out, errOut io.Wr
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &ui.Error{What: "Invalid flag", Why: err.Error(), Code: ui.ExitUsage}
 	})
+	root.SetFlagErrorFunc(withRemovedFlags(root.FlagErrorFunc()))
 
 	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil {

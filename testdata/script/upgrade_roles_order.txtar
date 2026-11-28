@@ -2,7 +2,7 @@
 # Kit migrations and app migrations have separate version spaces (ADR 0028). An app 00004 and a
 # kit 00005 do not clash, and the app reset leaves the kit space alone.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --frontend-mode embed --package-manager bun --module example.com/demo --modules ci,auth --no-git --non-interactive
+exec spinup new demo --module example.com/demo --modules ci,auth --no-git --non-interactive
 cd demo
 exists api/db/kit/00005_users_role.sql
 ! exists api/db/migrations/00005_users_role.sql

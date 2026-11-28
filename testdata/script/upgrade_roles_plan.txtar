@@ -2,7 +2,7 @@
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 mkversion 0.0.1
 env SPINUP_TEMPLATES_DIR=$WORK/templates
-exec spinup new demo --frontend-mode embed --package-manager bun --module example.com/demo --modules ci,auth --non-interactive
+exec spinup new demo --module example.com/demo --modules ci,auth --non-interactive
 cd demo
 exec go run ../oldlock.go spinup.lock
 rm api/db/kit/00005_users_role.sql api/internal/roles/roles.gen.go

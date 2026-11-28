@@ -1,6 +1,6 @@
 # A bad declaration fails with the key, the rule, and a Try line. No file changes.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,flags --module example.com/demo --no-git --non-interactive
+exec spinup new demo --modules auth,flags --module example.com/demo --no-git --non-interactive
 cd demo
 exec cp spinup.toml $WORK/original.toml
 exec sh -c 'cat "$WORK/bad-key.toml" >> spinup.toml'
@@ -23,7 +23,7 @@ stderr 'Try:'
 
 # An app without the module cannot generate flags.
 cd $WORK
-exec spinup new plain --frontend-mode embed --package-manager bun --modules auth --module example.com/plain --no-git --non-interactive
+exec spinup new plain --modules auth --module example.com/plain --no-git --non-interactive
 cd plain
 ! exec spinup g flags
 stderr 'the app has no flags module'

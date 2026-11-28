@@ -25,7 +25,6 @@ func TestGenerator(t *testing.T) {
 	}
 	lock := manifest.New()
 	lock.Packs = []string{"base", "api", "web"}
-	lock.Answers = map[string]any{"package_manager": "bun"}
 	out, err := g.Run(context.Background(), gen.Input{Lock: lock})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +61,6 @@ func TestGenerate(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			lock := manifest.New()
-			lock.Answers = map[string]any{"package_manager": "bun"}
 			if tt.web {
 				lock.Packs = []string{"base", "api", "web"}
 			}
@@ -144,7 +142,6 @@ func TestRegisteredPostStepAndPreview(t *testing.T) {
 			root := t.TempDir()
 			lock := manifest.New()
 			lock.Packs = []string{"base", "api", "web"}
-			lock.Answers = map[string]any{"package_manager": "bun"}
 			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 				t.Fatal(err)
 			}
@@ -183,7 +180,7 @@ func TestVariants(t *testing.T) {
 			root := t.TempDir()
 			lock := manifest.New()
 			lock.Packs = []string{"base", "api", "web"}
-			lock.Answers = map[string]any{"package_manager": "bun", "api_client": api}
+			lock.Answers = map[string]any{"api_client": api}
 			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 				t.Fatal(err)
 			}

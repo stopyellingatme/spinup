@@ -7,7 +7,7 @@
 [!bun] skip 'no bun at or above the floor'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gateflags --frontend-mode embed --package-manager bun --modules auth,flags --module example.com/gateflags --no-git --non-interactive
+exec spinup new gateflags --modules auth,flags --module example.com/gateflags --no-git --non-interactive
 cd gateflags
 exists api/db/kit/00008_feature_flags.sql
 

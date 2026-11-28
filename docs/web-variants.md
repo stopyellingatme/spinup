@@ -12,7 +12,7 @@ The API client (`openapi-fetch` or `heyapi`) is the code that your pages use to 
 The defaults are `pnpm` and `openapi-fetch`. Pick `bun` or `heyapi` if your team prefers them.
 
 ```console
-$ spinup new todo --module example.com/todo --package-manager bun --api-client heyapi --no-git --non-interactive
+$ spinup new todo --module example.com/todo --api-client heyapi --no-git --non-interactive
 ...
 $ cd todo
 $ ls web/bun.lock

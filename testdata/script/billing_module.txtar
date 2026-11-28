@@ -1,7 +1,7 @@
 # Generate the billing module and compile the API and the worker (ADR 0032 §16).
 # With a database, the operator command checks the Stripe fake.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,jobs,deploy,billing --module example.com/demo --no-git --non-interactive
+exec spinup new demo --modules auth,jobs,deploy,billing --module example.com/demo --no-git --non-interactive
 cd demo
 exists api/db/kit/00010_billing.sql
 exists api/internal/billing/billing.gen.go

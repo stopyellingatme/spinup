@@ -1,6 +1,6 @@
 # Generate the live module and build the API without a database (ADR 0033 section 11).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,live --module example.com/demo --no-git --non-interactive
+exec spinup new demo --modules auth,live --module example.com/demo --no-git --non-interactive
 cd demo
 exists api/db/kit/00011_live.sql
 exists api/internal/live/live.go
@@ -40,7 +40,7 @@ exec go vet ./...
 cd $WORK
 
 # An app without live has no live files or wiring.
-exec spinup new plain --frontend-mode embed --package-manager bun --modules auth --module example.com/plain --no-git --non-interactive
+exec spinup new plain --modules auth --module example.com/plain --no-git --non-interactive
 cd plain
 ! exists api/db/kit/00011_live.sql
 ! exists api/internal/live/live.go
@@ -54,13 +54,13 @@ stdout 'skip\tlive-wired\tno live module'
 cd $WORK
 
 # Live requires auth. A request for live alone fails for the missing dependency.
-! exec spinup new embednoauth --frontend-mode embed --package-manager bun --modules live --module example.com/embednoauth --no-git --non-interactive
+! exec spinup new embednoauth --modules live --module example.com/embednoauth --no-git --non-interactive
 stderr 'pack "live" requires missing pack "auth"'
 stderr 'Try: select the required module with --modules'
 ! exists embednoauth/spinup.toml
 
 # Embed mode with auth and live has the Go wiring and the browser helper (ADR 0039).
-exec spinup new embedded --frontend-mode embed --package-manager bun --modules auth,live --module example.com/embedded --no-git --non-interactive
+exec spinup new embedded --modules auth,live --module example.com/embedded --no-git --non-interactive
 cd embedded
 exists api/db/kit/00011_live.sql api/internal/live/live.go api/internal/live/feeds_gen.go
 exists web/src/lib/live.core.ts web/src/lib/live.svelte.ts web/src/lib/live.core.test.ts web/src/lib/live-session.test.ts

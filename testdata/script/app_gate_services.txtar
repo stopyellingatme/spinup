@@ -7,7 +7,7 @@
 [!bun] skip 'no bun at or above the floor'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gatesvc --frontend-mode embed --package-manager bun --module example.com/gatesvc --modules ci,deploy,jobs --no-git --non-interactive
+exec spinup new gatesvc --module example.com/gatesvc --modules ci,deploy,jobs --no-git --non-interactive
 cd gatesvc
 exists api/cmd/worker/main.go
 # spinup g client also generates the TypeScript client, so the web packages come first.

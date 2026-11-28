@@ -3,7 +3,7 @@ env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec chmod +x tools/go tools/bun
 env PATH=$WORK/tools:$PATH
 
-exec spinup new retrofit --frontend-mode embed --package-manager bun --modules auth --module example.com/retrofit --non-interactive
+exec spinup new retrofit --modules auth --module example.com/retrofit --non-interactive
 cd retrofit
 ! exists api/internal/live/live.go
 

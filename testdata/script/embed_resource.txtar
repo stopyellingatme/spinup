@@ -1,7 +1,7 @@
 # g resource in an embed app writes eleven browser pages and the navigation (ADR 0039 §10.5).
 # spinup destroy resource removes the unchanged pages and keeps the edited ones.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new embedded --module example.com/embedded --frontend-mode embed --package-manager bun --no-git --non-interactive
+exec spinup new embedded --module example.com/embedded --no-git --non-interactive
 cd embedded
 
 # The page-only flag works without the JavaScript toolchain.
@@ -99,7 +99,7 @@ grep '/api/notes: ' api/openapi/bundle.gen.yaml
 grep 'export const home: string = ''/'';' web/src/lib/nav.gen.ts
 
 # The auth cases need the ENABLE unit, because spinup new refuses auth in embed mode in this base.
-exec spinup new authed --module example.com/authed --frontend-mode embed --package-manager bun --modules auth --no-git --non-interactive
+exec spinup new authed --module example.com/authed --modules auth --no-git --non-interactive
 cd authed/web
 exec bun install --frozen-lockfile --offline
 cd ..

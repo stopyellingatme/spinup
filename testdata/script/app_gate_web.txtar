@@ -4,7 +4,7 @@
 [!exec:curl] skip 'curl is required to poll the health endpoints'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gateweb --module example.com/gateweb --frontend-mode embed --package-manager bun --no-git --non-interactive
+exec spinup new gateweb --module example.com/gateweb --no-git --non-interactive
 cd gateweb
 bunwarm web/bun.lock
 nonode

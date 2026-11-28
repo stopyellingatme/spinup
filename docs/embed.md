@@ -11,7 +11,7 @@ You ship one binary and one container, and the browser uses one origin.
 The default mode is `node`, where a separate SvelteKit server renders the pages.
 
 ```console
-$ spinup new embedded --module example.com/embedded --frontend-mode embed --no-git --non-interactive
+$ spinup new embedded --module example.com/embedded --no-git --non-interactive
 ...
 $ cd embedded
 $ spinup g page about

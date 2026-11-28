@@ -4,7 +4,7 @@ mkversion 0.0.1 overlay
 env SPINUP_TEMPLATES_DIR=$WORK/templates
 
 # Normal upgrades preserve seeds and report the registry change once.
-exec spinup new ordinary --frontend-mode embed --package-manager bun --module example.com/ordinary --non-interactive
+exec spinup new ordinary --module example.com/ordinary --non-interactive
 cd ordinary
 cp web/src/lib/components/ui/button/button.svelte $WORK/original-button.svelte
 exec spinup upgrade --yes --no-verify
@@ -16,7 +16,7 @@ exec git status --porcelain
 
 # Opting in updates the seed and records the new registry in the lock.
 cd $WORK
-exec spinup new opted --frontend-mode embed --package-manager bun --module example.com/opted --non-interactive
+exec spinup new opted --module example.com/opted --non-interactive
 cd opted
 exec spinup upgrade --ui --yes --no-verify
 grep 'upgraded-button' .spinup/upgrade/0.0.1/web/src/lib/components/ui/button/button.svelte
@@ -29,7 +29,7 @@ exec git status --porcelain
 
 # Competing edits stop with code 3 and list the component.
 cd $WORK
-exec spinup new edited --frontend-mode embed --package-manager bun --module example.com/edited --non-interactive
+exec spinup new edited --module example.com/edited --non-interactive
 cd edited
 exec sed 's/group.button inline-flex/user-button inline-flex/' web/src/lib/components/ui/button/button.svelte
 cp stdout web/src/lib/components/ui/button/button.svelte
@@ -52,7 +52,7 @@ cmp $WORK/original-button.svelte .spinup/upgrade/0.0.1/web/src/lib/components/ui
 
 # An earlier plan conflict must preserve the UI choice across CLI processes.
 cd $WORK
-exec spinup new early --frontend-mode embed --package-manager bun --module example.com/early --non-interactive
+exec spinup new early --module example.com/early --non-interactive
 cd early
 exec sed 's/Package routes registers the application routes./Package routes registers my application routes./' api/internal/routes/routes.go
 cp stdout api/internal/routes/routes.go

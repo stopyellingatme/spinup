@@ -1,6 +1,6 @@
 # The doctor check mcp-wired finds a main.go that lost a line (ADR 0031 §9.6).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,apikeys,mcp --module example.com/demo --no-git --non-interactive
+exec spinup new demo --modules auth,apikeys,mcp --module example.com/demo --no-git --non-interactive
 cd demo
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "mcp-wired",\s+"status": "ok"'
