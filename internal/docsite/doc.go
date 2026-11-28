@@ -27,7 +27,7 @@ type Compatibility struct {
 	BehaviorVersions []int    `json:"behavior_versions"`
 	PostgreSQLMajors []int    `json:"postgresql_majors"`
 	Go               string   `json:"go"`
-	Node             string   `json:"node"`
+	Bun              string   `json:"bun"`
 	SvelteKit        string   `json:"sveltekit"`
 	Images           []Image  `json:"images"`
 }
@@ -52,7 +52,7 @@ func NewCompatibility(cliVersion string, templateVersions []string, stack *stack
 		BehaviorVersions: append([]int(nil), BehaviorVersions...),
 		PostgreSQLMajors: postgreSQLMajors(),
 		Go:               stack.Go.Toolchain + " (generated apps require Go " + stack.Go.Min + ")",
-		Node:             strings.TrimPrefix(stack.Images["node"].Tag, "v"),
+		Bun:              stack.NPM["bun"],
 		SvelteKit:        stack.NPM["@sveltejs/kit"],
 		Images:           images,
 	}
@@ -84,7 +84,7 @@ func (c Compatibility) Markdown() string {
 	fmt.Fprintf(&out, "- Behavior versions: %s\n", intList(c.BehaviorVersions))
 	fmt.Fprintf(&out, "- PostgreSQL majors: %s\n", intList(c.PostgreSQLMajors))
 	fmt.Fprintf(&out, "- Go: %s\n", c.Go)
-	fmt.Fprintf(&out, "- Node: %s\n", c.Node)
+	fmt.Fprintf(&out, "- Bun: %s\n", c.Bun)
 	fmt.Fprintf(&out, "- SvelteKit: %s\n\n", c.SvelteKit)
 	out.WriteString("## Pinned images\n\n")
 	out.WriteString("| Name | Image |\n| --- | --- |\n")

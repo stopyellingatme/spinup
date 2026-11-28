@@ -108,9 +108,8 @@ report() {
   report_packages crates crate "${BUMP_SERVICES_CRATES_API:-https://crates.io/api/v1/crates}" '.crate.max_stable_version' ''
   report_packages python_packages python "${BUMP_SERVICES_PYPI_API:-https://pypi.org/pypi}" '.info.version' /json
   report_packages python_pdf_packages python-pdf "${BUMP_SERVICES_PYPI_API:-https://pypi.org/pypi}" '.info.version' /json
-  report_packages node_packages node "${BUMP_SERVICES_NPM_API:-https://registry.npmjs.org}" '.["dist-tags"].latest' ''
   report_packages bun_packages bun "${BUMP_SERVICES_NPM_API:-https://registry.npmjs.org}" '.["dist-tags"].latest' ''
-  for name in rust python uv node oven-bun-slim distroless-static-debian13; do
+  for name in rust python uv oven-bun-slim distroless-static-debian13; do
     ref=$(image_ref "$name")
     tag=${ref%@*}
     tag=${tag##*:}

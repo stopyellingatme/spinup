@@ -18,9 +18,15 @@ func TestCompatibility(t *testing.T) {
 	if !strings.Contains(matrix.Markdown(), "PostgreSQL majors: 14, 15, 16, 17, 18") {
 		t.Fatal("Markdown does not contain the PostgreSQL policy")
 	}
+	if !strings.Contains(matrix.Markdown(), "- Bun: "+stackversions.MustLoad().NPM["bun"]) {
+		t.Fatal("Markdown does not contain the bun pin")
+	}
 	data, err := matrix.JSON()
 	if err != nil || !strings.Contains(string(data), `"cli_version": "v1.2.3"`) {
 		t.Fatalf("JSON() = %q, %v", data, err)
+	}
+	if !strings.Contains(string(data), `"bun": "`+stackversions.MustLoad().NPM["bun"]+`"`) || strings.Contains(string(data), `"node":`) {
+		t.Fatalf("JSON() has incorrect runtime fields: %s", data)
 	}
 }
 

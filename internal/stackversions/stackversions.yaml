@@ -59,12 +59,11 @@ go_tools:   # generated apps install these through api/tools.mod (go tool -modfi
   golang.org/x/vuln/cmd/govulncheck: v1.9.0
 
 npm:
-  bun: 1.4.2   # the packageManager pin of web apps created with --package-manager bun
+  bun: 1.4.2   # the JavaScript tool of generated apps: install, build, and test (ADR 0041)
   "@sveltejs/kit": 3.1.1                  # security fixes of 2026-10-29 (GHSA-3r8g-jcqq-3p5j and 4 more); ADR 0002
   svelte: 5.57.2
   vite: 8.3.4
   "@sveltejs/vite-plugin-svelte": 7.3.1
-  "@sveltejs/adapter-node": 6.0.1         # no ORIGIN env: origin is baked from paths.origin at build time
   "@sveltejs/adapter-static": 4.0.1       # embed mode (M10)
   typescript: 6.0.3                       # NOT 7.x: kit 3.x and svelte-check need ^6
   svelte-check: 4.7.6
@@ -89,14 +88,6 @@ npm:
   "@hey-api/openapi-ts": 0.99.0           # opt-in client (M10)
   vitest: 5.0.4
   "@playwright/test": 1.64.0
-  "@opentelemetry/api": 1.9.1
-  "@opentelemetry/sdk-node": 0.223.0
-  "@opentelemetry/exporter-trace-otlp-http": 0.223.0
-  "@opentelemetry/api-logs": 0.223.0                 # same release as sdk-node; the web error and warning lines
-  "@opentelemetry/exporter-logs-otlp-http": 0.223.0
-  "@opentelemetry/instrumentation-undici": 0.33.0   # required: without it fetch to Go carries no traceparent
-  "@opentelemetry/auto-instrumentations-node": 0.81.0
-  import-in-the-middle: 3.5.2
   prettier: 3.9.10
   eslint: 10.12.0
   renovate: 44.155.8
@@ -118,7 +109,6 @@ images:
   blackbox-exporter: { image: prom/blackbox-exporter, tag: "v0.29.0", digest: "sha256:9613f2884689b6fad9f1939f6a3b0388c93a022cfaededb19545b329b5c83dea" }
   mailpit:           { image: axllent/mailpit, tag: "v1.31.5", digest: "sha256:94f6b70c1436defae6799d9ac7ff0eeff9540465b842026d5cdb018f1c0234ea" }
   seaweedfs:         { image: chrislusf/seaweedfs, tag: "4.48", digest: "sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d" }   # S3 for tests; MinIO is archived
-  node:              { image: node, tag: "24-bookworm-slim", digest: "sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20" }  # Node 24.21.0; also the Node service image (ADR 0023)
   golang:            { image: golang, tag: "1.27-alpine", digest: "sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d" }   # recheck: tag moved 2026-10-14
   distroless-static: { image: gcr.io/distroless/static-debian12, tag: "nonroot", digest: "sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab" }
   docker-dind:       { image: docker, tag: "29.9.0-dind", digest: "sha256:0b6d18a4a222e71c88be6034926b4f6cde2fc33c2218643d03ccfddc65995470" }
@@ -160,11 +150,6 @@ python_pdf_packages:   # the PDF variant of the Python service template (ADR 002
   weasyprint: "70.0"   # needs the Pango apt packages of ADR 0026 decision 4.2 in the image
   jinja2: "3.1.6"
   pypdf: "7.1.1"      # dev
-
-node_packages:   # the Node service template (ADR 0023); templates/node/package.json pins these exactly
-  hono: "4.13.18"
-  "@hono/node-server": "2.1.11"   # peer hono ^4
-  "@types/node": "24.19.2"       # dev; follows the node image major
 
 bun_packages:   # the bun service template (ADR 0039 section 12); templates/bun/package.json pins these exactly
   hono: "4.13.18"
@@ -212,12 +197,10 @@ binaries:   # `spinup tools install` verifies these sha256 values; they are comp
 actions:   # GitHub Actions pinned by commit SHA (annotated tags dereferenced)
   actions/checkout:                { tag: v7.0.1,  sha: 3d3c42e5aac5ba805825da76410c181273ba90b1 }
   actions/setup-go:                { tag: v7.0.0,  sha: b7ad1dad31e06c5925ef5d2fc7ad053ef454303e }
-  actions/setup-node:              { tag: v7.1.0,  sha: 949feb2413d6458794dcd2491c4babbbce0c15c1 }
   oven-sh/setup-bun:               { tag: v2.2.0,  sha: 0c5077e51419868618aeaa5fe8019c62421857d6 }
   actions/cache:                   { tag: v6.1.0,  sha: 55cc8345863c7cc4c66a329aec7e433d2d1c52a9 }
   actions/upload-artifact:         { tag: v7.0.2,  sha: cf430e030ddbb5b0abf93d22962f4752f3646cd9 }
   actions/download-artifact:       { tag: v8.0.2,  sha: 9000827ccba6bdab643e8b6fd33ac0654aef8333 }
-  pnpm/action-setup:               { tag: v6.1.0,  sha: ea17c68df8912ef543352723c149a84f56e3d413 }
   docker/setup-buildx-action:      { tag: v4.4.1,  sha: f87e5991a6d7451dcb8d9637bfbc97413f497069 }
   docker/setup-qemu-action:        { tag: v4.4.0,  sha: 99012661954931238ded8c8b007157a8430204e1 }
   docker/login-action:             { tag: v4.6.0,  sha: dbcb813823bdd20940b903addbd779551569679f }
