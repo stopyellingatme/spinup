@@ -161,6 +161,9 @@ func execute(ctx context.Context, cfg Config, factory senderFactory, stats *conn
 		} else {
 			runClosed(wctx, factory, cfg, nil, nil)
 		}
+		// The open loop returns when its last scheduled request ends, which can be before the
+		// warm-up time ends. Wait for the full warm-up, so that the measured window follows it.
+		<-wctx.Done()
 		cancel()
 	}
 
