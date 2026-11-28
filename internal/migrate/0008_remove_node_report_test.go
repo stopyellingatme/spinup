@@ -14,14 +14,24 @@ import (
 )
 
 // reportLock marks the route todos as generator-owned, as spinup g resource todo does.
+// The entries of the server files carry the hash of the file in the tree, so the route is
+// unchanged.
 func reportLock() *manifest.Lock {
-	return &manifest.Lock{Packs: []string{"base", "api", "web"}, Files: map[string]manifest.FileEntry{
+	lock := &manifest.Lock{Packs: []string{"base", "api", "web"}, Files: map[string]manifest.FileEntry{
 		"web/src/routes/todos/+page.svelte":   {Class: manifest.Scaffold, Template: "gen/resource"},
 		"web/src/routes/login/+page.svelte":   {Class: manifest.Managed, Template: "auth/files/web/src/routes/login/+page.svelte"},
 		"web/src/routes/+page.svelte":         {Class: manifest.Scaffold, Template: "web/files/web/src/routes/+page.svelte"},
 		"api/internal/routes/routes_gen.go":   {Class: manifest.Managed, Template: "gen/resource"},
 		"deploy/environments/production.toml": {Class: manifest.Managed, Template: "deploy/files/deploy/environments/production.toml.tmpl"},
 	}}
+	for _, name := range []string{"web/src/routes/todos/+page.server.ts", "web/src/routes/todos/[id]/edit/+page.server.ts"} {
+		data, err := os.ReadFile(filepath.Join("testdata", "remove_node", "tree", filepath.FromSlash(name)))
+		if err != nil {
+			panic(err)
+		}
+		lock.Files[name] = manifest.FileEntry{Class: manifest.Scaffold, Template: "gen/resource", Hash: manifest.Hash(data), Mode: "0644"}
+	}
+	return lock
 }
 
 // The lines of the tree in testdata/remove_node: the moves first, then the manual steps.
@@ -39,7 +49,7 @@ var reportMoves = []string{
 }
 
 var reportManual = []string{
-	"Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force (or spinup g page ... --force)",
+	"Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force",
 	`Manual step: move your changes of web/node-removed/deploy/Dockerfile.web to deploy/Dockerfile.api (see docs/upgrade/remove-node.md, "deploy")`,
 	`Manual step: port web/node-removed/src/hooks.server.ts.1 to a +page.ts load or a client call (see docs/upgrade/remove-node.md, "hooks")`,
 	`Manual step: port web/node-removed/src/instrumentation.server.js to a +page.ts load or a client call (see docs/upgrade/remove-node.md, "hooks")`,
@@ -345,5 +355,64 @@ func TestRemoveNodeReportDropsMovedFileEntries(t *testing.T) {
 	slices.Sort(again)
 	if !slices.Equal(again, want) {
 		t.Fatalf("lock files after the second run:\n%s\nwant:\n%s", strings.Join(again, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// routeLines runs the codemod on files and returns the manual steps for the route todos.
+func routeLines(t *testing.T, template string, files map[string]string, edited ...string) []string {
+	t.Helper()
+	root := writeTree(t, files)
+	lock := &manifest.Lock{Packs: []string{"web"}, Files: map[string]manifest.FileEntry{}}
+	for name, content := range files {
+		if strings.HasPrefix(name, "web/src/routes/todos/") && !slices.Contains(edited, name) {
+			lock.Files[name] = manifest.FileEntry{Class: manifest.Scaffold, Template: template, Hash: manifest.Hash([]byte(content)), Mode: "0644"}
+		}
+	}
+	changes, err := migrate.RemoveNodeReportWith(&bytes.Buffer{}).Plan(&migrate.Ctx{Root: root, Lock: lock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, change := range changes {
+		if strings.HasPrefix(change.Desc, "Manual step: ") && !strings.Contains(change.Desc, "delete web/node-removed") {
+			lines = append(lines, change.Desc)
+		}
+	}
+	return lines
+}
+
+func TestRemoveNodeReportGeneratedRoutes(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"web/src/routes/todos/+page.svelte":        "<h1>todos</h1>\n",
+		"web/src/routes/todos/+page.server.ts":     "export const load = async () => ({});\n",
+		"web/src/routes/todos/new/+page.server.ts": "export const actions = {};\n",
+	}
+	for name, tc := range map[string]struct {
+		template string
+		edited   []string
+		want     []string
+	}{
+		"unchanged gen/resource": {"gen/resource", nil, []string{
+			"Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force",
+		}},
+		"unchanged gen/page": {"gen/page", nil, []string{
+			"Manual step: regenerate the pages of web/src/routes/todos: spinup g page ... --force",
+		}},
+		"changed": {"gen/resource", []string{"web/src/routes/todos/new/+page.server.ts"}, []string{
+			"Manual step: do not regenerate the pages of web/src/routes/todos with --force. A regenerate replaces your changes with the default pages.",
+			`Manual step: port web/node-removed/src/routes/todos/new/+page.server.ts to a +page.ts load or a client call (see docs/upgrade/remove-node.md, "actions")`,
+		}},
+		"no entry": {"gen/resource", []string{"web/src/routes/todos/+page.server.ts"}, []string{
+			"Manual step: do not regenerate the pages of web/src/routes/todos with --force. A regenerate replaces your changes with the default pages.",
+			`Manual step: port web/node-removed/src/routes/todos/+page.server.ts to a +page.ts load or a client call (see docs/upgrade/remove-node.md, "load")`,
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := routeLines(t, tc.template, files, tc.edited...); !slices.Equal(got, tc.want) {
+				t.Fatalf("lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			}
+		})
 	}
 }

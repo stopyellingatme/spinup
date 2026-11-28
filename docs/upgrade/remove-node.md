@@ -103,13 +103,14 @@ If a target path exists, the codemod adds the suffix `.1`, `.2`, and so on.
 The lines look like this:
 
 ```text
-Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force (or spinup g page ... --force)
+Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force
 Manual step: delete web/node-removed/ when the app works. The doctor check web-server-files reports it until then.
 ```
 
 | Line | What to do |
 | --- | --- |
-| `regenerate the pages of <route>: spinup g resource <name> <fields> --pages-only --force` | Regenerate the pages. See [Step 3](#step-3-regenerate-the-generated-pages). |
+| `regenerate the pages of <route>: spinup g resource <name> <fields> --pages-only --force` or `regenerate the pages of <route>: spinup g page ... --force` | Each moved server file of the route still matches the lock. Regenerate the pages. See [Step 3](#step-3-regenerate-the-generated-pages). |
+| `do not regenerate the pages of <route> with --force. A regenerate replaces your changes with the default pages.` | You changed a server file of the route, or the lock has no entry for it. The codemod also prints a `port` line for each such file. Port the file by hand. |
 | `port web/node-removed/<path> to a +page.ts load or a client call (see docs/upgrade/remove-node.md, "<pattern>")` | Port the file by hand. The pattern names a section of [Step 4](#step-4-port-your-own-server-files). |
 | `move your changes of web/node-removed/deploy/Dockerfile.web to deploy/Dockerfile.api (see docs/upgrade/remove-node.md, "deploy")` | See [deploy](#deploy). |
 | `move the overrides of web/node-removed/pnpm-workspace.yaml to the overrides key of web/package.json. bun reads trustedDependencies in web/package.json in place of allowBuilds.` | Copy each `overrides` entry to `"overrides"` in `web/package.json`. Put each package of `allowBuilds` that must run its build script in `"trustedDependencies"`. |
