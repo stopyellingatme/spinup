@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "fakeapp",
+  "name": "fake app",
+  "tier": 2,
+  "family": "go",
+  "data_path": "raw_sql",
+  "reference": true,
+  "workloads": [
+    "W1",
+    "W2",
+    "W3"
+  ],
+  "version": {
+    "value": "1.0.0",
+    "source": "testdata"
+  },
+  "image": {
+    "ref": "fwbench-fakeapp:test",
+    "binary": "/app"
+  },
+  "mapping": "mapping.json",
+  "port": 8080,
+  "cmd": [],
+  "migrate": [
+    "migrate",
+    "up"
+  ],
+  "env": {
+    "DATABASE_URL": "{database_url}",
+    "PORT": "{port}"
+  },
+  "workers": {
+    "1": {
+      "GOMAXPROCS": "1"
+    },
+    "2": {
+      "GOMAXPROCS": "2"
+    }
+  },
+  "knobs": {
+    "POOL": "20"
+  },
+  "connections": 20,
+  "prewarm": [
+    "notes",
+    "sessions",
+    "users"
+  ]
+}

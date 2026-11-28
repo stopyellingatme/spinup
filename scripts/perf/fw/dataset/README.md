@@ -55,6 +55,20 @@ python3 -m fw.dataset.seed seed --base-url http://127.0.0.1:8080 --mapping spinu
   --cookie-file cookies.txt --stop-cmd "docker stop fwbench-app"
 ```
 
+The session runner (`runner/fwbench.py`) splits this step in two. It runs `seed` with `--no-template`, so the seed stops after the cookie file. The runner then stops the app itself and runs `template`.
+The `template` command runs the two vacuum passes (`VACUUM (FREEZE, ANALYZE)`, then `VACUUM (FREEZE)`) on the seed database, copies it to the template, and prints the digest of the data.
+
+```
+python3 -m fw.dataset.seed seed --no-template --base-url http://fwbench-app:8080 --mapping spinup \
+  --db-url postgres://postgres:postgres@fwbench-pg:5432/seed_spinup --admin-url postgres://postgres:postgres@fwbench-pg:5432/postgres \
+  --cookie-file /fwdata/spinup/cookies.txt
+python3 -m fw.dataset.seed template --admin-url postgres://postgres:postgres@fwbench-pg:5432/postgres \
+  --source seed_spinup --template bench_seed_spinup --mapping spinup
+```
+
+The mapping module has two helpers for the runner. `mapping.email(m, n)` gives the email address of the seed user `n` (the users start at 1). `mapping.render_body(template, values)` fills a sign-in body template. The W3 load uses both to write its body file.
+`conformance.app_statements(stmts, monitor_role, app_role)` leaves out the statements of the monitor role and the statistics queries. The runner uses it to count the statements of a window.
+
 Before each repeat, restore a fresh database from the template. The restore uses `STRATEGY file_copy`.
 
 ```

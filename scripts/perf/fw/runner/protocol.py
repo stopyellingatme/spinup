@@ -1,0 +1,652 @@
+"""The repeat procedure R and the window procedure W of a session (design sections 4.3 and 4.4).
+
+A Protocol holds the dependencies of one session: docker, the host, the topology, PostgreSQL, the
+tools container, the clock, and the result. Every dependency is injected, so the tests run the
+whole procedure against fakes.py.
+"""
+
+import copy
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import lib
+from fw.harness import fwlib
+from fw.harness.fwlib import APP, DATA_MOUNT, LG, NET, PG, PROBE, HarnessError
+from fw.runner import descriptor as dsc
+from fw.runner import pgops, result, rules, window
+from fw.runner.guard import SessionStopped
+
+RUN_DB = pgops.RUN_DB
+WARMUP_CONNECTIONS = 64
+SAT_CONNECTIONS = 64
+W3_CONNECTIONS = 8
+W3_MEMORY = "4g"
+IDLE_WAIT_S = 60
+MEMORY_LIMIT = "2g"
+# About 50 s after the PostgreSQL start, autovacuum analyzes template1 (about 362 KB of WAL and CPU
+# work, measured with pg_walinspect). No measured window starts earlier than this after the start.
+PG_SETTLE_S = 90
+
+
+def spawn(docker, args):
+    """Starts a docker command beside the main thread (the probe). Returns a Popen-like object."""
+    if hasattr(docker, "spawn"):
+        return docker.spawn(args)
+    p = subprocess.Popen(list(docker.argv) + [str(a) for a in args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+    lib.track(p.pid)
+    return p
+
+
+def finish(proc, timeout):
+    """Waits for a spawned process. Returns (rc, stdout, stderr)."""
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, err = proc.communicate()
+    finally:
+        if getattr(proc, "pid", None):
+            lib.untrack(proc.pid)
+    return proc.returncode, out or "", err or ""
+
+
+class Protocol:
+    def __init__(self, docker, host, topo, pg, tools, clock, p, layout, res, book, out=print, allow=(),
+                 noise_factory=None, ceilings=None, write=None, ncpu=None, vm_re=fwlib.DEFAULT_VM_PROCESS, guard=None):
+        self.docker, self.host, self.topo, self.pg, self.tools = docker, host, topo, pg, tools
+        self.clock, self.p, self.layout, self.res, self.book = clock, p, layout, res, book
+        self.out = out
+        self.allow = list(allow)
+        self.noise_factory = noise_factory or fwlib.NoiseSampler
+        self.ceilings = ceilings
+        self.write = write or (lambda: None)
+        self.ncpu = ncpu or os.cpu_count()
+        self.vm_re = vm_re
+        self.guard = guard
+        self.pg_started = None
+        self.descs = {}
+        self.stopped = set()  # frameworks that stopped (no more rounds)
+        self.expect_ref = None  # the reference expect file in /fwdata, or None
+
+    # small helpers
+
+    def event(self, kind, detail):
+        self.res["events"].append({"t": lib.now_iso(), "kind": kind, "detail": detail})
+
+    def sample(self):
+        return fwlib.sample_host_cpu(self.host, self.ncpu, self.vm_re)
+
+    def sleep(self, seconds):
+        if seconds > 0:
+            self.clock.sleep(seconds)
+
+    def inspect(self, name):
+        out = self.docker("inspect", name, check=False)
+        if out.returncode != 0:
+            return None
+        try:
+            return json.loads(out.stdout)[0]
+        except (ValueError, IndexError, KeyError):
+            return None
+
+    def cid(self, name):
+        info = self.inspect(name)
+        return info["Id"] if info else None
+
+    def data(self, fid):
+        d = self.topo.datadir / fid
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def seed_id(self, d):
+        return d["seed_from"] or d["id"]
+
+    def mapping_arg(self, d):
+        """The --mapping value inside the tools container."""
+        if "/" in d["mapping"] or d["mapping"].endswith(".json"):
+            target = self.data(d["id"]) / "mapping.json"
+            target.write_text(json.dumps(d["_mapping"], indent=1, sort_keys=True))
+            return f"{DATA_MOUNT}/{d['id']}/mapping.json"
+        return d["mapping"]
+
+    def url(self, d, path):
+        return f"http://{APP}:{d['port']}{path}"
+
+    def app_env(self, d, cores, db=RUN_DB, point=None, extra=None):
+        return dsc.env(d, cores, pgops.url(db), point=point, extra=extra)
+
+    # infrastructure (W2)
+
+    def infrastructure(self):
+        try:
+            self.docker("info", "--format", "{{.NCPU}}", timeout=30)
+            started = self.pg.started_at()
+            nets = self.docker("network", "ls", "--format", "{{.Name}}").stdout.split()
+        except HarnessError as err:
+            raise SessionStopped(f"infrastructure: docker does not answer ({err.what})",
+                                 "check Docker Desktop, run 'fwbench.py down', and start the session again") from None
+        if started != self.pg_started:
+            raise SessionStopped(f"infrastructure: {PG} restarted ({self.pg_started} -> {started})",
+                                 f"read 'docker logs {PG}', then start the session again")
+        if NET not in nets:
+            raise SessionStopped(f"infrastructure: the network {NET} is gone",
+                                 "run 'fwbench.py down' and start the session again")
+
+    # the steps of one container start
+
+    def restore(self, d):
+        """R1: restores run_db, prewarms, checkpoints, and waits until PostgreSQL is idle."""
+        self.tools.must("seed", ["restore", "--admin-url", pgops.ADMIN, "--template", f"bench_seed_{self.seed_id(d)}",
+                                 "--target", RUN_DB], f"restore of {RUN_DB} for {d['id']}")
+        prewarmed = self.pg.prewarm(RUN_DB, d["prewarm"])
+        self.pg.checkpoint()
+        pg_id = self.cid(PG)
+        t0 = self.clock.time()
+        while True:
+            samples = self.topo.monitor_samples(tail=10)
+            if window.pg_idle(samples, pg_id) and self.pg.active_clients() == 0:
+                return {"prewarmed": prewarmed, "idle_wait_s": round(self.clock.time() - t0, 1), "timed_out": False}
+            if self.clock.time() - t0 >= IDLE_WAIT_S:
+                return {"prewarmed": prewarmed, "idle_wait_s": round(self.clock.time() - t0, 1), "timed_out": True}
+            self.sleep(2)
+
+    def start(self, d, cpus, env, memory=MEMORY_LIMIT):
+        """R3: drops the caches, starts the probe and the app. Returns the container record."""
+        self.topo.drop_caches()
+        url = self.url(d, d["_mapping"]["healthz_path"])
+        probe = spawn(self.docker, ["exec", PROBE, f"{fwlib.BIN_MOUNT}/monitor", "probe", "-url", url,
+                                    "-interval", "2ms", "-timeout", "60s"])
+        try:
+            app_id = self.topo.start_app(cpus, self.image(d), env, d["cmd"], memory=memory)
+        except BaseException:
+            finish(probe, 5)
+            raise
+        rc, out, err = finish(probe, 90)
+        info = self.inspect(APP) or {}
+        state = info.get("State", {})
+        started = window.parse_docker_time(state["StartedAt"]) if state.get("StartedAt") else None
+        first = None
+        if rc == 0:
+            try:
+                first = int(json.loads(out.strip().splitlines()[-1])["first_200_ns"])
+            except (ValueError, KeyError, IndexError):
+                first = None
+        seen = dict(item.split("=", 1) for item in info.get("Config", {}).get("Env", []) if "=" in item)
+        want = {k: v for k, v in env.items() if k in d["workers"][str(len(cpus))]}
+        workers_ok = all(seen.get(k) == v for k, v in want.items())
+        rec = {"id": app_id, "started_at_ns": started, "first_200_ns": first,
+               "start_ms": round((first - started) / 1e6, 3) if first and started else None,
+               "probe_error": None if rc == 0 else (err.strip().splitlines() or ["no output"])[-1],
+               "workers_ok": workers_ok, "mem_limit_bytes": info.get("HostConfig", {}).get("Memory")}
+        if not workers_ok:
+            self.event("workers", f"{d['id']}: the env of {APP} does not hold {want}")
+        return rec
+
+    def idle_memory(self, app_id, first_200_ns):
+        if first_200_ns is None:
+            return None
+        target = first_200_ns + 3 * 10**9
+        now = self.clock.time_ns() if hasattr(self.clock, "time_ns") else time.time_ns()
+        if now < target:
+            self.sleep((target - now) / 1e9)
+        return window.memory_at(self.topo.monitor_samples(tail=10), app_id, first_200_ns + 2 * 10**9)
+
+    def conformance(self, d, cores, phase, index, attempt):
+        """R4. Returns (passed, record, the expect path in the data directory, the container path)."""
+        tag = f"{phase}-c{cores}-r{index}-a{attempt}"
+        dd = self.data(d["id"])
+        args = ["--base-url", self.url(d, ""), "--db-url", pgops.MONDB, "--monitor-role", pgops.MONITOR_ROLE,
+                "--cookie-file", f"{DATA_MOUNT}/{self.seed_id(d)}/cookies.txt", "--mapping", self.mapping_arg(d),
+                "--result", f"{DATA_MOUNT}/{d['id']}/conf-{tag}.json",
+                "--expect-file", f"{DATA_MOUNT}/{d['id']}/expect-{tag}.txt"]
+        if self.expect_ref and not d["reference"]:
+            args += ["--reference-expect", self.expect_ref]
+        out = self.tools.run("conformance", args, timeout=900)
+        conf = {}
+        path = dd / f"conf-{tag}.json"
+        if path.exists():
+            try:
+                conf = json.loads(path.read_text())
+            except ValueError:
+                conf = {}
+        passed = out.returncode == 0 and conf.get("passed") is True
+        expect = dd / f"expect-{tag}.txt"
+        self.last_conf, self.last_expect = conf, expect
+        conf_rec = {"passed": passed, "statements_per_request": conf.get("statements_per_request"),
+                    "expect_sha256": lib_sha(expect), "flags": {"writes_each_request": bool(conf.get("writes_each_request"))},
+                    "error": conf.get("error") or (None if passed else (out.stderr or out.stdout).strip()[-400:])}
+        return passed, conf_rec, conf, f"{DATA_MOUNT}/{d['id']}/expect-{tag}.txt"
+
+    def cooldown(self):
+        """R5. Returns {seconds, ok}."""
+        t0 = self.clock.time()
+        self.sleep(self.p.cool_min_s)
+        pool = self.layout.app + self.layout.pg + self.layout.lg
+        while True:
+            _, now = self.topo.window_calibration(self.layout, self.p.calib_window_runs)
+            offenders = fwlib.calibration_offenders(self.layout.ms, now, pool, tolerance=self.p.cool_tol)
+            elapsed = self.clock.time() - t0
+            if not offenders:
+                return {"seconds": round(elapsed, 1), "ok": True}
+            if elapsed >= self.p.cool_max_s:
+                return {"seconds": round(elapsed, 1), "ok": False, "offenders": offenders}
+            self.sleep(5)
+
+    def warmup(self, d, cookie, expect):
+        """R6. Returns {chunks_rps, seconds, status}."""
+        chunks = []
+        url = self.url(d, d["_mapping"]["list_path"])
+        while True:
+            state, more = rules.warmup_next(chunks, self.p)
+            if state != "more":
+                break
+            for _ in range(max(1, more)):
+                try:
+                    _, lg = self.topo.run_loadgen(["-url", url, "-c", str(WARMUP_CONNECTIONS), "-d", f"{self.p.warmup_chunk_s}s",
+                                                   "-warmup", "0s", "-cookie-file", cookie, "-expect-file", expect],
+                                                  timeout=self.p.warmup_chunk_s + 120)
+                    chunks.append(float(lg.get("rps") or 0))
+                except HarnessError as err:
+                    self.event("warmup", f"{d['id']}: {err.what}")
+                    self.topo.restart_lg(self.layout)
+                    chunks.append(0.0)
+        return {"chunks_rps": chunks, "seconds": len(chunks) * self.p.warmup_chunk_s, "status": state}
+
+    def image(self, d):
+        return d["_image"]
+
+    def container_state(self):
+        info = self.inspect(APP) or {}
+        st = info.get("State", {})
+        return {"running": st.get("Running") is True, "oom_killed": bool(st.get("OOMKilled")),
+                "exit_code": st.get("ExitCode"), "mem_limit_bytes": info.get("HostConfig", {}).get("Memory")}
+
+    # W
+
+    def loadgen_args(self, d, w, cookie, expect):
+        wl = w["workload"]
+        if wl == "W1":
+            args = ["-url", self.url(d, d["_mapping"]["healthz_path"])]
+        elif wl == "W2":
+            args = ["-url", self.url(d, d["_mapping"]["list_path"]), "-cookie-file", cookie, "-expect-file", expect]
+        else:
+            m = d["_mapping"]["signin"]
+            args = ["-url", self.url(d, m["path"]), "-method", m.get("method", "POST"), "-body-file", w["body_file"]]
+        length = w["length_s"]
+        if w["mode"] == "open":
+            args += ["-rate", str(w["target_rate"]), "-d", f"{fmt_s(length)}s", "-warmup", "0s"]
+        else:
+            args += ["-c", str(w.get("connections", SAT_CONNECTIONS)), "-d", f"{fmt_s(length)}s", "-warmup", "0s"]
+        return args
+
+    def pg_settle(self):
+        """Waits until PG_SETTLE_S have passed since the PostgreSQL start. Returns the wait in seconds."""
+        try:
+            started = window.parse_docker_time(self.pg_started) / 1e9 if self.pg_started else None
+        except ValueError:
+            started = None
+        if started is None:
+            return 0.0
+        wait = PG_SETTLE_S - (self.clock.time() - started)
+        if wait <= 0:
+            return 0.0
+        self.sleep(wait)
+        return round(wait, 1)
+
+    def window(self, d, cores, cpus, w, app_id, cookie, expect, attempt, conformance_writes):
+        """W1 to W13 of one window. Returns the window record of window.build."""
+        p = self.p
+        gate = {"waited_s": 0.0, "timed_out": False, "foreign": [], "pg_settle_s": self.pg_settle()}
+        try:  # W1
+            gate["waited_s"] = round(fwlib.load_gate(self.sample, self.clock.monotonic, self.clock.sleep,
+                                                     quiet=p.gate_quiet_s, timeout=p.gate_timeout_s), 1)
+        except HarnessError:
+            gate["timed_out"] = True
+        gate["foreign"] = foreign(self.topo.running(), self.allow)
+        self.infrastructure()  # W2
+        burn = self.topo.burn_check(cpus, p.burn_s)  # W3
+        off_b, ms_b = self.topo.window_calibration(self.layout, p.calib_window_runs)
+        ids = {"app": app_id, "pg": self.cid(PG), "lg": self.cid(LG)}
+        before = self.pg.before(RUN_DB, window.parse_pid_stat)  # W4
+        noise = self.noise_factory(self.sample).start()  # W5
+        if self.guard is not None:
+            self.guard.noise = noise
+        lg, rc = None, None
+        length = w["length_s"]
+        try:  # W6
+            rc, lg = self.topo.run_loadgen(self.loadgen_args(d, w, cookie, expect), timeout=int(length) + 120)
+        except HarnessError as err:
+            self.event("harness", f"{d['id']} {w['name']}: {err.what}")
+        ticks = self.pg.backend_ticks(window.parse_pid_stat)  # W7
+        noise_rec = {"values": [], "error": None}
+        try:  # W8
+            noise.stop(min_samples=max(1, int(length) // 2))
+        except HarnessError as err:
+            noise_rec["error"] = str(err)
+        noise_rec["values"] = [round(v, 2) for v in noise.values]
+        if self.guard is not None:
+            self.guard.noise = None
+        if lg is None:
+            self.topo.restart_lg(self.layout)
+        self.sleep(1.5)  # W9
+        after, runner_xacts = self.pg.after(RUN_DB, pgops.MONITOR_ROLE, d["_mapping"].get("app_role"), ticks)
+        samples = self.topo.monitor_samples(tail=int(length) + 40)  # W10
+        off_a, ms_a = self.topo.window_calibration(self.layout, p.calib_window_runs)  # W11
+        container = self.container_state()  # W12
+        if container["mem_limit_bytes"] is None:
+            container["mem_limit_bytes"] = fwlib_mem(MEMORY_LIMIT)
+        raw = {k: w.get(k) for k in ("name", "workload", "mode", "rate_name", "target_rate", "capped", "length_s")}
+        raw.update(cores=cores, attempt=attempt, lg=lg, lg_rc=rc if rc is not None else -1, samples=samples, ids=ids,
+                   cpus={"app": list(cpus), "pg": list(self.layout.pg), "lg": list(self.layout.lg)},
+                   burn={k: burn.get(k) for k in ("nproc", "cpuset", "cores_used", "non_app_share", "inner")},
+                   calib_before={"offenders": off_b, "ms": str_keys(ms_b)},
+                   calib_after={"offenders": off_a, "ms": str_keys(ms_a)}, noise=noise_rec, gate=gate,
+                   pg_before=before, pg_after=after, pg_runner_xacts=runner_xacts, container=container,
+                   conformance_writes=conformance_writes)
+        rec = window.build(raw, p, rules.ceiling_for(self.ceilings, w["workload"], cores))  # W13
+        return rec
+
+    # R
+
+    def repeat(self, d, cores, phase, index, windows, attempt=0, point=None, record=True):
+        """One container start with its windows. Returns "ok", "rerun_repeat", "stop_framework", or "stopped"."""
+        fid, p = d["id"], self.p
+        key = (fid, cores, phase, index)
+        rep = {"phase": phase, "index": index, "attempt": attempt, "app_cpus": [], "placement": None, "env": {},
+               "image": self.image(d), "container": {}, "memory": {}, "conformance": {}, "cooldown": {}, "warmup": {},
+               "windows": [], "log_tail": [], "labels": [], "restore": {}}
+        if point is not None:
+            rep["point"] = point.get("id")
+        rep["restore"] = self.restore(d)  # R1
+        if rep["restore"]["timed_out"]:
+            rep["restore"]["gate"] = {"timed_out": True}
+            self.event("idle", f"{fid} c{cores} {phase} r{index}: PostgreSQL was not idle after {IDLE_WAIT_S} s")
+        cpus = rules.app_cpus(self.layout.app, cores, index)  # R2
+        rep["app_cpus"], rep["placement"] = list(cpus), rules.placement_name(self.layout.app, cpus)
+        env = self.app_env(d, cores, point=point)
+        rep["env"] = env
+        try:  # R3
+            c = self.start(d, cpus, env)
+        except HarnessError as err:
+            rep["log_tail"] = self.topo.stop_app()
+            return self._app_failure(d, cores, key, rep, f"the app did not start: {err.what}: {err.why}")
+        rep["container"] = {k: c[k] for k in ("started_at_ns", "first_200_ns", "start_ms")}
+        rep["container"]["workers_ok"] = c["workers_ok"]
+        if c["first_200_ns"] is None:
+            rep["log_tail"] = self.topo.stop_app()
+            return self._app_failure(d, cores, key, rep, f"the app gave no 200 on its health path ({c['probe_error']})")
+        idle = self.idle_memory(c["id"], c["first_200_ns"])
+        passed, conf_rec, conf, expect = self.conformance(d, cores, phase, index, attempt)  # R4
+        rep["conformance"] = conf_rec
+        if not passed:
+            tail = self.topo.stop_app()
+            self.book.on_failure(key, {"check": "conformance", "class": "conformance"}, p.strict)
+            result.fail_framework(self.res, fid, "conformance", conf_rec["error"] or "conformance failed", conf, tail)
+            self.stopped.add(fid)
+            self.event("conformance", f"{fid} c{cores} {phase} r{index}: {conf_rec['error']}")
+            self.write()
+            return "stop_framework"
+        pre = self.res["frameworks"][fid].get("precheck", {})
+        if pre.get("expect_sha256") and pre["expect_sha256"] != conf_rec["expect_sha256"]:
+            conf_rec["flags"]["expect_changed"] = True
+        writes = conf_rec["flags"]["writes_each_request"]
+        rep["cooldown"] = self.cooldown()  # R5
+        if not rep["cooldown"]["ok"]:
+            rep["labels"].append("cool-down timeout")
+            if p.strict:
+                rep["log_tail"] = self.topo.stop_app()
+                raise SessionStopped(f"{fid} c{cores} {phase} r{index}: the cool-down did not end in {p.cool_max_s} s",
+                                     "let the machine cool down, close other applications, and run the session again")
+        cookie = f"{DATA_MOUNT}/{self.seed_id(d)}/cookies.txt"
+        status = "ok"
+        if windows:
+            rep["warmup"] = self.warmup(d, cookie, expect)  # R6
+            warm = window.memory_at(self.topo.monitor_samples(tail=10), c["id"], self.now_ns() - 2 * 10**9)
+            status = self._windows(d, cores, cpus, rep, windows, c, cookie, expect, writes, key)  # R7
+            sat = next((w["facts"].get("rps") for w in rep["windows"] if w["name"] == "w2_sat" and w["status"] == "kept"), None)
+            rep["warmup"]["time_to_steady_s"] = (rules.time_to_steady(rep["warmup"]["chunks_rps"], p.warmup_chunk_s, sat)
+                                                 if sat else None)
+        else:
+            warm = None
+        st = self.container_state()  # R8
+        rep["container"].update(oom_killed=st["oom_killed"], exit_code=st["exit_code"])
+        peaks = [m for m in (idle, warm) if m]
+        rep["memory"] = {"idle": pick(idle), "warm": pick(warm),
+                         "peak": max((m["peak"] for m in peaks if m.get("peak") is not None), default=None),
+                         "peak_source": next((m["peak_source"] for m in peaks if m.get("peak_source")), None)}
+        rep["log_tail"] = self.topo.stop_app()
+        if status == "ok" and record:
+            result.add_repeat(self.res, fid, cores, phase, rep)
+        elif status == "rerun_repeat":
+            result.add_dropped(self.res, fid, cores, {"phase": phase, "index": index, "attempt": attempt,
+                                                      "failure": rep.get("failure"), "action": "rerun_repeat",
+                                                      "window_record": rep["windows"][-1] if rep["windows"] else None})
+        self.res["retry_book"] = self.book.to_json()
+        self.write()
+        self.last_repeat = rep
+        return status
+
+    def now_ns(self):
+        return self.clock.time_ns() if hasattr(self.clock, "time_ns") else time.time_ns()
+
+    def _app_failure(self, d, cores, key, rep, detail):
+        action = self.book.on_failure(key, {"check": "app_alive", "class": "app"}, self.p.strict)
+        self.event("app", f"{d['id']} c{cores}: {detail}")
+        if action == "rerun_repeat":
+            result.add_dropped(self.res, d["id"], cores, {"phase": rep["phase"], "index": rep["index"],
+                                                          "attempt": rep["attempt"], "failure": {"check": "app_alive", "class": "app"},
+                                                          "action": action})
+            self.write()
+            return "rerun_repeat"
+        result.fail_framework(self.res, d["id"], "app_crashed", detail, None, rep["log_tail"])
+        self.stopped.add(d["id"])
+        self.write()
+        return "stop_framework"
+
+    def _windows(self, d, cores, cpus, rep, windows, c, cookie, expect, writes, key):
+        p = self.p
+        for i, w in enumerate(windows):
+            attempt = 0
+            while True:
+                rec = self.window(d, cores, cpus, w, c["id"], cookie, expect, attempt, writes)
+                action = self.book.on_failure(key + (w["name"],), rec["failure"], p.strict)
+                rec["action"] = action
+                if action in ("keep",) or action.startswith("keep_with_label:"):
+                    if action.startswith("keep_with_label:"):
+                        label = action.split(":", 1)[1]
+                        rec["labels"] = [x for x in rules.LABELS if x in rec["labels"] or x == label]
+                        if label not in rep["labels"]:
+                            rep["labels"].append(label)
+                    rep["windows"].append(rec)
+                    break
+                rec["status"] = "dropped"
+                self.res["frameworks"][d["id"]]["discarded_windows"] += 1
+                attempt_rec = {"phase": rep["phase"], "index": rep["index"], "window": w["name"], "attempt": attempt,
+                               "failure": rec["failure"], "action": action, "window_record": rec}
+                if action == "rerun_window":
+                    result.add_dropped(self.res, d["id"], cores, attempt_rec)
+                    if rec["failure"]["class"] == "harness":
+                        self.topo.restart_lg(self.layout)
+                    attempt += 1
+                    self.write()
+                    continue
+                if action == "rerun_repeat":
+                    rep["windows"].append(rec)
+                    rep["failure"] = rec["failure"]
+                    return "rerun_repeat"
+                if action == "stop_framework":
+                    tail = self.topo.stop_app()
+                    result.add_dropped(self.res, d["id"], cores, attempt_rec)
+                    result.fail_framework(self.res, d["id"], "app_crashed", f"{w['name']}: {rec['failure']}", None, tail)
+                    self.stopped.add(d["id"])
+                    return "stop_framework"
+                result.add_dropped(self.res, d["id"], cores, attempt_rec)
+                self.write()
+                raise SessionStopped(f"{d['id']} c{cores} {w['name']}: {rec['failure']['check']} failed "
+                                     f"after {self.book.limit} reruns ({rec['failure']['class']})")
+            self.write()
+            if not rec["checks"].get("app_alive", True):
+                self.event("app", f"{d['id']} c{cores} {w['name']}: the app does not run, so the repeat ends")
+                return "ok"
+            if i < len(windows) - 1:
+                self.sleep(p.pause_s)  # W14
+        return "ok"
+
+
+    # one container start for a series of steps (the sustainable sweep, W3 run b)
+
+    def prepared(self, d, cores, index, memory=MEMORY_LIMIT, point=None):
+        """R1 to R6 without windows. Returns (cpus, container, cookie, expect, writes) or None on a failure."""
+        self.restore(d)
+        cpus = rules.app_cpus(self.layout.app, cores, index)
+        try:
+            c = self.start(d, cpus, self.app_env(d, cores, point=point), memory=memory)
+        except HarnessError as err:
+            self.topo.stop_app()
+            self.event("app", f"{d['id']} c{cores}: the app did not start: {err.what}")
+            return None
+        if c["first_200_ns"] is None:
+            self.topo.stop_app()
+            self.event("app", f"{d['id']} c{cores}: no 200 on the health path")
+            return None
+        passed, conf_rec, _conf, expect = self.conformance(d, cores, "extra", index, 0)
+        if not passed:
+            self.topo.stop_app()
+            self.event("conformance", f"{d['id']} c{cores}: {conf_rec['error']}")
+            return None
+        self.cooldown()
+        cookie = f"{DATA_MOUNT}/{self.seed_id(d)}/cookies.txt"
+        self.warmup(d, cookie, expect)
+        return cpus, c, cookie, expect, conf_rec["flags"]["writes_each_request"]
+
+    def sustain(self, d, cores, own_w2):
+        """S13: the steps of rules.sweep_steps in one container start. Stops at the first failed step."""
+        steps = []
+        if not own_w2:
+            return {"status": "not run (no W2 saturation)", "steps": [], "result": None}
+        ready = self.prepared(d, cores, 0)
+        if ready is None:
+            return {"status": "failed (container start)", "steps": [], "result": None}
+        cpus, c, cookie, expect, writes = ready
+        for i, step in enumerate(rules.sweep_steps(own_w2, self.p)):
+            w = {"name": f"sustain_{step['pct']}", "workload": "W2", "mode": "open", "rate_name": None,
+                 "target_rate": step["rate"], "capped": False, "length_s": self.p.sweep_window_s}
+            rec = self.window(d, cores, cpus, w, c["id"], cookie, expect, 0, writes)
+            lg = rec.get("lg")
+            passed = rules.step_passes(lg) and rec["failure"] is None
+            steps.append({"pct": step["pct"], "rate": step["rate"], "p99_ms": (lg or {}).get("latency_ms", {}).get("p99"),
+                          "errors": (lg or {}).get("errors"), "overload": (lg or {}).get("overload"), "passed": passed,
+                          "failure": rec["failure"]})
+            self.write()
+            if not passed:
+                break
+            if i < len(rules.sweep_steps(own_w2, self.p)) - 1:
+                self.sleep(self.p.pause_s)
+        self.topo.stop_app()
+        return {"status": "run", "steps": steps, "result": rules.sustainable(steps)}
+
+    def starts(self, d, cores):
+        """S14: 1 warm-up start and the samples of the start time. Returns (samples_ms, warmup_ms)."""
+        self.restore(d)
+        cpus = rules.app_cpus(self.layout.app, cores, 0)
+        times = []
+        for _ in range(self.p.start_warmups + self.p.start_samples):
+            try:
+                c = self.start(d, cpus, self.app_env(d, cores))
+            except HarnessError as err:
+                self.event("starts", f"{d['id']} c{cores}: {err.what}")
+                c = {"start_ms": None}
+            self.topo.stop_app()
+            times.append(c["start_ms"])
+        warm = times[:self.p.start_warmups]
+        samples = [t for t in times[self.p.start_warmups:] if t is not None]
+        return samples, (warm[0] if warm else None)
+
+    def w3(self, d, cores):
+        """S15: W3 run (a) and run (b) of ADR 0042 section 9.3 in one container start with 4 GiB.
+
+        Returns the record of this pair. The caller restores run_db afterward (ADR 9.3.11).
+        """
+        from fw.dataset import mapping as mp
+
+        m = d["_mapping"]
+        body = mp.render_body(m["signin"]["body"], {"email": mp.email(m, 1), "password": m["password"]})
+        path = self.data(d["id"]) / "w3-body.json"
+        path.write_text(json.dumps(body, separators=(",", ":")))
+        body_file = f"{DATA_MOUNT}/{d['id']}/w3-body.json"
+        self.restore(d)
+        cpus = rules.app_cpus(self.layout.app, cores, 0)
+        # W3 measures the sign-in, so the sign-in rate limit must be off as in the seed: the W3
+        # container also gets the seed_env of the mapping. Else the load gets 429 answers.
+        seed_env = {k: str(v) for k, v in (m.get("seed_env") or {}).items()}
+        try:
+            c = self.start(d, cpus, self.app_env(d, cores, extra=seed_env), memory=W3_MEMORY)
+        except HarnessError as err:
+            self.topo.stop_app()
+            return {"status": "failed", "reason": f"the app did not start: {err.what}"}
+        url = self.url(d, m["signin"]["path"])
+        base = ["-url", url, "-method", m["signin"].get("method", "POST"), "-body-file", body_file, "-warmup", "0s"]
+        run_a = {}
+        try:
+            for name, n in (("first", 1), ("warmup", 5), ("samples", 20)):
+                rc, lg = self.topo.run_loadgen(base + ["-c", "1", "-n", str(n)], timeout=600)
+                run_a[name] = {"rc": rc, "requests": lg.get("requests"), "errors": lg.get("errors"),
+                               "latency_ms": lg.get("latency_ms"), "histogram": lg.get("histogram")}
+        except HarnessError as err:
+            self.topo.restart_lg(self.layout)
+            run_a["error"] = err.what
+        self.cooldown()
+        w = {"name": "w3_sat", "workload": "W3", "mode": "closed", "rate_name": None, "target_rate": None,
+             "capped": False, "length_s": self.p.sat_window_s, "connections": W3_CONNECTIONS, "body_file": body_file}
+        rec = self.window(d, cores, cpus, w, c["id"], None, None, 0, True)
+        tail = self.topo.stop_app()
+        lg = rec.get("lg") or {}
+        # Count only the good sign-ins. An app that sheds load (503) answers fast, so rps alone
+        # would show the shed answers as sign-ins.
+        ok_status = [str(x) for x in m["signin"].get("ok_status", [200])]
+        counts = lg.get("status") or {}
+        ok = sum(int(counts.get(code, 0)) for code in ok_status) if counts else lg.get("requests", 0) - (lg.get("errors") or 0)
+        span = lg.get("duration_s") or w["length_s"]
+        app_cores = rec["facts"].get("app_cores")
+        return {"status": "run", "app_cpus": cpus, "memory": W3_MEMORY, "seed_env": seed_env, "run_a": run_a,
+                "run_b": {"connections": W3_CONNECTIONS, "length_s": w["length_s"],
+                          "signins_per_s": round(ok / span, 2) if ok and span else 0.0, "ok": ok,
+                          "answers_per_s": lg.get("rps"), "status": counts,
+                          "app_cpu_s_per_signin": app_cores * span / ok if app_cores is not None and ok else None,
+                          "errors": lg.get("errors"), "first_error": lg.get("first_error"), "window": rec},
+                "hash": d.get("hash") or {}, "log_tail": tail[-10:]}
+
+
+def foreign(names, allow):
+    import fnmatch
+    return [n for n in names if not n.startswith(fwlib.PREFIX) and not any(fnmatch.fnmatchcase(n, a) for a in allow)]
+
+
+def pick(m):
+    return {"anon": m.get("anon"), "current": m.get("current")} if m else {"anon": None, "current": None}
+
+
+def str_keys(d):
+    return {str(k): v for k, v in (d or {}).items()}
+
+
+def fmt_s(x):
+    return f"{x:g}"
+
+
+def fwlib_mem(text):
+    units = {"m": 2**20, "g": 2**30}
+    return int(text[:-1]) * units[text[-1]]
+
+
+def lib_sha(path):
+    import hashlib
+    p = Path(path)
+    return hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None
+
+
+__all__ = ["Protocol", "spawn", "finish", "foreign", "copy"]

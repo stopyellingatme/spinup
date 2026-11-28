@@ -1,0 +1,192 @@
+"""Tests of the session phases with fakes.py (design section 9, section 8 tests 1 and 4)."""
+
+import dataclasses
+import json
+import signal
+import tempfile
+import unittest
+from pathlib import Path
+
+from fw.harness.fwlib import HarnessError
+from fw.runner import fakes, fwreport, guard, order, result, rules, session, tools
+
+HERE = Path(__file__).resolve().parent
+APPS = HERE / "testdata" / "b"
+
+
+def make(tmp, quick=True, cores=(1, 2), noise=None, state=None, skip=(), params=None):
+    st = fakes.new_state(**(state or {}))
+    st["images"]["fwbench-fakeapp:test"] = {"id": "sha256:" + "a" * 64, "labels": {}, "size": 30 * 2**20}
+    st["images"][tools.IMAGE] = {"id": "sha256:" + "b" * 64, "labels": {tools.LABEL: tools.pin()}, "size": 200 * 2**20}
+    clock = fakes.FakeClock()
+    docker = fakes.FakeDocker(st, clock, stop_exc=guard.Stop)
+    host = fakes.FakeHost(st, clock)
+    args = session.Args(quick=quick, frameworks=["fakeapp"], apps_dir=str(APPS), cores=list(cores),
+                        out=str(Path(tmp) / "out.json"), work=str(Path(tmp) / "work"), relaxed=quick, skip=list(skip))
+    factory = noise or (lambda sample: fakes.StubNoise())
+    s = session.Session(args, docker, host, clock, out=lambda *_: None, noise_factory=factory, is_macos=True)
+    if params:
+        s.p = dataclasses.replace(s.p, **params)
+    return s, st
+
+
+def run_guarded(s):
+    """Runs the session as fwbench.py does. Returns (exit code or the exception, the guard)."""
+    g = guard.Guard(s.topo, s.work / "runner.lock", write_result=s.write_final, out=lambda *_: None, sleep=lambda _s: None)
+    rc = None
+    try:
+        with g:
+            s.guard = g
+            rc = s.run()
+    except SystemExit as err:
+        rc = err.code
+    except (HarnessError, guard.SessionStopped) as err:
+        rc = err
+    finally:
+        g.restore_signals()
+    return rc, g
+
+
+def lock_free(path):
+    import fcntl
+    import os
+    fd = os.open(path, os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+class QuickSessionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_quick_session_is_valid(self):
+        s, st = make(self.tmp.name)
+        rc, _ = run_guarded(s)
+        self.assertEqual(rc, 0, s.res["events"] if s.res else rc)
+        res = json.loads(Path(s.out_path).read_text())
+        self.assertEqual(result.validate(res), [])
+        self.assertEqual(res["meta"]["status"], "complete")
+        fw = res["frameworks"]["fakeapp"]
+        self.assertEqual(fw["status"], "ok")
+        for c in ("1", "2"):
+            core = fw["cores"][c]
+            self.assertEqual(len(core["rate_repeats"]), 1)
+            self.assertEqual(len(core["repeats"]), 1)
+            names = [w["name"] for w in core["repeats"][0]["windows"]]
+            self.assertEqual(names, ["w1_sat", "w2_sat", "w2_open_b", "w2_open_c", "w1_open_b"])
+            self.assertIsNotNone(core["sustainable"])
+            self.assertEqual(len(core["starts"]["samples_ms"]), 3)
+            self.assertIn("W2", core["summary"])
+        self.assertEqual(res["w3"]["status"], "run")
+        self.assertIn("run_b", res["w3"]["frameworks"]["fakeapp"]["2"])
+        self.assertEqual(res["w3"]["frameworks"]["fakeapp"]["2"]["seed_env"], {"AUTH_RATE_LIMIT": "off"})
+        w3_starts = [c for c in st["calls"] if c[:1] == ["run"] and "fwbench-app" in c and "--memory=4g" in c]
+        self.assertTrue(w3_starts)
+        self.assertTrue(all("AUTH_RATE_LIMIT=off" in c for c in w3_starts))
+        measured = [c for c in st["calls"] if c[:1] == ["run"] and "fwbench-app" in c and "--memory=2g" in c]
+        self.assertFalse(any("AUTH_RATE_LIMIT=off" in c for c in measured[1:]), "only the seed and W3 turn it off")
+        text = fwreport.build(res)
+        self.assertIn("| Framework |", text)
+        signin = text.split("## Sign-in tables", 1)[1].split("## ", 1)[0]
+        self.assertIn("Sign-ins/s (c8)", signin)
+        self.assertRegex(signin, r"\| fakeapp \| 2 \| [0-9.]+ \| [0-9.]+ ")
+        self.assertEqual(st["containers"], {})
+        self.assertEqual(st["networks"], [])
+        self.assertTrue(lock_free(s.work / "runner.lock"))
+        # the effective env of each start is in the result (main loop ruling)
+        self.assertEqual(fw["cores"]["2"]["repeats"][0]["env"]["GOMAXPROCS"], "2")
+        self.assertEqual(fw["cores"]["2"]["repeats"][0]["env"]["POOL"], "20")
+
+    def test_order_follows_the_plan(self):
+        s, st = make(self.tmp.name)
+        run_guarded(s)
+        sha = s.res["meta"]["repo"]["sha"]
+        plan = order.build_plan(["fakeapp"], [1, 2], s.p, order.seed_hex(sha))
+        self.assertEqual(s.res["plan"], plan)
+        starts = [c for c in st["calls"] if c[:1] == ["run"] and "fwbench-app" in c]
+        cpusets = [next(a for a in c if a.startswith("--cpuset-cpus=")) for c in starts]
+        self.assertTrue(cpusets)
+
+    def test_command_audit(self):
+        s, st = make(self.tmp.name)
+        run_guarded(s)
+        for call in st["calls"]:
+            self.assertNotIn("pull", call[:1])
+            if call[:1] == ["run"]:
+                self.assertIn("--pull=never", call)
+            if call[:1] == ["exec"]:
+                self.assertNotEqual(call[1], "fwbench-app")
+            self.assertNotEqual(call[:1], ["build"], "only tools-image and the spinup build may build")
+
+    def test_w3_skip(self):
+        s, _ = make(self.tmp.name, skip=["w3", "sustainable", "starts"])
+        rc, _ = run_guarded(s)
+        self.assertEqual(rc, 0)
+        self.assertEqual(s.res["w3"]["status"], "not run")
+
+
+class BusyTest(unittest.TestCase):
+    def test_a_refusal_leaves_the_containers_of_another_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, st = make(tmp)
+            st["containers"]["fwbench-calib-4"] = {"running": True, "image": "postgres"}
+            rc, g = run_guarded(s)
+            self.assertIsInstance(rc, HarnessError)
+            self.assertIn("already up", str(rc))
+            self.assertIn("fwbench-calib-4", st["containers"])
+            self.assertFalse(g.armed)
+            self.assertTrue(lock_free(Path(tmp) / "work" / "runner.lock"))
+
+
+class StrictSessionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_noise_reruns_then_stops(self):
+        noisy = lambda sample: fakes.StubNoise([50.0] * 10)  # noqa: E731
+        s, st = make(self.tmp.name, quick=False, cores=(1,), noise=noisy,
+                     params={"rate_repeats": 1, "repeats": 1, "calib_session_runs": 1, "calib_window_runs": 1})
+        rc, _ = run_guarded(s)
+        self.assertIsInstance(rc, guard.SessionStopped)
+        res = json.loads(Path(s.out_path).read_text())
+        self.assertEqual(res["meta"]["status"], "stopped")
+        dropped = res["frameworks"]["fakeapp"]["cores"]["1"]["dropped"]
+        self.assertEqual(len(dropped), 1 + 3)  # the first window and the three reruns of RetryBook
+        self.assertTrue(all(d["failure"]["class"] == "noise" for d in dropped))
+        self.assertIn("a window failed a noise check", rules.refusals(res))
+        self.assertEqual(st["containers"], {})
+
+
+class InjectionTest(unittest.TestCase):
+    """Section 8 test 1: a fault at call k leaves no container, no network, and a free lock."""
+
+    def test_fault_at_each_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, st = make(tmp, skip=["sustainable", "starts", "w3"], cores=(1,))
+            run_guarded(s)
+            total = st["n"]
+        self.assertGreater(total, 50)
+        stride = max(1, total // 40)
+        for kind in ("fail_at", "stop_at"):
+            for k in range(1, total + 1, stride):
+                with self.subTest(kind=kind, k=k), tempfile.TemporaryDirectory() as tmp:
+                    s, st = make(tmp, skip=["sustainable", "starts", "w3"], cores=(1,), state={kind: k})
+                    rc, _ = run_guarded(s)
+                    self.assertEqual(st["containers"], {}, f"{kind} at {k}")
+                    self.assertEqual(st["networks"], [])
+                    self.assertTrue(lock_free(Path(tmp) / "work" / "runner.lock"))
+                    if st.get("stopped"):
+                        self.assertEqual(rc, 128 + signal.SIGTERM)
+                        if Path(s.out_path).exists():
+                            self.assertEqual(json.loads(Path(s.out_path).read_text())["meta"]["status"], "interrupted")
+
+
+if __name__ == "__main__":
+    unittest.main()

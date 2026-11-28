@@ -44,6 +44,33 @@ def _table(out, headers, rows):
     out.append("")
 
 
+def _signin(out, result):
+    """The W3 section (ADR 0042 section 9.3): run (a) at one connection, run (b) at saturation."""
+    w3 = result.get("w3") or {}
+    out.extend(["## Sign-in tables", ""])
+    if w3.get("status") != "run":
+        out.extend([f"not run: {w3.get('reason') or 'no reason recorded'}", ""])
+        return
+    rows = []
+    for fw_id, fw in _frameworks(result):
+        for core, rec in sorted((w3.get("frameworks") or {}).get(fw_id, {}).items(), key=lambda x: int(x[0])):
+            if rec.get("status") != "run":
+                rows.append([fw_id, core] + [rec.get("status", "no data") + ": " + (rec.get("reason") or "")] * 6)
+                continue
+            run_a, run_b = rec.get("run_a") or {}, rec.get("run_b") or {}
+            first = (run_a.get("first") or {}).get("latency_ms") or {}
+            samples = (run_a.get("samples") or {}).get("latency_ms") or {}
+            per = run_b.get("app_cpu_s_per_signin")
+            rows.append([fw_id, core, _number(first.get("max")), _number(samples.get("p50")), _number(samples.get("max")),
+                         _number(run_b.get("signins_per_s")), _number(per * 1000 if per is not None else None),
+                         _number(run_b.get("errors")) + (f" ({run_b['first_error']})" if run_b.get("errors") and run_b.get("first_error") else "")])
+    _table(out, ["Framework", "Cores", "First sign-in ms", "Sign-in p50 ms (20)", "Sign-in max ms (20)",
+                 "Sign-ins/s (c8)", "App CPU ms/sign-in", "Errors (c8)"], rows)
+    out.extend(["Run (a) uses one connection: one first sign-in, five warmups, then 20 samples. "
+                "Run (b) is one closed window at 8 connections with 4 GiB of memory. Sign-ins/s counts only the good answers. "
+                "The password hash settings differ between frameworks, so read the hash record of each result.", ""])
+
+
 def _frameworks(data):
     def key(item):
         desc = item[1].get("descriptor", {}).get("body", {})
@@ -183,8 +210,8 @@ def build(result: dict):
     _table(out, ["Framework", "Cores", "Workload", "Frozen rates"], rate_rows)
     _headline(out, result, "W2")
     _headline(out, result, "W1")
-    out.extend(["## Sign-in tables", "", "not run: W3 needs a POST body option in the load generator (follow-up F1)", "",
-                "## Open-loop latency", ""])
+    _signin(out, result)
+    out.extend(["## Open-loop latency", ""])
     rows = []
     for fw_id, fw in _frameworks(result):
         for core, c in sorted(fw.get("cores", {}).items(), key=lambda x: int(x[0])):
