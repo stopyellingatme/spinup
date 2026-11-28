@@ -19,10 +19,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.27.2'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: '24'
-      # bump-stack.sh writes pack sources and has no read-only mode.
+          bun-version: "1.4.2"
       - name: Report available Go and npm updates
         shell: bash
         run: |
@@ -33,6 +32,8 @@ jobs:
             "fmt"
             "os"
             "os/exec"
+            "net/http"
+            "net/url"
             "sort"
             "strings"
             "go.yaml.in/yaml/v3"
@@ -65,8 +66,24 @@ jobs:
                 if ecosystem == "go" {
                   cmd = exec.Command("go", "list", "-m", "-u", "-json", name+"@"+pinned)
                   cmd.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=auto", "GOPROXY=https://proxy.golang.org,direct", "GOFLAGS=")
-                } else { cmd = exec.Command("npm", "view", name, "version", "--json") }
-                result, err := cmd.Output()
+                }
+                var result []byte
+                var err error
+                if ecosystem == "go" {
+                  result, err = cmd.Output()
+                } else {
+                  var response *http.Response
+                  response, err = http.Get("https://registry.npmjs.org/" + url.PathEscape(name) + "/latest")
+                  if err == nil {
+                    if response.StatusCode != http.StatusOK { err = fmt.Errorf("registry status: %s", response.Status) }
+                    if err == nil {
+                      var metadata struct { Version string `json:"version"` }
+                      err = json.NewDecoder(response.Body).Decode(&metadata)
+                      result, _ = json.Marshal(metadata.Version)
+                    }
+                    response.Body.Close()
+                  }
+                }
                 available := ""
                 if err == nil && ecosystem == "go" {
                   var m struct { Version string; Update *struct { Version string } }
