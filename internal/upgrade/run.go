@@ -456,6 +456,24 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 			if err := r.commit(ctx, step.Worktree, "spinup upgrade: lock "+step.To.Version, true); err != nil {
 				return err
 			}
+			state.Status = sqlcStatus
+			if err := saveState(r.Root, state); err != nil {
+				return err
+			}
+		}
+		if state.Status == sqlcStatus {
+			// The codemods and the lock can change the schema and api/sqlc.yaml. Regenerate the
+			// sqlc output before the verification. A failure keeps this status, so --continue
+			// runs the step again. A state from an older CLI has no such status and goes on.
+			changed, err := sqlcPhase(ctx, step)
+			if err != nil {
+				return phaseError("sqlc generate", err)
+			}
+			if changed {
+				if err := r.commit(ctx, step.Worktree, "spinup upgrade: sqlc generate", false); err != nil {
+					return err
+				}
+			}
 			state.Status = "verify"
 			if err := saveState(r.Root, state); err != nil {
 				return err

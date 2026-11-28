@@ -279,3 +279,71 @@ func TestRemoveNodeReportInputs(t *testing.T) {
 		t.Fatalf("inputs of an empty tree = %q, %v", got, err)
 	}
 }
+
+// TestRemoveNodeReportDropsMovedFileEntries covers the dogfood upgrade of 2026-11-27: the
+// lock kept the file entries of the generator-owned server pages that 0008 moved, so the lock
+// named files that no longer exist and that no generator writes again.
+func TestRemoveNodeReportDropsMovedFileEntries(t *testing.T) {
+	t.Parallel()
+	page := manifest.FileEntry{Class: manifest.Scaffold, Template: "gen/resource", Hash: "h", Mode: "0644"}
+	lock := &manifest.Lock{Packs: []string{"web"}, Files: map[string]manifest.FileEntry{
+		"web/src/routes/todos/+page.svelte":                 page,
+		"web/src/routes/todos/+page.server.ts":              page,
+		"web/src/routes/todos/[id]/+page.server.ts":         page,
+		"web/src/routes/todos/[id]/edit/+page.server.ts":    page,
+		"web/src/routes/todos/new/+page.server.ts":          page,
+		"web/src/routes/notes/+page.server.ts":              page, // still on disk: 0008 cannot move it
+		"web/src/routes/notes/+page.svelte":                 page, // gone from disk, but no candidate path
+		"web/src/lib/server/gone.ts":                        page, // a candidate path that is gone
+		"api/internal/routes/routes_gen.go":                 {Class: manifest.Managed, Template: "gen/resource"},
+		"web/src/routes/todos/schema.ts":                    page,
+		"web/node-removed/src/routes/todos/+page.server.ts": page, // the target is not a candidate
+	}}
+	root := writeTree(t, map[string]string{
+		"web/src/routes/todos/+page.svelte":              "<h1>todos</h1>\n",
+		"web/src/routes/todos/+page.server.ts":           "export const load = async () => ({});\n",
+		"web/src/routes/todos/[id]/+page.server.ts":      "export const load = async () => ({});\n",
+		"web/src/routes/todos/[id]/edit/+page.server.ts": "export const actions = {};\n",
+		"web/src/routes/todos/new/+page.server.ts":       "export const actions = {};\n",
+		"web/src/routes/todos/schema.ts":                 "export const schema = {};\n",
+		"web/src/routes/notes/+page.server.ts/x":         "a directory, so 0008 does not move it\n",
+	})
+	m := migrate.RemoveNodeReportWith(&bytes.Buffer{})
+	c := &migrate.Ctx{Root: root, Lock: lock}
+	if err := m.Apply(c); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for name := range lock.Files {
+		got = append(got, name)
+	}
+	slices.Sort(got)
+	want := []string{
+		"api/internal/routes/routes_gen.go",
+		"web/node-removed/src/routes/todos/+page.server.ts",
+		"web/src/routes/notes/+page.server.ts",
+		"web/src/routes/notes/+page.svelte",
+		"web/src/routes/todos/+page.svelte",
+		"web/src/routes/todos/schema.ts",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("lock files after the first run:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for _, name := range []string{"web/node-removed/src/routes/todos/+page.server.ts", "web/node-removed/src/routes/todos/[id]/edit/+page.server.ts"} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(name))); err != nil {
+			t.Fatalf("moved file %s: %v", name, err)
+		}
+	}
+	// A second run changes nothing.
+	if err := m.Apply(c); err != nil {
+		t.Fatal(err)
+	}
+	var again []string
+	for name := range lock.Files {
+		again = append(again, name)
+	}
+	slices.Sort(again)
+	if !slices.Equal(again, want) {
+		t.Fatalf("lock files after the second run:\n%s\nwant:\n%s", strings.Join(again, "\n"), strings.Join(want, "\n"))
+	}
+}

@@ -3,6 +3,7 @@ package migrate
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -12,9 +13,14 @@ import (
 // ValidationKnownFieldsID identifies the generated JSON middleware codemod.
 const ValidationKnownFieldsID = "0002_validation_known_fields"
 
-func init() { Register(validationKnownFields()) }
+func init() { Register(validationKnownFields(os.Stdout)) }
 
-func validationKnownFields() Migration {
+// bodyNullDesc is the change of a handler test that loses its stale "body null" case.
+const bodyNullDesc = "Remove the body null case from the field-error table: a null body now gets 422 with no field errors"
+
+// validationKnownFields returns codemod 0002. It writes one line to out for each handler
+// test that it changes.
+func validationKnownFields(out io.Writer) Migration {
 	return Migration{
 		ID: ValidationKnownFieldsID,
 		// The commit count identifies the release that shipped this codemod.
@@ -30,10 +36,18 @@ func validationKnownFields() Migration {
 			if err != nil {
 				return []Change{{Path: validation.Path, Desc: "Manual step: " + err.Error()}}, err
 			}
-			if !changed {
-				return nil, nil
+			var changes []Change
+			if changed {
+				changes = append(changes, Change{Path: validation.Path, Desc: "Add knownFields and validate JSON bodies with a 1 MiB limit"})
 			}
-			return []Change{{Path: validation.Path, Desc: "Add knownFields and validate JSON bodies with a 1 MiB limit"}}, nil
+			tests, err := staleBodyNullTests(c.Root)
+			if err != nil {
+				return changes, err
+			}
+			for _, path := range tests {
+				changes = append(changes, Change{Path: path, Desc: bodyNullDesc})
+			}
+			return changes, nil
 		},
 		Apply: func(c *Ctx) error {
 			source, err := readValidation(c.Root)
@@ -41,13 +55,25 @@ func validationKnownFields() Migration {
 				return err
 			}
 			data, changed, err := validation.Upgrade(source)
-			if err != nil || !changed {
+			if err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(c.Root, filepath.FromSlash(validation.Path)), data, 0o644); err != nil {
-				return fmt.Errorf("write %s: %w\nTry: check the file permissions", validation.Path, err)
+			if changed {
+				if err := os.WriteFile(filepath.Join(c.Root, filepath.FromSlash(validation.Path)), data, 0o644); err != nil {
+					return fmt.Errorf("write %s: %w\nTry: check the file permissions", validation.Path, err)
+				}
 			}
-			return nil
+			// The new middleware answers a null body with no field errors, so the old
+			// generated test case fails. Remove it from each resource test.
+			tests, err := staleBodyNullTests(c.Root)
+			if err != nil {
+				return err
+			}
+			fixed, err := fixStaleBodyNullTests(c.Root, tests)
+			for _, path := range fixed {
+				_, _ = fmt.Fprintf(out, "Migration %s: %s: remove the stale body null case\n", ValidationKnownFieldsID, path)
+			}
+			return err
 		},
 	}
 }

@@ -206,11 +206,13 @@ func nodeCandidatePath(name string) bool {
 	})
 }
 
-// dropMovedOrphans removes from the lock each orphan that is a candidate path and that is
-// gone from the tree, so the next lock names no moved file. The engine records an orphan for
-// each edited file that the new templates drop, before 0008 moves the file.
+// dropMovedOrphans removes from the lock each orphan and each file entry that is a candidate
+// path and that is gone from the tree, so the next lock names no moved file. The engine
+// records an orphan for each edited file that the new templates drop, before 0008 moves the
+// file. A generator-owned server page (class scaffold, template gen/resource) keeps its file
+// entry through the plan, and no generator writes that path again.
 func dropMovedOrphans(c *Ctx) {
-	if c.Lock == nil || len(c.Lock.Orphans) == 0 {
+	if c.Lock == nil || (len(c.Lock.Orphans) == 0 && len(c.Lock.Files) == 0) {
 		return
 	}
 	root, err := os.OpenRoot(c.Root)
@@ -218,16 +220,21 @@ func dropMovedOrphans(c *Ctx) {
 		return
 	}
 	defer root.Close()
-	kept := make([]string, 0, len(c.Lock.Orphans))
-	for _, name := range c.Lock.Orphans {
-		if nodeCandidatePath(name) {
-			if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
+	gone := func(name string) bool {
+		if !nodeCandidatePath(name) {
+			return false
 		}
-		kept = append(kept, name)
+		_, err := root.Lstat(name)
+		return errors.Is(err, fs.ErrNotExist)
 	}
-	c.Lock.Orphans = kept
+	if len(c.Lock.Orphans) > 0 {
+		c.Lock.Orphans = slices.DeleteFunc(slices.Clone(c.Lock.Orphans), gone)
+	}
+	for name := range c.Lock.Files {
+		if gone(name) {
+			delete(c.Lock.Files, name)
+		}
+	}
 }
 
 // RemoveNodeReportInputs returns the sorted regular files under dir that 0008 reads: the
