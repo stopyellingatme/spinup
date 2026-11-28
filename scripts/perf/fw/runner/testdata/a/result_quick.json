@@ -1,0 +1,6152 @@
+{
+  "events": [],
+  "frameworks": {
+    "spinup": {
+      "cores": {
+        "1": {
+          "dropped": [],
+          "frozen": {
+            "W1": {
+              "B": 6000,
+              "B_capped": false,
+              "own": 12000
+            },
+            "W2": {
+              "A": 2000,
+              "A_capped": false,
+              "B": 3000,
+              "B_capped": false,
+              "C": 4800,
+              "C_capped": false,
+              "below_A": false,
+              "own": 6000
+            }
+          },
+          "rate_repeats": [],
+          "repeats": [
+            {
+              "app_cpus": [
+                6
+              ],
+              "attempt": 0,
+              "conformance": {
+                "flags": {},
+                "passed": true
+              },
+              "container": {
+                "start_ms": 25
+              },
+              "cooldown": {
+                "ok": true,
+                "seconds": 60
+              },
+              "env": {
+                "DATABASE_MAX_CONNS": "40",
+                "GOMAXPROCS": "1"
+              },
+              "image": "spinup:local",
+              "index": 0,
+              "labels": [],
+              "log_tail": [],
+              "memory": {
+                "idle": {
+                  "anon": 6000000,
+                  "current": 10000000
+                },
+                "peak": 12000000,
+                "warm": {
+                  "anon": 7000000,
+                  "current": 11000000
+                }
+              },
+              "phase": "measured",
+              "placement": "A",
+              "warmup": {
+                "status": "settled",
+                "time_to_steady_s": 5
+              },
+              "windows": [
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 79.16666666666667,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 25.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 33.333333333333336,
+                    "rows_per_req": 0.0,
+                    "rps": 12000,
+                    "samples": 6,
+                    "statements_per_req": 0.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 0.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "CPU bound",
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "closed",
+                    "overload": false,
+                    "requests": 60000,
+                    "rps": 12000,
+                    "samples": 60000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "closed",
+                  "name": "w1_sat",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": null,
+                  "status": "kept",
+                  "target_rate": null,
+                  "workload": "W1"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 158.33333333333334,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 50.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 66.66666666666667,
+                    "rows_per_req": 50.0,
+                    "rps": 6000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "CPU bound",
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "closed",
+                    "overload": false,
+                    "requests": 30000,
+                    "rps": 6000,
+                    "samples": 30000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "closed",
+                  "name": "w2_sat",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": null,
+                  "status": "kept",
+                  "target_rate": null,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 475.0,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 150.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 200.0,
+                    "rows_per_req": 50.0,
+                    "rps": 2000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          10000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 10000000000,
+                      "total": 10000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 10000,
+                    "rps": 2000,
+                    "samples": 10000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          10000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 10000000000,
+                      "total": 10000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_a",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "A",
+                  "status": "kept",
+                  "target_rate": 2000,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 316.6666666666667,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 100.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 133.33333333333334,
+                    "rows_per_req": 50.0,
+                    "rps": 3000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          15000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 15000000000,
+                      "total": 15000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 15000,
+                    "rps": 3000,
+                    "samples": 15000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          15000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 15000000000,
+                      "total": 15000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_b",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "B",
+                  "status": "kept",
+                  "target_rate": 3000,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 197.91666666666666,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 62.5,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 83.33333333333333,
+                    "rows_per_req": 50.0,
+                    "rps": 4800,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          24000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 24000000000,
+                      "total": 24000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 24000,
+                    "rps": 4800,
+                    "samples": 24000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          24000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 24000000000,
+                      "total": 24000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_c",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "C",
+                  "status": "kept",
+                  "target_rate": 4800,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 158.33333333333334,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 50.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 66.66666666666667,
+                    "rows_per_req": 0.0,
+                    "rps": 6000,
+                    "samples": 6,
+                    "statements_per_req": 0.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 0.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 30000,
+                    "rps": 6000,
+                    "samples": 30000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w1_open_b",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "B",
+                  "status": "kept",
+                  "target_rate": 6000,
+                  "workload": "W1"
+                }
+              ]
+            }
+          ],
+          "starts": {
+            "samples_ms": [
+              24,
+              25,
+              26
+            ],
+            "summary": {
+              "cv": 0.04,
+              "cv_flag": false,
+              "max": 26,
+              "median": 25,
+              "min": 24,
+              "n": 3
+            },
+            "warmup_ms": 30
+          },
+          "summary": {
+            "W1": {
+              "app_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 79.16666666666667,
+                "median": 79.16666666666667,
+                "min": 79.16666666666667,
+                "n": 1
+              },
+              "cv_flag": false,
+              "labels": [
+                "CPU bound",
+                "preliminary",
+                "non-app share"
+              ],
+              "lg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 25.0,
+                "median": 25.0,
+                "min": 25.0,
+                "n": 1
+              },
+              "memory": {
+                "idle_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 6000000,
+                  "median": 6000000,
+                  "min": 6000000,
+                  "n": 1
+                },
+                "idle_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 10000000,
+                  "median": 10000000,
+                  "min": 10000000,
+                  "n": 1
+                },
+                "image_bytes": 20000000,
+                "peak": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 12000000,
+                  "median": 12000000,
+                  "min": 12000000,
+                  "n": 1
+                },
+                "warm_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 7000000,
+                  "median": 7000000,
+                  "min": 7000000,
+                  "n": 1
+                },
+                "warm_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 11000000,
+                  "median": 11000000,
+                  "min": 11000000,
+                  "n": 1
+                }
+              },
+              "non_app_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.05,
+                "median": 0.05,
+                "min": 0.05,
+                "n": 1
+              },
+              "open": {
+                "B": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        30000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 30000000000,
+                    "total": 30000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 30000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 6000
+                }
+              },
+              "pg_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.2,
+                "median": 0.2,
+                "min": 0.2,
+                "n": 1
+              },
+              "pg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 33.333333333333336,
+                "median": 33.333333333333336,
+                "min": 33.333333333333336,
+                "n": 1
+              },
+              "placement": {
+                "flag": null,
+                "repeat_spread": null,
+                "spread": null
+              },
+              "repeats": 1,
+              "rows_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "saturation": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 12000,
+                "median": 12000,
+                "min": 12000,
+                "n": 1
+              },
+              "start_ms": {
+                "cv": 0.04,
+                "cv_flag": false,
+                "max": 26,
+                "median": 25,
+                "min": 24,
+                "n": 3
+              },
+              "statements_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "time_to_steady_s": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 5,
+                "median": 5,
+                "min": 5,
+                "n": 1
+              },
+              "wal_bytes_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "xacts_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              }
+            },
+            "W2": {
+              "app_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 158.33333333333334,
+                "median": 158.33333333333334,
+                "min": 158.33333333333334,
+                "n": 1
+              },
+              "cv_flag": false,
+              "labels": [
+                "CPU bound",
+                "preliminary",
+                "non-app share"
+              ],
+              "lg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 50.0,
+                "median": 50.0,
+                "min": 50.0,
+                "n": 1
+              },
+              "memory": {
+                "idle_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 6000000,
+                  "median": 6000000,
+                  "min": 6000000,
+                  "n": 1
+                },
+                "idle_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 10000000,
+                  "median": 10000000,
+                  "min": 10000000,
+                  "n": 1
+                },
+                "image_bytes": 20000000,
+                "peak": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 12000000,
+                  "median": 12000000,
+                  "min": 12000000,
+                  "n": 1
+                },
+                "warm_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 7000000,
+                  "median": 7000000,
+                  "min": 7000000,
+                  "n": 1
+                },
+                "warm_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 11000000,
+                  "median": 11000000,
+                  "min": 11000000,
+                  "n": 1
+                }
+              },
+              "non_app_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.05,
+                "median": 0.05,
+                "min": 0.05,
+                "n": 1
+              },
+              "open": {
+                "A": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        10000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 10000000000,
+                    "total": 10000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 10000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 2000
+                },
+                "B": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        15000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 15000000000,
+                    "total": 15000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 15000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 3000
+                },
+                "C": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        24000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 24000000000,
+                    "total": 24000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 24000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 4800
+                }
+              },
+              "pg_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.2,
+                "median": 0.2,
+                "min": 0.2,
+                "n": 1
+              },
+              "pg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 66.66666666666667,
+                "median": 66.66666666666667,
+                "min": 66.66666666666667,
+                "n": 1
+              },
+              "placement": {
+                "flag": null,
+                "repeat_spread": null,
+                "spread": null
+              },
+              "repeats": 1,
+              "rows_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 50.0,
+                "median": 50.0,
+                "min": 50.0,
+                "n": 1
+              },
+              "saturation": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 6000,
+                "median": 6000,
+                "min": 6000,
+                "n": 1
+              },
+              "start_ms": {
+                "cv": 0.04,
+                "cv_flag": false,
+                "max": 26,
+                "median": 25,
+                "min": 24,
+                "n": 3
+              },
+              "statements_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 2.0,
+                "median": 2.0,
+                "min": 2.0,
+                "n": 1
+              },
+              "time_to_steady_s": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 5,
+                "median": 5,
+                "min": 5,
+                "n": 1
+              },
+              "wal_bytes_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "xacts_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 1.0,
+                "median": 1.0,
+                "min": 1.0,
+                "n": 1
+              }
+            }
+          },
+          "sustainable": {
+            "result": {
+              "note": "one run",
+              "rate": 3000
+            },
+            "status": "complete",
+            "steps": [
+              {
+                "passed": true,
+                "pct": 50,
+                "rate": 3000
+              }
+            ]
+          }
+        },
+        "2": {
+          "dropped": [],
+          "frozen": {
+            "W1": {
+              "B": 12000,
+              "B_capped": false,
+              "own": 24000
+            },
+            "W2": {
+              "A": 4000,
+              "A_capped": false,
+              "B": 6000,
+              "B_capped": false,
+              "C": 9600,
+              "C_capped": false,
+              "below_A": false,
+              "own": 12000
+            }
+          },
+          "rate_repeats": [],
+          "repeats": [
+            {
+              "app_cpus": [
+                6,
+                7
+              ],
+              "attempt": 0,
+              "conformance": {
+                "flags": {},
+                "passed": true
+              },
+              "container": {
+                "start_ms": 25
+              },
+              "cooldown": {
+                "ok": true,
+                "seconds": 60
+              },
+              "env": {
+                "DATABASE_MAX_CONNS": "40",
+                "GOMAXPROCS": "2"
+              },
+              "image": "spinup:local",
+              "index": 0,
+              "labels": [],
+              "log_tail": [],
+              "memory": {
+                "idle": {
+                  "anon": 6000000,
+                  "current": 10000000
+                },
+                "peak": 12000000,
+                "warm": {
+                  "anon": 7000000,
+                  "current": 11000000
+                }
+              },
+              "phase": "measured",
+              "placement": "AB",
+              "warmup": {
+                "status": "settled",
+                "time_to_steady_s": 5
+              },
+              "windows": [
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 79.16666666666667,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 12.5,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 16.666666666666668,
+                    "rows_per_req": 0.0,
+                    "rps": 24000,
+                    "samples": 6,
+                    "statements_per_req": 0.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 0.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "CPU bound",
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          120000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 120000000000,
+                      "total": 120000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "closed",
+                    "overload": false,
+                    "requests": 120000,
+                    "rps": 24000,
+                    "samples": 120000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          120000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 120000000000,
+                      "total": 120000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "closed",
+                  "name": "w1_sat",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": null,
+                  "status": "kept",
+                  "target_rate": null,
+                  "workload": "W1"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 158.33333333333334,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 25.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 33.333333333333336,
+                    "rows_per_req": 50.0,
+                    "rps": 12000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "CPU bound",
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "closed",
+                    "overload": false,
+                    "requests": 60000,
+                    "rps": 12000,
+                    "samples": 60000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "closed",
+                  "name": "w2_sat",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": null,
+                  "status": "kept",
+                  "target_rate": null,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 475.0,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 75.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 100.0,
+                    "rows_per_req": 50.0,
+                    "rps": 4000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          20000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 20000000000,
+                      "total": 20000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 20000,
+                    "rps": 4000,
+                    "samples": 20000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          20000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 20000000000,
+                      "total": 20000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_a",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "A",
+                  "status": "kept",
+                  "target_rate": 4000,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 316.6666666666667,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 50.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 66.66666666666667,
+                    "rows_per_req": 50.0,
+                    "rps": 6000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 30000,
+                    "rps": 6000,
+                    "samples": 30000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_b",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "B",
+                  "status": "kept",
+                  "target_rate": 6000,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 197.91666666666666,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 31.25,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 41.666666666666664,
+                    "rows_per_req": 50.0,
+                    "rps": 9600,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          48000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 48000000000,
+                      "total": 48000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 48000,
+                    "rps": 9600,
+                    "samples": 48000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          48000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 48000000000,
+                      "total": 48000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_c",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "C",
+                  "status": "kept",
+                  "target_rate": 9600,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 158.33333333333334,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 25.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 33.333333333333336,
+                    "rows_per_req": 0.0,
+                    "rps": 12000,
+                    "samples": 6,
+                    "statements_per_req": 0.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 0.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 60000,
+                    "rps": 12000,
+                    "samples": 60000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w1_open_b",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "B",
+                  "status": "kept",
+                  "target_rate": 12000,
+                  "workload": "W1"
+                }
+              ]
+            }
+          ],
+          "starts": {
+            "samples_ms": [
+              24,
+              25,
+              26
+            ],
+            "summary": {
+              "cv": 0.04,
+              "cv_flag": false,
+              "max": 26,
+              "median": 25,
+              "min": 24,
+              "n": 3
+            },
+            "warmup_ms": 30
+          },
+          "summary": {
+            "W1": {
+              "app_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 79.16666666666667,
+                "median": 79.16666666666667,
+                "min": 79.16666666666667,
+                "n": 1
+              },
+              "cv_flag": false,
+              "labels": [
+                "CPU bound",
+                "preliminary",
+                "non-app share"
+              ],
+              "lg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 12.5,
+                "median": 12.5,
+                "min": 12.5,
+                "n": 1
+              },
+              "memory": {
+                "idle_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 6000000,
+                  "median": 6000000,
+                  "min": 6000000,
+                  "n": 1
+                },
+                "idle_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 10000000,
+                  "median": 10000000,
+                  "min": 10000000,
+                  "n": 1
+                },
+                "image_bytes": 20000000,
+                "peak": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 12000000,
+                  "median": 12000000,
+                  "min": 12000000,
+                  "n": 1
+                },
+                "warm_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 7000000,
+                  "median": 7000000,
+                  "min": 7000000,
+                  "n": 1
+                },
+                "warm_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 11000000,
+                  "median": 11000000,
+                  "min": 11000000,
+                  "n": 1
+                }
+              },
+              "non_app_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.05,
+                "median": 0.05,
+                "min": 0.05,
+                "n": 1
+              },
+              "open": {
+                "B": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        60000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 60000000000,
+                    "total": 60000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 60000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 12000
+                }
+              },
+              "pg_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.2,
+                "median": 0.2,
+                "min": 0.2,
+                "n": 1
+              },
+              "pg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 16.666666666666668,
+                "median": 16.666666666666668,
+                "min": 16.666666666666668,
+                "n": 1
+              },
+              "placement": {
+                "flag": null,
+                "repeat_spread": null,
+                "spread": null
+              },
+              "repeats": 1,
+              "rows_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "saturation": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 24000,
+                "median": 24000,
+                "min": 24000,
+                "n": 1
+              },
+              "start_ms": {
+                "cv": 0.04,
+                "cv_flag": false,
+                "max": 26,
+                "median": 25,
+                "min": 24,
+                "n": 3
+              },
+              "statements_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "time_to_steady_s": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 5,
+                "median": 5,
+                "min": 5,
+                "n": 1
+              },
+              "wal_bytes_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "xacts_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              }
+            },
+            "W2": {
+              "app_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 158.33333333333334,
+                "median": 158.33333333333334,
+                "min": 158.33333333333334,
+                "n": 1
+              },
+              "cv_flag": false,
+              "labels": [
+                "CPU bound",
+                "preliminary",
+                "non-app share"
+              ],
+              "lg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 25.0,
+                "median": 25.0,
+                "min": 25.0,
+                "n": 1
+              },
+              "memory": {
+                "idle_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 6000000,
+                  "median": 6000000,
+                  "min": 6000000,
+                  "n": 1
+                },
+                "idle_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 10000000,
+                  "median": 10000000,
+                  "min": 10000000,
+                  "n": 1
+                },
+                "image_bytes": 20000000,
+                "peak": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 12000000,
+                  "median": 12000000,
+                  "min": 12000000,
+                  "n": 1
+                },
+                "warm_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 7000000,
+                  "median": 7000000,
+                  "min": 7000000,
+                  "n": 1
+                },
+                "warm_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 11000000,
+                  "median": 11000000,
+                  "min": 11000000,
+                  "n": 1
+                }
+              },
+              "non_app_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.05,
+                "median": 0.05,
+                "min": 0.05,
+                "n": 1
+              },
+              "open": {
+                "A": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        20000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 20000000000,
+                    "total": 20000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 20000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 4000
+                },
+                "B": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        30000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 30000000000,
+                    "total": 30000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 30000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 6000
+                },
+                "C": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        48000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 48000000000,
+                    "total": 48000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 48000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 9600
+                }
+              },
+              "pg_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.2,
+                "median": 0.2,
+                "min": 0.2,
+                "n": 1
+              },
+              "pg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 33.333333333333336,
+                "median": 33.333333333333336,
+                "min": 33.333333333333336,
+                "n": 1
+              },
+              "placement": {
+                "flag": null,
+                "repeat_spread": null,
+                "spread": null
+              },
+              "repeats": 1,
+              "rows_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 50.0,
+                "median": 50.0,
+                "min": 50.0,
+                "n": 1
+              },
+              "saturation": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 12000,
+                "median": 12000,
+                "min": 12000,
+                "n": 1
+              },
+              "start_ms": {
+                "cv": 0.04,
+                "cv_flag": false,
+                "max": 26,
+                "median": 25,
+                "min": 24,
+                "n": 3
+              },
+              "statements_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 2.0,
+                "median": 2.0,
+                "min": 2.0,
+                "n": 1
+              },
+              "time_to_steady_s": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 5,
+                "median": 5,
+                "min": 5,
+                "n": 1
+              },
+              "wal_bytes_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "xacts_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 1.0,
+                "median": 1.0,
+                "min": 1.0,
+                "n": 1
+              }
+            }
+          },
+          "sustainable": {
+            "result": {
+              "note": "one run",
+              "rate": 6000
+            },
+            "status": "complete",
+            "steps": [
+              {
+                "passed": true,
+                "pct": 50,
+                "rate": 6000
+              }
+            ]
+          }
+        }
+      },
+      "descriptor": {
+        "body": {
+          "cmd": [],
+          "config_sheet": "https://example.com/config",
+          "connections": 40,
+          "data_path": "idiomatic",
+          "env": {
+            "DATABASE_MAX_CONNS": "40"
+          },
+          "id": "spinup",
+          "image": {
+            "ref": "spinup:local"
+          },
+          "knobs": {},
+          "labels": [],
+          "middleware": "request ID, recovery, session",
+          "name": "spinup",
+          "reference": true,
+          "tier": 1,
+          "variant": null,
+          "verified": true,
+          "version": {
+            "source": "https://example.com/release",
+            "value": "105622ff"
+          },
+          "workers": {
+            "1": {
+              "GOMAXPROCS": "1"
+            },
+            "2": {
+              "GOMAXPROCS": "2"
+            }
+          },
+          "workloads": [
+            "W1",
+            "W2"
+          ]
+        },
+        "sha256": "abababababababababababababababababababababababababababababababab"
+      },
+      "discarded_windows": 0,
+      "failure": null,
+      "precheck": {
+        "explain": "Index Scan",
+        "flags": {
+          "writes_each_request": false
+        },
+        "passed": true,
+        "protocol": "extended",
+        "statements": [
+          "SELECT id FROM notes"
+        ],
+        "statements_per_request": 2
+      },
+      "scaling": {
+        "W1": {
+          "efficiency": 2.0,
+          "flag": false,
+          "per_core": [
+            12000,
+            12000.0
+          ]
+        },
+        "W2": {
+          "efficiency": 2.0,
+          "flag": false,
+          "per_core": [
+            6000,
+            6000.0
+          ]
+        }
+      },
+      "seed": {},
+      "status": "ok"
+    },
+    "spinup_cacheoff": {
+      "cores": {
+        "1": {
+          "dropped": [],
+          "frozen": {
+            "W1": {
+              "B": 6000,
+              "B_capped": false,
+              "own": 12000
+            },
+            "W2": {
+              "A": 2000,
+              "A_capped": false,
+              "B": 3000,
+              "B_capped": false,
+              "C": 4800,
+              "C_capped": false,
+              "below_A": false,
+              "own": 6000
+            }
+          },
+          "rate_repeats": [],
+          "repeats": [
+            {
+              "app_cpus": [
+                6
+              ],
+              "attempt": 0,
+              "conformance": {
+                "flags": {},
+                "passed": true
+              },
+              "container": {
+                "start_ms": 25
+              },
+              "cooldown": {
+                "ok": true,
+                "seconds": 60
+              },
+              "env": {
+                "DATABASE_MAX_CONNS": "40",
+                "GOMAXPROCS": "1"
+              },
+              "image": "spinup:local",
+              "index": 0,
+              "labels": [],
+              "log_tail": [],
+              "memory": {
+                "idle": {
+                  "anon": 6000000,
+                  "current": 10000000
+                },
+                "peak": 12000000,
+                "warm": {
+                  "anon": 7000000,
+                  "current": 11000000
+                }
+              },
+              "phase": "measured",
+              "placement": "A",
+              "warmup": {
+                "status": "settled",
+                "time_to_steady_s": 5
+              },
+              "windows": [
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 79.16666666666667,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 25.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 33.333333333333336,
+                    "rows_per_req": 0.0,
+                    "rps": 12000,
+                    "samples": 6,
+                    "statements_per_req": 0.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 0.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "CPU bound",
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "closed",
+                    "overload": false,
+                    "requests": 60000,
+                    "rps": 12000,
+                    "samples": 60000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "closed",
+                  "name": "w1_sat",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": null,
+                  "status": "kept",
+                  "target_rate": null,
+                  "workload": "W1"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 158.33333333333334,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 50.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 66.66666666666667,
+                    "rows_per_req": 50.0,
+                    "rps": 6000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "CPU bound",
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "closed",
+                    "overload": false,
+                    "requests": 30000,
+                    "rps": 6000,
+                    "samples": 30000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "closed",
+                  "name": "w2_sat",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": null,
+                  "status": "kept",
+                  "target_rate": null,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 475.0,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 150.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 200.0,
+                    "rows_per_req": 50.0,
+                    "rps": 2000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          10000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 10000000000,
+                      "total": 10000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 10000,
+                    "rps": 2000,
+                    "samples": 10000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          10000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 10000000000,
+                      "total": 10000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_a",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "A",
+                  "status": "kept",
+                  "target_rate": 2000,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 316.6666666666667,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 100.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 133.33333333333334,
+                    "rows_per_req": 50.0,
+                    "rps": 3000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          15000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 15000000000,
+                      "total": 15000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 15000,
+                    "rps": 3000,
+                    "samples": 15000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          15000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 15000000000,
+                      "total": 15000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_b",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "B",
+                  "status": "kept",
+                  "target_rate": 3000,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 197.91666666666666,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 62.5,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 83.33333333333333,
+                    "rows_per_req": 50.0,
+                    "rps": 4800,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          24000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 24000000000,
+                      "total": 24000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 24000,
+                    "rps": 4800,
+                    "samples": 24000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          24000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 24000000000,
+                      "total": 24000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_c",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "C",
+                  "status": "kept",
+                  "target_rate": 4800,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 1,
+                    "cpuset": "6",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 1
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 0.95,
+                    "app_cpuset_seen": [
+                      "6"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 158.33333333333334,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 50.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 66.66666666666667,
+                    "rows_per_req": 0.0,
+                    "rps": 6000,
+                    "samples": 6,
+                    "statements_per_req": 0.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 0.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 30000,
+                    "rps": 6000,
+                    "samples": 30000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w1_open_b",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "B",
+                  "status": "kept",
+                  "target_rate": 6000,
+                  "workload": "W1"
+                }
+              ]
+            }
+          ],
+          "starts": {
+            "samples_ms": [
+              24,
+              25,
+              26
+            ],
+            "summary": {
+              "cv": 0.04,
+              "cv_flag": false,
+              "max": 26,
+              "median": 25,
+              "min": 24,
+              "n": 3
+            },
+            "warmup_ms": 30
+          },
+          "summary": {
+            "W1": {
+              "app_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 79.16666666666667,
+                "median": 79.16666666666667,
+                "min": 79.16666666666667,
+                "n": 1
+              },
+              "cv_flag": false,
+              "labels": [
+                "CPU bound",
+                "preliminary",
+                "non-app share"
+              ],
+              "lg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 25.0,
+                "median": 25.0,
+                "min": 25.0,
+                "n": 1
+              },
+              "memory": {
+                "idle_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 6000000,
+                  "median": 6000000,
+                  "min": 6000000,
+                  "n": 1
+                },
+                "idle_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 10000000,
+                  "median": 10000000,
+                  "min": 10000000,
+                  "n": 1
+                },
+                "image_bytes": 20000000,
+                "peak": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 12000000,
+                  "median": 12000000,
+                  "min": 12000000,
+                  "n": 1
+                },
+                "warm_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 7000000,
+                  "median": 7000000,
+                  "min": 7000000,
+                  "n": 1
+                },
+                "warm_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 11000000,
+                  "median": 11000000,
+                  "min": 11000000,
+                  "n": 1
+                }
+              },
+              "non_app_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.05,
+                "median": 0.05,
+                "min": 0.05,
+                "n": 1
+              },
+              "open": {
+                "B": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        30000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 30000000000,
+                    "total": 30000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 30000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 6000
+                }
+              },
+              "pg_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.2,
+                "median": 0.2,
+                "min": 0.2,
+                "n": 1
+              },
+              "pg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 33.333333333333336,
+                "median": 33.333333333333336,
+                "min": 33.333333333333336,
+                "n": 1
+              },
+              "placement": {
+                "flag": null,
+                "repeat_spread": null,
+                "spread": null
+              },
+              "repeats": 1,
+              "rows_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "saturation": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 12000,
+                "median": 12000,
+                "min": 12000,
+                "n": 1
+              },
+              "start_ms": {
+                "cv": 0.04,
+                "cv_flag": false,
+                "max": 26,
+                "median": 25,
+                "min": 24,
+                "n": 3
+              },
+              "statements_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "time_to_steady_s": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 5,
+                "median": 5,
+                "min": 5,
+                "n": 1
+              },
+              "wal_bytes_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "xacts_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              }
+            },
+            "W2": {
+              "app_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 158.33333333333334,
+                "median": 158.33333333333334,
+                "min": 158.33333333333334,
+                "n": 1
+              },
+              "cv_flag": false,
+              "labels": [
+                "CPU bound",
+                "preliminary",
+                "non-app share"
+              ],
+              "lg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 50.0,
+                "median": 50.0,
+                "min": 50.0,
+                "n": 1
+              },
+              "memory": {
+                "idle_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 6000000,
+                  "median": 6000000,
+                  "min": 6000000,
+                  "n": 1
+                },
+                "idle_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 10000000,
+                  "median": 10000000,
+                  "min": 10000000,
+                  "n": 1
+                },
+                "image_bytes": 20000000,
+                "peak": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 12000000,
+                  "median": 12000000,
+                  "min": 12000000,
+                  "n": 1
+                },
+                "warm_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 7000000,
+                  "median": 7000000,
+                  "min": 7000000,
+                  "n": 1
+                },
+                "warm_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 11000000,
+                  "median": 11000000,
+                  "min": 11000000,
+                  "n": 1
+                }
+              },
+              "non_app_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.05,
+                "median": 0.05,
+                "min": 0.05,
+                "n": 1
+              },
+              "open": {
+                "A": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        10000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 10000000000,
+                    "total": 10000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 10000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 2000
+                },
+                "B": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        15000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 15000000000,
+                    "total": 15000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 15000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 3000
+                },
+                "C": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        24000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 24000000000,
+                    "total": 24000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 24000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 4800
+                }
+              },
+              "pg_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.2,
+                "median": 0.2,
+                "min": 0.2,
+                "n": 1
+              },
+              "pg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 66.66666666666667,
+                "median": 66.66666666666667,
+                "min": 66.66666666666667,
+                "n": 1
+              },
+              "placement": {
+                "flag": null,
+                "repeat_spread": null,
+                "spread": null
+              },
+              "repeats": 1,
+              "rows_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 50.0,
+                "median": 50.0,
+                "min": 50.0,
+                "n": 1
+              },
+              "saturation": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 6000,
+                "median": 6000,
+                "min": 6000,
+                "n": 1
+              },
+              "start_ms": {
+                "cv": 0.04,
+                "cv_flag": false,
+                "max": 26,
+                "median": 25,
+                "min": 24,
+                "n": 3
+              },
+              "statements_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 2.0,
+                "median": 2.0,
+                "min": 2.0,
+                "n": 1
+              },
+              "time_to_steady_s": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 5,
+                "median": 5,
+                "min": 5,
+                "n": 1
+              },
+              "wal_bytes_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "xacts_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 1.0,
+                "median": 1.0,
+                "min": 1.0,
+                "n": 1
+              }
+            }
+          },
+          "sustainable": {
+            "result": {
+              "note": "one run",
+              "rate": 3000
+            },
+            "status": "complete",
+            "steps": [
+              {
+                "passed": true,
+                "pct": 50,
+                "rate": 3000
+              }
+            ]
+          }
+        },
+        "2": {
+          "dropped": [],
+          "frozen": {
+            "W1": {
+              "B": 12000,
+              "B_capped": false,
+              "own": 24000
+            },
+            "W2": {
+              "A": 4000,
+              "A_capped": false,
+              "B": 6000,
+              "B_capped": false,
+              "C": 9600,
+              "C_capped": false,
+              "below_A": false,
+              "own": 12000
+            }
+          },
+          "rate_repeats": [],
+          "repeats": [
+            {
+              "app_cpus": [
+                6,
+                7
+              ],
+              "attempt": 0,
+              "conformance": {
+                "flags": {},
+                "passed": true
+              },
+              "container": {
+                "start_ms": 25
+              },
+              "cooldown": {
+                "ok": true,
+                "seconds": 60
+              },
+              "env": {
+                "DATABASE_MAX_CONNS": "40",
+                "GOMAXPROCS": "2"
+              },
+              "image": "spinup:local",
+              "index": 0,
+              "labels": [],
+              "log_tail": [],
+              "memory": {
+                "idle": {
+                  "anon": 6000000,
+                  "current": 10000000
+                },
+                "peak": 12000000,
+                "warm": {
+                  "anon": 7000000,
+                  "current": 11000000
+                }
+              },
+              "phase": "measured",
+              "placement": "AB",
+              "warmup": {
+                "status": "settled",
+                "time_to_steady_s": 5
+              },
+              "windows": [
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 79.16666666666667,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 12.5,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 16.666666666666668,
+                    "rows_per_req": 0.0,
+                    "rps": 24000,
+                    "samples": 6,
+                    "statements_per_req": 0.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 0.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "CPU bound",
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          120000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 120000000000,
+                      "total": 120000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "closed",
+                    "overload": false,
+                    "requests": 120000,
+                    "rps": 24000,
+                    "samples": 120000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          120000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 120000000000,
+                      "total": 120000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "closed",
+                  "name": "w1_sat",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": null,
+                  "status": "kept",
+                  "target_rate": null,
+                  "workload": "W1"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 158.33333333333334,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 25.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 33.333333333333336,
+                    "rows_per_req": 50.0,
+                    "rps": 12000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "CPU bound",
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "closed",
+                    "overload": false,
+                    "requests": 60000,
+                    "rps": 12000,
+                    "samples": 60000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "closed",
+                  "name": "w2_sat",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": null,
+                  "status": "kept",
+                  "target_rate": null,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 475.0,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 75.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 100.0,
+                    "rows_per_req": 50.0,
+                    "rps": 4000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          20000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 20000000000,
+                      "total": 20000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 20000,
+                    "rps": 4000,
+                    "samples": 20000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          20000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 20000000000,
+                      "total": 20000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_a",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "A",
+                  "status": "kept",
+                  "target_rate": 4000,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 316.6666666666667,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 50.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 66.66666666666667,
+                    "rows_per_req": 50.0,
+                    "rps": 6000,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 30000,
+                    "rps": 6000,
+                    "samples": 30000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          30000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 30000000000,
+                      "total": 30000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_b",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "B",
+                  "status": "kept",
+                  "target_rate": 6000,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 197.91666666666666,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 31.25,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 41.666666666666664,
+                    "rows_per_req": 50.0,
+                    "rps": 9600,
+                    "samples": 6,
+                    "statements_per_req": 2.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 1.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          48000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 48000000000,
+                      "total": 48000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 48000,
+                    "rps": 9600,
+                    "samples": 48000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          48000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 48000000000,
+                      "total": 48000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w2_open_c",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "C",
+                  "status": "kept",
+                  "target_rate": 9600,
+                  "workload": "W2"
+                },
+                {
+                  "attempt": 0,
+                  "burn": {
+                    "cores_used": 2,
+                    "cpuset": "6-7",
+                    "inner": 2,
+                    "non_app_share": 0,
+                    "nproc": 2
+                  },
+                  "calib_after": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "calib_before": {
+                    "ms": {},
+                    "offenders": []
+                  },
+                  "capped": false,
+                  "checks": {
+                    "app_alive": true,
+                    "calibration": true,
+                    "dial": true,
+                    "gate": true,
+                    "harness": true,
+                    "memory": true,
+                    "noise": true,
+                    "overload": true,
+                    "placement": true
+                  },
+                  "facts": {
+                    "app_cores": 1.9,
+                    "app_cpuset_seen": [
+                      "6-7"
+                    ],
+                    "app_share": 0.95,
+                    "app_us_per_req": 158.33333333333334,
+                    "dials": 64,
+                    "first_after_start_s": 0.0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "gap_max_s": 1.0,
+                    "gap_min_s": 1.0,
+                    "last_before_end_s": 0.0,
+                    "lg_cores": 0.3,
+                    "lg_share": 0.15,
+                    "lg_us_per_req": 25.0,
+                    "max_backend_cores": 0.5,
+                    "max_in_flight": 64,
+                    "non_app_share": 0.05,
+                    "pg_cores": 0.4,
+                    "pg_share": 0.2,
+                    "pg_us_per_req": 33.333333333333336,
+                    "rows_per_req": 0.0,
+                    "rps": 12000,
+                    "samples": 6,
+                    "statements_per_req": 0.0,
+                    "wal_bytes_per_req": 0.0,
+                    "xacts_per_req": 0.0
+                  },
+                  "failure": null,
+                  "gate": {
+                    "foreign": [],
+                    "timed_out": false,
+                    "waited_s": 0
+                  },
+                  "labels": [
+                    "non-app share"
+                  ],
+                  "length_s": 5,
+                  "lg": {
+                    "connections": {
+                      "dials": 64,
+                      "redials": 0
+                    },
+                    "duration_s": 5,
+                    "end_ns": 15000000000,
+                    "errors": 0,
+                    "framing": {
+                      "chunked": 0,
+                      "content_length": 30000,
+                      "other": 0
+                    },
+                    "histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "latency_ms": {
+                      "max": 1,
+                      "mean": 1,
+                      "p50": 1,
+                      "p90": 1,
+                      "p99": 1,
+                      "p999": 1
+                    },
+                    "max_in_flight": 64,
+                    "mode": "open",
+                    "overload": false,
+                    "requests": 60000,
+                    "rps": 12000,
+                    "samples": 60000,
+                    "service_histogram": {
+                      "counts": [
+                        [
+                          11169,
+                          60000
+                        ]
+                      ],
+                      "max_ns": 1000000,
+                      "sig_digits": 3,
+                      "sum_ns": 60000000000,
+                      "total": 60000,
+                      "unit": "ns"
+                    },
+                    "start_ns": 10000000000,
+                    "window_failed": false,
+                    "window_failure": ""
+                  },
+                  "mode": "open",
+                  "name": "w1_open_b",
+                  "noise": {
+                    "error": null,
+                    "values": [
+                      0,
+                      0
+                    ]
+                  },
+                  "rate_name": "B",
+                  "status": "kept",
+                  "target_rate": 12000,
+                  "workload": "W1"
+                }
+              ]
+            }
+          ],
+          "starts": {
+            "samples_ms": [
+              24,
+              25,
+              26
+            ],
+            "summary": {
+              "cv": 0.04,
+              "cv_flag": false,
+              "max": 26,
+              "median": 25,
+              "min": 24,
+              "n": 3
+            },
+            "warmup_ms": 30
+          },
+          "summary": {
+            "W1": {
+              "app_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 79.16666666666667,
+                "median": 79.16666666666667,
+                "min": 79.16666666666667,
+                "n": 1
+              },
+              "cv_flag": false,
+              "labels": [
+                "CPU bound",
+                "preliminary",
+                "non-app share"
+              ],
+              "lg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 12.5,
+                "median": 12.5,
+                "min": 12.5,
+                "n": 1
+              },
+              "memory": {
+                "idle_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 6000000,
+                  "median": 6000000,
+                  "min": 6000000,
+                  "n": 1
+                },
+                "idle_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 10000000,
+                  "median": 10000000,
+                  "min": 10000000,
+                  "n": 1
+                },
+                "image_bytes": 20000000,
+                "peak": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 12000000,
+                  "median": 12000000,
+                  "min": 12000000,
+                  "n": 1
+                },
+                "warm_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 7000000,
+                  "median": 7000000,
+                  "min": 7000000,
+                  "n": 1
+                },
+                "warm_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 11000000,
+                  "median": 11000000,
+                  "min": 11000000,
+                  "n": 1
+                }
+              },
+              "non_app_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.05,
+                "median": 0.05,
+                "min": 0.05,
+                "n": 1
+              },
+              "open": {
+                "B": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        60000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 60000000000,
+                    "total": 60000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 60000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 12000
+                }
+              },
+              "pg_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.2,
+                "median": 0.2,
+                "min": 0.2,
+                "n": 1
+              },
+              "pg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 16.666666666666668,
+                "median": 16.666666666666668,
+                "min": 16.666666666666668,
+                "n": 1
+              },
+              "placement": {
+                "flag": null,
+                "repeat_spread": null,
+                "spread": null
+              },
+              "repeats": 1,
+              "rows_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "saturation": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 24000,
+                "median": 24000,
+                "min": 24000,
+                "n": 1
+              },
+              "start_ms": {
+                "cv": 0.04,
+                "cv_flag": false,
+                "max": 26,
+                "median": 25,
+                "min": 24,
+                "n": 3
+              },
+              "statements_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "time_to_steady_s": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 5,
+                "median": 5,
+                "min": 5,
+                "n": 1
+              },
+              "wal_bytes_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "xacts_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              }
+            },
+            "W2": {
+              "app_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 158.33333333333334,
+                "median": 158.33333333333334,
+                "min": 158.33333333333334,
+                "n": 1
+              },
+              "cv_flag": false,
+              "labels": [
+                "CPU bound",
+                "preliminary",
+                "non-app share"
+              ],
+              "lg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 25.0,
+                "median": 25.0,
+                "min": 25.0,
+                "n": 1
+              },
+              "memory": {
+                "idle_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 6000000,
+                  "median": 6000000,
+                  "min": 6000000,
+                  "n": 1
+                },
+                "idle_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 10000000,
+                  "median": 10000000,
+                  "min": 10000000,
+                  "n": 1
+                },
+                "image_bytes": 20000000,
+                "peak": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 12000000,
+                  "median": 12000000,
+                  "min": 12000000,
+                  "n": 1
+                },
+                "warm_anon": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 7000000,
+                  "median": 7000000,
+                  "min": 7000000,
+                  "n": 1
+                },
+                "warm_current": {
+                  "cv": null,
+                  "cv_flag": false,
+                  "max": 11000000,
+                  "median": 11000000,
+                  "min": 11000000,
+                  "n": 1
+                }
+              },
+              "non_app_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.05,
+                "median": 0.05,
+                "min": 0.05,
+                "n": 1
+              },
+              "open": {
+                "A": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        20000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 20000000000,
+                    "total": 20000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 20000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 4000
+                },
+                "B": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        30000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 30000000000,
+                    "total": 30000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 30000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 6000
+                },
+                "C": {
+                  "histogram": {
+                    "counts": [
+                      [
+                        11169,
+                        48000
+                      ]
+                    ],
+                    "max_ns": 1000000,
+                    "sig_digits": 3,
+                    "sum_ns": 48000000000,
+                    "total": 48000,
+                    "unit": "ns"
+                  },
+                  "merged": {
+                    "max": 1.0,
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "p99": 1.0,
+                    "p999": 1.0,
+                    "samples": 48000
+                  },
+                  "p50": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "p99": {
+                    "cv": null,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 1
+                  },
+                  "target_rate": 9600
+                }
+              },
+              "pg_share": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.2,
+                "median": 0.2,
+                "min": 0.2,
+                "n": 1
+              },
+              "pg_us_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 33.333333333333336,
+                "median": 33.333333333333336,
+                "min": 33.333333333333336,
+                "n": 1
+              },
+              "placement": {
+                "flag": null,
+                "repeat_spread": null,
+                "spread": null
+              },
+              "repeats": 1,
+              "rows_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 50.0,
+                "median": 50.0,
+                "min": 50.0,
+                "n": 1
+              },
+              "saturation": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 12000,
+                "median": 12000,
+                "min": 12000,
+                "n": 1
+              },
+              "start_ms": {
+                "cv": 0.04,
+                "cv_flag": false,
+                "max": 26,
+                "median": 25,
+                "min": 24,
+                "n": 3
+              },
+              "statements_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 2.0,
+                "median": 2.0,
+                "min": 2.0,
+                "n": 1
+              },
+              "time_to_steady_s": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 5,
+                "median": 5,
+                "min": 5,
+                "n": 1
+              },
+              "wal_bytes_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 0.0,
+                "median": 0.0,
+                "min": 0.0,
+                "n": 1
+              },
+              "xacts_per_req": {
+                "cv": null,
+                "cv_flag": false,
+                "max": 1.0,
+                "median": 1.0,
+                "min": 1.0,
+                "n": 1
+              }
+            }
+          },
+          "sustainable": {
+            "result": {
+              "note": "one run",
+              "rate": 6000
+            },
+            "status": "complete",
+            "steps": [
+              {
+                "passed": true,
+                "pct": 50,
+                "rate": 6000
+              }
+            ]
+          }
+        }
+      },
+      "descriptor": {
+        "body": {
+          "cmd": [],
+          "config_sheet": "https://example.com/config",
+          "connections": 40,
+          "data_path": "idiomatic",
+          "env": {
+            "DATABASE_MAX_CONNS": "40"
+          },
+          "id": "spinup_cacheoff",
+          "image": {
+            "ref": "spinup:local"
+          },
+          "knobs": {},
+          "labels": [],
+          "middleware": "request ID, recovery, session",
+          "name": "spinup_cacheoff",
+          "reference": false,
+          "tier": 1,
+          "variant": "cacheoff",
+          "verified": true,
+          "version": {
+            "source": "https://example.com/release",
+            "value": "105622ff"
+          },
+          "workers": {
+            "1": {
+              "GOMAXPROCS": "1"
+            },
+            "2": {
+              "GOMAXPROCS": "2"
+            }
+          },
+          "workloads": [
+            "W1",
+            "W2"
+          ]
+        },
+        "sha256": "abababababababababababababababababababababababababababababababab"
+      },
+      "discarded_windows": 0,
+      "failure": null,
+      "precheck": {
+        "explain": "Index Scan",
+        "flags": {
+          "writes_each_request": false
+        },
+        "passed": true,
+        "protocol": "extended",
+        "statements": [
+          "SELECT id FROM notes"
+        ],
+        "statements_per_request": 2
+      },
+      "scaling": {
+        "W1": {
+          "efficiency": 2.0,
+          "flag": false,
+          "per_core": [
+            12000,
+            12000.0
+          ]
+        },
+        "W2": {
+          "efficiency": 2.0,
+          "flag": false,
+          "per_core": [
+            6000,
+            6000.0
+          ]
+        }
+      },
+      "seed": {},
+      "status": "ok"
+    }
+  },
+  "kind": "session",
+  "meta": {
+    "calibration": {
+      "drift_flag": false,
+      "spread": 0.02
+    },
+    "ceilings": {
+      "W1": {
+        "1": 100000,
+        "2": 180000
+      },
+      "W2": {
+        "1": 20000,
+        "2": 35000
+      },
+      "commit": "105622ff",
+      "detail": {
+        "body_bytes": {
+          "W1": 2,
+          "W2": 16400
+        },
+        "loadgen": {
+          "jitter_ms": 0.1
+        },
+        "pgbench": {
+          "tps": 20000
+        }
+      },
+      "loadgen_open_max": 60000,
+      "measured_at": "2026-11-28T11:00:00Z",
+      "schema": "fwbench-ceilings/1"
+    },
+    "finished": "2026-11-28T13:00:00Z",
+    "images": {
+      "spinup": {
+        "id": "spinup-image",
+        "proof": {
+          "passed": true
+        },
+        "size_bytes": 20000000
+      },
+      "spinup_cacheoff": {
+        "id": "spinup_cacheoff-image",
+        "proof": {
+          "passed": true
+        },
+        "size_bytes": 20000000
+      }
+    },
+    "label_notes": [
+      "cross-check: not run (ADR 12.9, follow-up F2)"
+    ],
+    "layout": {
+      "app": [
+        6,
+        7
+      ],
+      "lg": [
+        4,
+        5
+      ],
+      "pg": [
+        2,
+        3
+      ],
+      "system": [
+        0,
+        1
+      ]
+    },
+    "machine": {
+      "cores": 10,
+      "cpu": "Apple M1 Max",
+      "hostname": "secret-host",
+      "os": "macOS",
+      "ram": "64 GiB"
+    },
+    "order": {
+      "digest": "960d14ce416bbb1775e22adef4927d15acd2f5555590ea81a9b1a55f1a92ecc3",
+      "seed": "105622ff"
+    },
+    "params": {
+      "burn_s": 2,
+      "calib_session_runs": 1,
+      "calib_window_runs": 1,
+      "cool_max_s": 60,
+      "cool_min_s": 5,
+      "cool_tol": 0.03,
+      "drift_points": [
+        "end"
+      ],
+      "gate_quiet_s": 3,
+      "gate_timeout_s": 60,
+      "lg_warmup_s": 0,
+      "max_reruns": 0,
+      "pause_s": 2,
+      "quick": true,
+      "quick_window_s": 5,
+      "rate_repeats": 1,
+      "relaxed": true,
+      "repeats": 1,
+      "roles_retry_tolerance": 0.25,
+      "roles_tolerance": 0.05,
+      "sat_window_s": 5,
+      "start_samples": 3,
+      "start_warmups": 1,
+      "strict": false,
+      "sweep_pcts": [
+        40,
+        80,
+        120
+      ],
+      "sweep_window_s": 5,
+      "warmup_chunk_s": 5,
+      "warmup_compare_s": 5,
+      "warmup_max_s": 20,
+      "warmup_min_s": 10,
+      "warmup_step_s": 0
+    },
+    "pg_settings": {
+      "fsync": "on",
+      "shared_buffers": "128MB",
+      "synchronous_commit": "on"
+    },
+    "preflight": {
+      "docker": {
+        "MemTotal": 12884901888,
+        "NCPU": 10,
+        "ServerVersion": "27.4.0"
+      },
+      "relaxed": true
+    },
+    "quick": true,
+    "rates": {
+      "A": {
+        "1": 2000,
+        "2": 4000
+      },
+      "A_source": "pilot",
+      "A_suggestion": {
+        "1": 3000,
+        "2": 6000
+      }
+    },
+    "repo": {
+      "dirty": false,
+      "path": "/private/repo",
+      "sha": "105622ff105622ff105622ff105622ff105622ff"
+    },
+    "started": "2026-11-28T12:00:00Z",
+    "status": "complete",
+    "stop_reason": null
+  },
+  "plan": {
+    "phases": [
+      {
+        "name": "rate",
+        "rounds": [
+          [
+            [
+              "spinup",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ]
+          ]
+        ]
+      },
+      {
+        "name": "measured",
+        "rounds": [
+          [
+            [
+              "spinup",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ]
+          ]
+        ]
+      },
+      {
+        "name": "sustainable",
+        "rounds": [
+          [
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              2
+            ]
+          ]
+        ]
+      },
+      {
+        "name": "starts",
+        "rounds": [
+          [
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              2
+            ]
+          ]
+        ]
+      }
+    ],
+    "seed": "105622ff"
+  },
+  "retry_book": {},
+  "schema": "fwbench-result/1",
+  "sweeps": {},
+  "w3": {
+    "reason": "W3 needs a POST body option in the load generator (follow-up F1)",
+    "status": "not run"
+  }
+}
