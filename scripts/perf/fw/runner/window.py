@@ -142,6 +142,10 @@ def build(raw: dict, p, ceiling: float | None):
     if lg is None:
         checks["placement"] = True
         checks["memory"] = not container.get("oom_killed", False)
+    # A dead app has no samples after its death, so placement cannot hold. Keep the memory or app
+    # cause explicit: an OOM kill is a memory failure, not noise (design section 9, test_protocol).
+    if container.get("oom_killed") or container.get("running") is False:
+        checks["placement"] = True
     labels = rules.window_labels(facts, checks, raw["mode"], ceiling)
     if raw.get("conformance_writes") and "writes on each request" not in labels:
         labels = [label for label in rules.LABELS if label in labels or label == "writes on each request"]

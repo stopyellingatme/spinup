@@ -1,0 +1,47 @@
+{
+  "framework": "fakeapp",
+  "schema": "framework",
+  "protocol": "prepared",
+  "table": "notes",
+  "columns": {
+    "user": "user_id",
+    "title": "title",
+    "body": "body",
+    "created": "created_at",
+    "updated": "updated_at"
+  },
+  "cookie_name": "session",
+  "healthz_path": "/healthz",
+  "list_path": "/api/notes?limit=50",
+  "email_pattern": "user{n:03d}@bench.example",
+  "password": "bench-password-1",
+  "signup": {
+    "method": "POST",
+    "path": "/api/auth/register",
+    "body": {
+      "email": "{email}",
+      "password": "{password}"
+    },
+    "ok_status": [
+      200,
+      201
+    ]
+  },
+  "signin": {
+    "method": "POST",
+    "path": "/api/auth/login",
+    "body": {
+      "email": "{email}",
+      "password": "{password}"
+    },
+    "ok_status": [
+      200
+    ],
+    "user_id_path": "user.id"
+  },
+  "app_role": null,
+  "seed_env": {
+    "AUTH_RATE_LIMIT": "off"
+  },
+  "notes": "The mapping of the test app of the runner tests (fakes.py answers every call)."
+}

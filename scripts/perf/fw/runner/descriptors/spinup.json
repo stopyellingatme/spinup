@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "id": "spinup",
+  "name": "spinup",
+  "tier": 1,
+  "family": "go",
+  "data_path": "idiomatic",
+  "data_path_note": "sqlc and pgx, session decode cache on",
+  "variant": null,
+  "reference": true,
+  "workloads": [
+    "W1",
+    "W2",
+    "W3"
+  ],
+  "version": {
+    "value": "{harness_sha}",
+    "source": "https://github.com/stopyellingatme/spinup/commit/{harness_sha}"
+  },
+  "image": {
+    "build": "spinup"
+  },
+  "mapping": "spinup",
+  "seed_from": null,
+  "session_lifetime_s": 604800,
+  "port": 8080,
+  "cmd": [],
+  "migrate": [
+    "migrate",
+    "up"
+  ],
+  "env": {
+    "SPINUP_ENV": "production",
+    "LOG_LEVEL": "warn",
+    "AUTH_RATE_LIMIT": "off",
+    "PORT": "{port}",
+    "PUBLIC_ORIGIN": "http://fwbench-app:{port}",
+    "DATABASE_URL": "{database_url}"
+  },
+  "workers": {
+    "1": {
+      "GOMAXPROCS": "1"
+    },
+    "2": {
+      "GOMAXPROCS": "2"
+    }
+  },
+  "knobs": {
+    "DATABASE_MAX_CONNS": "20"
+  },
+  "connections": 20,
+  "sweep": {
+    "1": [
+      {
+        "id": "c10",
+        "connections": 10,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "10"
+        }
+      },
+      {
+        "id": "c20",
+        "connections": 20,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "20"
+        }
+      },
+      {
+        "id": "c40",
+        "connections": 40,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "40"
+        }
+      },
+      {
+        "id": "c10g",
+        "connections": 10,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "10",
+          "GOGC": "400",
+          "GOMEMLIMIT": "1536MiB"
+        }
+      },
+      {
+        "id": "c20g",
+        "connections": 20,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "20",
+          "GOGC": "400",
+          "GOMEMLIMIT": "1536MiB"
+        }
+      },
+      {
+        "id": "c40g",
+        "connections": 40,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "40",
+          "GOGC": "400",
+          "GOMEMLIMIT": "1536MiB"
+        }
+      }
+    ],
+    "2": [
+      {
+        "id": "c10",
+        "connections": 10,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "10"
+        }
+      },
+      {
+        "id": "c20",
+        "connections": 20,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "20"
+        }
+      },
+      {
+        "id": "c40",
+        "connections": 40,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "40"
+        }
+      },
+      {
+        "id": "c10g",
+        "connections": 10,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "10",
+          "GOGC": "400",
+          "GOMEMLIMIT": "1536MiB"
+        }
+      },
+      {
+        "id": "c20g",
+        "connections": 20,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "20",
+          "GOGC": "400",
+          "GOMEMLIMIT": "1536MiB"
+        }
+      },
+      {
+        "id": "c40g",
+        "connections": 40,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "40",
+          "GOGC": "400",
+          "GOMEMLIMIT": "1536MiB"
+        }
+      }
+    ]
+  },
+  "winner": null,
+  "prewarm": [
+    "notes",
+    "sessions",
+    "users"
+  ],
+  "labels": [],
+  "hash": {
+    "library": "golang.org/x/crypto/argon2",
+    "backend": "pure Go",
+    "params": "argon2id m=65536 t=3 p=4 (kit/auth/password.go defaultParams)"
+  },
+  "middleware": "the default kit production stack of the generated API",
+  "config_sheet": "docs/adr/0042-framework-comparison.md section 17",
+  "verified": true
+}
