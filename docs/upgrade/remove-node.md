@@ -97,6 +97,21 @@ These are the changes of the upgrade:
 `0008_remove_node_report` never deletes content. Git shows each move as a rename.
 If a target path exists, the codemod adds the suffix `.1`, `.2`, and so on.
 
+### The root page
+
+The upgrade writes a new `web/src/routes/+page.ts` with the default redirect:
+
+```ts
+export const load: PageLoad = async ({ parent }) => {
+	const { user } = await parent();
+	requireVerified();
+	if (user && home !== '/') redirect(303, home);
+};
+```
+
+If your old `+page.server.ts` had its own redirect, the upgrade does not copy it. No message tells you about the loss.
+Compare the new `web/src/routes/+page.ts` with `web/node-removed/src/routes/+page.server.ts`. Then move your redirect to the new file.
+
 ## Step 2: read the manual steps
 
 `0008_remove_node_report` prints one `Manual step:` line for each task that it cannot do.
@@ -213,6 +228,22 @@ A redirect works the same in `+page.ts`. The list page still calls `redirect(303
 
 A layout load moves the same way. The old `web/src/routes/+layout.server.ts` returned `locals.user`.
 The new `web/src/routes/+layout.ts` sets `export const ssr = false` and returns the result of `readSession(fetch)`.
+
+### Layout data
+
+The old `+layout.server.ts` returned `locals.user`, the flags, and the billing summary. The new root `+layout.ts` returns the same data.
+It has these keys: `user`, `flags` (module `flags`), `billing` (module `billing`), and `sessionError`.
+A `+page.ts` reads them with `await parent()`. A `+page.svelte` reads them from `data`, because page data includes the layout data.
+
+```ts
+export const load: PageLoad = async ({ parent, url }) => {
+	const { user, billing } = await parent();
+	requireUser(user, url);
+	return { plan: billing?.plan ?? null };
+};
+```
+
+`billing` is `null` when nobody is signed in or when the billing read failed.
 
 ### actions
 
@@ -355,6 +386,138 @@ Leave out the API origin. The page calls `/api/...` on its own origin.
 The reset link is `/reset/confirm#<token>` now. The token is in the URL fragment, so the browser never sends it to a server.
 Reset links that the app sent before the upgrade stop working. A user with an old link must request a new link.
 
+### A page without a form
+
+A read-only page needs no `form.ts` helper with `applyFailure`. Write one shared helper that unwraps the answer of the typed client.
+If the request does not complete, the helper throws a 503 error. If the API answers with a problem, it throws an error with the status of the answer.
+
+```ts
+// web/src/routes/things/things.ts
+import { error } from '@sveltejs/kit';
+import type { components } from '#lib/api/schema';
+
+type Problem = components['schemas']['Problem'];
+type Result<T> = { data?: T; error?: unknown; response: Response };
+
+export const THINGS_DEP = 'app:things';
+
+export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
+	const result = await call.catch((err: unknown): never => {
+		console.error('things: the read failed:', err);
+		error(503, 'The server did not answer. Check the connection and try again.');
+	});
+	if (result.data !== undefined) return result.data;
+	const problem = result.error as Problem | undefined;
+	error(result.response.status, problem?.detail ?? problem?.title ?? `The API returned status ${result.response.status}.`);
+}
+```
+
+The load calls the helper:
+
+```ts
+// web/src/routes/things/+page.ts
+import { requireUser } from '#lib/auth.js';
+import { api } from '#lib/api/client.js';
+import { observedFetch } from '#lib/session-watch.js';
+import { THINGS_DEP, unwrap } from './things';
+import type { PageLoad } from './$types';
+
+export const load: PageLoad = async ({ fetch, parent, url, depends }) => {
+	depends(THINGS_DEP);
+	const { user } = await parent();
+	requireUser(user, url);
+	return { things: await unwrap(api.GET('/api/things', { fetch: observedFetch(fetch) })) };
+};
+```
+
+The `catch` handles a transport failure (the network is down or the server is gone). Without it, the page shows a raw `TypeError` and not an error page.
+
+### Typed client or raw fetch
+
+Use the typed client `api` of `#lib/api/client.js` for an endpoint that is in `openapi/bundle.gen.yaml`. It checks the path, the body, and the answer at build time.
+The client has no `baseUrl`. It works with `fetch: observedFetch(fetch)` and with the `fetch` of a load.
+
+Use a raw `fetch` with a result type when you need control that the client does not give.
+The helpers `apikeys.ts` and `billing.ts` do this. They map each failure to one result, `{ ok: true, data }` or `{ ok: false, status, errors }`, so a page never handles an exception.
+Wrap the `fetch` in these helpers with `observedFetch` too.
+
+### A select with a bound state
+
+A server form sent the first option of a `<select>`. In the browser, `bind:value` on `$state('')` shows no option and sends an empty value.
+Keep the choice as `undefined` and derive the default from the first option:
+
+```svelte
+<script lang="ts">
+	const options = [
+		{ value: 'read', label: 'read' },
+		{ value: 'write', label: 'write' }
+	];
+	let choice: string | undefined = $state();
+	const scope = $derived(choice ?? options[0].value);
+</script>
+
+<select name="scope" value={scope} onchange={(event) => (choice = event.currentTarget.value)}>
+	{#each options as option (option.value)}
+		<option value={option.value}>{option.label}</option>
+	{/each}
+</select>
+```
+
+Send `scope`, not `choice`. The select shows the first option, and the request carries its value.
+
+### A nullable state in a template closure
+
+`svelte-check` reports an error for `copy(created.secret)` in an `onclick` when `created` is `$state<Created | null>(null)`.
+TypeScript does not keep the narrowing of `{#if created}` inside a closure. Copy the value in `{@const}`:
+
+```svelte
+{#if created}
+	{@const secret = created.secret}
+	<button type="button" onclick={() => copy(secret)}>Copy</button>
+{/if}
+```
+
+### Test a load
+
+A `+page.ts` load is a plain function. Call it with a fake event. Mock `observedFetch` and the typed client, and give `parent` the layout data.
+
+```ts
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { load } from './+page';
+
+const mocks = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('#lib/session-watch.js', () => ({ observedFetch: (fetch: typeof globalThis.fetch) => fetch }));
+vi.mock('#lib/api/client.js', () => ({ api: { GET: mocks.get } }));
+
+type Event = Parameters<typeof load>[0];
+const ada = { id: 1, email: 'ada@example.com', role: 'staff' };
+
+function event(user: typeof ada | null): Event {
+	return {
+		fetch: vi.fn(),
+		parent: async () => ({ user }),
+		url: new URL('http://localhost/things'),
+		depends: vi.fn()
+	} as unknown as Event;
+}
+
+describe('things load', () => {
+	beforeEach(() => mocks.get.mockReset());
+
+	it('returns the things of a signed-in user', async () => {
+		mocks.get.mockResolvedValue({ data: [{ id: 1 }], response: new Response() });
+		await expect(load(event(ada))).resolves.toEqual({ things: [{ id: 1 }] });
+	});
+
+	it('sends a signed-out visitor to sign-in', async () => {
+		await expect(load(event(null))).rejects.toMatchObject({ status: 303 });
+		expect(mocks.get).not.toHaveBeenCalled();
+	});
+});
+```
+
+`requireUser` throws the redirect, so the test uses `rejects`. Put the test next to the load, in `web/src/routes/things/`.
+
 ## Step 5: run the checks
 
 Run these commands after the merge.
@@ -373,7 +536,8 @@ $ spinup build
 ```
 
 `bun install --frozen-lockfile` can run on top of the old `node_modules`.
-If `web/node-removed/` holds a test file (`*.test.ts`), `bun --bun run test` also runs that file, and the file fails. Delete the old test files in `web/node-removed/` first.
+The test run, `bun --bun run check`, and the TypeScript configuration all skip `web/node-removed/`. A test file in that directory does not run.
+An app from an older template can lack this rule. If `bun --bun run test` runs a file of `web/node-removed/`, the 3-way merge of `web/vite.config.js` is not finished. Take the `exclude` list of the new template.
 
 Migrate each database once. The first run moves the rows of the module migrations to their own version table.
 
