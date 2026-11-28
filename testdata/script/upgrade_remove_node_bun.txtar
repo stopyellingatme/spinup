@@ -33,12 +33,13 @@ stdout '^Migration 0008_remove_node_report: move deploy/Dockerfile.web to web/no
 stdout '^Migration 0008_remove_node_report: move web/src/hooks.server.ts to web/node-removed/src/hooks.server.ts$'
 stdout '^Migration 0008_remove_node_report: move web/src/lib/server/auth.ts to web/node-removed/src/lib/server/auth.ts$'
 stdout '^Migration 0008_remove_node_report: move web/src/routes/todos/\+page.server.ts to web/node-removed/src/routes/todos/\+page.server.ts$'
-stdout '^Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force \(or spinup g page \.\.\. --force\)$'
+stdout '^Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force$'
 stdout '^Manual step: port web/node-removed/src/hooks.server.ts to a \+page.ts load or a client call \(see docs/upgrade/remove-node.md, "hooks"\)$'
 stdout '^Manual step: port web/node-removed/src/lib/server/auth.ts to a \+page.ts load or a client call \(see docs/upgrade/remove-node.md, "server-only module"\)$'
 stdout '^Manual step: move your changes of web/node-removed/deploy/Dockerfile.web to deploy/Dockerfile.api \(see docs/upgrade/remove-node.md, "deploy"\)$'
 stdout '^Manual step: delete web/node-removed/ when the app works. The doctor check web-server-files reports it until then.$'
 ! stdout 'Manual step: remove .* from web/package.json'
+! stdout 'Migration 0008_remove_node_report: .*: Manual step'
 stdout 'git merge spinup/upgrade-'
 
 # The upgrade worktree holds the result. The app itself is unchanged until git merge.
@@ -123,11 +124,12 @@ func main() {
  files["web/src/hooks.server.ts"] = map[string]any{"class": "managed", "template": "web/files/web/src/hooks.server.ts.tmpl", "hash": hash("export const handle = 1;\n"), "mode": "0644"}
  write("deploy/Dockerfile.web", "FROM node:24-alpine\n# edited\n")
  files["deploy/Dockerfile.web"] = map[string]any{"class": "managed", "template": "deploy/files/deploy/Dockerfile.web.tmpl", "hash": hash("FROM node:24-alpine\n"), "mode": "0644"}
- // A route of spinup g resource todo, with a server page that the lock does not track.
+ // A route of spinup g resource todo, with a server page that the lock tracks with its hash.
  page := "<h1>todos</h1>\n"
  write("web/src/routes/todos/+page.svelte", page)
  files["web/src/routes/todos/+page.svelte"] = map[string]any{"class": "scaffold", "template": "gen/resource", "hash": hash(page), "mode": "0644"}
  write("web/src/routes/todos/+page.server.ts", "export const load = async () => ({ todos: [] });\n")
+ files["web/src/routes/todos/+page.server.ts"] = map[string]any{"class": "scaffold", "template": "gen/resource", "hash": hash("export const load = async () => ({ todos: [] });\n"), "mode": "0644"}
  write("web/src/lib/server/auth.ts", "export const secret = 'server only';\n")
  data, err = json.MarshalIndent(lock, "", "  ")
  if err != nil { panic(err) }

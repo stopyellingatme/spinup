@@ -44,12 +44,13 @@ stdout '^Manual step: move the overrides of web/node-removed/pnpm-workspace.yaml
 stdout '^Migration 0008_remove_node_report: move web/src/hooks.server.ts to web/node-removed/src/hooks.server.ts$'
 stdout '^Migration 0008_remove_node_report: move web/src/lib/server/auth.ts to web/node-removed/src/lib/server/auth.ts$'
 stdout '^Migration 0008_remove_node_report: move web/src/routes/todos/\+page.server.ts to web/node-removed/src/routes/todos/\+page.server.ts$'
-stdout '^Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force \(or spinup g page \.\.\. --force\)$'
+stdout '^Manual step: regenerate the pages of web/src/routes/todos: spinup g resource todos <fields> --pages-only --force$'
 stdout '^Manual step: port web/node-removed/src/hooks.server.ts to a \+page.ts load or a client call \(see docs/upgrade/remove-node.md, "hooks"\)$'
 stdout '^Manual step: port web/node-removed/src/lib/server/auth.ts to a \+page.ts load or a client call \(see docs/upgrade/remove-node.md, "server-only module"\)$'
 stdout '^Manual step: move your changes of web/node-removed/deploy/Dockerfile.web to deploy/Dockerfile.api \(see docs/upgrade/remove-node.md, "deploy"\)$'
 stdout '^Manual step: delete web/node-removed/ when the app works. The doctor check web-server-files reports it until then.$'
 ! stdout 'Manual step: remove .* from web/package.json'
+! stdout 'Migration 0008_remove_node_report: .*: Manual step'
 stdout 'git merge spinup/upgrade-'
 grep '^install --lockfile-only --offline$' $WORK/stub/install.log
 ! exists $WORK/stub/node.log
