@@ -14,9 +14,9 @@ import (
 const RemoveNodeID = "0007_remove_node"
 
 // RemoveNodeSince is the template version that removes Node mode, pnpm, and the web
-// container. The codemods 0007 and 0008 run when an upgrade crosses it. The value is a
-// placeholder until the main loop sets the commit count of the release (ADR 0041 section 13.1).
-const RemoveNodeSince = "0.1.0-alpha.1300"
+// container. The codemods 0007 and 0008 run when an upgrade crosses it. The value is the
+// commit count of the change that set it (ADR 0041 section 13.1).
+const RemoveNodeSince = "0.1.0-alpha.1207"
 
 // removedNodeAnswers are the answers that ADR 0041 removed, in the order of the printed lines.
 var removedNodeAnswers = []string{"frontend_mode", "package_manager"}
