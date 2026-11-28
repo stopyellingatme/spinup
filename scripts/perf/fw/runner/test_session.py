@@ -85,6 +85,12 @@ class QuickSessionTest(unittest.TestCase):
             self.assertIn("W2", core["summary"])
         self.assertEqual(res["w3"]["status"], "run")
         self.assertIn("run_b", res["w3"]["frameworks"]["fakeapp"]["2"])
+        self.assertEqual(res["w3"]["frameworks"]["fakeapp"]["2"]["seed_env"], {"AUTH_RATE_LIMIT": "off"})
+        w3_starts = [c for c in st["calls"] if c[:1] == ["run"] and "fwbench-app" in c and "--memory=4g" in c]
+        self.assertTrue(w3_starts)
+        self.assertTrue(all("AUTH_RATE_LIMIT=off" in c for c in w3_starts))
+        measured = [c for c in st["calls"] if c[:1] == ["run"] and "fwbench-app" in c and "--memory=2g" in c]
+        self.assertFalse(any("AUTH_RATE_LIMIT=off" in c for c in measured[1:]), "only the seed and W3 turn it off")
         text = fwreport.build(res)
         self.assertIn("| Framework |", text)
         signin = text.split("## Sign-in tables", 1)[1].split("## ", 1)[0]

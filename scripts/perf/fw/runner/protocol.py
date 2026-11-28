@@ -563,8 +563,11 @@ class Protocol:
         body_file = f"{DATA_MOUNT}/{d['id']}/w3-body.json"
         self.restore(d)
         cpus = rules.app_cpus(self.layout.app, cores, 0)
+        # W3 measures the sign-in, so the sign-in rate limit must be off as in the seed: the W3
+        # container also gets the seed_env of the mapping. Else the load gets 429 answers.
+        seed_env = {k: str(v) for k, v in (m.get("seed_env") or {}).items()}
         try:
-            c = self.start(d, cpus, self.app_env(d, cores), memory=W3_MEMORY)
+            c = self.start(d, cpus, self.app_env(d, cores, extra=seed_env), memory=W3_MEMORY)
         except HarnessError as err:
             self.topo.stop_app()
             return {"status": "failed", "reason": f"the app did not start: {err.what}"}
@@ -587,7 +590,7 @@ class Protocol:
         lg = rec.get("lg") or {}
         rps = lg.get("rps")
         cpu_s = rec["facts"].get("app_us_per_req")
-        return {"status": "run", "app_cpus": cpus, "memory": W3_MEMORY, "run_a": run_a,
+        return {"status": "run", "app_cpus": cpus, "memory": W3_MEMORY, "seed_env": seed_env, "run_a": run_a,
                 "run_b": {"connections": W3_CONNECTIONS, "length_s": w["length_s"], "signins_per_s": rps,
                           "app_cpu_s_per_signin": cpu_s / 1e6 if cpu_s is not None else None,
                           "errors": lg.get("errors"), "window": rec},
