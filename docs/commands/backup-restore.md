@@ -184,7 +184,7 @@ The error tells you the state of the app and the exact commands to run.
 These rules apply:
 
 - If the live database is untouched, the command restarts PostgreSQL and the live color for you.
-- If the database could have changed, the command keeps the app stopped. The error says `api and web are STOPPED`.
+- If the database could have changed, the command keeps the app stopped. The error says `The api containers are STOPPED`.
 - A failed pgBackRest restore can leave PostgreSQL stopped with a partly restored database. Inspect it before you start any service.
 - If a safety backup exists, the error prints its label and the command that restores it.
 

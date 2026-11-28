@@ -13,18 +13,18 @@ import (
 func TestTransportSSHSkipsPresentImages(t *testing.T) {
 	t.Parallel()
 	local, vm := &runexec.Fake{}, &remote.Fake{}
-	refs := []string{"todo-api:r", "todo-web:r"}
+	refs := []string{"todo-api:r", "todo-ocr:r"}
 	local.Expect("docker", append([]string{"image", "inspect", "--format", "{{.Id}} " + imageFingerprint}, refs...)...).Return("sha256:a linux/amd64 [\"sha256:1\"]\nsha256:w linux/amd64 [\"sha256:2\"]\n", "", 0)
 	// The containerd image store reports other IDs. The fingerprints match.
 	vm.Expect(append([]string{"docker", "image", "inspect", "--format", imageFingerprint}, refs...)...).Return("linux/amd64 [\"sha256:1\"]\nlinux/amd64 [\"sha256:2\"]\n", "", 0)
 	var out bytes.Buffer
-	images, err := transporter{exec: local, vm: vm, out: &out}.transport(context.Background(), TransportSSH, []Image{{Service: "api", Tag: refs[0]}, {Service: "web", Tag: refs[1]}})
+	images, err := transporter{exec: local, vm: vm, out: &out}.transport(context.Background(), TransportSSH, []Image{{Service: "api", Tag: refs[0]}, {Service: "ocr", Tag: refs[1]}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	local.AssertDone(t)
 	vm.AssertDone(t)
-	if images[1].Ref != "todo-web:r" || images[1].ID != "sha256:w" || !strings.Contains(out.String(), "already has") {
+	if images[1].Ref != "todo-ocr:r" || images[1].ID != "sha256:w" || !strings.Contains(out.String(), "already has") {
 		t.Fatalf("images = %#v, out = %s", images, out.String())
 	}
 }

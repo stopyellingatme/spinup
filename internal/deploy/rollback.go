@@ -63,6 +63,21 @@ func rollbackTarget(entries []ReleaseEntry, current, to string) (string, error) 
 	return "", errors.New("cannot select a rollback release: no matching previous release\nTry: run spinup releases list and pass --to <release-id>")
 }
 
+// webReleaseError refuses a rollback to a release that has a web container (ADR 0041 §15.2).
+type webReleaseError struct{ release string }
+
+func (e *webReleaseError) Error() string {
+	return "cannot roll back to release " + e.release + ": it has a web container, and this app no longer runs one\nTry: deploy the previous source with the old spinup binary, or deploy a new release with spinup deploy"
+}
+
+// refuseWebRelease fails for a release snapshot that holds a web image (ADR 0041 §15.2).
+func refuseWebRelease(snap *rollbackSnapshot) error {
+	if slices.ContainsFunc(snap.Images, func(i Image) bool { return i.Service == "web" }) {
+		return &webReleaseError{release: snap.Release.Release}
+	}
+	return nil
+}
+
 // Rollback switches to a stored release, tests it, and moves current under the deploy lock.
 // It never runs migrations or restores the database.
 func Rollback(ctx context.Context, o RollbackOptions, d Deps) (err error) {
@@ -102,6 +117,11 @@ func Rollback(ctx context.Context, o RollbackOptions, d Deps) (err error) {
 			return err
 		}
 		if err := run(); err != nil {
+			var refused *webReleaseError
+			if errors.As(err, &refused) {
+				// The guard error has its own Try line. Nothing changed on the VM.
+				return errors.Join(err, journal.Fail(context.WithoutCancel(ctx), name, err))
+			}
 			return errors.Join(fmt.Errorf("rollback failed at %s: %w\nTry: inspect spinup deploy status before retrying rollback", name, err), journal.Fail(context.WithoutCancel(ctx), name, err))
 		}
 		return journal.Done(ctx, name, "")
@@ -137,7 +157,9 @@ func Rollback(ctx context.Context, o RollbackOptions, d Deps) (err error) {
 		if len(snap.GitSHA) < 12 || !ValidReleaseID(snap.Release.Release) || (snap.Color != Blue && snap.Color != Green) {
 			return errors.New("the target snapshot has invalid build metadata")
 		}
-		return nil
+		// A release from before ADR 0041 has a web container. Its api binary does not serve
+		// the SPA, and the Caddyfile has no route to web, so refuse before any change (§15.2).
+		return refuseWebRelease(snap)
 	}); err != nil {
 		return err
 	}
@@ -158,10 +180,9 @@ func Rollback(ctx context.Context, o RollbackOptions, d Deps) (err error) {
 	}); err != nil {
 		return err
 	}
-	web := slices.ContainsFunc(snap.Images, func(i Image) bool { return i.Service == "web" })
 	if err := step("switch", func() error {
 		// The record of the target release gives its sidecar services and its Compose files.
-		switchErr := Switch(ctx, vm, SwitchOptions{App: app, ReleaseDir: dir, Color: color, Services: ColorServices(web, snap.Services), ComposeFiles: ColorComposeFiles(snap.Services), HealthTimeout: o.HealthTimeout, Out: o.Out, Now: d.Now, Sleep: d.Sleep})
+		switchErr := Switch(ctx, vm, SwitchOptions{App: app, ReleaseDir: dir, Color: color, Services: ColorServices(snap.Services), ComposeFiles: ColorComposeFiles(snap.Services), HealthTimeout: o.HealthTimeout, Out: o.Out, Now: d.Now, Sleep: d.Sleep})
 		if switchErr != nil {
 			cleanup := context.WithoutCancel(ctx)
 			upstream, readErr := ReadUpstream(cleanup, vm, app)
@@ -182,7 +203,7 @@ func Rollback(ctx context.Context, o RollbackOptions, d Deps) (err error) {
 		if err != nil {
 			return err
 		}
-		f := flow{o: o.Options, d: d, l: &local{app: app, env: env, origin: origin, sha: snap.GitSHA, web: web}, vm: vm, color: color, out: o.Out}
+		f := flow{o: o.Options, d: d, l: &local{app: app, env: env, origin: origin, sha: snap.GitSHA}, vm: vm, color: color, out: o.Out}
 		_, err = f.smoke(ctx)
 		return err
 	}); err != nil {

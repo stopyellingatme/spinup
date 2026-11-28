@@ -838,7 +838,7 @@ func (f *flow) doSwitch(ctx context.Context) (string, error) {
 	sidecars := f.releaseServices()
 	err := Switch(ctx, f.vm, SwitchOptions{
 		App: f.l.app, ReleaseDir: f.releaseDir(), Color: f.color,
-		Services: ColorServices(f.l.web, sidecars), ComposeFiles: ColorComposeFiles(sidecars),
+		Services: ColorServices(sidecars), ComposeFiles: ColorComposeFiles(sidecars),
 		HealthTimeout: f.o.HealthTimeout, NoAutoRollback: f.o.NoAutoRollback, Redact: f.redact,
 		Out: f.out, Now: f.d.Now, Sleep: f.d.Sleep,
 		Reconnect: func(ctx context.Context) (remote.Runner, error) {
@@ -900,33 +900,18 @@ func smokeError(err error) error {
 	return fmt.Errorf("the smoke test failed after the switch, and the new release is live: %w\nTry: run spinup rollback, or correct the problem and run spinup deploy --resume", err)
 }
 
-// version reads /version of the new release. An API-only app serves it on the public URL.
-// A full app routes / to web, so the check asks the API of the new color through the Caddy container.
+// version reads /version of the new release on the public URL. The api serves the SPA and
+// /version, so Caddy routes both to the new color (ADR 0041 §15).
 func (f *flow) version(ctx context.Context) ([]byte, string, error) {
-	if !f.l.web {
-		url := f.l.origin + "/version"
-		status, body, err := f.d.HTTPGet(ctx, url)
-		if err != nil {
-			return nil, url, fmt.Errorf("GET %s: %w", url, err)
-		}
-		if status != 200 {
-			return nil, url, fmt.Errorf("GET %s answered %d", url, status)
-		}
-		return body, url, nil
-	}
-	caddy, err := listContainers(ctx, f.vm, f.redact, f.l.app, "caddy")
+	url := f.l.origin + "/version"
+	status, body, err := f.d.HTTPGet(ctx, url)
 	if err != nil {
-		return nil, "", err
+		return nil, url, fmt.Errorf("GET %s: %w", url, err)
 	}
-	if len(caddy) == 0 {
-		return nil, "", errors.New("the Caddy container is not running")
+	if status != 200 {
+		return nil, url, fmt.Errorf("GET %s answered %d", url, status)
 	}
-	url := "http://api-" + f.color + ":8080/version"
-	result, err := f.cmd(ctx, false, "docker", "exec", caddy[0], "wget", "-q", "-T", "5", "-O", "-", url)
-	if err != nil {
-		return nil, url, fmt.Errorf("GET %s from Caddy: %w", url, err)
-	}
-	return result.Stdout, url, nil
+	return body, url, nil
 }
 
 func (f *flow) retry(ctx context.Context, check func() error) error {

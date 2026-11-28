@@ -25,7 +25,7 @@ func TestUploaderKeepsPathsThatHoldASecretValue(t *testing.T) {
 	for _, caller := range []string{"deploy upload", "secrets push"} {
 		t.Run(caller, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.decrypted = maps.Clone(testSecrets)
 			x.decrypted["BUCKET"] = "todo"
 			x.decrypted["SECRET_NAME"] = "DATABASE_URL"

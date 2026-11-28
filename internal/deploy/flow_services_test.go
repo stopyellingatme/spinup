@@ -82,7 +82,7 @@ func (x *fx) expectFirstDeploy(afterGit, transport func()) {
 	x.expectSwitch(string(PlaceholderUpstream), Blue, false)
 	x.journal(1)
 	x.journal(1) // smoke
-	x.expectSmoke(Blue)
+	x.expectSmoke()
 	x.journal(1)
 	x.journal(1) // record
 	x.expectRecord("", testRelease+"\n")
@@ -136,7 +136,7 @@ func (x *fx) uploaded(path string) bool {
 // TestFlowServicesSSHFirstDeploy deploys an app with one sidecar service over ssh.
 func TestFlowServicesSSHFirstDeploy(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	withService(t, x, true)
 	api, ocr := "todo-api:"+testRelease, "todo-ocr:"+testRelease
 	x.expectFirstDeploy(nil, func() { x.expectSSHTransport(api, ocr) })
@@ -177,7 +177,7 @@ func TestFlowServicesSSHFirstDeploy(t *testing.T) {
 	if strings.Contains(got, "OTEL_") {
 		t.Errorf("compose.services.yml has OTel variables without the monitoring module:\n%s", got)
 	}
-	// The .env file of api and web does not change. The jobs module adds WORKER_REPLICAS.
+	// The .env file of api does not change. The jobs module adds WORKER_REPLICAS.
 	wantEnv := strings.Replace(noServiceEnv, "POSTGRES_CPUS=", "WORKER_REPLICAS=3\nPOSTGRES_CPUS=", 1)
 	if env := string(x.upload(testRelDir + "/.env")); env != wantEnv {
 		t.Fatalf(".env =\n%s\nwant\n%s", env, wantEnv)
@@ -196,15 +196,14 @@ func TestFlowServicesSSHFirstDeploy(t *testing.T) {
 	x.assertNoSecrets()
 }
 
-// TestFlowServicesRegistry deploys a full app with a sidecar service through a registry.
+// TestFlowServicesRegistry deploys an app with a sidecar service through a registry.
 func TestFlowServicesRegistry(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, true, "registry")
+	x := newFx(t, "registry")
 	withService(t, x, false)
 	ocr := "ghcr.io/acme/todo-ocr@" + digestOCR
 	x.expectFirstDeploy(nil, func() {
 		x.ok("docker", "pull", "--quiet", "ghcr.io/acme/todo-api@"+digestAPI)
-		x.ok("docker", "pull", "--quiet", "ghcr.io/acme/todo-web@"+digestWeb)
 		x.ok("docker", "pull", "--quiet", ocr)
 	})
 	if err := x.run(); err != nil {
@@ -212,7 +211,7 @@ func TestFlowServicesRegistry(t *testing.T) {
 	}
 	x.vm.AssertDone(t)
 	x.exec.AssertDone(t)
-	if !x.built[0].Push || !reflect.DeepEqual(x.built[0].Targets, []string{"api", "web", "ocr"}) {
+	if !x.built[0].Push || !reflect.DeepEqual(x.built[0].Targets, []string{"api", "ocr"}) {
 		t.Fatalf("build = %#v", x.built)
 	}
 	file := string(x.upload(testRelDir + "/" + ServicesComposeFile))
@@ -224,7 +223,7 @@ func TestFlowServicesRegistry(t *testing.T) {
 		t.Fatalf("release = %#v", rel)
 	}
 	env := string(x.upload(testRelDir + "/.env"))
-	if strings.Contains(env, "OCR") || !strings.Contains(env, "WEB_IMAGE=ghcr.io/acme/todo-web@"+digestWeb+"\n") {
+	if strings.Contains(env, "OCR") || strings.Contains(env, "WEB_") || !strings.Contains(env, "API_IMAGE=ghcr.io/acme/todo-api@"+digestAPI+"\n") {
 		t.Fatalf(".env =\n%s", env)
 	}
 	x.assertNoSecrets()
@@ -235,7 +234,7 @@ func TestFlowServicesSkipBuild(t *testing.T) {
 	t.Parallel()
 	t.Run("ssh latest tag", func(t *testing.T) {
 		t.Parallel()
-		x := newFx(t, false, "")
+		x := newFx(t, "")
 		withService(t, x, false)
 		x.o.SkipBuild = true
 		api, ocr := "todo-api:"+testRelease, "todo-ocr:"+testRelease
@@ -256,7 +255,7 @@ func TestFlowServicesSkipBuild(t *testing.T) {
 	})
 	t.Run("registry tag", func(t *testing.T) {
 		t.Parallel()
-		x := newFx(t, false, "registry")
+		x := newFx(t, "registry")
 		withService(t, x, false)
 		x.o.SkipBuild, x.o.Tag = true, testRelease
 		x.expectFirstDeploy(nil, func() {
@@ -313,7 +312,7 @@ func serviceImages() []Image {
 // TestFlowServicesHealthFailureRollsBack stops the new color when a service replica is not ready.
 func TestFlowServicesHealthFailureRollsBack(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	withService(t, x, false)
 	x.o.Resume = true
 	x.expectLocalGit()
@@ -360,7 +359,7 @@ func TestFlowServicesHealthFailureRollsBack(t *testing.T) {
 // compose.services.yml from the images of the journal.
 func TestFlowServicesResume(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	withService(t, x, false)
 	x.o.Resume = true
 	x.expectLocalGit()
@@ -380,7 +379,7 @@ func TestFlowServicesResume(t *testing.T) {
 	x.expectSwitch(string(PlaceholderUpstream), Blue, false)
 	x.journal(1)
 	x.journal(1)
-	x.expectSmoke(Blue)
+	x.expectSmoke()
 	x.journal(1)
 	x.journal(1)
 	x.expectRecord("", testRelease+"\n")
@@ -408,7 +407,7 @@ func TestFlowServicesResume(t *testing.T) {
 // the upload, also when spinup.toml no longer declares them.
 func TestFlowServicesResumeFollowsRecord(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.svc = true // spinup.toml has no service. Only the record of the release has one.
 	x.o.Resume = true
 	x.expectLocalGit()
@@ -421,7 +420,7 @@ func TestFlowServicesResumeFollowsRecord(t *testing.T) {
 	x.expectSwitch(string(PlaceholderUpstream), Blue, false)
 	x.journal(1)
 	x.journal(1)
-	x.expectSmoke(Blue)
+	x.expectSmoke()
 	x.journal(1)
 	x.journal(1)
 	x.expectRecord("", testRelease+"\n")
@@ -441,7 +440,7 @@ func TestFlowServicesResumeFollowsRecord(t *testing.T) {
 // TestRollbackToReleaseWithService uses the services and Compose files of the target release.
 func TestRollbackToReleaseWithService(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	x.svc = true // The record of the target release, not spinup.toml, selects the service.
 	currentID := "20261015T090000Z-abcdef012345"
 	current := rollbackSnapshot{Release: Release{Release: currentID, Color: Green, MigrationVersion: "2"}}
@@ -489,7 +488,7 @@ func TestRollbackToReleaseWithService(t *testing.T) {
 // also with a stray deploy/compose.services.yml: the same files, .env, and Compose argv.
 func TestFlowNoServicesUnchanged(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	writeTree(t, x.root, map[string]string{"deploy/compose.services.yml": "services: {}\n"})
 	x.expectFirstDeploy(nil, func() { x.expectSSHTransport("todo-api:" + testRelease) })
 	if err := x.run(); err != nil {
@@ -519,7 +518,7 @@ func TestFlowNoServicesUnchanged(t *testing.T) {
 // TestFlowServicesPlan lists the service image and compose.services.yml without a change.
 func TestFlowServicesPlan(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	withService(t, x, false)
 	x.o.Plan = true
 	x.expectLocalGit()
@@ -546,13 +545,13 @@ func TestFlowServicesPlan(t *testing.T) {
 
 func TestColorServicesAndFiles(t *testing.T) {
 	t.Parallel()
-	got := ColorServices(true, []ReleaseService{ocrRecord, {Name: "tts", Port: 7000, Health: "/healthz"}})
-	want := []Service{{"api", 8080, "/readyz"}, {"web", 3000, "/healthz"}, {"ocr", 9000, "/health/ready"}, {"tts", 7000, "/healthz"}}
+	got := ColorServices([]ReleaseService{ocrRecord, {Name: "tts", Port: 7000, Health: "/healthz"}})
+	want := []Service{{"api", 8080, "/readyz"}, {"ocr", 9000, "/health/ready"}, {"tts", 7000, "/healthz"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ColorServices = %v", got)
 	}
-	if got := ColorServices(false, nil); !reflect.DeepEqual(got, want[:1]) {
-		t.Fatalf("ColorServices(false, nil) = %v", got)
+	if got := ColorServices(nil); !reflect.DeepEqual(got, want[:1]) {
+		t.Fatalf("ColorServices(nil) = %v", got)
 	}
 	if got := ColorComposeFiles(nil); !reflect.DeepEqual(got, []string{"compose.yml"}) {
 		t.Fatalf("files = %v", got)

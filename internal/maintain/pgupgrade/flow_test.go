@@ -460,3 +460,42 @@ func TestUpgradeTo17UsesSameVolume(t *testing.T) {
 	}
 	f.AssertDone(t)
 }
+
+// TestRecoveryRestartHasNoWeb checks that the restart of the live color after a failed check
+// starts only api, also for an app with the web pack (ADR 0041 §9).
+func TestRecoveryRestartHasNoWeb(t *testing.T) {
+	t.Parallel()
+	o, f, _ := fixture(t)
+	l := manifest.New()
+	l.Packs = []string{"base", "api", "web"}
+	if err := l.Save(filepath.Join(o.Dir, "spinup.lock")); err != nil {
+		t.Fatal(err)
+	}
+	lock(f)
+	inspect(f, "17.11", "/var/lib/postgresql/data/pgdata")
+	beforeCheck(f, "demo-pg-upgrade:17-18")
+	f.Expect("docker", "run", "--rm").Fail(errors.New("extension missing"))
+	f.Expect("docker", "run", "--rm")           // remove the owned target directory
+	f.Expect("docker", "compose", "-p", "demo") // restart postgres
+	f.Expect("cat", release+"/release.json").Return(`{"color":"blue"}`, "", 0)
+	f.Expect("docker", "compose", "-p", "demo-blue") // restart live color
+	f.Expect("docker", "rm", "demo-pg-recovery-17-11")
+	f.Expect("sh", "-ec") // release recovery directory
+	f.Expect("sh", "-c")  // release lock
+	if err := Run(context.Background(), o, pg.Deps{Remote: f}); err == nil {
+		t.Fatal("expected the check failure")
+	}
+	f.AssertDone(t)
+	var restarts int
+	for _, c := range f.Calls() {
+		if slices.Contains(c.Argv, "demo-blue") && slices.Contains(c.Argv, "start") {
+			restarts++
+			if c.Argv[len(c.Argv)-1] != "api" || slices.Contains(c.Argv, "web") {
+				t.Fatal("restart argv:", c.Argv)
+			}
+		}
+	}
+	if restarts != 1 {
+		t.Fatalf("restarts = %d", restarts)
+	}
+}

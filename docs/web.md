@@ -57,9 +57,7 @@ Do not edit these files. `spinup upgrade` writes them again.
 | `web/tsconfig.json` | The TypeScript settings |
 | `web/pnpm-workspace.yaml` | The pnpm settings and the list of allowed build scripts |
 | `web/src/lib/nav.gen.ts` | The sidebar links ([details below](#the-sidebar-and-the-home-page)) |
-| `web/src/routes/healthz/+server.ts` | The health check of the web container |
 | `web/playwright.config.ts` | The browser test settings |
-| `deploy/Dockerfile.web` | The production image |
 
 {: .note }
 SvelteKit 3 has no `svelte.config.js`. The SvelteKit options are in `web/vite.config.js`.

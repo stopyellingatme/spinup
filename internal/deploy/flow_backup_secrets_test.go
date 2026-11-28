@@ -58,7 +58,7 @@ func TestBackupSecretsPreflight(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			backupFixture(t, x, tc.backend, tc.repoType)
 			x.o.SkipBackup = tc.skip
 			for _, name := range backupStorageNames {
@@ -101,7 +101,7 @@ func TestBackupSecretsPreflightOtherBackends(t *testing.T) {
 	} {
 		t.Run(tc.backend+"/"+tc.repoType+"/"+tc.override, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			backupFixture(t, x, tc.backend, tc.repoType)
 			if tc.backend == "pgbackrest" {
 				x.decrypted["PGBACKREST_REPO1_CIPHER_PASS"] = "cipher-value"
@@ -141,7 +141,7 @@ func TestBackupSecretsAuthenticationAndCipher(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			backupFixture(t, x, "pgbackrest", "s3")
 			writeTree(t, x.root, map[string]string{"deploy/pgbackrest/pgbackrest.conf": "[global]\nrepo1-type=s3\n" + tc.config})
 			for _, name := range backupStorageNames[1:4] {
@@ -168,7 +168,7 @@ func TestBackupHooksSkipBeforeSecretUpload(t *testing.T) {
 	for _, first := range []bool{true, false} {
 		t.Run(map[bool]string{true: "no recorded release with running postgres", false: "changed storage secrets"}[first], func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			backupFixture(t, x, "pgbackrest", "s3")
 			for _, name := range backupStorageNames {
 				x.decrypted[name] = "new-storage-value"
@@ -216,7 +216,7 @@ func TestBackupSecretsRestartPostgres(t *testing.T) {
 	for _, change := range []string{"first deploy", "unknown existing deployment", "added", "changed", "removed", "unchanged", "unrelated", "unhealthy restart"} {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			backupFixture(t, x, "pgbackrest", "s3")
 			for _, name := range backupStorageNames {
 				x.decrypted[name] = "storage-value"
@@ -303,7 +303,7 @@ func TestBackupSecretsRestartPostgres(t *testing.T) {
 
 func TestBackupHooksKeepsBackupWithUnchangedSecrets(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	backupFixture(t, x, "pgbackrest", "s3")
 	for _, name := range backupStorageNames {
 		x.decrypted[name] = "storage-value"
@@ -332,7 +332,7 @@ func TestBackupHooksKeepsBackupWithUnchangedSecrets(t *testing.T) {
 // TestBackupHooksRefusesUnsafeAutomaticSkip checks that a storage change cannot bypass the migration guard.
 func TestBackupHooksRefusesUnsafeAutomaticSkip(t *testing.T) {
 	t.Parallel()
-	x := newFx(t, false, "")
+	x := newFx(t, "")
 	backupFixture(t, x, "pgbackrest", "posix")
 	x.decrypted["PGBACKREST_REPO1_CIPHER_PASS"] = "storage-value"
 	before := backupSecretHashes(x.decrypted)

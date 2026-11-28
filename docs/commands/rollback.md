@@ -54,6 +54,21 @@ It never changes the database, and it never restores old secrets.
 If the release you leave ran a migration, the database keeps that change.
 Check that the older code works with the newer schema before you roll back.
 
+## Releases from before the web container removal
+
+An app made before the removal of Node.js had a `web` container (ADR 0041).
+The `api` binary of such a release does not serve the web app, and the new Caddyfile has no route to `web`.
+A rollback to such a release fails in its first step, before it changes anything on the VM:
+
+<!-- doctest: skip -->
+```console
+$ spinup rollback --to 20261012T080000Z-aaaaaaaaaaaa --env staging
+cannot roll back to release 20261012T080000Z-aaaaaaaaaaaa: it has a web container, and this app no longer runs one
+Try: deploy the previous source with the old spinup binary, or deploy a new release with spinup deploy
+```
+
+A rollback between two releases that you made after the upgrade works as before.
+
 ## Plan the database recovery
 
 When the release you leave changed the migration version, rollback prints a warning.

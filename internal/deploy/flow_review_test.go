@@ -32,7 +32,7 @@ func TestUnlockProtected(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			p := filepath.Join(x.root, "spinup.toml")
 			data, err := os.ReadFile(p)
 			if err != nil {
@@ -86,7 +86,7 @@ func TestFlowHeartbeatDuringLongStep(t *testing.T) {
 	for _, lost := range []bool{false, true} {
 		t.Run(map[bool]string{false: "refresh", true: "owner changed"}[lost], func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			vm := &heartbeatVM{Runner: x.vm, lost: lost}
 			x.d.Dial = func(context.Context, project.Env, bool) (remote.Runner, error) { return vm, nil }
 			x.o.LockTTL = 15 * time.Millisecond
@@ -130,7 +130,7 @@ func TestFlowRejectsExistingRelease(t *testing.T) {
 	for _, history := range []bool{false, true} {
 		t.Run(map[bool]string{false: "directory", true: "history"}[history], func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.fill()
 			x.d.fill()
 			vm := localVM{root: t.TempDir()}
@@ -187,7 +187,7 @@ func TestFlowRedeployPreservesLiveRelease(t *testing.T) {
 	for _, source := range []string{testRelease, testRelease + "-r1"} {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.fill()
 			x.d.fill()
 			x.o.Redeploy = true
@@ -299,7 +299,7 @@ func TestFlowEdgeValidationFailurePreservesLiveTree(t *testing.T) {
 	for _, stopped := range []bool{false, true} {
 		t.Run(map[bool]string{false: "running", true: "stopped"}[stopped], func(t *testing.T) {
 			t.Parallel()
-			x := newFx(t, false, "")
+			x := newFx(t, "")
 			x.o.fill()
 			vm := &edgeValidationVM{localVM: localVM{root: t.TempDir()}, invalid: true, stopped: stopped}
 			writeTree(t, vm.root, map[string]string{
