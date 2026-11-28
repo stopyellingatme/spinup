@@ -160,3 +160,4 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [CI workflows and their cost](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/ci.md): This page tells you which GitHub Actions workflows run, when they run, and how they keep runner minutes low.
 - [Repository rules](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/repository-rules.md): This page describes the rules that GitHub enforces on the spinup repository.
 - [Testing with bun](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/testing-bun.md): A generated web app must install, check, test, and build with no Node on `PATH`.
+- [Framework benchmark harness](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/contributing/perf-frameworks.md): The harness starts the container topology of the framework comparison (epic 79, ADR 0042).

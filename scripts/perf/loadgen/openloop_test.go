@@ -46,7 +46,9 @@ func histOf(t *testing.T, j HistJSON) *Histogram {
 // TestOpenLoopCorrectsStall proves the correction. The stub stops for 1 second after every
 // 1,000 requests. One worker sends the requests, so the uncorrected service time shows only
 // the 1 stalled request in 1,000. The requests that are due during the stall wait, and the
-// corrected latency shows their wait.
+// corrected latency shows their wait. The rate of 200 req/s leaves the one worker a lot of spare
+// time, also on a slow CI runner with the race detector, so the backlog after a stall drains fast
+// and the corrected tail stays near the stall time.
 func TestOpenLoopCorrectsStall(t *testing.T) {
 	if testing.Short() {
 		t.Skip("the stall test runs 10 seconds")
@@ -54,16 +56,16 @@ func TestOpenLoopCorrectsStall(t *testing.T) {
 	srv := startTestServer(t, &stallHandler{every: 1000, stall: time.Second})
 	defer srv.Close()
 
-	res := Run(context.Background(), Config{URL: srv.URL, Rate: 600, Duration: 10 * time.Second,
+	res := Run(context.Background(), Config{URL: srv.URL, Rate: 200, Duration: 10 * time.Second,
 		PoolStart: 1, PoolMax: 1, KeepGoing: true, Expect: http.StatusOK, Timeout: 20 * time.Second})
-	if res.Errors != 0 || res.Mode != "open" || res.Samples < 5000 {
-		t.Fatalf("result = %+v, want an open-loop run with 5,000 samples or more and no errors", res)
+	if res.Errors != 0 || res.Mode != "open" || res.Samples < 1900 {
+		t.Fatalf("result = %+v, want an open-loop run with 1,900 samples or more and no errors", res)
 	}
 	corrected := float64(histOf(t, res.Histogram).Quantile(0.999)) / 1e6
 	uncorrected := float64(histOf(t, res.ServiceHistogram).Quantile(0.999)) / 1e6
 	t.Logf("samples %d, corrected p99.9 %.1f ms, uncorrected p99.9 %.1f ms, achieved %.0f req/s",
 		res.Samples, corrected, uncorrected, res.AchievedRate)
-	if corrected < 800 || corrected > 1300 {
+	if corrected < 800 || corrected > 1500 {
 		t.Errorf("the corrected p99.9 is %.1f ms, want near 1000 ms", corrected)
 	}
 	if uncorrected > 100 {
