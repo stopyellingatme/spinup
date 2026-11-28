@@ -50,11 +50,11 @@ Error: Doctor checks failed
 
 ## Run only the fast checks
 
-`--quick` runs the checks for your tools and local setup: Git, Go, Node, the package manager, Docker, the ports, `.env`, and the CLI version.
+`--quick` runs the checks for your tools and local setup: Git, Go, Bun, Docker, the ports, `.env`, the web server files, and the CLI version.
 `spinup dev` runs the same set before it starts.
 
-A bun app needs no Node for these checks. The `node-version` check reports `skip`.
-The `pnpm` check also checks the bun version against the `npm.bun` pin in `stackversions.yaml`.
+These checks need no Node.
+The `bun` check compares the bun version with the `npm.bun` pin in `stackversions.yaml`.
 If bun is missing or below the pin, the check fails.
 Older bun versions can produce an incomplete build.
 Use the `Try:` line to install a supported version.

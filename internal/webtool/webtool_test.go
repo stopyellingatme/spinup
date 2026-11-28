@@ -14,28 +14,29 @@ import (
 
 func TestCommands(t *testing.T) {
 	for _, tc := range []struct {
-		manager, client string
-		want            []string
+		name    string
+		answers map[string]any
+		want    []string
 	}{
-		{"pnpm", "openapi-fetch", []string{"pnpm install --frozen-lockfile --offline", "pnpm install", "pnpm install --lockfile-only --prefer-offline --ignore-scripts", "pnpm install --lockfile-only --prefer-offline --ignore-scripts", "pnpm install --lockfile-only --prefer-offline --ignore-scripts", "pnpm check --flag", "pnpm exec vite --flag", "pnpm dlx sv@1.0.0 --flag", "pnpm exec openapi-typescript ../api/openapi/bundle.gen.yaml -o output", "pnpm exec openapi-typescript ../api/openapi/bundle.gen.yaml -o output"}},
-		{"pnpm", "heyapi", []string{"pnpm install --frozen-lockfile --offline", "pnpm install", "pnpm install --lockfile-only --prefer-offline --ignore-scripts", "pnpm install --lockfile-only --prefer-offline --ignore-scripts", "pnpm install --lockfile-only --prefer-offline --ignore-scripts", "pnpm check --flag", "pnpm exec vite --flag", "pnpm dlx sv@1.0.0 --flag", "pnpm exec openapi-ts --input ../api/openapi/bundle.gen.yaml --output output", "pnpm exec openapi-typescript ../api/openapi/bundle.gen.yaml -o output"}},
-		{"bun", "openapi-fetch", []string{"bun install --frozen-lockfile --offline", "bun install", "bun install --lockfile-only", "bun install --lockfile-only --offline", "bun install --lockfile-only", "bun --bun run check --flag", "bunx --bun --no-install vite --flag", "bunx --bun sv@1.0.0 --flag", "bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o output", "bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o output"}},
-		{"bun", "heyapi", []string{"bun install --frozen-lockfile --offline", "bun install", "bun install --lockfile-only", "bun install --lockfile-only --offline", "bun install --lockfile-only", "bun --bun run check --flag", "bunx --bun --no-install vite --flag", "bunx --bun sv@1.0.0 --flag", "bunx --bun --no-install openapi-ts --input ../api/openapi/bundle.gen.yaml --output output", "bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o output"}},
+		{"no answers", nil, []string{"bun install --frozen-lockfile --offline", "bun install", "bun install --lockfile-only --offline", "bun install --lockfile-only", "bun --bun run check --flag", "bunx --bun --no-install vite --flag", "bunx --bun sv@1.0.0 --flag", "bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o output", "bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o output"}},
+		{"heyapi", map[string]any{"api_client": "heyapi"}, []string{"bun install --frozen-lockfile --offline", "bun install", "bun install --lockfile-only --offline", "bun install --lockfile-only", "bun --bun run check --flag", "bunx --bun --no-install vite --flag", "bunx --bun sv@1.0.0 --flag", "bunx --bun --no-install openapi-ts --input ../api/openapi/bundle.gen.yaml --output output", "bunx --bun --no-install openapi-typescript ../api/openapi/bundle.gen.yaml -o output"}},
 	} {
-		t.Run(tc.manager+"/"+tc.client, func(t *testing.T) {
-			mode := "embed"
-			if tc.manager == "pnpm" {
-				mode = "node"
-			}
-			tool := For(map[string]any{"frontend_mode": mode, "package_manager": tc.manager, "api_client": tc.client})
-			cmds := []string{tool.Install(true, true).String(), tool.Install(false, false).String(), tool.RefreshLock().String(), tool.RefreshLockWith(true).String(), tool.RefreshLockWith(false).String(), tool.Run("check", "--flag").String(), tool.Exec("vite", "--flag").String(), tool.Dlx("sv@1.0.0", "--flag").String(), tool.Client("output").String(), tool.Schema("output").String()}
+		t.Run(tc.name, func(t *testing.T) {
+			tool := For(tc.answers)
+			cmds := []string{tool.Install(true, true).String(), tool.Install(false, false).String(), tool.RefreshLockWith(true).String(), tool.RefreshLockWith(false).String(), tool.Run("check", "--flag").String(), tool.Exec("vite", "--flag").String(), tool.Dlx("sv@1.0.0", "--flag").String(), tool.Client("output").String(), tool.Schema("output").String()}
 			if !reflect.DeepEqual(cmds, tc.want) {
 				t.Errorf("commands = %q, want %q", cmds, tc.want)
+			}
+			if tool.Name() != "bun" || tool.Lockfile() != "bun.lock" {
+				t.Errorf("name = %q, lockfile = %q", tool.Name(), tool.Lockfile())
 			}
 			if got := tool.InWeb("/app", tool.Run("dev")).Dir; got != filepath.Join("/app", "web") {
 				t.Errorf("directory = %q", got)
 			}
 		})
+	}
+	if got := FromLock(nil); got != For(nil) {
+		t.Errorf("FromLock(nil) = %+v", got)
 	}
 }
 
@@ -117,25 +118,12 @@ func TestNoDirectBunCommands(t *testing.T) {
 
 func TestClientDir(t *testing.T) {
 	build := t.TempDir()
+	if err := os.Mkdir(filepath.Join(build, "client"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	got, err := ClientDir(build)
 	if err != nil || got != build {
-		t.Fatalf("missing client: got %q, %v", got, err)
-	}
-	client := filepath.Join(build, "client")
-	if err := os.WriteFile(client, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := ClientDir(build); err != nil || got != build {
-		t.Fatalf("client file: got %q, %v", got, err)
-	}
-	if err := os.Remove(client); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(client, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := ClientDir(build); err != nil || got != client {
-		t.Fatalf("client dir: got %q, %v", got, err)
+		t.Fatalf("ClientDir = %q, %v, want %q", got, err, build)
 	}
 	if BuildDir != "build" {
 		t.Fatalf("BuildDir = %q", BuildDir)

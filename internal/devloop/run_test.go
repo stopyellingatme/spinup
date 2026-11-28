@@ -49,10 +49,6 @@ func (f *stackFake) Run(ctx context.Context, c exec.Cmd) (exec.Result, error) {
 		if args == "version" {
 			output = "go version go1.27.2 darwin/arm64"
 		}
-	case "node":
-		output = "v24.21.0"
-	case "pnpm":
-		output = "12.11.2"
 	case "bun":
 		output = "1.4.2"
 	case "git":
@@ -93,8 +89,6 @@ func devProject(t *testing.T, web bool) string {
 	writeInput(t, root, ".env", "PORT=8080\n")
 	lock := manifest.New()
 	lock.Packs = []string{"base", "api"}
-	lock.Answers["frontend_mode"] = "node"
-	lock.Answers["package_manager"] = "pnpm"
 	if web {
 		lock.Packs = append(lock.Packs, "web")
 	}
@@ -160,7 +154,7 @@ func TestRunOrder(t *testing.T) {
 					up = index
 				case strings.HasPrefix(event, "start go"):
 					api = index
-				case strings.HasPrefix(event, "start pnpm"):
+				case strings.HasPrefix(event, "start bun"):
 					web = index
 				case strings.HasSuffix(event, " down"):
 					down = index
@@ -204,7 +198,7 @@ func TestRunOrder(t *testing.T) {
 				if tc.noInfra && command.Name == "docker" {
 					t.Fatal("--no-infra ran Docker")
 				}
-				if (!tc.web || tc.noWeb) && (command.Name == "node" || command.Name == "pnpm") {
+				if (!tc.web || tc.noWeb) && (command.Name == "bun" || command.Name == "bunx") {
 					t.Fatal("web tool ran without web")
 				}
 				if command.Name == "go" && slices.Contains(command.Args, "tool") {
@@ -215,8 +209,8 @@ func TestRunOrder(t *testing.T) {
 						t.Fatal("wgo not selected")
 					}
 				}
-				if command.Name == "pnpm" && slices.Contains(command.Args, "dev") {
-					if !reflect.DeepEqual(command.Env, []string{"API_URL=http://localhost:8080", "PUBLIC_ORIGIN=http://localhost:5173"}) || !slices.Contains(command.Args, "--strictPort") {
+				if command.Name == "bun" && slices.Contains(command.Args, "dev") {
+					if !reflect.DeepEqual(command.Env, []string{"API_URL=http://localhost:8080", "PUBLIC_ORIGIN=http://localhost:5173"}) || !reflect.DeepEqual(command.Args, []string{"--bun", "run", "dev", "--port", "5173", "--strictPort"}) || command.Dir != filepath.Join(root, "web") {
 						t.Fatalf("web command: %+v", command)
 					}
 				}
@@ -264,14 +258,6 @@ func TestValidationAndWGOGuard(t *testing.T) {
 func TestBunDev(t *testing.T) {
 	t.Parallel()
 	root := devProject(t, true)
-	lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lock.Answers["package_manager"] = "bun"
-	if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	fake := &stackFake{cancel: cancel, stopAt: 2}
@@ -280,8 +266,8 @@ func TestBunDev(t *testing.T) {
 	}
 	found := false
 	for _, c := range fake.commands {
-		if c.Name == "pnpm" {
-			t.Fatal("bun app ran pnpm")
+		if c.Name != "bun" && c.Name != "go" && c.Name != "lsof" {
+			t.Fatalf("dev ran %s, want only bun and go: %+v", c.Name, c)
 		}
 		if c.Name == "bun" && slices.Contains(c.Args, "dev") {
 			found = true
@@ -300,35 +286,18 @@ func TestRunInstallsMissingWebDependencies(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		web         bool
-		manager     string
-		embed       bool
 		noWeb       bool
 		nodeModules bool
 		want        exec.Cmd
 	}{
-		{name: "pnpm", web: true, want: exec.Cmd{Name: "pnpm", Args: []string{"install", "--frozen-lockfile"}}},
-		{name: "bun", web: true, manager: "bun", want: exec.Cmd{Name: "bun", Args: []string{"install", "--frozen-lockfile"}}},
+		{name: "bun", web: true, want: exec.Cmd{Name: "bun", Args: []string{"install", "--frozen-lockfile"}}},
 		{name: "present dependencies", web: true, nodeModules: true},
 		{name: "no web", web: true, noWeb: true},
 		{name: "API only"},
-		{name: "embed", web: true, embed: true, want: exec.Cmd{Name: "pnpm", Args: []string{"install", "--frozen-lockfile"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := devProject(t, tc.web)
-			lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.manager != "" {
-				lock.Answers["package_manager"] = tc.manager
-			}
-			if tc.embed {
-				lock.Answers["frontend_mode"] = "embed"
-			}
-			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
-				t.Fatal(err)
-			}
 			if tc.nodeModules {
 				if err := os.MkdirAll(filepath.Join(root, "web", "node_modules"), 0755); err != nil {
 					t.Fatal(err)
@@ -344,9 +313,6 @@ func TestRunInstallsMissingWebDependencies(t *testing.T) {
 			for _, command := range fake.commands {
 				if command.Name == tc.want.Name && reflect.DeepEqual(command.Args, tc.want.Args) {
 					found = true
-					if tc.want.Name == "pnpm" && command.Dir != filepath.Join(root, "web") {
-						t.Fatalf("pnpm install directory = %q, want web", command.Dir)
-					}
 					if tc.want.Name == "bun" && command.Dir != filepath.Join(root, "web") {
 						t.Fatalf("bun install directory = %q, want web", command.Dir)
 					}

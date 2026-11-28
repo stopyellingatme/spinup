@@ -20,12 +20,12 @@ func TestCheck(t *testing.T) {
 		message string
 		try     bool
 	}{
-		{name: "node build", files: map[string]string{"web/build/client/_app/immutable/a.js": "1234", "web/build/client/_app/immutable/a.js.br": "12", "web/build/client/_app/immutable/site.css": "123", "web/build/client/_app/immutable/site.css.br": "1"}, status: doctor.OK, message: "7 bytes raw, 3 bytes brotli"},
+		{name: "js and css", files: map[string]string{"web/build/_app/immutable/a.js": "1234", "web/build/_app/immutable/a.js.br": "12", "web/build/_app/immutable/site.css": "123", "web/build/_app/immutable/site.css.br": "1"}, status: doctor.OK, message: "7 bytes raw, 3 bytes brotli"},
 		{name: "embed build", files: map[string]string{"web/build/_app/immutable/a.js": "1234", "web/build/_app/immutable/a.js.br": "12"}, status: doctor.OK, message: "4 bytes raw, 2 bytes brotli"},
-		{name: "raw limit", files: map[string]string{"web/build/client/_app/immutable/a.js": strings.Repeat("a", 1234), "web/build/client/_app/immutable/b.css": strings.Repeat("b", 12), "web/build/client/_app/immutable/c.js": strings.Repeat("c", 123)}, budget: `{"client_raw_bytes": 10}`, status: doctor.Warn, message: "1,369 bytes raw (limit 10 bytes)", try: true},
-		{name: "brotli limit", files: map[string]string{"web/build/client/_app/immutable/a.js": "1234", "web/build/client/_app/immutable/a.js.br": strings.Repeat("a", 123)}, budget: `{"client_br_bytes": 10}`, status: doctor.Warn, message: "123 bytes brotli (limit 10 bytes)", try: true},
-		{name: "malformed budget", files: map[string]string{"web/build/client/_app/immutable/a.js": "1234"}, budget: `{`, status: doctor.Fail, message: "web/bundle-budget.json", try: true},
-		{name: "negative budget", files: map[string]string{"web/build/client/_app/immutable/a.js": "1234"}, budget: `{"client_raw_bytes": -1}`, status: doctor.Fail, message: "web/bundle-budget.json", try: true},
+		{name: "raw limit", files: map[string]string{"web/build/_app/immutable/a.js": strings.Repeat("a", 1234), "web/build/_app/immutable/b.css": strings.Repeat("b", 12), "web/build/_app/immutable/c.js": strings.Repeat("c", 123)}, budget: `{"client_raw_bytes": 10}`, status: doctor.Warn, message: "1,369 bytes raw (limit 10 bytes)", try: true},
+		{name: "brotli limit", files: map[string]string{"web/build/_app/immutable/a.js": "1234", "web/build/_app/immutable/a.js.br": strings.Repeat("a", 123)}, budget: `{"client_br_bytes": 10}`, status: doctor.Warn, message: "123 bytes brotli (limit 10 bytes)", try: true},
+		{name: "malformed budget", files: map[string]string{"web/build/_app/immutable/a.js": "1234"}, budget: `{`, status: doctor.Fail, message: "web/bundle-budget.json", try: true},
+		{name: "negative budget", files: map[string]string{"web/build/_app/immutable/a.js": "1234"}, budget: `{"client_raw_bytes": -1}`, status: doctor.Fail, message: "web/bundle-budget.json", try: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -64,7 +64,7 @@ func TestCheckSkipsWithoutWebOrBuild(t *testing.T) {
 func TestCheckSkipsQuickAndEmptyRoot(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	write(t, root, "web/build/client/app.js", "client")
+	write(t, root, "web/build/app.js", "client")
 	for _, checkContext := range []*doctor.Context{{Root: root, Quick: true}, {}} {
 		if got := runCheck(context.Background(), checkContext); got.Status != doctor.Skip {
 			t.Fatalf("context %#v = %+v, want skip", checkContext, got)
@@ -72,15 +72,15 @@ func TestCheckSkipsQuickAndEmptyRoot(t *testing.T) {
 	}
 }
 
-func TestNodeBuildCountsOnlyClientAssets(t *testing.T) {
+func TestEmbedBuildCountsOnlyAssets(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	write(t, root, "web/build/client/vendor.js", "vendor")
-	write(t, root, "web/build/server/index.js", strings.Repeat("s", 100))
-	write(t, root, "web/build/index.js", strings.Repeat("r", 100))
+	write(t, root, "web/build/_app/immutable/vendor.js", "vendor")
+	write(t, root, "web/build/index.html", strings.Repeat("h", 100))
+	write(t, root, "web/build/favicon.png", strings.Repeat("p", 100))
 	got := runCheck(context.Background(), &doctor.Context{Root: root})
 	if got.Status != doctor.OK || !strings.Contains(got.Message, "6 bytes raw") {
-		t.Fatalf("result = %+v, want only client/vendor.js", got)
+		t.Fatalf("result = %+v, want only _app/immutable/vendor.js", got)
 	}
 }
 

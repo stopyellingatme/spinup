@@ -39,13 +39,9 @@ type svStep struct {
 	svVersion string // the pinned sv CLI version
 }
 
-// command returns the selected package manager command.
+// command returns the bunx --bun sv migrate command of webtool.
 func (s svStep) command(c *Ctx) exec.Cmd {
-	tool := webtool.FromLock(c.Lock)
-	if c.Answers != nil {
-		tool = webtool.For(c.Answers)
-	}
-	return tool.Dlx("sv@"+s.svVersion, "migrate", "sveltekit-"+strconv.Itoa(s.major), "--tasks", "all", "--confirm", "--no-git-check", "--no-install")
+	return webtool.FromLock(c.Lock).Dlx("sv@"+s.svVersion, "migrate", "sveltekit-"+strconv.Itoa(s.major), "--tasks", "all", "--confirm", "--no-git-check", "--no-install")
 }
 
 // svMigrate returns the After codemod. stacks gives the old and new stack versions of a step.

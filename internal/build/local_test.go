@@ -35,7 +35,7 @@ func TestLocal(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for name, data := range map[string]string{"spinup.toml": "[app]\nname = 'todo'\n", "api/go.mod": "module example.com/todo/api\n" + tc.replace + "\n", "deploy/Dockerfile.web": "FROM scratch\n"} {
+			for name, data := range map[string]string{"spinup.toml": "[app]\nname = 'todo'\n", "api/go.mod": "module example.com/todo/api\n" + tc.replace + "\n"} {
 				if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0644); err != nil {
 					t.Fatal(err)
 				}
@@ -49,9 +49,6 @@ func TestLocal(t *testing.T) {
 			}
 			if !tc.dry && tc.wantErr == "" {
 				fake.Expect(want.Name, want.Args...)
-				if tc.image {
-					fake.Expect("docker", "buildx", "build", "--platform", "linux/amd64", "-f", "deploy/Dockerfile.web", "-t", "todo-web:dev", "--build-arg", "PUBLIC_ORIGIN=", "--load", "web")
-				}
 			}
 			var out bytes.Buffer
 			err := Local(context.Background(), Options{Dir: root, Target: tc.target, Image: tc.image, DryRun: tc.dry, Out: &out, ErrOut: &out}, fake)

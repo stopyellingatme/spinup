@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	run "github.com/stopyellingatme/spinup/internal/exec"
@@ -37,7 +38,7 @@ func Local(ctx context.Context, o Options, runner run.Runner) error {
 		return &ui.Error{What: "Cannot build target", Why: "unknown target " + o.Target, Try: "pass --target api or --target all"}
 	}
 	if o.Target == "web" {
-		return &ui.Error{What: "Cannot build the web frontend", Why: "the web pack is not available in this version", Try: "pass --target api"}
+		return &ui.Error{What: "Cannot build the web frontend", Why: "the API binary holds the web app, so there is no separate web target", Try: "pass --target api"}
 	}
 	root, err := project.FindRoot(o.Dir)
 	if err != nil {
@@ -58,7 +59,7 @@ func Local(ctx context.Context, o Options, runner run.Runner) error {
 	if err != nil {
 		return buildError(err)
 	}
-	if embedsWeb(lock) {
+	if hasWebPack(lock) {
 		if err := buildWeb(ctx, root, lock, o, runner); err != nil {
 			return buildError(err)
 		}
@@ -89,8 +90,10 @@ func loadBuildLock(root string) (*manifest.Lock, error) {
 	return lock, err
 }
 
-func embedsWeb(lock *manifest.Lock) bool {
-	return lock != nil && lock.Answers["frontend_mode"] == "embed"
+// hasWebPack reports whether the app has the web pack. The API binary then
+// embeds the static web build (ADR 0041).
+func hasWebPack(lock *manifest.Lock) bool {
+	return lock != nil && slices.Contains(lock.Packs, "web")
 }
 
 func buildWeb(ctx context.Context, root string, lock *manifest.Lock, o Options, runner run.Runner) error {
@@ -138,20 +141,12 @@ func Images(ctx context.Context, o Options, runner run.Runner) ([]Image, error) 
 	if err != nil {
 		return nil, buildError(err)
 	}
-	publicOrigin := ""
-	if o.Env != "" || config.DefaultEnv != "" || len(config.Envs) == 1 {
-		env, err := config.ResolveEnv(o.Env)
-		if err != nil {
-			return nil, buildError(err)
-		}
-		publicOrigin = env.PublicURL
-	}
 	if o.DryRun {
 		runner = imageDryRunRunner{out: o.Out}
 	}
 	return BuildImages(ctx, runner, ImageOptions{
 		Root: root, App: config.App.Name, Tag: o.Tag, Platform: o.Platform,
-		Push: o.Push, Registry: o.Registry, PublicOrigin: publicOrigin, Targets: o.ImageTargets,
+		Push: o.Push, Registry: o.Registry, Targets: o.ImageTargets,
 		Services: config.Services,
 	})
 }
