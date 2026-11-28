@@ -252,7 +252,7 @@ measured 1: spinup c2, spinup_cacheoff c1, spinup c1, spinup_cacheoff c2
 ...
 ```
 
-A quick session is a development check, not a measurement. It runs one repeat at short windows, and it takes about 20 minutes.
+A quick session is a development check, not a measurement. It runs one repeat at short windows, and it takes about 45 minutes.
 If other containers run on the machine, name each one with `--allow-container`. A glob such as `fwdev-*` also works.
 
 <!-- doctest: skip -->

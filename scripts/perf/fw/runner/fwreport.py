@@ -72,7 +72,7 @@ def _signin(out, result):
                          _range(shed) if shed else _number(run_b.get("shed_503_per_s")),
                          _number(per * 1000 if per is not None else None),
                          _number(run_b.get("errors")) + (f" ({run_b['first_error']})" if run_b.get("errors") and run_b.get("first_error") else ""),
-                         _number(run_b.get("kept", 1 if run_b else None))])
+                         str(run_b.get("kept", 1)) if run_b else "no data"])
     _table(out, ["Framework", "Cores", "First sign-in ms", "Sign-in p50 ms (20)", "Sign-in max ms (20)",
                  "Sign-ins/s (c8)", "Shed 503 answers/s (c8)", "App CPU ms/sign-in", "Errors (c8)", "Repeats (c8)"], rows)
     out.extend(["Run (a) uses one connection: one first sign-in, five warmups, then 20 samples. "
