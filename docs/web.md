@@ -466,7 +466,7 @@ When an upgrade moves `@sveltejs/kit` to a new major version, it also runs the o
 Review the changes with `git diff` before you commit them.
 
 An app from before the removal of Node.js needs a one-time move to this layout.
-Follow the guide `docs/upgrade/remove-node.md`.
+Follow the guide [Remove Node](upgrade/remove-node.md).
 
 ## Troubleshooting
 
@@ -479,7 +479,7 @@ Follow the guide `docs/upgrade/remove-node.md`.
 | The browser console says that a script, an image, or a request "violates the following Content Security Policy directive" | The [policy](#content-security-policy) does not allow that source | Move the script to a module, or add the origin to the directive |
 | `bun: command not found` | Bun is not installed | Install Bun, then run `spinup doctor` |
 | The `api` calls fail to type check after an API change | The client is old | Run `spinup g openapi`, then `spinup g client` |
-| `spinup doctor` fails the check `web-server-files` | The app still has a SvelteKit server file | Follow the guide `docs/upgrade/remove-node.md` |
+| `spinup doctor` fails the check `web-server-files` | The app still has a SvelteKit server file | Follow the guide [Remove Node](upgrade/remove-node.md) |
 
 ## See also
 

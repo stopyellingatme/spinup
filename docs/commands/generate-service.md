@@ -37,7 +37,7 @@ Then run `spinup g client` to get a Go client for the API of the service, and `s
 [Sidecar services](../services.md) explains how the API calls the service.
 
 `--lang node` was removed. Use `--lang bun` instead.
-The guide `docs/upgrade/remove-node.md` explains how to move an app away from Node.
+The guide [Remove Node](../upgrade/remove-node.md) explains how to move an app away from Node.
 
 ## Choose a language
 
