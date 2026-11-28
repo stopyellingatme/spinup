@@ -50,6 +50,8 @@ func (s *Server) GetNote(ctx context.Context, req gen.GetNoteRequestObject) (gen
  return row, err
 }
 `)
+	// The History page imports RESOURCE_DEP and unreachable from the form.ts of the pages.
+	write(t, root, "web/src/routes/notes/form.ts", "export const RESOURCE_DEP = 'app:notes';\n")
 	return root
 }
 
