@@ -43,6 +43,9 @@ class PsqlDb:
     def current_role(self):
         return psql(self.url, "SELECT current_user").strip()
 
+    def setting(self, name):
+        return psql(self.url, f"SHOW {name}").strip()
+
     def reset_statements(self):
         psql(self.url, "SELECT pg_stat_statements_reset()")
 

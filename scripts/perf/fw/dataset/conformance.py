@@ -30,6 +30,7 @@ from fw.dataset.httpc import Client, sign
 MAX_STATEMENTS = 6
 SETTLE_SECONDS = 1.5  # pg_stat_database is flushed late
 WAL_WRITE_BYTES = 100  # more WAL than this for each request means a write on each request
+CHECKER_XACTS = 4  # psql sessions of the checker between the two reads: x0, WAL, reset, statements
 _SELF = re.compile(r"pg_stat_|pg_stat_statements", re.I)
 
 
@@ -77,6 +78,22 @@ class Run:
                 continue
             out.append(s)
         return out
+
+    def list_statements(self, stmts):
+        """The statements that read the list: a SELECT on the table with LIMIT."""
+        t = self.m["table"]
+        return [s for s in stmts if dbm.normalise_sql(s["query"]).upper().startswith("SELECT")
+                and re.search(rf"\b{t}\b", s["query"], re.I) and re.search(r"\blimit\b", s["query"], re.I)]
+
+    def settings(self):
+        """The pg_stat_statements settings that the counts need."""
+        for name, want in (("pg_stat_statements.track", "all"), ("pg_stat_statements.track_utility", "on")):
+            got = self.db.setting(name)
+            if got != want:
+                raise Failure(f"{name} is {got!r}, the counts need {want!r}",
+                              f"start PostgreSQL with -c shared_preload_libraries=pg_stat_statements "
+                              f"-c pg_stat_statements.track=all -c pg_stat_statements.track_utility=on")
+        self.ok("pg_stat_statements settings", "track=all, track_utility=on")
 
     # W1 ---------------------------------------------------------------------------------------
     def w1(self):
@@ -164,13 +181,20 @@ class Run:
         r["statements_per_request"] = round(spr, 3)
         r["statements"] = sorted(({"sql": dbm.normalise_sql(s["query"]), "calls": s["calls"], "role": s["role"]}
                                   for s in stmts), key=lambda s: (-s["calls"], s["sql"]))
-        # The read of the first count commits one transaction of the checker before the second read.
-        r["xacts_per_request"] = round(max(0, x1 - x0 - 1) / self.n, 3)
+        # The checker commits CHECKER_XACTS psql sessions between the two reads. They are not app work.
+        r["xacts_per_request"] = round(max(0, x1 - x0 - CHECKER_XACTS) / self.n, 3)
         r["wal_bytes_per_request"] = round((w1 - w0) / self.n, 1)
         r["writes_each_request"] = r["wal_bytes_per_request"] > WAL_WRITE_BYTES
         r["label"] = "writes on each request" if r["writes_each_request"] else "read only"
         print(f"statements per request: {spr:.3f} (limit {MAX_STATEMENTS}), transactions per request: "
               f"{r['xacts_per_request']}, WAL bytes per request: {r['wal_bytes_per_request']} ({r['label']})")
+        reads = sum(s["calls"] for s in self.list_statements(stmts))
+        r["list_calls"] = reads
+        if reads < self.n:
+            raise Failure(f"the window shows {reads} list queries (a SELECT on {self.m['table']} with LIMIT) for {self.n} requests, "
+                          f"the contract needs at least one for each request. The app role is {self.m.get('app_role')!r} and "
+                          f"the monitor role is {self.monitor!r}. The answer can be cached, or the monitor role can be the app role",
+                          "remove the response cache, and use a --monitor-role that differs from the role of the app")
         if spr > MAX_STATEMENTS:
             top = "; ".join(f"{s['calls']} x {s['sql'][:70]}" for s in r["statements"][:3])
             raise Failure(f"W2 made {spr:.2f} statements for each request, the limit is {MAX_STATEMENTS}. Top: {top}",
@@ -186,17 +210,16 @@ class Run:
         found = {}
         neutral = self.db.explain(self.db.neutral_list_sql(self.owners[0]))
         found["neutral"] = neutral
-        framework = None
         t = self.m["table"]
+        framework = None
         for s in sorted(self.result["statements"], key=lambda s: -s["calls"]):
-            sql = s["sql"]
-            if re.search(rf"\b{t}\b", sql, re.I) and re.search(r"\blimit\b", sql, re.I) and sql.lstrip().upper().startswith("SELECT"):
-                try:
-                    framework = self.db.explain(sql, generic=True)
-                except Failure:
-                    framework = None
-                found["framework_sql"] = sql
+            if self.list_statements([{"query": s["sql"]}]):
+                found["framework_sql"] = s["sql"]
+                framework = self.db.explain(s["sql"], generic=True)  # a Failure here names the EXPLAIN error
                 break
+        if framework is None:
+            raise Failure(f"the window shows no list query on the table {t}, so the framework plan cannot be checked",
+                          "use a --monitor-role that differs from the role of the app")
         if framework is not None:
             found["framework"] = framework
         self.result["explain"] = found
@@ -221,6 +244,7 @@ def execute(run, expect_file=None, result_file=None):
     """Runs all checks. Writes the files. Returns 0 on pass, 1 on a failure."""
     code = 0
     try:
+        run.settings()
         run.w1()
         run.w2_nocookie()
         run.w2_all()
@@ -254,13 +278,21 @@ def main(argv=None):
     ap.add_argument("--result", required=True)
     ap.add_argument("--expect-file", required=True)
     ap.add_argument("--requests", type=int, default=1000)
-    ap.add_argument("--monitor-role", help="the role to leave out of the counts (default: the role of --db-url)")
+    ap.add_argument("--monitor-role", required=True,
+                    help="the role of --db-url. The counts leave it out. It must differ from the role of the app")
     a = ap.parse_args(argv)
     try:
         m = mp.load(a.mapping)
         cookies = read_cookies(a.cookie_file)
+        if a.monitor_role == m.get("app_role"):
+            raise Failure(f"the monitor role {a.monitor_role!r} is the app_role of the mapping, so the counts would drop every app statement",
+                          "connect the checker as a separate role and pass it as --monitor-role")
         db = dbm.PsqlDb(a.db_url, m)
-        run = Run(Client(a.base_url), db, m, cookies, a.requests, a.monitor_role or db.current_role())
+        role = db.current_role()
+        if role != a.monitor_role:
+            raise Failure(f"--db-url connects as {role!r}, not as the monitor role {a.monitor_role!r}",
+                          "put the monitor role in --db-url")
+        run = Run(Client(a.base_url), db, m, cookies, a.requests, a.monitor_role)
     except Failure as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1

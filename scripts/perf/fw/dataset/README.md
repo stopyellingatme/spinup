@@ -59,28 +59,32 @@ python3 -m fw.dataset.seed restore --admin-url postgres://postgres:postgres@127.
 
 ## The conformance command
 
+Create a separate login role `monitor` with the right to read `pg_stat_statements`, `pg_stat_database`, and the notes table. The app must use another role.
 Start the app on the restored database. PostgreSQL must load `pg_stat_statements` with `track=all`
 and `track_utility=on`.
 
 ```
-python3 -m fw.dataset.conformance --base-url http://127.0.0.1:8080 --db-url postgres://postgres:postgres@127.0.0.1:5432/app \
-  --cookie-file cookies.txt --mapping spinup --result result.json --expect-file expect.txt
+python3 -m fw.dataset.conformance --base-url http://127.0.0.1:8080 --db-url postgres://monitor:monitor@127.0.0.1:5432/app \
+  --monitor-role monitor --cookie-file cookies.txt --mapping spinup --result result.json --expect-file expect.txt
 ```
 
 The checks run in this order. The first failure stops the run and writes the failure in the result file.
 
+0. Start: `pg_stat_statements.track` must be `all` and `pg_stat_statements.track_utility` must be `on`.
 1. W1: 1,000 health requests answer `200` and make 0 database calls.
 2. W2 without a cookie answers `401`.
 3. W2 matches the contract for each cookie. The checker writes `expect.txt` here.
 4. No response cache: the checker changes one title in the database, and the next answer must show it.
 5. W3: the sign-in answers `200` with `Set-Cookie` and a user id.
 6. The window: 1,000 W2 requests. The checker resets `pg_stat_statements` before the window and leaves out the monitor role.
+   The monitor role is required (`--monitor-role`). The checker connects as this role, and the app must use another role.
+   The window must show at least one list query (a `SELECT` on the table with `LIMIT`) for each request. Zero list queries fail the run.
    Statements for each request must be at most 6. The checker also reads transactions for each request from `pg_stat_database`
    and WAL bytes from `pg_stat_wal`, each after a pause of 1.5 s. A framework with more than 100 WAL bytes for each request has the label `writes on each request`.
-7. The plan: the list query uses an index scan on `(user_id, id)` with a `Limit` step.
+7. The plan: the list query of the app (it must exist) and the neutral query uses an index scan on `(user_id, id)` with a `Limit` step.
 
 The result file has the checks, the normalised SQL with the call counts, the `EXPLAIN` text, the protocol, and the label.
-The transaction count has an error of about one transaction in the window, because the checker reads the count twice.
+The transaction count leaves out the 4 sessions of the checker between the two reads. The error is below one transaction in the window.
 
 ## Tests
 

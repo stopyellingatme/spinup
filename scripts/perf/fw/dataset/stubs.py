@@ -42,10 +42,14 @@ class FakeDb:
         self.calls = []  # (query, role)
         self.xacts = 0
         self.wal = 0
+        self.settings = {"pg_stat_statements.track": "all", "pg_stat_statements.track_utility": "on"}
         self.index_names = ["notes_user_id_id_idx"]
 
     def current_role(self):
         return "monitor"
+
+    def setting(self, name):
+        return self.settings.get(name, "")
 
     def reset_statements(self):
         self.calls = []

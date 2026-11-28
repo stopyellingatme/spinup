@@ -84,6 +84,28 @@ class ConformanceTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(res["label"], "writes on each request")
 
+    def test_app_role_equals_monitor_role_fails(self):
+        db = FakeDb(make_notes(3))
+        stub = Stub(db, "good")
+        self.addCleanup(stub.close)
+        real = db.statements
+        db.statements = lambda: [x for x in real() if x["role"] != "monitor"]
+        run = cf.Run(Client(stub.url), db, MAPPING, stub.cookies(), requests=30, monitor_role="app",
+                     settle=0, sleep=lambda s: None)
+        self.assertEqual(cf.execute(run), 1)
+        self.assertIn("0 list queries", run.result["error"])
+        self.assertIn("\nTry: ", run.result["error"])
+
+    def test_wrong_statement_settings_fail(self):
+        def bad(db):
+            db.settings["pg_stat_statements.track"] = "top"
+        self.fails("good", "pg_stat_statements.track is 'top'", mutate=bad)
+
+    def test_main_needs_a_separate_monitor_role(self):
+        with self.assertRaises(SystemExit):
+            cf.main(["--base-url", "http://x", "--db-url", "postgres://x", "--cookie-file", "c",
+                     "--mapping", "spinup", "--result", "r", "--expect-file", "e"])
+
     def test_monitor_role_and_stat_queries_are_not_counted(self):
         code, res = self.run_stub("good")
         sqls = [s["sql"] for s in res["statements"]]

@@ -80,7 +80,7 @@ class SeedTest(unittest.TestCase):
         self.assertEqual(db.get_title(nid), old)
         run = cf.Run(None, db, self.m, ["session=a"], monitor_role="x")
         run.owners = [11]
-        run.result["statements"] = []
+        run.result["statements"] = [{"sql": "SELECT id, title FROM notes WHERE user_id = $1 ORDER BY id LIMIT $2", "calls": 1, "role": "app"}]
         run.plan()
         self.assertIn("Index", run.result["explain"]["neutral"])
 
