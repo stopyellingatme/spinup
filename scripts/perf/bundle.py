@@ -1,4 +1,4 @@
-"""The client bundle size of a built SvelteKit app (ADR 0034 sections 5, 6, and 8).
+"""The client bundle size of a built SvelteKit SPA (ADR 0034 sections 5, 6, and 8, ADR 0041).
 
 Python 3 standard library only. Run it as `python3 -I scripts/perf/bundle.py`.
 
@@ -6,9 +6,9 @@ Usage:
   bundle.py [--assets <rel>] measure <build-dir>                 print the bundle bytes as JSON
   bundle.py [--assets <rel>] check <build-dir> <budgets.json>    exit 1 when the bundle is above a budget
 
-<build-dir> is `web/build` of a node build (the client files are in `client/`) or of an
-embed build (the client files are at the top). The script counts the `.js` and `.css` files
-under `_app/immutable/`. The option `--assets <rel>` names another directory for the hashed
+<build-dir> is `web/build` of the SPA that `bun --bun run build` writes (adapter-static). The
+browser sees the directory as `/`. The script counts the `.js` and `.css` files under
+`_app/immutable/`. The option `--assets <rel>` names another directory for the hashed
 assets. <rel> is a relative POSIX path of one or more segments, such as `assets`. It cannot be
 absolute, empty, or have a `..` segment. Python callers pass `assets=<rel>` to `client_root`,
 `measure`, and `first_load_br_bytes`. The `.br` and `.gz` siblings are not in `raw_bytes`. They are summed
@@ -59,19 +59,16 @@ def assets_parts(assets=DEFAULT_ASSETS):
 
 
 def client_root(build_dir, assets=DEFAULT_ASSETS):
-    """The directory that the browser sees as `/`: `client/` of a node build, else build_dir."""
+    """The directory that the browser sees as `/`: build_dir, when it holds the assets directory."""
     parts = assets_parts(assets)
     build_dir = Path(build_dir)
     if not build_dir.is_dir():
         raise BundleError(f"{build_dir} is not a directory, so there is no build to measure",
-                          "build the web app first (pnpm build), then pass its build directory")
-    client = build_dir / "client"
-    if (client / Path(*parts)).is_dir():
-        return client
+                          "build the web app first (cd web && bun --bun run build), then pass web/build")
     if (build_dir / Path(*parts)).is_dir():
         return build_dir
-    raise BundleError(f"{build_dir} has no {'/'.join(parts)} directory (also not under client/)",
-                      "pass web/build of a finished SvelteKit build")
+    raise BundleError(f"{build_dir} has no {'/'.join(parts)} directory, so it is not a finished SPA build",
+                      "run bun --bun run build in web/, then pass web/build")
 
 
 def _sibling_size(path, suffix):
