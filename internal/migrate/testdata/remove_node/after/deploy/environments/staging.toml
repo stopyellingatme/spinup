@@ -1,0 +1,4 @@
+smoke_urls = ["/"]
+
+[resources.web]
+memory = "256m"

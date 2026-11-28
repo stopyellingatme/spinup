@@ -18,7 +18,11 @@ import (
 	"github.com/stopyellingatme/spinup/internal/migrate"
 )
 
-type options struct{ runner exec.Runner }
+type options struct {
+	runner  exec.Runner
+	answers map[string]any
+	lock    *manifest.Lock
+}
 
 // Option configures a fixture run.
 type Option func(*options)
@@ -26,17 +30,27 @@ type Option func(*options)
 // WithRunner permits subprocess calls through runner during the fixture run.
 func WithRunner(runner exec.Runner) Option { return func(o *options) { o.runner = runner } }
 
+// WithAnswers sets Ctx.Answers. Run passes the map itself, so the caller can read the
+// changes of Apply after Run returns. Plan must not change the map.
+func WithAnswers(answers map[string]any) Option { return func(o *options) { o.answers = answers } }
+
+// WithLock sets Ctx.Lock. Run passes the lock itself.
+func WithLock(lock *manifest.Lock) Option { return func(o *options) { o.lock = lock } }
+
 // Run copies before to a temporary root and verifies Plan and Apply.
-// Plan must preserve the tree. Apply must match after and remain idempotent.
+// Plan must preserve the tree and the answers. Apply must match after and remain idempotent.
 // Every subprocess call fails the test unless WithRunner supplies a runner.
 func Run(t testing.TB, m migrate.Migration, before, after string, opts ...Option) {
 	t.Helper()
-	o := options{runner: deniedRunner{t: t}}
+	o := options{runner: deniedRunner{t: t}, answers: map[string]any{}, lock: &manifest.Lock{}}
 	for _, opt := range opts {
 		opt(&o)
 	}
 	if o.runner == nil {
 		t.Fatal("migratetest: runner must not be nil")
+	}
+	if o.answers == nil || o.lock == nil {
+		t.Fatal("migratetest: answers and lock must not be nil")
 	}
 	if m.Plan == nil || m.Apply == nil {
 		t.Fatal("migratetest: migration requires Plan and Apply")
@@ -45,11 +59,15 @@ func Run(t testing.TB, m migrate.Migration, before, after string, opts ...Option
 	original := readTree(t, before)
 	copyTree(t, root, original)
 	initial := readTree(t, root)
-	c := &migrate.Ctx{Root: root, From: "0.0.0", To: m.Since, Answers: map[string]any{}, Lock: &manifest.Lock{}, Runner: o.runner}
+	c := &migrate.Ctx{Root: root, From: "0.0.0", To: m.Since, Answers: o.answers, Lock: o.lock, Runner: o.runner}
+	answers := fmt.Sprint(o.answers)
 	if _, err := m.Plan(c); err != nil {
 		t.Fatalf("migration %q Plan: %v", m.ID, err)
 	}
 	compareTrees(t, "Plan changed the tree", initial, readTree(t, root))
+	if got := fmt.Sprint(c.Answers); got != answers {
+		t.Errorf("Plan changed the answers: want %s, got %s", answers, got)
+	}
 	if err := m.Apply(c); err != nil {
 		t.Fatalf("migration %q Apply: %v", m.ID, err)
 	}

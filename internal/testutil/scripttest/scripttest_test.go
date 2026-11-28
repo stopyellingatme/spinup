@@ -73,6 +73,10 @@ func TestScripts(t *testing.T) {
 	if len(caches) != 2 {
 		t.Fatalf("go env printed %q, want two lines", out)
 	}
+	removeNode, err := removeNodeEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Find bun once, in the test process, for [bun] and nonode (ADR 0039 section 12.11.2).
 	bun := findScriptBun(t)
 	cmds := map[string]func(ts *testscript.TestScript, neg bool, args []string){
@@ -156,6 +160,10 @@ func TestScripts(t *testing.T) {
 			}
 			// SPINUP_REPO lets app-gate scripts point SPINUP_KIT_REPLACE at $SPINUP_REPO/kit.
 			env.Setenv("SPINUP_REPO", root)
+			// REMOVE_NODE_SINCE and REMOVE_NODE_BEFORE frame the window of 0007 and 0008.
+			for key, value := range removeNode {
+				env.Setenv(key, value)
+			}
 			env.Setenv("PATH", binDir+string(os.PathListSeparator)+env.Getenv("PATH"))
 			env.Setenv("HOME", env.WorkDir)
 			env.Setenv("SPINUP_NO_UPDATE_CHECK", "1")
