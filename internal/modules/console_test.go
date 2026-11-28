@@ -24,7 +24,7 @@ func TestConsoleCatalogAndOldLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	// This lock predates console. Rendering current packs must retain its answers.
-	lock, err := manifest.Parse([]byte(`{"schema":2,"packs":["base","api","ci","deploy"],"answers":{"app_name":"todo","module":"example.com/todo","modules":["ci","deploy"],"frontend_mode":"node"}}`))
+	lock, err := manifest.Parse([]byte(`{"schema":2,"packs":["base","api","ci","deploy"],"answers":{"app_name":"todo","module":"example.com/todo","modules":["ci","deploy"],"db_version":"18"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

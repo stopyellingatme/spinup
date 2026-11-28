@@ -24,13 +24,18 @@ func TestGenerator(t *testing.T) {
 		t.Fatal("client is not registered")
 	}
 	lock := manifest.New()
-	lock.Answers = map[string]any{"frontend_mode": "embed", "package_manager": "bun"}
+	lock.Packs = []string{"base", "api", "web"}
+	lock.Answers = map[string]any{"package_manager": "bun"}
 	out, err := g.Run(context.Background(), gen.Input{Lock: lock})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(out.Plan.Files) != 0 || !reflect.DeepEqual(out.PostSteps, []gen.PostStep{gen.PostOpenAPI, gen.PostClient, gen.PostServiceClients}) || !reflect.DeepEqual(out.Next, []string{"cd web && bun --bun run check"}) {
 		t.Fatalf("output = %+v", out)
+	}
+	lock.Packs = []string{"base", "api"}
+	if out, err := g.Run(context.Background(), gen.Input{Lock: lock}); err != nil || len(out.Next) != 0 {
+		t.Fatalf("API-only output = %+v, error = %v", out, err)
 	}
 	if _, err := g.Run(context.Background(), gen.Input{Args: []string{"unexpected"}}); err == nil || !strings.Contains(err.Error(), "Try:") {
 		t.Fatalf("argument error = %v", err)
@@ -57,7 +62,7 @@ func TestGenerate(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			lock := manifest.New()
-			lock.Answers = map[string]any{"frontend_mode": "embed", "package_manager": "bun"}
+			lock.Answers = map[string]any{"package_manager": "bun"}
 			if tt.web {
 				lock.Packs = []string{"base", "api", "web"}
 			}
@@ -139,7 +144,7 @@ func TestRegisteredPostStepAndPreview(t *testing.T) {
 			root := t.TempDir()
 			lock := manifest.New()
 			lock.Packs = []string{"base", "api", "web"}
-			lock.Answers = map[string]any{"frontend_mode": "embed", "package_manager": "bun"}
+			lock.Answers = map[string]any{"package_manager": "bun"}
 			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
 				t.Fatal(err)
 			}
@@ -172,54 +177,43 @@ func TestRegisteredPostStepAndPreview(t *testing.T) {
 
 func TestVariants(t *testing.T) {
 	t.Parallel()
-	for _, pm := range []string{"pnpm", "bun"} {
-		for _, api := range []string{"openapi-fetch", "heyapi"} {
-			t.Run(pm+"/"+api, func(t *testing.T) {
-				t.Parallel()
-				root := t.TempDir()
-				lock := manifest.New()
-				lock.Packs = []string{"base", "api", "web"}
-				lock.Answers = map[string]any{"package_manager": pm, "api_client": api}
-				if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
-					t.Fatal(err)
+	for _, api := range []string{"openapi-fetch", "heyapi"} {
+		t.Run(api, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			lock := manifest.New()
+			lock.Packs = []string{"base", "api", "web"}
+			lock.Answers = map[string]any{"package_manager": "bun", "api_client": api}
+			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, root, "api/openapi/bundle.gen.yaml", "openapi: 3.0.3\n")
+			var fake exec.Fake
+			fake.Expect("bun", "install", "--frozen-lockfile")
+			name := "bunx"
+			execPrefix := []string{"--bun", "--no-install"}
+			if api == "heyapi" {
+				fake.Expect(name, append(append([]string{}, execPrefix...), "openapi-ts", "--input", "../api/openapi/bundle.gen.yaml", "--output", "src/lib/api/client")...)
+			}
+			fake.Expect(name, append(append([]string{}, execPrefix...), "openapi-typescript", "../api/openapi/bundle.gen.yaml", "-o", "src/lib/api/schema.d.ts")...)
+			var notices bytes.Buffer
+			if err := generate(t.Context(), root, &fake, &notices); err != nil {
+				t.Fatal(err)
+			}
+			fake.AssertDone(t)
+			for _, call := range fake.Calls() {
+				wantDir := filepath.Join(root, "web")
+				if call.Dir != wantDir {
+					t.Fatalf("command directory = %s, want %s", call.Dir, wantDir)
 				}
-				write(t, root, "api/openapi/bundle.gen.yaml", "openapi: 3.0.3\n")
-				var fake exec.Fake
-				name := pm
-				install := []string{"install", "--frozen-lockfile"}
-				fake.Expect(pm, install...)
-				execPrefix := []string{"exec"}
-				if pm == "bun" {
-					name = "bunx"
-					execPrefix = []string{"--bun", "--no-install"}
-				}
-				if api == "heyapi" {
-					fake.Expect(name, append(append([]string{}, execPrefix...), "openapi-ts", "--input", "../api/openapi/bundle.gen.yaml", "--output", "src/lib/api/client")...)
-				}
-				fake.Expect(name, append(append([]string{}, execPrefix...), "openapi-typescript", "../api/openapi/bundle.gen.yaml", "-o", "src/lib/api/schema.d.ts")...)
-				var notices bytes.Buffer
-				if err := generate(t.Context(), root, &fake, &notices); err != nil {
-					t.Fatal(err)
-				}
-				fake.AssertDone(t)
-				for _, call := range fake.Calls() {
-					wantDir := filepath.Join(root, "web")
-					if call.Dir != wantDir {
-						t.Fatalf("command directory = %s, want %s", call.Dir, wantDir)
-					}
-				}
-				out, err := plan(t.Context(), gen.Input{Lock: lock})
-				if err != nil {
-					t.Fatal(err)
-				}
-				want := "cd web && pnpm check"
-				if pm == "bun" {
-					want = "cd web && bun --bun run check"
-				}
-				if out.Next[0] != want {
-					t.Fatalf("next = %v", out.Next)
-				}
-			})
-		}
+			}
+			out, err := plan(t.Context(), gen.Input{Lock: lock})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "cd web && bun --bun run check"; out.Next[0] != want {
+				t.Fatalf("next = %v", out.Next)
+			}
+		})
 	}
 }
