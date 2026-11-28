@@ -1,0 +1,57 @@
+{
+  "start_ns": 10000000000,
+  "end_ns": 15000000000,
+  "requests": 30000,
+  "rps": 6000,
+  "duration_s": 5,
+  "errors": 0,
+  "overload": false,
+  "window_failed": false,
+  "window_failure": "",
+  "mode": "closed",
+  "latency_ms": {
+    "p50": 1,
+    "p90": 1,
+    "p99": 1,
+    "p999": 1,
+    "max": 1,
+    "mean": 1
+  },
+  "samples": 30000,
+  "max_in_flight": 64,
+  "connections": {
+    "dials": 64,
+    "redials": 0
+  },
+  "framing": {
+    "content_length": 30000,
+    "chunked": 0,
+    "other": 0
+  },
+  "histogram": {
+    "unit": "ns",
+    "sig_digits": 3,
+    "total": 30000,
+    "sum_ns": 30000000000,
+    "max_ns": 1000000,
+    "counts": [
+      [
+        11169,
+        30000
+      ]
+    ]
+  },
+  "service_histogram": {
+    "unit": "ns",
+    "sig_digits": 3,
+    "total": 30000,
+    "sum_ns": 30000000000,
+    "max_ns": 1000000,
+    "counts": [
+      [
+        11169,
+        30000
+      ]
+    ]
+  }
+}
