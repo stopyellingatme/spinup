@@ -20,11 +20,8 @@ func authGoldenPath(path string) bool {
 		path == "api/db/kit/00005_users_role.sql" ||
 		path == "api/internal/roles/roles.gen.go" ||
 		path == "api/cmd/api/main.go" ||
-		path == "web/src/lib/server/auth.ts" ||
-		path == "web/src/lib/server/auth.test.ts" ||
 		strings.HasPrefix(path, "web/src/routes/login/") ||
 		strings.HasPrefix(path, "web/src/routes/register/") ||
-		strings.HasPrefix(path, "web/src/routes/logout/") ||
 		strings.HasPrefix(path, "web/src/routes/account/")
 }
 
@@ -84,7 +81,7 @@ func TestGoldenAuth(t *testing.T) {
 }
 
 // TestAuthPackClasses checks the file classes of ADR 0008 §3: the migration is a seed, the
-// pages are scaffolds, and the cookie helper, its test, the embed form helper, and generated roles are managed.
+// pages are scaffolds, and the form helper and generated roles are managed.
 func TestAuthPackClasses(t *testing.T) {
 	t.Parallel()
 	p, err := templates.Load(templates.Embedded(), "auth")
@@ -101,7 +98,7 @@ func TestAuthPackClasses(t *testing.T) {
 			want = "managed"
 		case strings.HasPrefix(f.Path, "api/db/kit/"), strings.HasPrefix(f.Path, "api/internal/mail/templates/"):
 			want = "seed"
-		case strings.HasPrefix(f.Path, "web/src/lib/server/"), f.Path == "api/cmd/api/reset.go", f.Path == "api/internal/roles/roles.gen.go":
+		case f.Path == "api/cmd/api/reset.go", f.Path == "api/internal/roles/roles.gen.go":
 			want = "managed"
 		}
 		if f.Class != want {
@@ -114,8 +111,8 @@ func TestAuthPackClasses(t *testing.T) {
 // file of the api pack alone, byte for byte, and that auth and jobs combine.
 func TestAuthOffKeepsAPIMain(t *testing.T) {
 	t.Parallel()
-	base := map[string]any{"app_name": "todo", "module": "example.com/todo", "frontend_mode": "node", "package_manager": "pnpm"}
-	without, err := fs.ReadFile(testutil.RenderPack(t, []string{"base", "api", "web"}, base), "api/cmd/api/main.go")
+	base := map[string]any{"app_name": "todo", "module": "example.com/todo"}
+	without, err := fs.ReadFile(testutil.RenderPack(t, []string{"base", "api"}, base), "api/cmd/api/main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +126,7 @@ func TestAuthOffKeepsAPIMain(t *testing.T) {
 	if bytes.Contains(without, []byte("auth")) {
 		t.Fatal("api/cmd/api/main.go mentions auth without the auth module")
 	}
-	both := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "auth,jobs", "frontend_mode": "embed", "package_manager": "bun"}
+	both := webAppAnswers("auth,jobs")
 	main, err := fs.ReadFile(testutil.RenderPack(t, []string{"base", "api", "web", "auth", "jobs"}, both), "api/cmd/api/main.go")
 	if err != nil {
 		t.Fatal(err)

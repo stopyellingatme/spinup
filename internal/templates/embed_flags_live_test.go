@@ -9,60 +9,36 @@ import (
 	"github.com/stopyellingatme/spinup/internal/testutil"
 )
 
-// TestEmbedFlagsLive checks the flag admin page and the live helper of embed mode (ADR 0039,
-// sections 10.1, 10.2, and 10.3). Embed mode renders the browser files and no server file of the
-// two packs. Node mode keeps its files. Both modes share the schema, the flag helpers, and the
-// live core.
+// TestEmbedFlagsLive checks the flag admin page and the live helper (ADR 0039, sections 10.1 to 10.3).
+// The browser uses the admin schema, the flag helpers, and the live core.
 func TestEmbedFlagsLive(t *testing.T) {
 	t.Parallel()
-	render := func(mode string) fs.FS {
-		return testutil.RenderPack(t, []string{"base", "api", "web", "flags", "live"}, map[string]any{
-			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth,flags,live", "frontend_mode": mode,
-		})
-	}
-	embed := render("embed")
-	node := render("node")
+	embed := testutil.RenderPack(t, []string{"base", "api", "web", "flags", "live"}, webAppAnswers("ci,auth,flags,live"))
 
-	shared := []string{
+	for _, name := range []string{
 		"web/src/routes/admin/flags/schema.ts",
 		"web/src/lib/flags.ts",
 		"web/src/lib/flags.gen.ts",
 		"web/src/lib/live.core.ts",
 		"web/src/lib/live.core.test.ts",
-	}
-	embedOnly := []string{
 		"web/src/lib/flags-admin.ts",
+		"web/src/lib/flags-admin.test.ts",
 		"web/src/routes/admin/flags/+page.ts",
 		"web/src/lib/live-session.test.ts",
+		"web/src/routes/admin/flags/+page.svelte",
+		"web/src/lib/live.svelte.ts",
+	} {
+		embedFile(t, embed, name)
 	}
 	nodeOnly := []string{
 		"web/src/lib/server/flags.ts",
 		"web/src/routes/admin/flags/+page.server.ts",
-	}
-	both := []string{"web/src/routes/admin/flags/+page.svelte", "web/src/lib/live.svelte.ts"}
-
-	for _, name := range append(append([]string{}, shared...), append(embedOnly, both...)...) {
-		embedFile(t, embed, name)
-	}
-	for _, name := range append(append([]string{}, shared...), append(nodeOnly, both...)...) {
-		embedFile(t, node, name)
 	}
 	for _, name := range nodeOnly {
 		if _, err := fs.Stat(embed, name); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("embed render has %s: %v", name, err)
 		}
 	}
-	for _, name := range embedOnly {
-		if _, err := fs.Stat(node, name); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("node render has %s: %v", name, err)
-		}
-	}
-	for _, name := range shared {
-		if embedFile(t, embed, name) != embedFile(t, node, name) {
-			t.Errorf("%s differs between embed mode and node mode", name)
-		}
-	}
-
 	// An embed app is a single-page app: no file of these packs runs on a server.
 	err := fs.WalkDir(embed, "web", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -146,11 +122,4 @@ func TestEmbedFlagsLive(t *testing.T) {
 	if n := strings.Count(liveTS, "invalidateAll()"); n != 1 {
 		t.Errorf("embed live.svelte.ts calls invalidateAll() %d times, want 1 (the default page refresh)", n)
 	}
-
-	check(node, contains{
-		"web/src/routes/admin/flags/+page.svelte": {"use:enhance", "action=\"?/rule\""},
-		"web/src/lib/live.svelte.ts":              {"onUnauthorized: () => { void invalidateAll()"},
-	}, contains{
-		"web/src/lib/live.svelte.ts": {"onSessionPause", "session-watch"},
-	})
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // TestEmbedAuth checks the account pages of the auth pack in embed mode (ADR 0039, sections 10.1
-// and 10.3), with and without the mail module and OIDC, and in node mode.
+// and 10.3), with and without the mail module and OIDC.
 func TestEmbedAuth(t *testing.T) {
 	t.Parallel()
 	pages := []string{
@@ -68,7 +68,7 @@ func TestEmbedAuth(t *testing.T) {
 			}
 			tree := testutil.RenderPack(t, packs, map[string]any{
 				"app_name": "todo", "module": "example.com/todo", "modules": tc.modules,
-				"frontend_mode": "embed", "auth_oidc": tc.oidc,
+				"auth_oidc": tc.oidc,
 			})
 			for _, name := range pages {
 				if _, err := fs.Stat(tree, name); err != nil {
@@ -210,60 +210,6 @@ func TestEmbedAuth(t *testing.T) {
 			}
 		})
 	}
-
-	// Node mode keeps its form actions and gets none of the browser twins.
-	t.Run("node", func(t *testing.T) {
-		t.Parallel()
-		tree := testutil.RenderPack(t, []string{"base", "api", "web", "auth"}, map[string]any{
-			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth", "frontend_mode": "node", "package_manager": "pnpm",
-		})
-		for _, name := range nodeFiles {
-			if _, err := fs.Stat(tree, name); err != nil {
-				t.Errorf("missing %s: %v", name, err)
-			}
-		}
-		for _, name := range []string{
-			"web/src/lib/auth-form.ts",
-			"web/src/routes/login/+page.ts",
-			"web/src/routes/login/schema.ts",
-			"web/src/routes/register/+page.ts",
-			"web/src/routes/account/+page.ts",
-		} {
-			if _, err := fs.Stat(tree, name); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("unexpected %s: %v", name, err)
-			}
-		}
-		node := testutil.RenderPack(t, []string{"base", "api", "web", "auth", "mail"}, map[string]any{
-			"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth,mail", "frontend_mode": "node", "package_manager": "pnpm",
-		})
-		for _, name := range resetNodeFiles {
-			if _, err := fs.Stat(node, name); err != nil {
-				t.Errorf("node mode lacks %s: %v", name, err)
-			}
-		}
-		for _, name := range resetPages {
-			if _, err := fs.Stat(node, name); name != "web/src/routes/reset/+page.svelte" && !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("node mode has the embed file %s: %v", name, err)
-			}
-		}
-		for _, name := range []string{"api/cmd/api/reset.go", "api/cmd/api/main.go"} {
-			data := embedFile(t, node, name)
-			for _, bad := range []string{"resetPageHeaders", "WithResetFragment", "/reset/confirm"} {
-				if strings.Contains(data, bad) {
-					t.Errorf("node %s mentions %s", name, bad)
-				}
-			}
-		}
-		if reset := embedFile(t, node, "api/cmd/api/reset.go"); !strings.Contains(reset, `"/reset"), auth.WithResetTemplates(`) {
-			t.Errorf("node reset.go lost the path link")
-		}
-		if page := embedFile(t, node, "web/src/routes/reset/[token]/+page.svelte"); !strings.Contains(page, "$app/forms") {
-			t.Errorf("node reset page does not use the form action")
-		}
-		if login := embedFile(t, tree, "web/src/routes/login/+page.svelte"); !strings.Contains(login, "$app/forms") {
-			t.Errorf("node login page does not use the form action")
-		}
-	})
 }
 
 // testResetEmbed checks the two reset pages of an embed render.
