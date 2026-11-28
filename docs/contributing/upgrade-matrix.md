@@ -249,7 +249,7 @@ They run when the upgrade crosses `migrate.RemoveNodeSince`.
 The 3-way merge changes the managed files, such as `deploy/compose.yml` and `web/package.json`.
 The dependency step writes `web/bun.lock` with bun.
 The doctor check `web-server-files` fails until the user deletes `web/node-removed/`.
-The user guide is `docs/upgrade/remove-node.md`.
+The user guide is [Remove Node](../upgrade/remove-node.md).
 
 The matrix corpus has no Node app, so the matrix does not select these codemods.
 The scripts make an old Node app from the current packs and a rewritten lock.

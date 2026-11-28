@@ -283,13 +283,13 @@ export async function recordFirstRenderURL(page: Page): Promise<void> {
 		const w = window as unknown as { __e2eFirstRenderURL?: string };
 		const observer = new MutationObserver((records) => {
 			for (const record of records) {
-				for (const node of record.addedNodes) {
+				for (const added of record.addedNodes) {
 					// The parser adds the static shell. The app adds preload links to the head and its
 					// elements to the body. Only an element in the body is visible.
 					if (
-						node instanceof HTMLElement &&
-						node.tagName !== 'SCRIPT' &&
-						document.body?.contains(node) &&
+						added instanceof HTMLElement &&
+						added.tagName !== 'SCRIPT' &&
+						document.body?.contains(added) &&
 						document.readyState !== 'loading'
 					) {
 						w.__e2eFirstRenderURL ??= location.href;

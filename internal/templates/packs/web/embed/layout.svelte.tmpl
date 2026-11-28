@@ -49,7 +49,7 @@
 	const shell = $derived(verified && data.user !== null);
 [[- if or (has "apikeys" .modules) (has "billing" .modules) ]]
 
-	// The links under Account in the user menu. The order matches node mode. Admins get more.
+	// The links under Account in the user menu. Admins get more.
 	const menuLinks = $derived.by(() => {
 		const links: { href: string; label: string }[] = [];
 [[- if has "apikeys" .modules ]]

@@ -197,7 +197,7 @@ See [Kit compatibility](policy/kit-compat.md) and [Behavior versions](policy/beh
 
 ### Move an app away from Node.js
 
-An app from before template `0.1.0-alpha.1207` can use Node.js and pnpm for its web app. spinup no longer supports them.
+An app from before template `0.1.0-alpha.1207` can hold a web app from before the removal of Node.js. spinup no longer supports that web app.
 The upgrade runs the codemods `0007_remove_node` and `0008_remove_node_report` for such an app. They drop the old answers and move the server files to `web/node-removed/`.
 Then follow the guide [Remove Node](upgrade/remove-node.md).
 

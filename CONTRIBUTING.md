@@ -42,7 +42,7 @@ Install these tools.
 | Bun | 1.4.2 or later | The tests of generated apps use it. The repository needs no Node. |
 | Docker | 27 or later | The kit tests start PostgreSQL in Docker. |
 
-Do not install Node, pnpm, or corepack. The Makefile and the tests use bun only.
+The Makefile and the tests use bun only. They need no Node.
 
 Run this command to check the tools:
 

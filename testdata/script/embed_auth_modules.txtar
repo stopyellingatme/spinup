@@ -33,7 +33,7 @@ exec spinup destroy resource note
 exists web/src/routes/memos/[id]/history/+page.ts
 cd $WORK
 
-# spinup new does not add required packs. A request for mcp alone gets the pack error, as in node mode.
+# spinup new does not add required packs. A request for mcp alone gets the pack error.
 ! exec spinup new a4 --modules mcp --module example.com/a4 --no-git --non-interactive
 stderr 'pack "mcp" requires missing pack "auth"'
 ! stderr 'in embed mode'

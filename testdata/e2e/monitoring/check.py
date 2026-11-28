@@ -102,15 +102,15 @@ def normalize_id(value):
         return text.lower()
 
 
-def spans(node):
+def spans(item):
     """Yield every span object in a Tempo v1 or v2 trace response."""
-    if isinstance(node, dict):
-        if "spanId" in node and "name" in node:
-            yield node
-        for value in node.values():
+    if isinstance(item, dict):
+        if "spanId" in item and "name" in item:
+            yield item
+        for value in item.values():
             yield from spans(value)
-    elif isinstance(node, list):
-        for value in node:
+    elif isinstance(item, list):
+        for value in item:
             yield from spans(value)
 
 

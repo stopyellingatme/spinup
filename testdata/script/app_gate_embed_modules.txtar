@@ -6,7 +6,7 @@
 [!exec:psql] skip 'psql is required by the database steps of the gate'
 [!bun] skip 'no bun at or above the floor'
 
-# Step 1: the app has the embed pages of the modules and none of the node server files.
+# Step 1: the app has the embed pages of the modules and none of the SvelteKit server files.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec spinup new gateembed --modules ci,auth,jobs,apikeys,billing,audit,mcp,deploy --module example.com/gateembed --no-git --non-interactive
 cd gateembed
