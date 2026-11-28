@@ -61,7 +61,7 @@ The harness refuses to start while it runs.
 Stop it with `docker stop spinup-orch-pg` and start it again after the session.
 
 If a container cannot share the measured vCPUs, you can keep it with `--allow-container NAME`.
-The option is not allowed in a headline run. The container still takes memory and host CPU.
+The container still takes memory and host CPU. `verify` fails the session unless `--relaxed` is set, so a headline run cannot use the option.
 The harness writes the names in `session.json`, so a report can label the run.
 
 ## Start a topology
@@ -71,7 +71,7 @@ The harness writes the names in `session.json`, so a report can label the run.
 1. It refuses to start when another container runs. It prints the names, and it names `spinup-orch-pg` when that container runs.
 2. It runs the preflight and stops on a failed check.
 3. It builds `calib`, `monitor`, and `loadgen` for linux/arm64 in the work directory.
-4. If no calibration exists, it calibrates all vCPUs and assigns the roles.
+4. It calibrates all vCPUs and assigns the roles. The calibration refuses to run when another container runs.
 5. It drops the page cache of the VM from a privileged helper on the system vCPUs.
 6. It creates the network, starts PostgreSQL, the monitor, the probe, and the load generator, and starts the app when you give `--app-image`.
 
@@ -92,9 +92,9 @@ up: T2, app vCPUs 2-3, PostgreSQL 4-6, load generator 7-9, system 0,3
 | `--app-binary PATH` | The main binary on the host. The preflight checks that its ELF machine type is AArch64 |
 | `--app-env KEY=VALUE` | An environment variable of the app (repeatable). The harness never guesses `GOMAXPROCS` or worker counts |
 | `--repeat N` | For T1, the app vCPU alternates between the two app vCPUs for each repeat |
-| `--allow-container NAME` | Keep a known container (repeatable). Not for a headline run |
+| `--allow-container NAME` | Keep a known container (repeatable). `verify` fails a session that uses it, unless `--relaxed` is set |
 | `--relaxed` | A failed host state check (power, Low Power Mode, caffeinate, thermal) is a warning. Not for a headline run |
-| `--recalibrate` | Calibrate again, also when a layout file exists |
+| `--reuse-layout` | Load the layout of the last calibration, only for the same VM vCPU count. Without it, `up` calibrates in each session |
 | `--work DIR` | The work directory (before the command). The default is `fwbench` in the temporary directory |
 
 The work directory holds `bin/` (the static programs), `layout.json` (the calibration and the roles), `session.json`, and `preflight.json`.
@@ -119,9 +119,9 @@ calibration: 10 vCPUs, 5 runs each, one vCPU at a time
 The rules are these:
 
 - vCPU 0 and the slowest other vCPU form the system role. The monitor and the probe run there.
-- A vCPU that is more than 5 percent slower than the median of the other vCPUs does not enter a pool.
+- A vCPU that is more than 5 percent slower than the median of all vCPUs does not enter a pool.
 - If more than 2 vCPUs fail, the command stops. It prints the fallback: Docker Desktop with 8 vCPUs.
-- The pools take the remaining vCPUs in index order. The app gets 2 vCPUs. PostgreSQL gets the larger half of the rest, and the load generator gets the smaller half.
+- The pools take the remaining vCPUs in index order. The app gets 2 vCPUs. PostgreSQL gets 3 vCPUs and the load generator gets 3 vCPUs. A failed vCPU reduces the load generator first. PostgreSQL keeps at least 2 vCPUs.
 
 Before and after each window, the runner calls `Topology.window_calibration()`.
 It runs a short calibration on the pool vCPUs and returns the vCPUs that differ by more than 5 percent from the session start.
@@ -171,7 +171,7 @@ Run it in the probe container: `docker exec fwbench-probe /fwbin/monitor probe -
 
 ## Check the host
 
-The preflight records `docker info` (CPUs, memory, server version), the VM, the macOS version, the power source, Low Power Mode, the thermal state, and `caffeinate`.
+The preflight records `docker info` (CPUs, memory, server version), the VM manager, the macOS version, the power source, Low Power Mode, the thermal state, and `caffeinate`.
 It checks that each image is linux/arm64 (`docker image inspect`) and that the main binary of the app is an ELF file for AArch64.
 It checks that the kernel has `memory.peak`.
 

@@ -60,12 +60,15 @@ def build_parser():
                     help="a running container that does not share the measured vCPUs (repeatable). "
                          "A headline run does not use it")
     up.add_argument("--relaxed", action="store_true", help="a failed host state check is a warning (no headline run)")
-    up.add_argument("--recalibrate", action="store_true", help="calibrate again, also when a layout exists")
+    up.add_argument("--reuse-layout", action="store_true",
+                    help="load the layout of the last calibration (only for the same VM vCPU count). "
+                         "A headline run calibrates in each session")
     up.add_argument("--repeat", type=int, default=0, help="repeat number: T1 alternates between the two app vCPUs")
     up.add_argument("--app-image", help="start the app container from this image")
     up.add_argument("--app-binary", help="main binary of the app on the host (ELF machine check)")
     up.add_argument("--app-env", action="append", default=[], metavar="KEY=VALUE")
     up.add_argument("app_cmd", nargs="*", help="command of the app container, after --")
+
 
     ver = sub.add_parser("verify", help="check the CPU limits of the running topology")
     ver.add_argument("--burn-seconds", type=int, default=6)
@@ -82,6 +85,19 @@ def build_parser():
     lg = sub.add_parser("lg", help="run the load generator in its container")
     lg.add_argument("args", nargs=argparse.REMAINDER)
     return parser
+
+
+def parse_args(parser, argv=None):
+    """Parses the command line. The tail after the first '--' of 'up' is the app command."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    tail = []
+    if "up" in argv and "--" in argv and argv.index("up") < argv.index("--"):
+        cut = argv.index("--")
+        argv, tail = argv[:cut], argv[cut + 1:]
+    args = parser.parse_args(argv)
+    if tail:
+        args.app_cmd = list(args.app_cmd) + tail
+    return args
 
 
 def host_cpu_sampler(args, host):
@@ -109,7 +125,7 @@ def run(args, docker=None, host=None):
         cmd = [a for a in args.app_cmd if a != "--"]
         topo.up(1 if args.topology == "t1" else 2, allow=args.allow_container, app_image=args.app_image,
                 app_env=args.app_env, app_cmd=cmd, app_binary=args.app_binary, repeat=args.repeat,
-                relaxed=args.relaxed, recalibrate=args.recalibrate)
+                relaxed=args.relaxed, reuse_layout=args.reuse_layout)
         return 0
     if args.command == "verify":
         ok, lines = topo.verify(args.burn_seconds)
@@ -144,12 +160,16 @@ def run(args, docker=None, host=None):
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    args = parse_args(build_parser(), argv)
     try:
         return run(args)
     except fw.HarnessError as err:
         print(f"topology.py: {err}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("topology.py: stopped by the user. Try: run 'topology.py down' to remove every fwbench container",
+              file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

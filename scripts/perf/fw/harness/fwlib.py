@@ -209,9 +209,11 @@ def assign_roles(ms, tolerance=CALIB_TOLERANCE, max_failed=MAX_FAILED_VCPUS):
 
     vCPU 0 and the slowest other vCPU form the system role. The remaining vCPUs are candidates
     for the pools. A candidate that is more than `tolerance` slower than the median of the
-    candidates is excluded (ADR 0042, section 6). More than `max_failed` excluded vCPUs stop the session. The pools
-    then take the candidates in index order: the app 2 vCPUs, PostgreSQL the larger half of the
-    rest, the load generator the smaller half.
+    median of all vCPUs is excluded (ADR 0042, section 6). More than `max_failed` excluded vCPUs stop the
+    session. The pools take the remaining vCPUs in id order: the app 2 vCPUs, then PostgreSQL, then the
+    load generator. The nominal split of the rest is the larger half for PostgreSQL (3 and 3 on 10
+    vCPUs, 2 and 2 on 8 vCPUs). A failed vCPU reduces the load generator first. PostgreSQL keeps at
+    least 2 vCPUs, and the load generator keeps at least 1.
     """
     if 0 not in ms or len(ms) < 6:
         raise HarnessError(
@@ -224,7 +226,7 @@ def assign_roles(ms, tolerance=CALIB_TOLERANCE, max_failed=MAX_FAILED_VCPUS):
     slowest = max(others, key=lambda v: (ms[v], -v))
     system = sorted([0, slowest])
     candidates = [v for v in sorted(ms) if v not in system]
-    median = statistics.median(ms[v] for v in candidates)
+    median = statistics.median(ms.values())  # all vCPUs, as ADR 0042 section 6 item 4 says
     excluded = [v for v in candidates if ms[v] - median > median * tolerance]
     if len(excluded) > max_failed:
         raise HarnessError(
@@ -240,8 +242,17 @@ def assign_roles(ms, tolerance=CALIB_TOLERANCE, max_failed=MAX_FAILED_VCPUS):
             "give Docker Desktop more vCPUs and run 'topology.py calib' again",
         )
     app, rest = pool[:2], pool[2:]
-    half = (len(rest) + 1) // 2
-    return Layout(system, app, rest[:half], rest[half:], excluded, median, dict(ms))
+    nominal_rest = len(candidates) - 2
+    nominal_lg = nominal_rest // 2
+    lg_count = max(1, nominal_lg - len(excluded))
+    pg_count = len(rest) - lg_count
+    if pg_count < 2:
+        raise HarnessError(
+            "too few vCPUs for PostgreSQL",
+            f"{len(rest)} vCPUs are left after the app pool, and PostgreSQL needs 2 and the load generator 1",
+            "fall back to Docker Desktop with 8 vCPUs (the performance cores) and run 'topology.py calib' again",
+        )
+    return Layout(system, app, rest[:pg_count], rest[pg_count:], excluded, median, dict(ms))
 
 
 def calibration_offenders(base, now, vcpus, tolerance=CALIB_TOLERANCE):
@@ -331,21 +342,41 @@ class NoiseSampler:
     def __init__(self, sample, limit=NOISE_LIMIT, run=NOISE_RUN):
         self.sample, self.limit, self.run = sample, limit, run
         self.values = []
+        self.error = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
     def _loop(self):
-        while not self._stop.is_set():
-            self.values.append(self.sample())
+        try:
+            while not self._stop.is_set():
+                self.values.append(self.sample())
+        except Exception as err:  # the window has no noise data, so stop() must not report it as quiet
+            self.error = err
 
     def start(self):
         self._thread.start()
         return self
 
-    def stop(self):
-        """Stops the sampler. Returns True when the window has too much host noise."""
+    def stop(self, min_samples=1):
+        """Stops the sampler. Returns True when the window has too much host noise.
+
+        The call raises HarnessError when the sampler failed or took fewer than `min_samples`
+        samples. A window with no noise data is not a quiet window.
+        """
         self._stop.set()
         self._thread.join(timeout=30)
+        if self.error is not None:
+            raise HarnessError(
+                "the host noise sampler failed",
+                f"{type(self.error).__name__}: {self.error}. The window has no valid noise check",
+                "run 'topology.py noise' to test the sampler, then run the window again",
+            )
+        if len(self.values) < min_samples:
+            raise HarnessError(
+                "the host noise sampler took too few samples",
+                f"{len(self.values)} samples, and the window needs at least {min_samples}",
+                "run 'topology.py noise' to test the sampler, then run the window again",
+            )
         return noise_violation(self.values, self.limit, self.run)
 
 
@@ -492,6 +523,25 @@ def binary_check(path, label):
                  "build the binary with GOARCH=arm64 (or the target aarch64) for linux")
 
 
+VM_MANAGERS = (
+    (r"com\.apple\.Virtualization\.VirtualMachine", "Apple Virtualization"),
+    (r"com\.docker\.krun|com\.docker\.vmm|docker-vmm", "Docker VMM"),
+    (r"qemu-system", "QEMU"),
+)
+
+
+def vm_manager(host):
+    """Names the VM manager from the running process names ('ps -axo comm'). Returns 'unknown' on no match."""
+    try:
+        out = host("ps", "-axo", "comm", check=False).stdout
+    except Exception:  # a missing ps is not a failure of the preflight
+        return "unknown"
+    for pattern, name in VM_MANAGERS:
+        if re.search(pattern, out):
+            return name
+    return "unknown"
+
+
 def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=False,
               is_macos=True):
     """Runs the preflight checks. Returns (checks, record). `record` is a dict for the result file.
@@ -515,8 +565,12 @@ def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=F
         "operating_system": data.get("OperatingSystem"), "kernel": data.get("KernelVersion"),
         "architecture": data.get("Architecture"),
     }
+    vmm = vm_manager(host)
+    record["vm_manager"] = vmm
     checks.append(Check("docker", "ok", f"server {data.get('ServerVersion')}, {data.get('OperatingSystem')}, "
                         f"kernel {data.get('KernelVersion')}, {ncpu} vCPUs, {mem / 2**30:.2f} GiB"))
+    checks.append(Check("vm manager", "ok" if vmm != "unknown" else "warn", vmm,
+                        "" if vmm != "unknown" else "pass --vm-process with the name of the VM process"))
     arch = str(data.get("Architecture", ""))
     if arch not in ("aarch64", "arm64"):
         checks.append(Check("vm architecture", "fail", f"the Docker VM is {arch}, not arm64",
@@ -704,11 +758,21 @@ class Topology:
             result[vcpu] = statistics.median(ms)
         return result
 
-    def session_calibration(self, runs=5):
-        """Calibrates all vCPUs and writes the layout file. Returns the Layout."""
+    def session_calibration(self, runs=5, busy_check=True):
+        """Calibrates all vCPUs and writes the layout file. Returns the Layout.
+
+        A calibration on a busy machine gives wrong roles, so it refuses to start when another
+        container runs (ADR 0042, section 5, rule 1). `up` checks this before and sets `busy_check` to False.
+        """
+        if busy_check:
+            self.refuse_if_busy()
         ncpu = self.vm_cpus()
         self.out(f"calibration: {ncpu} vCPUs, {runs} runs each, one vCPU at a time")
-        ms = self.calibrate(ncpu, runs)
+        try:
+            ms = self.calibrate(ncpu, runs)
+        except BaseException:
+            self.down()  # a stopped calibration leaves no fwbench- container
+            raise
         layout = assign_roles(ms)
         self.work.mkdir(parents=True, exist_ok=True)
         self.layout_file.write_text(json.dumps({"vcpus": ncpu, "runs": runs, "layout": layout.to_json()}, indent=1))
@@ -723,6 +787,18 @@ class Topology:
             raise HarnessError("no calibration", f"{self.layout_file} does not exist",
                                "run 'topology.py calib' first")
         return Layout.from_json(json.loads(self.layout_file.read_text())["layout"])
+
+    def load_session_layout(self):
+        """Loads the layout of an earlier calibration. It must match the vCPUs of the Docker VM now."""
+        stored = json.loads(self.layout_file.read_text()).get("vcpus") if self.layout_file.exists() else None
+        now = self.vm_cpus()
+        if stored is not None and stored != now:
+            raise HarnessError(
+                "the stored calibration does not match the Docker VM",
+                f"{self.layout_file} was made for {stored} vCPUs and the VM has {now} vCPUs now",
+                "run 'topology.py up' without --reuse-layout to calibrate again",
+            )
+        return self.load_layout()
 
     def print_layout(self, layout):
         for vcpu in sorted(layout.ms):
@@ -753,8 +829,13 @@ class Topology:
                     "-c", "sync; echo 3 > /proc/sys/vm/drop_caches")
 
     def up(self, cores, allow=(), app_image=None, app_env=(), app_cmd=(), app_binary=None, repeat=0,
-           relaxed=False, recalibrate=False):
-        """Starts T1 (cores 1) or T2 (cores 2). Returns the session dict."""
+           relaxed=False, reuse_layout=False):
+        """Starts T1 (cores 1) or T2 (cores 2). Returns the session dict.
+
+        The call calibrates all vCPUs at the start (ADR 0042, section 6, item 1). With `reuse_layout`
+        it loads the layout of the last calibration instead. It stops when the vCPU count differs.
+        A failure or an interrupt at any step removes every fwbench- container and the network.
+        """
         if cores not in (1, 2):
             raise HarnessError("unknown topology", f"cores is {cores}", "use t1 or t2")
         self.refuse_if_busy(allow)
@@ -766,27 +847,27 @@ class Topology:
         if failed:
             raise HarnessError("the preflight failed", "; ".join(f"{c.name}: {c.detail}" for c in failed),
                                failed[0].hint or "fix the failed checks")
-        self.build_tools()
-        if recalibrate or not self.layout_file.exists():
-            layout = self.session_calibration()
-        else:
-            layout = self.load_layout()
-        app_cpus = [layout.app[repeat % 2]] if cores == 1 else list(layout.app[:2])
-        self.drop_caches()
-        self.docker("network", "create", NET)
         try:
+            self.build_tools()
+            if reuse_layout and self.layout_file.exists():
+                layout = self.load_session_layout()
+            else:
+                layout = self.session_calibration(busy_check=False)
+            app_cpus = [layout.app[repeat % 2]] if cores == 1 else list(layout.app[:2])
+            self.drop_caches()
+            self.docker("network", "create", NET)
             self._start_pg(layout)
             self._start_helpers(layout)
             if app_image:
                 self._start_app(app_cpus, cores, app_image, app_env, app_cmd)
-        except Exception:
+            session = {"cores": cores, "app_cpus": app_cpus, "pg_cpus": layout.pg, "lg_cpus": layout.lg,
+                       "system_cpus": layout.system, "allowed_containers": list(allow), "preflight": record,
+                       "app_image": app_image, "postgres_image": self.pg_image,
+                       "pg_settings": dict(PG_SETTINGS), "relaxed": relaxed}
+            self.session_file.write_text(json.dumps(session, indent=1))
+        except BaseException:
             self.down()
             raise
-        session = {"cores": cores, "app_cpus": app_cpus, "pg_cpus": layout.pg, "lg_cpus": layout.lg,
-                   "system_cpus": layout.system, "allowed_containers": list(allow), "preflight": record,
-                   "app_image": app_image, "postgres_image": self.pg_image,
-                   "pg_settings": dict(PG_SETTINGS)}
-        self.session_file.write_text(json.dumps(session, indent=1))
         self.out(f"up: T{cores}, app vCPUs {cpuset_str(app_cpus)}, PostgreSQL {cpuset_str(layout.pg)}, "
                  f"load generator {cpuset_str(layout.lg)}, system {cpuset_str(layout.system)}")
         return session
@@ -830,6 +911,16 @@ class Topology:
         for item in env:
             argv += ["-e", item]
         self.docker(*argv, image, *cmd)
+        self.sleep(1)
+        state = self.docker("inspect", "--format", "{{.State.Running}}", APP, check=False).stdout.strip()
+        if state != "true":
+            logs = self.docker("logs", "--tail", "10", APP, check=False)
+            raise HarnessError(
+                "the app container does not run",
+                f"{APP} is not in the running state after the start. Last log lines: "
+                + (" | ".join((logs.stdout + logs.stderr).strip().splitlines()[-5:]) or "none"),
+                f"read 'docker logs {APP}' and check the image, the command, and the environment",
+            )
 
     def load_session(self):
         if not self.session_file.exists():
@@ -864,7 +955,19 @@ class Topology:
         cpus = session["app_cpus"]
         expect = cpuset_str(cpus)
 
-        # 1. the effective cpuset of the app container (when it runs) as the monitor sees it
+        # 0. a headline run has no allowed container and no relaxed checks
+        allowed = session.get("allowed_containers") or []
+        if allowed:
+            say("warn" if session.get("relaxed") else "fail",
+                "allowed containers run beside the topology: " + ", ".join(allowed)
+                + ". They can take CPU or memory, so the run is not a headline run")
+
+        # 1. the effective cpuset of the app container as the monitor sees it
+        if session.get("app_image") and APP not in names:
+            say("fail", f"the app container {APP} does not run (image {session['app_image']}). "
+                f"Try: read 'docker logs {APP}', run 'topology.py down', and start again")
+        elif APP not in names:
+            say("warn", "no app container runs. The app vCPU limit is checked only with the burn container")
         if APP in names:
             app_id = self.container_id(APP)
             snap = parse_samples(self.docker("exec", MONITOR, f"{BIN_MOUNT}/monitor", "snapshot").stdout)[-1]
@@ -875,12 +978,14 @@ class Topology:
         burn_args = ["-mode", "burn", "-threads", str(BURN_THREADS), "-d", f"{burn_seconds}s"]
         argv = self.tool_argv("calib", burn_args, expect, BURN, memory="2g",
                               extra=["-d", "--memory-swap=2g", "--network", "none"])
-        burn_id = self.docker(*argv).stdout.strip()
-        self.docker("wait", BURN, timeout=burn_seconds + 60)
-        result = json.loads(self.docker("logs", BURN).stdout.strip().splitlines()[-1])
-        self.sleep(1.5)  # the monitor needs one more sample after the burn
-        samples = self.monitor_samples()
-        self.docker("rm", "-f", BURN, check=False)
+        try:
+            burn_id = self.docker(*argv).stdout.strip()
+            self.docker("wait", BURN, timeout=burn_seconds + 60)
+            result = json.loads(self.docker("logs", BURN).stdout.strip().splitlines()[-1])
+            self.sleep(1.5)  # the monitor needs one more sample after the burn
+            samples = self.monitor_samples()
+        finally:
+            self.docker("rm", "-f", BURN, check=False)  # no burner stays on the app vCPUs
 
         n = len(cpus)
         say("ok" if result["nproc"] == n else "fail", f"nproc {result['nproc']} (expected {n})")

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -154,7 +155,41 @@ class RolesTest(unittest.TestCase):
         layout = fw.assign_roles(ms)
         self.assertEqual(layout.system, [0, 5])
         self.assertEqual(layout.excluded, [3, 4])
+        # The load generator gives up vCPUs first. PostgreSQL keeps 3 (ADR 0042, section 6, item 5).
+        self.assertEqual((len(layout.app), len(layout.pg), len(layout.lg)), (2, 3, 1))
+        self.assertEqual(layout.pg, [6, 7, 8])
+        self.assertEqual(layout.lg, [9])
+
+    def test_one_failed_vcpu_takes_one_load_generator_vcpu(self):
+        ms = dict(GOOD_MS)
+        ms[9] = 900.0
+        ms[4] = 1000.0
+        layout = fw.assign_roles(ms)
+        self.assertEqual((len(layout.app), len(layout.pg), len(layout.lg)), (2, 3, 2))
+
+    def test_the_eight_vcpu_fallback_splits_two_and_two(self):
+        layout = fw.assign_roles({v: 800.0 + v for v in range(8)})
         self.assertEqual((len(layout.app), len(layout.pg), len(layout.lg)), (2, 2, 2))
+
+    def test_the_eight_vcpu_fallback_with_failures_keeps_two_for_postgres(self):
+        ms = {v: 800.0 for v in range(8)}
+        ms[7] = 900.0  # the system role
+        ms[3] = 1000.0
+        layout = fw.assign_roles(ms)
+        self.assertEqual((len(layout.pg), len(layout.lg)), (2, 1))
+        ms[4] = 1000.0
+        with self.assertRaises(fw.HarnessError) as ctx:
+            fw.assign_roles(ms)
+        self.assertIn("\nTry: ", str(ctx.exception))
+
+    def test_the_median_counts_all_vcpus(self):
+        # The median of all 10 times is 1080 (threshold 1134). The median of the 8 candidates
+        # would be 1040 (threshold 1092) and would exclude vCPU 8 at 1095.
+        ms = {0: 1500.0, 9: 1500.0, 1: 1000.0, 2: 1000.0, 3: 1000.0, 4: 1000.0,
+              5: 1080.0, 6: 1080.0, 7: 1080.0, 8: 1095.0}
+        layout = fw.assign_roles(ms)
+        self.assertEqual(layout.median_ms, 1080.0)
+        self.assertEqual(layout.excluded, [])
 
     def test_too_few_vcpus(self):
         with self.assertRaises(fw.HarnessError) as ctx:
@@ -200,6 +235,28 @@ class WindowCalibrationTest(unittest.TestCase):
 
 
 class NoiseTest(unittest.TestCase):
+    def test_a_failing_sampler_is_an_error_not_a_quiet_window(self):
+        def broken():
+            raise RuntimeError("top timed out")
+
+        sampler = fw.NoiseSampler(broken).start()
+        time.sleep(0.2)
+        with self.assertRaises(fw.HarnessError) as ctx:
+            sampler.stop()
+        self.assertIn("top timed out", str(ctx.exception))
+        self.assertIn("\nTry: ", str(ctx.exception))
+
+    def test_too_few_samples_is_an_error(self):
+        sampler = fw.NoiseSampler(lambda: (time.sleep(0.05), 1.0)[1]).start()
+        time.sleep(0.2)
+        with self.assertRaises(fw.HarnessError):
+            sampler.stop(min_samples=1000)
+
+    def test_a_working_sampler_reports_noise(self):
+        sampler = fw.NoiseSampler(lambda: (time.sleep(0.01), 50.0)[1]).start()
+        time.sleep(0.2)
+        self.assertTrue(sampler.stop())
+
     def test_three_in_a_row_fail(self):
         self.assertTrue(fw.noise_violation([1, 11, 12, 13, 1]))
         self.assertTrue(fw.noise_violation([50, 50, 50]))
@@ -311,6 +368,21 @@ class PreflightTest(unittest.TestCase):
         self.assertFalse([c for c in checks if c.status == "fail"], [c.line() for c in checks])
         self.assertEqual(record["docker"]["ncpu"], 10)
         self.assertEqual(record["macos"], "26.4.1")
+
+    def test_the_vm_manager_is_recorded(self):
+        host = FakeHost()
+        base = host.__call__
+        host.__class__ = type("H", (FakeHost,), {"__call__": lambda self, *a, **k: Result(
+            0, "/usr/libexec/x\n/System/Library/com.apple.Virtualization.VirtualMachine\n")
+            if a[:1] == ("ps",) else base(*a, **k)})
+        checks, record = self.run_preflight(host)
+        self.assertEqual(record["vm_manager"], "Apple Virtualization")
+        self.assertEqual(self.status(checks, "vm manager"), "ok")
+
+    def test_an_unknown_vm_manager_is_a_warning(self):
+        checks, record = self.run_preflight(FakeHost())
+        self.assertEqual(record["vm_manager"], "unknown")
+        self.assertEqual(self.status(checks, "vm manager"), "warn")
 
     def test_battery_low_power_thermal_and_caffeinate_fail(self):
         checks, _ = self.run_preflight(FakeHost(battery=True, caffeinate=False, low_power=1, speed=80))
@@ -425,6 +497,7 @@ class UpTest(unittest.TestCase):
             ("ps -a", ""), ("ps --format", ""), ("info --format {{json .}}", info_json()),
             ("info --format {{.NCPU}}", "10\n"), ("image inspect", "linux/arm64 sha256:" + "1" * 64),
             ("memory.peak", "yes\n"), ("-mode loop", loop_reply()), ("pg_isready", Result(0, "accepting")),
+            ("{{.State.Running}}", "true\n"),
         ])
         self.topo = fw.Topology(self.docker, FakeHost(), work=self.work, pg_image=PG_IMAGE, sleep=lambda s: None,
                                 out=self.messages.append)
@@ -504,6 +577,48 @@ class UpTest(unittest.TestCase):
         self.assertIn("8 vCPUs", str(ctx.exception))
         self.assertFalse(self.docker.had("network create"))
 
+    def test_a_stopped_app_container_fails_the_start(self):
+        self.docker.rules.insert(0, ("{{.State.Running}}", "false\n"))
+        with self.assertRaises(fw.HarnessError) as ctx:
+            self.topo.up(1, app_image="app:1")
+        self.assertIn("does not run", str(ctx.exception))
+        self.assertIn("\nTry: ", str(ctx.exception))
+        self.assertTrue(self.docker.had("network ls"))  # down ran
+
+    def test_an_interrupt_removes_the_containers(self):
+        def interrupt(args):
+            raise KeyboardInterrupt
+
+        self.docker.rules.insert(0, ("--name fwbench-lg", interrupt))
+        with self.assertRaises(KeyboardInterrupt):
+            self.topo.up(1)
+        self.assertTrue(self.docker.had("network ls"))
+
+    def test_up_calibrates_in_each_session_and_ignores_an_old_layout(self):
+        (self.work / "layout.json").write_text(json.dumps({"vcpus": 8, "layout": fw.assign_roles(GOOD_MS).to_json()}))
+        self.topo.up(1)
+        self.assertTrue(self.docker.had("-mode loop"))
+
+    def test_reuse_layout_stops_when_the_vcpu_count_changed(self):
+        (self.work / "layout.json").write_text(json.dumps({"vcpus": 8, "layout": fw.assign_roles(GOOD_MS).to_json()}))
+        with self.assertRaises(fw.HarnessError) as ctx:
+            self.topo.up(1, reuse_layout=True)
+        self.assertIn("8 vCPUs", str(ctx.exception))
+        self.assertIn("\nTry: ", str(ctx.exception))
+        self.assertFalse(self.docker.had("-mode loop"))
+
+    def test_reuse_layout_loads_a_layout_of_the_same_size(self):
+        (self.work / "layout.json").write_text(json.dumps({"vcpus": 10, "layout": fw.assign_roles(GOOD_MS).to_json()}))
+        self.topo.up(1, reuse_layout=True)
+        self.assertFalse(self.docker.had("-mode loop"))
+
+    def test_calib_refuses_when_another_container_runs(self):
+        self.docker.rules.insert(0, ("ps --format", "spinup-orch-pg\n"))
+        with self.assertRaises(fw.HarnessError) as ctx:
+            self.topo.session_calibration()
+        self.assertIn("spinup-orch-pg", str(ctx.exception))
+        self.assertFalse(self.docker.had("-mode loop"))
+
     def test_session_calibration_writes_the_layout_file(self):
         self.topo.up(1)
         data = json.loads((self.work / "layout.json").read_text())
@@ -565,6 +680,34 @@ class VerifyTest(unittest.TestCase):
         self.assertIn("-threads 4", burn)
         self.assertTrue(docker.had("rm -f fwbench-burn"))  # the burn container does not stay
         self.assertFalse(docker.had("exec fwbench-app"))  # no docker exec into the app
+
+    def test_a_missing_app_container_fails_when_the_session_has_an_app_image(self):
+        (self.work / "session.json").write_text(json.dumps({"cores": 2, "app_cpus": [2, 3], "app_image": "app:1"}))
+        ok, lines = self.topo()[0].verify()
+        self.assertFalse(ok)
+        self.assertTrue(any(l.startswith("[fail]") and "app container" in l for l in lines), lines)
+
+    def test_no_app_image_gives_a_warning_line(self):
+        ok, lines = self.topo()[0].verify()
+        self.assertTrue(ok)
+        self.assertTrue(any(l.startswith("[warn]") and "no app container" in l for l in lines), lines)
+
+    def test_allowed_containers_fail_a_headline_run(self):
+        (self.work / "session.json").write_text(json.dumps({"cores": 2, "app_cpus": [2, 3],
+                                                            "allowed_containers": ["web"]}))
+        ok, lines = self.topo()[0].verify()
+        self.assertFalse(ok)
+        self.assertTrue(any(l.startswith("[fail]") and "web" in l for l in lines), lines)
+        (self.work / "session.json").write_text(json.dumps({"cores": 2, "app_cpus": [2, 3],
+                                                            "allowed_containers": ["web"], "relaxed": True}))
+        self.assertTrue(self.topo()[0].verify()[0])
+
+    def test_the_burn_container_is_removed_when_the_burn_fails(self):
+        topo, docker = self.topo()
+        docker.rules.insert(0, ("logs fwbench-burn", Result(0, "not json")))
+        with self.assertRaises(ValueError):
+            topo.verify()
+        self.assertTrue(docker.had("rm -f fwbench-burn"))
 
     def test_a_burn_that_uses_too_much_or_too_little_fails(self):
         for used in (1.5, 2.4):
@@ -657,6 +800,31 @@ class RunnerTest(unittest.TestCase):
     def test_postgres_image_comes_from_the_stack_versions(self):
         image = fw.postgres_image()
         self.assertRegex(image, r"^postgres:[\w.\-]+@sha256:[0-9a-f]{64}$")
+
+
+class ParserTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.top = load("topology")
+
+    def parse(self, *argv):
+        return self.top.parse_args(self.top.build_parser(), list(argv))
+
+    def test_the_documented_up_command_with_options_before_the_dashes(self):
+        args = self.parse("up", "t2", "--app-image", "myapp:bench", "--app-binary", "build/api",
+                          "--app-env", "GOMAXPROCS=2", "--", "/api")
+        self.assertEqual(args.topology, "t2")
+        self.assertEqual(args.app_cmd, ["/api"])
+        self.assertEqual(args.app_env, ["GOMAXPROCS=2"])
+
+    def test_the_app_command_keeps_its_own_options(self):
+        args = self.parse("up", "t2", "--app-image", "x", "--", "/api", "serve", "--port", "8080")
+        self.assertEqual(args.app_cmd, ["/api", "serve", "--port", "8080"])
+
+    def test_up_without_a_command_and_the_lg_command(self):
+        self.assertEqual(self.parse("up", "t1").app_cmd, [])
+        self.assertEqual(self.parse("lg", "--", "-url", "http://app").args, ["--", "-url", "http://app"])
+        self.assertTrue(self.parse("up", "t1", "--reuse-layout").reuse_layout)
 
 
 if __name__ == "__main__":
