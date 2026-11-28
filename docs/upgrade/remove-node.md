@@ -109,8 +109,8 @@ export const load: PageLoad = async ({ parent }) => {
 };
 ```
 
-If your old `+page.server.ts` had its own redirect, the upgrade does not copy it. No message tells you about the loss.
-Compare the new `web/src/routes/+page.ts` with `web/node-removed/src/routes/+page.server.ts`. Then move your redirect to the new file.
+If your old `+page.server.ts` had its own redirect, the upgrade does not copy it. The upgrade moves the old file to `web/node-removed/src/routes/+page.server.ts`, and Step 2 lists a `port` line for it with the pattern "load".
+Compare the new `web/src/routes/+page.ts` with the moved file. Then move your redirect to the new file.
 
 ## Step 2: read the manual steps
 
