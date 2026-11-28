@@ -59,7 +59,6 @@ func Select(ctx context.Context, o SelectOptions) (*Selection, error) {
 		}
 		requested[name] = true
 	}
-	mode := o.Lock.Answers["frontend_mode"]
 	selected := map[string]*templates.Pack{}
 	visiting := map[string]bool{}
 	var add func(string) error
@@ -78,9 +77,9 @@ func Select(ctx context.Context, o SelectOptions) (*Selection, error) {
 		if err != nil {
 			return err
 		}
-		if marker, ok := embedPageSources[name]; ok && mode == "embed" && !slices.Contains(o.Lock.Packs, name) {
+		if marker, ok := embedPageSources[name]; ok && WebEnabled(o.Lock) && !slices.Contains(o.Lock.Packs, name) {
 			if !slices.ContainsFunc(p.Files, func(f templates.FileSpec) bool { return f.Source == marker }) {
-				return fmt.Errorf("cannot add %s in embed mode: the locked templates lack the browser %s pages\nTry: run spinup upgrade, then repeat the module addition", name, name)
+				return fmt.Errorf("cannot add %s to this app: the locked templates lack the browser %s pages\nTry: run spinup upgrade, then repeat the module addition", name, name)
 			}
 		}
 		for _, dep := range p.Requires {

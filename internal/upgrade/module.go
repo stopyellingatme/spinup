@@ -120,8 +120,6 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 	if _, err := r.preview(ctx, lock, versions, o.Options, change); err != nil {
 		return err
 	}
-	// Embed mode needs browser advice for flags, billing, and live data (ADR 0039, section 11.9.3).
-	mode := lock.Answers["frontend_mode"]
 	if slices.Contains(selection.Added, "audit") {
 		// main.go is a scaffold file, so the owner wires the audit module by hand (ADR 0025).
 		if _, err := fmt.Fprint(r.Out, modules.AuditNextSteps()); err != nil {
@@ -129,7 +127,7 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 		}
 	}
 	if slices.Contains(selection.Added, "flags") {
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.FlagsNextStepsFor(mode), "<module>", cfg.App.Module)); err != nil {
+		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.FlagsNextSteps(), "<module>", cfg.App.Module)); err != nil {
 			return err
 		}
 	}
@@ -139,7 +137,7 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 		}
 	}
 	if slices.Contains(selection.Added, "billing") {
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.BillingNextStepsFor(mode), "<module>", cfg.App.Module)); err != nil {
+		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.BillingNextSteps(), "<module>", cfg.App.Module)); err != nil {
 			return err
 		}
 	}
@@ -149,7 +147,7 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 		}
 	}
 	if slices.Contains(selection.Added, "live") {
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.LiveNextStepsFor(mode), "<module>", cfg.App.Module)); err != nil {
+		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.LiveNextSteps(), "<module>", cfg.App.Module)); err != nil {
 			return err
 		}
 	}

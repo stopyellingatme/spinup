@@ -21,24 +21,10 @@ func TestLiveNextSteps(t *testing.T) {
 		`app.WithReadiness("live", liveHub.Ready)`, "app.WithDrain(liveHub.Drain)",
 		"app.WithShutdown(liveHub.Close)",
 		"spinup g live <resource>", "spinup g resource <Name> --live",
-		"liveRefresh('<feed>')", "spinup doctor", "live-wired",
+		"liveRefresh('<feed>', { invalidate: RESOURCE_DEP })", "spinup doctor", "live-wired",
 	} {
 		if !strings.Contains(LiveNextSteps(), want) {
 			t.Errorf("missing %q", want)
 		}
-	}
-}
-
-func TestLiveNextStepsFor(t *testing.T) {
-	t.Parallel()
-	if LiveNextStepsFor("node") != LiveNextSteps() || LiveNextStepsFor(nil) != LiveNextSteps() {
-		t.Fatal("node advice changed")
-	}
-	embed := LiveNextStepsFor("embed")
-	if !strings.Contains(embed, "liveRefresh('<feed>', { invalidate: RESOURCE_DEP })") || strings.Contains(embed, "liveRefresh('<feed>') ") {
-		t.Fatalf("embed advice=%s", embed)
-	}
-	if !strings.Contains(embed, "app.WithDrain(liveHub.Drain)") || !strings.HasSuffix(embed, "Next: run spinup doctor and inspect the live-wired check.\n") {
-		t.Fatalf("embed advice lost the Go steps: %s", embed)
 	}
 }

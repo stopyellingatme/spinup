@@ -241,7 +241,7 @@ func TestNodeLanguageRemoved(t *testing.T) {
 		{"ocr", "--lang", "node", "--kind", "pdf"},
 	} {
 		out, err := generator(t).Run(t.Context(), input(t, config, args...))
-		want := "cannot generate service: --lang node is no longer supported\nTry: spinup g service ocr --lang bun"
+		want := "cannot generate service: --lang node is no longer supported\nTry: spinup g service ocr --lang bun, and read docs/upgrade/remove-node.md"
 		if out != nil || err == nil || err.Error() != want {
 			t.Fatalf("args %v: out = %v, error = %v, want %q", args, out, err, want)
 		}

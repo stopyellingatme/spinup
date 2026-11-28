@@ -299,7 +299,7 @@ func TestBunTemplateNoNode(t *testing.T) {
 		}
 		lockfile := file.Path == services.ContextDir("scanner")+"/bun.lock"
 		for i, line := range strings.Split(string(file.Data), "\n") {
-			for _, word := range []string{"npm", "pnpm", "corepack"} {
+			for _, word := range []string{"npm", "corepack"} { // npm also matches every longer npm tool name
 				if strings.Contains(line, word) {
 					t.Errorf("%s:%d holds %q: %s", file.Path, i+1, word, line)
 				}

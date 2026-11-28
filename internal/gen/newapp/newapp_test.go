@@ -96,7 +96,7 @@ func TestGenerateAndApply(t *testing.T) {
 			t.Fatalf("next steps omit %q:\n%s", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "cd web && pnpm install") {
+	if strings.Contains(out.String(), "cd web && bun install") {
 		t.Fatalf("API-only next steps install web dependencies:\n%s", out.String())
 	}
 	if _, err := Generate(context.Background(), o, nil); err == nil {
@@ -112,10 +112,9 @@ func TestConsoleDefaultSelection(t *testing.T) {
 		answers map[string]any
 		want    []string
 	}{
-		{"node default", false, map[string]any{"frontend_mode": "node", "package_manager": "pnpm"}, []string{"ci", "deploy", "console"}},
-		{"embed default", false, map[string]any{"frontend_mode": "embed", "package_manager": "bun"}, []string{"ci", "deploy", "console"}},
+		{"web default", false, nil, []string{"ci", "deploy", "console"}},
 		{"API default", true, nil, []string{"ci", "deploy", "console"}},
-		{"explicit omission", false, map[string]any{"modules": "ci,deploy", "frontend_mode": "embed", "package_manager": "bun"}, []string{"ci", "deploy"}},
+		{"explicit omission", false, map[string]any{"modules": "ci,deploy"}, []string{"ci", "deploy"}},
 		{"API explicit console", true, map[string]any{"modules": "deploy,console"}, []string{"deploy", "console"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -158,7 +157,7 @@ func TestConsoleDefaultSelection(t *testing.T) {
 
 func TestApplyPrintsWebNextSteps(t *testing.T) {
 	t.Parallel()
-	o := Options{Name: "todo", Dir: t.TempDir(), NoGit: true, Answers: map[string]any{"module": "example.com/todo", "frontend_mode": "embed", "package_manager": "bun"}}
+	o := Options{Name: "todo", Dir: t.TempDir(), NoGit: true, Answers: map[string]any{"module": "example.com/todo"}}
 	result, err := Generate(t.Context(), o, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +180,7 @@ func TestApplyPrintsWebNextSteps(t *testing.T) {
 
 func TestNextStepsIncludeWebInstallForEmbed(t *testing.T) {
 	t.Parallel()
-	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo", "frontend_mode": "embed", "package_manager": "bun"}}
+	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo"}}
 	result, err := Generate(t.Context(), o, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +230,7 @@ func TestQuestionsAndPrompt(t *testing.T) {
 func TestModuleQuestionsOnlyForSelectedPacks(t *testing.T) {
 	t.Parallel()
 	p := &fakePrompter{answers: map[string]any{"modules": "deploy,monitoring", "monitoring_profile": "full"}}
-	o := Options{Name: "todo", Dir: t.TempDir(), Interactive: true, Answers: map[string]any{"module": "example.com/todo", "frontend_mode": "embed", "package_manager": "bun"}}
+	o := Options{Name: "todo", Dir: t.TempDir(), Interactive: true, Answers: map[string]any{"module": "example.com/todo"}}
 	result, err := Generate(context.Background(), o, p)
 	if err != nil {
 		t.Fatal(err)
@@ -464,10 +463,6 @@ func TestGenerateDropsUnselectedAnswers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			answers := map[string]any{"module": "example.com/todo", "modules": tc.modules, tc.dropped: tc.value}
-			if !tc.apiOnly {
-				answers["frontend_mode"] = "embed"
-				answers["package_manager"] = "bun"
-			}
 			result, err := Generate(context.Background(), Options{
 				Name: "todo", Dir: t.TempDir(), APIOnly: tc.apiOnly,
 				Answers: answers,
@@ -512,10 +507,6 @@ func TestCIWorkflowSelection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			answers := map[string]any{"module": "example.com/todo", "modules": tc.modules}
-			if !tc.apiOnly {
-				answers["frontend_mode"] = "embed"
-				answers["package_manager"] = "bun"
-			}
 			result, err := Generate(context.Background(), Options{
 				Name: "todo", Dir: t.TempDir(), APIOnly: tc.apiOnly,
 				Answers: answers,
@@ -545,12 +536,11 @@ func TestCIWorkflowSelection(t *testing.T) {
 	}
 }
 
-// TestEmbedModules checks the module policy of embed mode at creation (ADR 0039, section 11.9.4).
+// TestEmbedModules checks the browser pages of the modules at creation (ADR 0039, section 11.9.4).
 func TestEmbedModules(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, modules string
-		apiOnly       bool
 		want          []string
 		err           string
 	}{
@@ -562,11 +552,10 @@ func TestEmbedModules(t *testing.T) {
 		{name: "billing", modules: "auth,jobs,billing", want: []string{"web/src/routes/pricing/+page.ts", "web/src/routes/settings/billing/+page.ts"}},
 		{name: "audit", modules: "auth,audit", want: []string{"api/db/kit/00006_audit_events.sql", "web/src/lib/components/app/history-list.svelte"}},
 		{name: "mcp before apikeys", modules: "mcp,auth,apikeys", want: []string{"api/internal/mcp/server.go", "api/internal/mcp/tools_gen.go", "api/internal/mcp/whoami.go", "web/src/routes/settings/api-keys/+page.ts"}},
-		{name: "api-only", modules: "", apiOnly: true, err: "cannot embed a frontend with --api-only: the web pack is absent\nTry: remove --api-only, or use --frontend-mode node"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result, err := Generate(t.Context(), Options{Name: "demo", Dir: t.TempDir(), APIOnly: tc.apiOnly, Answers: map[string]any{"module": "example.com/demo", "modules": tc.modules, "frontend_mode": "embed", "package_manager": "bun"}}, nil)
+			result, err := Generate(t.Context(), Options{Name: "demo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/demo", "modules": tc.modules}}, nil)
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "Try:") {
 					t.Fatalf("Generate error = %v, want %q", err, tc.err)
@@ -580,7 +569,7 @@ func TestEmbedModules(t *testing.T) {
 			for _, file := range result.Plan.Files {
 				paths[file.Path] = true
 				if strings.HasSuffix(file.Path, "+page.server.ts") {
-					t.Errorf("embed plan holds the node page %s", file.Path)
+					t.Errorf("plan holds the removed server page %s", file.Path)
 				}
 			}
 			for _, path := range tc.want {
@@ -590,7 +579,7 @@ func TestEmbedModules(t *testing.T) {
 			}
 			for _, path := range []string{"web/src/hooks.server.ts", "web/src/routes/login/+page.server.ts", "web/src/lib/server/auth.ts", "web/src/routes/logout/+page.server.ts"} {
 				if paths[path] {
-					t.Errorf("embed plan holds the node file %s", path)
+					t.Errorf("plan holds the removed server file %s", path)
 				}
 			}
 		})
@@ -639,7 +628,7 @@ func TestDevBuildWithoutKitReplaceWarns(t *testing.T) {
 }
 
 func TestBunWebNextSteps(t *testing.T) {
-	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo", "package_manager": "bun", "frontend_mode": "embed"}}
+	o := Options{Name: "todo", Dir: t.TempDir(), Answers: map[string]any{"module": "example.com/todo"}}
 	result, err := Generate(t.Context(), o, nil)
 	if err != nil {
 		t.Fatal(err)

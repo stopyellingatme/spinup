@@ -68,8 +68,8 @@ func plan(ctx context.Context, in gen.Input) (*gen.Output, error) {
 	lang, _ := in.Flags.GetString("lang")
 	pluginName, templateName, pluginTemplate := strings.Cut(lang, "/")
 	if lang == "node" {
-		// The Node template became the bun template (ADR 0039 section 12.10.2).
-		return nil, fmt.Errorf("cannot generate service: --lang node is no longer supported\nTry: spinup g service %s --lang bun", name)
+		// The bun template replaced the Node template (ADR 0039 section 12.10.2, ADR 0041 section 4).
+		return nil, fmt.Errorf("cannot generate service: --lang node is no longer supported\nTry: spinup g service %s --lang bun, and read docs/upgrade/remove-node.md", name)
 	}
 	if lang != "rust" && lang != "python" && lang != "bun" && (!pluginTemplate || pluginName == "" || templateName == "" || strings.Contains(templateName, "/")) {
 		return nil, fmt.Errorf("cannot generate service: --lang is required and must be rust, python, or bun, got %q\nTry: spinup g service %s --lang rust", lang, name)

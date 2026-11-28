@@ -38,7 +38,7 @@ func TestFlagsNextSteps(t *testing.T) {
 		`app.WithCommand("flags", flagStore.Command()),`,
 		`app.WithReadiness("flags", flagStore.Ready),`,
 		`app.WithShutdown(flagStore.Close),`,
-		"In web/src/app.d.ts add flags: Record<string, boolean> to Locals.",
+		"web/src/lib/session.svelte.ts", "GET /api/flags", "/admin/flags",
 		"Next: run spinup doctor and inspect the flags-drift and flags-wired checks.\n",
 	} {
 		if !strings.Contains(FlagsNextSteps(), want) {
@@ -47,20 +47,11 @@ func TestFlagsNextSteps(t *testing.T) {
 	}
 }
 
-func TestFlagsNextStepsFor(t *testing.T) {
+func TestFlagsNextStepsNoServerFiles(t *testing.T) {
 	t.Parallel()
-	if FlagsNextStepsFor("node") != FlagsNextSteps() || FlagsNextStepsFor(nil) != FlagsNextSteps() {
-		t.Fatal("node advice changed")
-	}
-	embed := FlagsNextStepsFor("embed")
 	for _, absent := range []string{"hooks.server.ts", "+layout.server.ts", "Locals"} {
-		if strings.Contains(embed, absent) {
-			t.Errorf("embed advice names the node file %q", absent)
-		}
-	}
-	for _, want := range []string{"web/src/lib/session.svelte.ts", "GET /api/flags", "/admin/flags", "app.WithRoutes(flagStore.Routes(authn)),", "flags-wired"} {
-		if !strings.Contains(embed, want) {
-			t.Errorf("embed advice lacks %q", want)
+		if strings.Contains(FlagsNextSteps(), absent) {
+			t.Errorf("advice names the removed server file %q", absent)
 		}
 	}
 }

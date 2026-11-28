@@ -24,8 +24,8 @@ The dry run shows the command and runs nothing.
 ```console
 $ spinup g component dialog dropdown-menu
 ...
-Next: cd web && pnpm install
-Next: cd web && pnpm check
+Next: cd web && bun install
+Next: cd web && bun --bun run check
 ```
 
 ## What it does
@@ -75,7 +75,7 @@ $ spinup g component dialog --dry-run --json | grep -o '"commands".*'
 | `the app has no web pack` | The app was made with `--api-only`. Components need the web app. |
 | `expected at least one component name` | Name at least one component, such as `dialog`. |
 | The command fails to download | It needs the network. Check the connection and run the command again. The error shows the command to run by hand. |
-| `pnpm check` fails after the command | Run `cd web && pnpm install` first. The command does not install packages. |
+| The web type check fails after the command | Run `cd web && bun install` first. The command does not install packages. |
 
 ## See also
 
