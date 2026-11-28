@@ -69,8 +69,10 @@ grep '"0008_remove_node_report"' spinup.lock
 ! grep '"web/pnpm-lock.yaml"' spinup.lock
 ! grep '"web/pnpm-workspace.yaml"' spinup.lock
 cmp web/node-removed/pnpm-workspace.yaml $WORK/want/pnpm-workspace.yaml
-# The lock keeps no orphan for a moved file.
+# The lock keeps no orphan and no file entry for a moved file, also for a generator-owned page.
 ! grep '"web/src/hooks.server.ts"' spinup.lock
+! grep '"web/src/routes/todos/\+page.server.ts"' spinup.lock
+grep '"web/src/routes/todos/\+page.svelte"' spinup.lock
 ! grep '"deploy/Dockerfile.web"' spinup.lock
 exists web/bun.lock
 grep '"web/bun.lock"' spinup.lock
@@ -179,6 +181,7 @@ func main() {
  write("web/src/routes/todos/+page.svelte", page)
  files["web/src/routes/todos/+page.svelte"] = map[string]any{"class": "scaffold", "template": "gen/resource", "hash": hash(page), "mode": "0644"}
  write("web/src/routes/todos/+page.server.ts", "export const load = async () => ({ todos: [] });\n")
+ files["web/src/routes/todos/+page.server.ts"] = map[string]any{"class": "scaffold", "template": "gen/resource", "hash": hash("export const load = async () => ({ todos: [] });\n"), "mode": "0644"}
  write("web/src/lib/server/auth.ts", "export const secret = 'server only';\n")
  data, err = json.MarshalIndent(lock, "", "  ")
  if err != nil { panic(err) }

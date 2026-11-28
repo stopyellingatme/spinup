@@ -1,0 +1,61 @@
+# The upgrade regenerates the sqlc output before the verification. New kit migrations and a
+# new api/sqlc.yaml make the output stale, and the doctor check sqlc-drift then fails.
+# sqlc runs from the module cache, as in gen_drift.txtar.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+mkversion 0.0.1
+env SPINUP_TEMPLATES_DIR=$WORK/templates
+exec spinup new demo --api-only --module example.com/demo --non-interactive
+cd demo
+exec spinup g resource todo title:string done:bool
+cp api/db/queries/todos.sql $WORK/todos.sql
+exec git add -A
+exec git commit -q -m 'todo resource'
+
+# Stale output and a broken query: the step stops the upgrade with a Try line.
+# The output must still compile, because go fix runs before the step.
+exec sh -c 'echo "// A hand edit makes the output stale." >> api/internal/store/todos.sql.go'
+cp api/internal/store/todos.sql.go $WORK/stale-store.go
+exec sh -c 'cat $WORK/broken.sql >> api/db/queries/todos.sql'
+exec git commit -q -am 'stale sqlc output'
+! exec spinup upgrade --yes --no-verify
+stdout '^Regenerate the sqlc output: sqlc generate in api/$'
+stderr 'upgrade sqlc generate failed: run sqlc generate in '
+stderr 'nope'
+stderr 'Try: .*spinup db sqlc.*spinup upgrade --continue'
+grep '"status": "sqlc"' .spinup/upgrade.json
+
+# --continue runs the step again. It commits the new output on its own.
+cp $WORK/todos.sql .spinup/upgrade/0.0.1/api/db/queries/todos.sql
+exec spinup upgrade --continue --yes
+stdout '^Regenerate the sqlc output: sqlc generate in api/$'
+stdout 'git merge spinup/upgrade-0.0.1'
+! exists .spinup/upgrade.json
+exec git log spinup/upgrade-0.0.1 --format=%s
+stdout '^spinup upgrade: sqlc generate$'
+stdout '^spinup upgrade: lock 0.0.1$'
+! cmp .spinup/upgrade/0.0.1/api/internal/store/todos.sql.go $WORK/stale-store.go
+cmp api/internal/store/todos.sql.go $WORK/stale-store.go
+
+# The verification check sqlc-drift passes in the upgrade worktree.
+cd .spinup/upgrade/0.0.1
+exec git status --porcelain
+! stdout .
+exec sh -c 'spinup doctor --json || test "$?" -eq 1'
+stdout '(?s)"id": "sqlc-drift",\s+"status": "ok"'
+
+# An app with no change of the sqlc output gets no sqlc commit.
+cd $WORK
+exec spinup new clean --api-only --module example.com/clean --non-interactive
+cd clean
+exec spinup g resource note body:string
+exec git add -A
+exec git commit -q -m 'note resource'
+exec spinup upgrade --yes --no-verify
+stdout '^Regenerate the sqlc output: sqlc generate in api/$'
+exec git log spinup/upgrade-0.0.1 --format=%s
+! stdout 'sqlc generate'
+
+-- broken.sql --
+
+-- name: BrokenTodo :one
+SELECT nope FROM todos WHERE id = $1;

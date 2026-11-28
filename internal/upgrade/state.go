@@ -74,7 +74,7 @@ func (s *runState) validate(root string) error {
 		return invalid()
 	}
 	switch s.Status {
-	case "step", "conflicts", "gofix", "after", "after-conflicts", "lock", "verify":
+	case "step", "conflicts", "gofix", "after", "after-conflicts", "lock", sqlcStatus, "verify":
 	default:
 		return invalid()
 	}
