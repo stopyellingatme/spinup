@@ -581,7 +581,7 @@ The report states these limits:
 - The harness and the load generator can be built and tested before any framework app exists. The first step (issue #84) already proves the method for spinup alone.
 - The study costs a large amount of work. The effort estimates of the ten app issues add up to about 56 hours (#88 to #97), before the sweeps, the review, and the sessions. A full session runs overnight.
 - The review period of 14 days sets the earliest date of publication.
-- The framework apps live outside this repository if the owner accepts the recommendation. The harness needs only their images and their configuration sheets.
+- The framework apps live outside this repository (section 3). The harness needs only their images and their configuration sheets.
 - The first report may state that spinup is near a ceiling of the load generator or of PostgreSQL. The label `limited by load generator or PostgreSQL` shows this.
 - A cache-off row shows how much of the spinup result comes from the session decode cache. It may lower the headline claims about spinup.
 - The main loop adds the ADR 0042 line to `CLAUDE.md`, a shared file.

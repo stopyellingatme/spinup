@@ -88,6 +88,9 @@ func TestDispatcherThroughput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("the throughput test runs 2 seconds")
 	}
+	if raceEnabled {
+		t.Skip("the race detector slows the dispatcher, so the timing limits do not apply. Run go test without -race")
+	}
 	// A fast stub: the sender returns at once, so the test measures the dispatcher alone.
 	factory := func(context.Context) sender {
 		return func(int64) outcome { return outcome{code: http.StatusOK, ttfb: time.Microsecond} }
