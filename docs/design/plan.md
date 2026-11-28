@@ -382,6 +382,31 @@ A new app gets `AGENTS.md` (managed), `AGENTS.project.md` (seed), `CLAUDE.md` (s
 | AG5 | `docs/llms.txt`, `docsite.LLMS`, and the staleness test | AG1 |
 | AG6 | The pin notice, `compat.CheckPin`, and the doctor check `cli-version` | AG0 |
 
+#### Removal of Node.js (added 2026-11-27, contracts in ADR 0041)
+
+A generated app has one web layout: a static SvelteKit SPA that the Go binary serves. bun is the only JavaScript tool. Node.js, pnpm, corepack, the web container, and the answers `frontend_mode` and `package_manager` are gone. The run had three milestones. M1 completed embed mode for every module. M2 made bun work with no Node.js on the machine. M3 removed the old arm. ADR 0041 holds the order of the M3 units, the gate, and the rulings.
+
+| Step | Units | State after the merge |
+|---|---|---|
+| S0 | M3.0 | The api, base, and deploy packs read "has web" from `api_client` |
+| S1 | M3.1 to M3.4 | Every test and testscript pins its web answers |
+| S2 | ML1 | The defaults are `embed` and `bun` |
+| S3 | M3.5, ML2 | The web pack has one layout |
+| S4 | M3.6 to M3.8 | The module packs and the api, deploy, ci, base, and monitoring packs have no web container |
+| S5 | M3.9, M3.10 | The generators write universal loads, and the flag `--pages-only` exists |
+| S6 | M3.11, M3.12 | `webtool`, `devloop`, `build`, the doctor, `deploy`, `provision`, `maintain`, and `backup` use bun only |
+| S7 | M3.13 | The CI of this repository and `Dockerfile.ci` use bun only |
+| S8 | M3.14, ML3 | The pins, `compat.json`, and the docsite have no Node.js entry |
+| S9 | M3.15, ML4 | The two questions are gone, the removed flags answer with an error, and the legacy-lock guard is live |
+| S10 | M3.16 | The kit codemods have the right `Since` window |
+| S11 | M3.17, ML6 | The codemods `0007_remove_node` and `0008_remove_node_report` exist |
+| S12 | M3.18, ML9, ML8 | The permanent guard: spies fail a test that calls a removed tool. The scripts, the Makefile, and the perf suites are bun only |
+| S13 | M3.19 to M3.21 | The docs and the guide `docs/upgrade/remove-node.md` |
+| S14 | M3.22 | The exit rule is a test (`internal/repocheck`) |
+| S15 | M3.23 (main loop) | The dogfood migration of the app `todo` |
+
+Two independent reviews followed the build. Their fix units are FA to FE (the legacy-lock rule, the doctor and build guards, the upgrade step `sqlc`, and the lock hashes of generator files that an upgrade rewrites).
+
 ## Verification
 
 - **Per unit:** the orchestrate Phase 5 runs the unit's Check column, plus `make build lint`. Lanes do not self-certify.
