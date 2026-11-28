@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stopyellingatme/spinup/internal/gen/resource/validation"
+	"github.com/stopyellingatme/spinup/internal/manifest"
 )
 
 // todosRequiresHead and todosRequiresTail hold TestTodosRequiresFields as the generator of
@@ -273,4 +274,93 @@ func TestValidationKnownFieldsBodyNullNeedsValidation(t *testing.T) {
 	if got := readBodyNullFile(t, root, todos); got != old {
 		t.Fatal("Apply changed the test file")
 	}
+}
+
+// TestValidationKnownFieldsBodyNullLockHash checks that the rewrite of a pristine generated
+// test keeps the file pristine in the lock, so spinup destroy still deletes it with its
+// handler. An edited entry, a missing entry, and a nil lock stay as they are.
+func TestValidationKnownFieldsBodyNullLockHash(t *testing.T) {
+	t.Parallel()
+	const (
+		pristine = "api/internal/handlers/todos_test.go"
+		edited   = "api/internal/handlers/notes_test.go"
+		untagged = "api/internal/handlers/other_test.go"
+	)
+	old := todosRequiresHead + todosBodyNull + todosRequiresTail
+	fixed := todosRequiresHead + todosRequiresTail
+	files := map[string]string{validation.Path: validation.Source, pristine: old, edited: old, untagged: old}
+	t.Run("lock", func(t *testing.T) {
+		t.Parallel()
+		root := writeBodyNullTree(t, files)
+		lock := manifest.New()
+		lock.Files[pristine] = manifest.FileEntry{Class: manifest.Managed, Template: "gen/resource", Hash: manifest.Hash([]byte(old)), Mode: "0644"}
+		editedEntry := manifest.FileEntry{Class: manifest.Managed, Template: "gen/resource", Hash: manifest.Hash([]byte("package handlers_test\n")), Mode: "0644"}
+		lock.Files[edited] = editedEntry
+		c := &Ctx{Root: root, Lock: lock}
+		m := validationKnownFields(&bytes.Buffer{})
+		if _, err := m.Plan(c); err != nil {
+			t.Fatal(err)
+		}
+		if got := lock.Files[pristine].Hash; got != manifest.Hash([]byte(old)) {
+			t.Fatalf("Plan changed the lock hash to %s", got)
+		}
+		want := manifest.FileEntry{Class: manifest.Managed, Template: "gen/resource", Hash: manifest.Hash([]byte(fixed)), Mode: "0644"}
+		for run := range 2 {
+			if err := m.Apply(c); err != nil {
+				t.Fatalf("run %d: %v", run+1, err)
+			}
+			if got := lock.Files[pristine]; got != want {
+				t.Fatalf("run %d: pristine entry = %+v, want %+v", run+1, got, want)
+			}
+			if got := lock.Files[edited]; got != editedEntry {
+				t.Fatalf("run %d: edited entry = %+v, want %+v", run+1, got, editedEntry)
+			}
+			if _, ok := lock.Files[untagged]; ok || len(lock.Files) != 2 {
+				t.Fatalf("run %d: lock files = %+v, want two entries", run+1, lock.Files)
+			}
+			for _, path := range []string{pristine, edited, untagged} {
+				if got := readBodyNullFile(t, root, path); got != fixed {
+					t.Fatalf("run %d: %s =\n%s\nwant\n%s", run+1, path, got, fixed)
+				}
+			}
+		}
+		// The saved lock holds the new hash, and the hash matches the bytes on disk.
+		lockPath := filepath.Join(root, "spinup.lock")
+		if err := lock.Save(lockPath); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := manifest.Load(lockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(pristine)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Files[pristine].Hash != manifest.Hash(data) {
+			t.Fatalf("saved hash %s does not match the file hash %s", saved.Files[pristine].Hash, manifest.Hash(data))
+		}
+	})
+	t.Run("nil lock", func(t *testing.T) {
+		t.Parallel()
+		root := writeBodyNullTree(t, files)
+		c := &Ctx{Root: root}
+		if err := validationKnownFields(&bytes.Buffer{}).Apply(c); err != nil {
+			t.Fatal(err)
+		}
+		if got := readBodyNullFile(t, root, pristine); got != fixed {
+			t.Fatalf("%s =\n%s\nwant\n%s", pristine, got, fixed)
+		}
+	})
+	t.Run("empty lock", func(t *testing.T) {
+		t.Parallel()
+		root := writeBodyNullTree(t, files)
+		lock := &manifest.Lock{}
+		if err := validationKnownFields(&bytes.Buffer{}).Apply(&Ctx{Root: root, Lock: lock}); err != nil {
+			t.Fatal(err)
+		}
+		if lock.Files != nil {
+			t.Fatalf("lock files = %+v, want nil", lock.Files)
+		}
+	})
 }
