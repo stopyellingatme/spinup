@@ -24,8 +24,8 @@
 
 	let { data }: PageProps = $props();
 
-	// Each form checks its values with the schema of node mode, then calls the Go API from the
-	// browser. The errors of the last failed form show at that form.
+	// Each form checks its values with the schema, then calls the Go API from the browser.
+	// The errors of the last failed form show at that form.
 	type Kind = FlagForm;
 	type Failed = { kind: Kind; key: string; fields: Record<string, string>; message?: string };
 	let failed: Failed | undefined = $state();

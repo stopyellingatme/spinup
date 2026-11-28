@@ -67,8 +67,8 @@ var embedNodeOnlyFiles = []string{
 
 func embedAuthAnswers(modules string, oidc bool) map[string]any {
 	return map[string]any{
-		"app_name": "todo", "module": "example.com/todo", "modules": modules, "frontend_mode": "embed",
-		"package_manager": "pnpm", "agent_guidance": true, "auth_oidc": oidc,
+		"app_name": "todo", "module": "example.com/todo", "modules": modules,
+		"agent_guidance": true, "auth_oidc": oidc,
 	}
 }
 
