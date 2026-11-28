@@ -1,6 +1,6 @@
 # Typed mailers, seeds, reset routes, and offline API builds.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new todo --frontend-mode embed --package-manager bun --module example.com/todo --modules ci,auth,mail --no-git --non-interactive
+exec spinup new todo --module example.com/todo --modules ci,auth,mail --no-git --non-interactive
 cd todo
 exists api/internal/mail/mailers.go api/cmd/api/reset.go
 exists api/db/kit/00003_password_resets.sql
@@ -21,7 +21,7 @@ exec go vet ./...
 cd ../..
 
 # Jobs enable River delivery, retry registration, and the mail-worker command.
-exec spinup new queued --frontend-mode embed --package-manager bun --module example.com/queued --modules ci,auth,mail,jobs --no-git --non-interactive
+exec spinup new queued --module example.com/queued --modules ci,auth,mail,jobs --no-git --non-interactive
 cd queued
 exists api/internal/mail/worker.go
 grep 'mail-worker' api/cmd/api/main.go

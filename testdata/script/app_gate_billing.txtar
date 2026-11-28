@@ -9,7 +9,7 @@
 [!bun] skip 'no bun at or above the floor'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gatebilling --frontend-mode embed --package-manager bun --modules auth,jobs,apikeys,billing --module example.com/gatebilling --no-git --non-interactive
+exec spinup new gatebilling --modules auth,jobs,apikeys,billing --module example.com/gatebilling --no-git --non-interactive
 cd gatebilling
 exists api/db/kit/00010_billing.sql
 

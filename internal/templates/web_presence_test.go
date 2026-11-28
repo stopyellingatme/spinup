@@ -18,7 +18,7 @@ var webdistFiles = []string{
 }
 
 func presenceAnswers(extra map[string]any) map[string]any {
-	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy", "frontend_mode": "node", "package_manager": "pnpm"}
+	answers := map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,deploy"}
 	for key, value := range extra {
 		answers[key] = value
 	}
@@ -27,58 +27,43 @@ func presenceAnswers(extra map[string]any) map[string]any {
 
 func TestAPIOnlyHasNoSPA(t *testing.T) {
 	t.Parallel()
-	// spinup new --api-only sets frontend_mode=node today. After the default flip, the
-	// answer is embed. Neither answer may give an API-only app the SPA wiring.
-	for _, mode := range []string{"embed", "node"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			fsys := testutil.RenderPack(t, []string{"base", "api", "deploy"}, presenceAnswers(map[string]any{"frontend_mode": mode}))
-			err := fs.WalkDir(fsys, ".", func(name string, _ fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				if strings.HasPrefix(name, "api/internal/webdist") {
-					t.Errorf("API-only app renders %s", name)
-				}
-				return nil
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			main := readDeployFile(t, fsys, "api/cmd/api/main.go")
-			if strings.Contains(main, "webdist") || strings.Contains(main, "WithSPA") {
-				t.Errorf("API-only main.go has SPA wiring:\n%s", main)
-			}
-			dockerfile := readDeployFile(t, fsys, "deploy/Dockerfile.api")
-			for _, bad := range []string{"-tags embedweb", "web-build", "--build-context web", "internal/webdist"} {
-				if strings.Contains(dockerfile, bad) {
-					t.Errorf("API-only Dockerfile.api contains %q:\n%s", bad, dockerfile)
-				}
-			}
-		})
+	// An API-only app has no web pack and no api_client, so it has no SPA wiring.
+	fsys := testutil.RenderPack(t, []string{"base", "api", "deploy"}, presenceAnswers(nil))
+	err := fs.WalkDir(fsys, ".", func(name string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(name, "api/internal/webdist") {
+			t.Errorf("API-only app renders %s", name)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := readDeployFile(t, fsys, "api/cmd/api/main.go")
+	if strings.Contains(main, "webdist") || strings.Contains(main, "WithSPA") {
+		t.Errorf("API-only main.go has SPA wiring:\n%s", main)
+	}
+	dockerfile := readDeployFile(t, fsys, "deploy/Dockerfile.api")
+	for _, bad := range []string{"-tags embedweb", "web-build", "--build-context web", "internal/webdist"} {
+		if strings.Contains(dockerfile, bad) {
+			t.Errorf("API-only Dockerfile.api contains %q:\n%s", bad, dockerfile)
+		}
 	}
 }
 
 func TestWebdistFromWebPack(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		mode string
-		want bool
-	}{{"embed", true}} {
-		t.Run(tc.mode, func(t *testing.T) {
-			t.Parallel()
-			fsys := testutil.RenderPack(t, []string{"base", "api", "web"}, presenceAnswers(map[string]any{"frontend_mode": tc.mode}))
-			for _, name := range webdistFiles {
-				_, err := fs.Stat(fsys, name)
-				if got := err == nil; got != tc.want {
-					t.Errorf("frontend_mode=%s: %s exists = %v, want %v", tc.mode, name, got, tc.want)
-				}
-			}
-			main := readDeployFile(t, fsys, "api/cmd/api/main.go")
-			if got := strings.Contains(main, "app.WithSPA(webdist.FS)"); got != tc.want {
-				t.Errorf("frontend_mode=%s: main.go has WithSPA = %v, want %v", tc.mode, got, tc.want)
-			}
-		})
+	fsys := testutil.RenderPack(t, []string{"base", "api", "web"}, presenceAnswers(nil))
+	for _, name := range webdistFiles {
+		if _, err := fs.Stat(fsys, name); err != nil {
+			t.Errorf("web app does not render %s: %v", name, err)
+		}
+	}
+	main := readDeployFile(t, fsys, "api/cmd/api/main.go")
+	if !strings.Contains(main, "app.WithSPA(webdist.FS)") {
+		t.Errorf("web app main.go has no app.WithSPA(webdist.FS):\n%s", main)
 	}
 }
 

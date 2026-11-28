@@ -1,6 +1,6 @@
 # Generate a browser load in an embed app.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new embedded --module example.com/embedded --frontend-mode embed --package-manager bun --no-git --non-interactive
+exec spinup new embedded --module example.com/embedded --no-git --non-interactive
 cd embedded
 exec spinup g page reports --server
 exists web/src/routes/reports/+page.svelte web/src/routes/reports/+page.ts

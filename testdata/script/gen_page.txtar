@@ -2,7 +2,7 @@
 # install offline, type-check against the regenerated client types, and build with no Node. An
 # app with the auth module gets guarded pages that also type-check and build.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --module example.com/demo --frontend-mode embed --package-manager bun --no-git --non-interactive
+exec spinup new demo --module example.com/demo --no-git --non-interactive
 cd demo
 
 # g page writes a scaffold page. --server adds a load function.
@@ -66,7 +66,7 @@ exists build/index.html ../api/internal/webdist/dist/index.html
 
 # With the auth module, every load and action of the pages requires a signed-in user.
 cd $WORK
-exec spinup new authdemo --module example.com/authdemo --frontend-mode embed --package-manager bun --modules auth --no-git --non-interactive
+exec spinup new authdemo --module example.com/authdemo --modules auth --no-git --non-interactive
 cd authdemo/web
 exec bun install --frozen-lockfile --offline
 cd ..

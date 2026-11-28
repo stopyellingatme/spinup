@@ -1,0 +1,39 @@
+# The flags --frontend-mode and --package-manager are gone (ADR 0041 section 4.1). The CLI
+# answers each one with the reason and a Try line.
+! exec spinup new x --frontend-mode node
+stderr 'cannot use --frontend-mode: spinup supports only the embed mode, where the Go binary serves the web app'
+stderr 'Try: remove --frontend-mode, or read docs/upgrade/remove-node.md'
+! exists x
+
+! exec spinup new x --package-manager pnpm
+stderr 'cannot use --package-manager: spinup uses bun for the web app'
+stderr 'Try: remove --package-manager, or read docs/upgrade/remove-node.md'
+! exists x
+
+! exec spinup new x --frontend-mode=embed --package-manager=bun
+stderr 'cannot use --frontend-mode'
+
+! exec spinup module add auth --frontend-mode embed
+stderr 'cannot use --frontend-mode: spinup supports only the embed mode, where the Go binary serves the web app'
+stderr 'Try: remove --frontend-mode, or read docs/upgrade/remove-node.md'
+
+! exec spinup module add auth --package-manager bun
+stderr 'cannot use --package-manager: spinup uses bun for the web app'
+
+# JSON output carries the same answer.
+! exec spinup new x --frontend-mode node --json
+stderr '"what":"cannot use --frontend-mode: spinup supports only the embed mode'
+stderr '"try":"remove --frontend-mode, or read docs/upgrade/remove-node.md"'
+
+# Any other unknown flag keeps the usual answer.
+! exec spinup new x --frontend
+stderr 'unknown flag: --frontend'
+! stderr 'cannot use'
+
+# A new app records neither removed answer, with or without the web app (ADR 0041 section 3).
+exec spinup new webapp --module example.com/webapp --modules ci --no-git --non-interactive
+exists webapp/web/package.json
+! grep 'frontend_mode|package_manager' webapp/spinup.lock
+exec spinup new apionly --api-only --module example.com/apionly --modules ci --no-git --non-interactive
+exists apionly/spinup.lock
+! grep 'frontend_mode|package_manager' apionly/spinup.lock

@@ -7,7 +7,7 @@
 [!bun] skip 'no bun at or above the floor'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gatemcp --frontend-mode embed --package-manager bun --modules auth,apikeys,mcp --module example.com/gatemcp --no-git --non-interactive
+exec spinup new gatemcp --modules auth,apikeys,mcp --module example.com/gatemcp --no-git --non-interactive
 cd gatemcp
 exists api/internal/mcp/server.go
 

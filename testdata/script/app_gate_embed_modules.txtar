@@ -8,7 +8,7 @@
 
 # Step 1: the app has the embed pages of the modules and none of the node server files.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gateembed --frontend-mode embed --package-manager bun --modules ci,auth,jobs,apikeys,billing,audit,mcp,deploy --module example.com/gateembed --no-git --non-interactive
+exec spinup new gateembed --modules ci,auth,jobs,apikeys,billing,audit,mcp,deploy --module example.com/gateembed --no-git --non-interactive
 cd gateembed
 exists web/src/lib/apikeys.ts web/src/lib/billing.ts
 exists web/src/routes/settings/api-keys/+page.ts web/src/routes/settings/api-keys/+page.svelte

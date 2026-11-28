@@ -7,7 +7,7 @@ bunwarm $SPINUP_REPO/internal/templates/packs/web/files/web/bun.lock
 nonode
 
 # openapi-fetch
-exec spinup new fetchapp --module example.com/fetchapp --frontend-mode embed --package-manager bun --api-client openapi-fetch --no-git --non-interactive
+exec spinup new fetchapp --module example.com/fetchapp --api-client openapi-fetch --no-git --non-interactive
 cd fetchapp
 exists web/bun.lock
 ! exists web/pnpm-lock.yaml web/pnpm-workspace.yaml
@@ -32,7 +32,7 @@ exists build/index.html ../api/internal/webdist/dist/index.html
 cd ../..
 
 # heyapi
-exec spinup new heyapp --module example.com/heyapp --frontend-mode embed --package-manager bun --api-client heyapi --no-git --non-interactive
+exec spinup new heyapp --module example.com/heyapp --api-client heyapi --no-git --non-interactive
 cd heyapp/web
 exec bun install --frozen-lockfile --offline
 exec bun --bun run check

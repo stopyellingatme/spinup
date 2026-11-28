@@ -7,7 +7,7 @@ env MODULE_TOOL_LOG=$WORK/tool-calls.txt
 mkversion 0.0.1
 env SPINUP_TEMPLATES_DIR=$WORK/templates
 
-exec spinup new demo --frontend-mode embed --package-manager bun --modules ci,deploy --module example.com/demo --non-interactive
+exec spinup new demo --modules ci,deploy --module example.com/demo --non-interactive
 cd demo
 exec spinup module list
 stdout 'monitoring +off +deploy'
@@ -71,7 +71,7 @@ grep '"monitoring_profile": "lite"' .spinup/upgrade/0.0.0-dev/spinup.lock
 
 # Embed mode adds apikeys with the browser key pages and no server pages (ADR 0039 section 11).
 cd $WORK
-exec spinup new embedded --frontend-mode embed --package-manager bun --modules ci --module example.com/embedded --non-interactive
+exec spinup new embedded --modules ci --module example.com/embedded --non-interactive
 cd embedded
 cp spinup.lock $WORK/embed.lock
 cp spinup.toml $WORK/embed.toml

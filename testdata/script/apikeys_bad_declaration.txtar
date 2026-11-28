@@ -1,6 +1,6 @@
 # A bad declaration fails with the rule and a Try line. No file changes.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,apikeys --module example.com/demo --no-git --non-interactive
+exec spinup new demo --modules auth,apikeys --module example.com/demo --no-git --non-interactive
 cd demo
 exec cp spinup.toml $WORK/original.toml
 
@@ -32,7 +32,7 @@ stdout 'spinup.toml has invalid apikeys\.'
 
 # An app without the module cannot generate apikeys.
 cd $WORK
-exec spinup new plain --frontend-mode embed --package-manager bun --modules auth --module example.com/plain --no-git --non-interactive
+exec spinup new plain --modules auth --module example.com/plain --no-git --non-interactive
 cd plain
 ! exec spinup g apikeys
 stderr 'the app has no apikeys module'

@@ -9,7 +9,7 @@
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 # The deploy module brings the production Caddyfile.
-exec spinup new gatelive --frontend-mode embed --package-manager bun --modules auth,deploy,live --module example.com/gatelive --no-git --non-interactive
+exec spinup new gatelive --modules auth,deploy,live --module example.com/gatelive --no-git --non-interactive
 cd gatelive
 exec spinup g resource Note body:text --live
 exists api/internal/live/notes.go

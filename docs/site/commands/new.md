@@ -27,7 +27,6 @@ spinup new <name> [flags]
 | `-C, --dir` | `` | run in this project directory |
 | `--dry-run` | `false` | show changes without writing |
 | `--env` | `` | target environment |
-| `--frontend-mode` | `embed` | Frontend mode (node: SvelteKit server; embed: a static app served by the Go binary) |
 | `--json` | `false` | write JSON output |
 | `--module` | `` | Go module path |
 | `--modules` | `ci,deploy,console` | Modules, separated by commas |
@@ -36,7 +35,6 @@ spinup new <name> [flags]
 | `--no-git` | `false` | do not initialize a git repository |
 | `--non-interactive` | `false` | never prompt |
 | `--offline` | `false` | never download template versions |
-| `--package-manager` | `bun` | JavaScript package manager |
 | `--plugin` | `[]` | add a trusted pack source with optional @version (repeatable) |
 | `--shadcn-registry` | `1.7.0` | shadcn-svelte registry version |
 | `--trust` | `false` | trust plugin sources and hashes |

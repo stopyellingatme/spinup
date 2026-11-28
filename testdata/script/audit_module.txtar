@@ -4,7 +4,7 @@ exec chmod +x tools/go tools/bun
 env PATH=$WORK/tools:$PATH
 
 # New audit apps include auth and the exact kit wiring.
-exec spinup new audited --frontend-mode embed --package-manager bun --modules auth,audit --module example.com/audited --non-interactive
+exec spinup new audited --modules auth,audit --module example.com/audited --non-interactive
 cd audited
 exists api/db/kit/00002_create_auth.sql
 exists api/db/kit/00005_users_role.sql
@@ -24,7 +24,7 @@ stderr 'needs the web frontend'
 stderr 'Try:'
 
 # The module workflow creates a review branch and leaves the main checkout intact.
-exec spinup new retrofit --frontend-mode embed --package-manager bun --modules ci --module example.com/retrofit --non-interactive
+exec spinup new retrofit --modules ci --module example.com/retrofit --non-interactive
 cd retrofit
 exec spinup module add audit --yes --non-interactive
 stdout 'Adding required modules: auth'

@@ -40,8 +40,8 @@ func shellEmbedGolden(t *testing.T, tree, name string) string {
 	return string(data)
 }
 
-// webAppAnswers are the answers of a web app with modules and agent guidance. They hold no
-// frontend_mode and no package_manager: the defaults are embed and bun (ADR 0041).
+// webAppAnswers are the answers of a web app with modules and agent guidance. Every web app is
+// an embed bun app (ADR 0041).
 func webAppAnswers(modules string) map[string]any {
 	return map[string]any{
 		"app_name": "todo", "module": "example.com/todo", "modules": modules, "agent_guidance": true, "auth_oidc": false,

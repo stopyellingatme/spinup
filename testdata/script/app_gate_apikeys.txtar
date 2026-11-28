@@ -7,7 +7,7 @@
 [!bun] skip 'no bun at or above the floor'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new gateapikeys --frontend-mode embed --package-manager bun --modules auth,apikeys --module example.com/gateapikeys --no-git --non-interactive
+exec spinup new gateapikeys --modules auth,apikeys --module example.com/gateapikeys --no-git --non-interactive
 cd gateapikeys
 exists api/db/kit/00009_api_keys.sql
 

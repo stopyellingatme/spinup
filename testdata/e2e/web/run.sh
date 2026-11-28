@@ -189,19 +189,16 @@ cd "$work"
 if [[ "$fixture" == modules ]]; then
   # The module fixture (ADR 0039 section 11.13.1): the browser pages of apikeys and billing, the
   # history page of an audited resource, and the MCP endpoint. It has no flags, no live, and no mail.
-  modules=(--modules 'ci,auth,jobs,apikeys,billing,audit,mcp' --frontend-mode embed)
+  modules=(--modules 'ci,auth,jobs,apikeys,billing,audit,mcp')
   resource_flags=(--audit)
 elif [[ "$mode" == embed ]]; then
   # mail adds the reset pages. The API sends each mail to SMTP_URL on a free loopback port, where
   # reset.spec.ts listens with a small SMTP sink in the Playwright process. No other process starts.
-  modules=(--modules 'ci,auth,flags,live,mail' --frontend-mode embed)
+  modules=(--modules 'ci,auth,flags,live,mail')
   resource_flags=(--live)
 else
   modules=(--modules 'ci,auth')
   resource_flags=()
-fi
-if [[ "$pm" == bun ]]; then
-  modules+=(--package-manager bun)
 fi
 SPINUP_KIT_REPLACE="$repo/kit" run_logged new "spinup new" \
   ./spinup new demo --module example.com/demo "${modules[@]}" --no-git --non-interactive

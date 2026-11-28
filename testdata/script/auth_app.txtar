@@ -1,6 +1,6 @@
 # The auth module adds kit auth to the API and login pages to the web app. The app builds offline.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new todo --frontend-mode embed --package-manager bun --module example.com/todo --modules ci,auth --no-git --non-interactive
+exec spinup new todo --module example.com/todo --modules ci,auth --no-git --non-interactive
 stdout 'from packs base, api, ci, web, auth'
 cd todo
 

@@ -1,6 +1,6 @@
 # Live resource generation builds without network access.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new demo --frontend-mode embed --package-manager bun --modules auth,live --module example.com/demo --no-git --non-interactive
+exec spinup new demo --modules auth,live --module example.com/demo --no-git --non-interactive
 cd demo
 exec spinup g resource Note body:text --live
 exists api/internal/handlers/notes.go
@@ -42,7 +42,7 @@ cd ..
 ! exec spinup g live nothing
 stderr 'Try: spinup g resource nothing <field:type>...'
 cd $WORK
-exec spinup new plain --frontend-mode embed --package-manager bun --modules auth --module example.com/plain --no-git --non-interactive
+exec spinup new plain --modules auth --module example.com/plain --no-git --non-interactive
 cd plain
 ! exec spinup g resource Thing body:text --live
 stderr 'Try: spinup module add live'

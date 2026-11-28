@@ -1,7 +1,7 @@
 # Embed mode builds offline and serves the static build through kit app.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 # One embed bun app. Bun runs in the embedded image and the upgrade workflow.
-exec spinup new embedded --module example.com/embedded --frontend-mode embed --package-manager bun --no-git --non-interactive
+exec spinup new embedded --module example.com/embedded --no-git --non-interactive
 grep 'FROM oven/bun:' embedded/deploy/Dockerfile.api
 grep 'RUN rm -f /usr/local/bun-node-fallback-bin/node' embedded/deploy/Dockerfile.api
 grep 'COPY --from=web package.json bun.lock ./' embedded/deploy/Dockerfile.api
@@ -32,13 +32,13 @@ stdout 'update web/src/lib/nav.gen.ts \(managed\)'
 ! exists web/src/routes/todos
 cd ..
 # Embed mode creates an app with auth: the browser pages call the Go API (ADR 0039).
-exec spinup new withauth --module example.com/withauth --frontend-mode embed --package-manager bun --modules auth --no-git --non-interactive
+exec spinup new withauth --module example.com/withauth --modules auth --no-git --non-interactive
 exists withauth/web/src/routes/login/+page.ts withauth/web/src/routes/login/+page.svelte withauth/web/src/lib/auth.ts withauth/web/src/lib/session.svelte.ts
 ! exists withauth/web/src/hooks.server.ts withauth/web/src/lib/server/auth.ts withauth/web/src/routes/login/+page.server.ts withauth/web/src/routes/logout/+page.server.ts
 grep 'ssr = false' withauth/web/src/routes/+layout.ts
 grep 'auth.WithTrustedOrigins' withauth/api/cmd/api/main.go
 # Embed mode creates an app with apikeys: the browser key pages and no server pages (ADR 0039 section 11).
-exec spinup new withkeys --module example.com/withkeys --frontend-mode embed --package-manager bun --modules auth,apikeys --no-git --non-interactive
+exec spinup new withkeys --module example.com/withkeys --modules auth,apikeys --no-git --non-interactive
 exists withkeys/web/src/routes/settings/api-keys/+page.ts withkeys/web/src/routes/admin/apikeys/+page.ts withkeys/web/src/lib/apikeys.ts
 ! exists withkeys/web/src/routes/settings/api-keys/+page.server.ts withkeys/web/src/lib/server/apikeys.ts withkeys/web/src/hooks.server.ts
 cd embedded

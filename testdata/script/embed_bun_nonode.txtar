@@ -3,7 +3,7 @@
 bunwarm $SPINUP_REPO/internal/templates/packs/web/files/web/bun.lock
 nonode
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new bunembed --module example.com/bunembed --frontend-mode embed --package-manager bun --modules ci --no-git --non-interactive
+exec spinup new bunembed --module example.com/bunembed --modules ci --no-git --non-interactive
 cd bunembed
 ! grep 'setup-node|corepack|pnpm' .github/workflows/ci.yml
 grep 'oven-sh/setup-bun' .github/workflows/ci.yml

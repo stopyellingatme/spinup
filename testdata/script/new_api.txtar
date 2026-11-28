@@ -31,7 +31,7 @@ stdout '"agent_guidance": false'
 ! exec spinup new todo --api-only --module example.com/todo --no-git --non-interactive
 stderr 'Try:'
 # Without --api-only the app also gets the web pack.
-exec spinup new frontend --frontend-mode embed --package-manager bun --module example.com/frontend --no-git --non-interactive
+exec spinup new frontend --module example.com/frontend --no-git --non-interactive
 exists frontend/web/package.json
 ! exec spinup new unknown --api-only --modules nope --no-git --non-interactive
 stderr 'available modules: backups, ci, console, deploy, jobs'

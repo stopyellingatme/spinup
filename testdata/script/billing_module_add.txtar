@@ -4,7 +4,7 @@ env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec chmod +x tools/go tools/bun
 env PATH=$WORK/tools:$PATH
 
-exec spinup new retrofit --frontend-mode embed --package-manager bun --modules auth,jobs,deploy --module example.com/retrofit --non-interactive
+exec spinup new retrofit --modules auth,jobs,deploy --module example.com/retrofit --non-interactive
 cd retrofit
 exec spinup db new add_notes
 exec sh -c 'ls api/db/migrations > $WORK/before.txt'

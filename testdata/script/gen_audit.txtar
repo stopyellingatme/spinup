@@ -1,6 +1,6 @@
 # Audited resources build offline. Their database assertions require DATABASE_URL.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new trail --frontend-mode embed --package-manager bun --modules auth,audit --module example.com/trail --no-git --non-interactive
+exec spinup new trail --modules auth,audit --module example.com/trail --no-git --non-interactive
 cd trail
 
 # Auditing follows the module. The API-only flag avoids the web post-step.
@@ -63,7 +63,7 @@ stderr 'Try: spinup g audit <resource-or-table>'
 # The History page and the history component type-check in a full app (web and API).
 [!bun] skip 'no bun at or above the floor'
 cd $WORK
-exec spinup new webtrail --frontend-mode embed --package-manager bun --modules auth,audit --module example.com/webtrail --no-git --non-interactive
+exec spinup new webtrail --modules auth,audit --module example.com/webtrail --no-git --non-interactive
 cd webtrail
 bunwarm web/bun.lock
 nonode
