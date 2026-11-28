@@ -1,0 +1,149 @@
+# The codemods of an upgrade rewrite a generated handler test that the user never edited.
+# The lock of the upgrade keeps that test pristine, so spinup destroy still deletes it.
+# The chain has two steps: codemod 0002 runs in the first, 0003 and 0004 in the second.
+# A test that the user edited before the upgrade keeps its old lock entry.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+mkversion 0.1.0-alpha.624
+mkversion 0.1.0-alpha.640
+mkversion 0.1.0-alpha.663
+env SPINUP_TEMPLATES_DIR=$WORK/templates
+exec spinup new demo --module example.com/demo --modules auth --non-interactive
+cd demo
+exec spinup g resource todo title:string
+exec spinup g resource note body:string
+# Recreate the handler tests of 0.1.0-alpha.624 and their lock hashes.
+exec go run ../legacy.go
+exec git add -A
+exec git commit -q -m 'resources at 0.1.0-alpha.624'
+exec sh -c 'echo "// A user edit." >> api/internal/handlers/notes_test.go'
+exec git commit -q -am 'edit the note test'
+cp spinup.lock $WORK/before.lock
+
+exec spinup upgrade --yes --no-verify --offline
+stdout 'Migration 0002_validation_known_fields: api/internal/handlers/todos_test.go: remove the stale body null case'
+stdout 'Migration 0004_kit_testkit'
+stdout 'git merge spinup/upgrade-0.1.0-alpha.663'
+cd .spinup/upgrade/0.1.0-alpha.663
+! grep 'body null", "null"' api/internal/handlers/todos_test.go
+grep 'testkit.WithKitMigrations\(kitmigrations.FS\)' api/internal/handlers/todos_test.go
+exec go run $WORK/check.go $WORK/before.lock spinup.lock api/internal/handlers/todos_test.go api/internal/handlers/notes_test.go
+stdout '^pristine api/internal/handlers/todos_test.go$'
+stdout '^kept api/internal/handlers/notes_test.go$'
+
+# spinup destroy deletes the pristine test with its handler.
+exec spinup destroy resource todo
+! exists api/internal/handlers/todos.go
+! exists api/internal/handlers/todos_test.go
+! grep '"api/internal/handlers/todos_test.go"' spinup.lock
+
+-- legacy.go --
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"strings"
+)
+
+// main writes the old form of the generated handler tests: the stale body null case and
+// no kit migrations in the test database. The lock records the hash of each old file.
+func main() {
+	data, err := os.ReadFile("spinup.lock")
+	if err != nil {
+		panic(err)
+	}
+	var lock map[string]any
+	if err := json.Unmarshal(data, &lock); err != nil {
+		panic(err)
+	}
+	lock["template_version"] = "0.1.0-alpha.624"
+	files := lock["files"].(map[string]any)
+	for name, field := range map[string]string{"todos": "title", "notes": "body"} {
+		path := "api/internal/handlers/" + name + "_test.go"
+		src, err := os.ReadFile(path)
+		if err != nil {
+			panic(err)
+		}
+		text := string(src)
+		for _, edit := range [][2]string{
+			{"\tkitmigrations \"example.com/demo/api/db/kit\"\n", ""},
+			{", testkit.WithKitMigrations(kitmigrations.FS))", ")"},
+			{"\t\t{\"missing " + field + "\", \"{}\"", "\t\t{\"body null\", \"null\", []httpx.FieldError{\n\t\t\t{Field: \"" + field + "\", Message: \"is required\"},\n\t\t}},\n\t\t{\"missing " + field + "\", \"{}\""},
+		} {
+			if !strings.Contains(text, edit[0]) {
+				panic(path + " has no " + edit[0])
+			}
+			text = strings.ReplaceAll(text, edit[0], edit[1])
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			panic(err)
+		}
+		entry := files[path].(map[string]any)
+		if !strings.HasPrefix(entry["template"].(string), "gen/") {
+			panic(path + " is not a generator file")
+		}
+		sum := sha256.Sum256([]byte(text))
+		entry["hash"] = "sha256:" + hex.EncodeToString(sum[:])
+	}
+	data, err = json.MarshalIndent(lock, "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile("spinup.lock", append(data, '\n'), 0o644); err != nil {
+		panic(err)
+	}
+}
+-- check.go --
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+type lock struct {
+	Files map[string]map[string]any `json:"files"`
+}
+
+func load(path string) lock {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		panic(err)
+	}
+	var l lock
+	if err := json.Unmarshal(data, &l); err != nil {
+		panic(err)
+	}
+	return l
+}
+
+// main checks that the lock hash of the pristine file equals the hash of its bytes, and
+// that the entry of the edited file did not change.
+func main() {
+	before, after := load(os.Args[1]), load(os.Args[2])
+	pristine, edited := os.Args[3], os.Args[4]
+	data, err := os.ReadFile(pristine)
+	if err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(data)
+	if got, want := after.Files[pristine]["hash"], "sha256:"+hex.EncodeToString(sum[:]); got != want {
+		fmt.Fprintf(os.Stderr, "%s: lock hash %v, file hash %s\n", pristine, got, want)
+		os.Exit(1)
+	}
+	if after.Files[pristine]["hash"] == before.Files[pristine]["hash"] {
+		fmt.Fprintf(os.Stderr, "%s: the upgrade did not rewrite the file\n", pristine)
+		os.Exit(1)
+	}
+	fmt.Println("pristine", pristine)
+	if fmt.Sprint(after.Files[edited]) != fmt.Sprint(before.Files[edited]) {
+		fmt.Fprintf(os.Stderr, "%s: entry %v, want %v\n", edited, after.Files[edited], before.Files[edited])
+		os.Exit(1)
+	}
+	fmt.Println("kept", edited)
+}

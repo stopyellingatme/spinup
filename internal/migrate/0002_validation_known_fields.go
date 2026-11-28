@@ -69,7 +69,7 @@ func validationKnownFields(out io.Writer) Migration {
 			if err != nil {
 				return err
 			}
-			fixed, err := fixStaleBodyNullTests(c.Root, tests, c.Lock)
+			fixed, err := fixStaleBodyNullTests(c.Root, tests)
 			for _, path := range fixed {
 				_, _ = fmt.Fprintf(out, "Migration %s: %s: remove the stale body null case\n", ValidationKnownFieldsID, path)
 			}
