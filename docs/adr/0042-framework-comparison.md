@@ -1,6 +1,9 @@
 # ADR 0042: Framework comparison benchmark contract
 
-Status: proposed (the owner approves this ADR before any framework run)
+## Status
+
+Accepted on 2026-11-28. The owner approved this ADR and the separate public repository of section 3.
+
 Date: 2026-11-28
 Extends: ADR 0034 (web performance, baseline, and receipts), ADR 0040 (open source terms), ADR 0041 (remove Node)
 
@@ -65,17 +68,17 @@ The foundation step ran the tools once against a real spinup app (the scenario a
 
 ### 2. Change control
 
-1. The owner approves this ADR before any framework run. Until then, no framework app runs a measured window.
+1. The owner approved this ADR on 2026-11-28. Before that date, no framework app ran a measured window.
 2. After the approval, only the pilot (issue #99) may add numbers to the contract. These numbers are the vCPU layout, rate A, and the sweep winners. The pilot writes them in an amendment of this ADR. The owner approves the amendment before the full run.
 3. Rate A, the layout, and the sweep budget do not change after the amendment. A re-run, a late framework, or a failed framework does not change them.
 4. If a rule must change after the first measured window, write an amendment with the reason. Get the approval of the owner. Run every affected row again.
 5. A framework result that failed conformance is never published as a number. The same holds for a window that failed a noise check. The noise checks are calibration, load gate, host noise, and vCPU placement (section 15, item 4).
 6. A row is not published when its configuration holds a value that nobody verified (the app issues keep a configuration sheet with a source URL for each value).
 
-### 3. Location of the framework apps (owner decision, still open)
+### 3. Location of the framework apps (decided)
 
-The recommendation of issue #80 is this:
-1. The framework apps live in a separate public repository, for example `spinup-framework-bench`. It holds pinned lockfiles, the Dockerfiles, the environment, and the configuration sheets.
+The owner decided on 2026-11-28:
+1. The framework apps live in the separate public repository https://github.com/stopyellingatme/spinup-framework-bench. Each app is in `apps/<framework>/`. The license is MIT. It holds pinned lockfiles, the Dockerfiles, the environment, and the configuration sheets.
 2. The harness lives in `scripts/perf/fw/` of this repository. It runs the apps as images and does not need their source.
 3. The reasons are these:
    - Old lockfiles of other stacks would raise Dependabot alerts here. The alerts are on for this repository (ADR 0040 section 7).
@@ -83,7 +86,7 @@ The recommendation of issue #80 is this:
    - AdonisJS and Next.js need Node and npm. ADR 0041 removed them from this repository, and the exit rule test of `internal/repocheck` fails on any tracked line that uses them.
 4. The community review (section 20) needs a public place that holds only the apps and the method.
 
-The owner has not decided. This step creates no repository. The framework issues (#88 to #97) wait for the decision.
+The repository exists. The framework issues (#88 to #97) add their apps there, with one pull request for each app.
 
 ### 4. The CPU limit method
 
@@ -571,8 +574,7 @@ The report states these limits:
 | The W4 create workload in the first run | It is a stretch goal. It runs only when W1 to W3 are stable. |
 | ASP.NET Core and Spring Boot rows | Issue #98 researches them first. |
 | TechEmpower and corten README numbers as data | They come from other hardware and workloads. |
-| The framework app repository | The owner has not decided (section 3). This step creates no repository. |
-| A framework run | The owner approves this ADR first. |
+| A framework run | The runner (#86) and the pilot (#99) come first. |
 
 ## Consequences
 
@@ -593,4 +595,4 @@ The report states these limits:
 | #81 | `loadgen` | `scripts/perf/loadgen/` |
 | #82 | `harness` | `scripts/perf/fw/harness/`, `scripts/perf/fw/calib/`, and the page under `docs/contributing` |
 | #85 | `dataset` | `scripts/perf/fw/dataset/` |
-| #83, #86 to #103 | later steps | Defined by their issues. They start after the approval of this ADR. |
+| #83, #86 to #103 | later steps | Defined by their issues. The approval of this ADR lets them start. |
