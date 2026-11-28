@@ -1,7 +1,6 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
-// The admin page of embed mode calls the flag admin endpoints of the Go API from the browser with
-// these helpers (ADR 0029, ADR 0039). The Go API checks the admin role on every call. Node mode
-// keeps the same helpers in lib/server/flags.ts.
+// The browser calls the flag admin endpoints of the Go API with these helpers (ADR 0029, ADR 0039).
+// The Go API checks the admin role on every call.
 import { observedFetch } from '#lib/session-watch.js';
 
 /** FLAGS_ADMIN_DEP is the dependency key of the admin flags load. A save invalidates it. */
