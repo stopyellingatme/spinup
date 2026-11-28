@@ -26,4 +26,8 @@
 //   - stripefake events: prints one line for each sent event: "<id> <type> <customer>".
 //
 // With "!", stripefake complete, status, and resend expect a failed webhook delivery.
+//
+// Every script gets REMOVE_NODE_SINCE, the value of migrate.RemoveNodeSince, and
+// REMOVE_NODE_BEFORE, the same version with its last number minus 1. An upgrade from
+// REMOVE_NODE_BEFORE to REMOVE_NODE_SINCE runs the codemods 0007 and 0008 (ADR 0041).
 package scripttest

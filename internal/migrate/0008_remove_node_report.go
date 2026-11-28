@@ -1,0 +1,338 @@
+package migrate
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/stopyellingatme/spinup/internal/manifest"
+)
+
+// RemoveNodeReportID identifies the codemod that moves the Node server files of an app to
+// web/node-removed/ and prints the manual steps (ADR 0041 section 13.2).
+const RemoveNodeReportID = "0008_remove_node_report"
+
+// nodeRemovedDir holds the moved files. The doctor check web-server-files reports it.
+const nodeRemovedDir = "web/node-removed"
+
+// webServerFiles are the fixed candidate paths outside web/src/routes and web/src/lib/server.
+var webServerFiles = []string{
+	"web/src/hooks.server.ts", "web/src/hooks.server.js",
+	"web/src/instrumentation.server.ts", "web/src/instrumentation.server.js",
+	"deploy/Dockerfile.web",
+}
+
+// webServerRouteFiles are the route file names, with any extension, that need a server.
+var webServerRouteFiles = []string{"+page.server.", "+layout.server.", "+server."}
+
+// removedWebPackages are the names that web/package.json must not hold after the upgrade.
+var removedWebPackages = []string{"@sveltejs/adapter-node", "@opentelemetry/sdk-node", "pnpm", "packageManager"}
+
+// nodeReportMove is one planned move of a candidate file.
+type nodeReportMove struct{ from, to string }
+
+func init() { Register(removeNodeReport(os.Stdout)) }
+
+// removeNodeReport returns the After codemod 0008. It writes its lines to out. It never
+// fails the upgrade: a problem becomes a "Manual step:" line.
+func removeNodeReport(out io.Writer) Migration {
+	return Migration{
+		ID: RemoveNodeReportID, Since: RemoveNodeSince, Desc: "Report the Node files that need a manual step", Stage: After,
+		Plan: func(c *Ctx) ([]Change, error) {
+			changes, _ := planNodeReport(c)
+			return changes, nil
+		},
+		Apply: func(c *Ctx) error {
+			changes, moves := planNodeReport(c)
+			if len(changes) == 0 {
+				return nil
+			}
+			failed := map[string]error{}
+			if len(moves) > 0 {
+				root, err := os.OpenRoot(c.Root)
+				if err != nil {
+					_, _ = fmt.Fprintf(out, "Manual step: move the Node server files to %s/ by hand (%v)\n", nodeRemovedDir, err)
+					return nil
+				}
+				defer root.Close()
+				for _, move := range moves {
+					if err := moveNodeFile(root, move); err != nil {
+						failed[move.from] = err
+					}
+				}
+			}
+			for _, change := range changes {
+				switch {
+				case strings.HasPrefix(change.Desc, "Manual step: "):
+					_, _ = fmt.Fprintln(out, change.Desc)
+				case failed[change.Path] != nil:
+					_, _ = fmt.Fprintf(out, "Manual step: %s by hand (%v)\n", change.Desc, failed[change.Path])
+				default:
+					_, _ = fmt.Fprintf(out, "Migration %s: %s\n", RemoveNodeReportID, change.Desc)
+				}
+			}
+			return nil
+		},
+	}
+}
+
+// planNodeReport returns the changes of 0008 in print order and the moves that they name.
+// The moves come first, then the manual steps.
+func planNodeReport(c *Ctx) ([]Change, []nodeReportMove) {
+	root, err := os.OpenRoot(c.Root)
+	if err != nil {
+		return []Change{{Path: ".", Desc: fmt.Sprintf("Manual step: check the app for Node server files by hand (%v)", err)}}, nil
+	}
+	defer root.Close()
+	var changes, manual []Change
+	candidates, problems := nodeCandidates(root)
+	manual = append(manual, problems...)
+	moves := make([]nodeReportMove, 0, len(candidates))
+	regenerate := map[string]bool{}
+	var ported []Change
+	for _, from := range candidates {
+		to, err := nodeRemovedTarget(root, from)
+		if err != nil {
+			manual = append(manual, Change{Path: from, Desc: fmt.Sprintf("Manual step: move %s to %s/ by hand (%v)", from, nodeRemovedDir, err)})
+			continue
+		}
+		moves = append(moves, nodeReportMove{from: from, to: to})
+		changes = append(changes, Change{Path: from, Desc: "move " + from + " to " + to})
+		if route := generatorRoute(c.Lock, from); route != "" {
+			if !regenerate[route] {
+				regenerate[route] = true
+				name := strings.TrimPrefix(route, "web/src/routes/")
+				manual = append(manual, Change{Path: route, Desc: "Manual step: regenerate the pages of " + route + ": spinup g resource " + name + " <fields> --pages-only --force (or spinup g page ... --force)"})
+			}
+			continue
+		}
+		if from == "deploy/Dockerfile.web" {
+			ported = append(ported, Change{Path: to, Desc: "Manual step: move your changes of " + to + " to deploy/Dockerfile.api (see docs/upgrade/remove-node.md, \"deploy\")"})
+			continue
+		}
+		ported = append(ported, Change{Path: to, Desc: "Manual step: port " + to + " to a +page.ts load or a client call (see docs/upgrade/remove-node.md, \"" + nodePattern(root, from) + "\")"})
+	}
+	manual = append(manual, ported...)
+	if len(moves) > 0 {
+		manual = append(manual, Change{Path: nodeRemovedDir, Desc: "Manual step: delete " + nodeRemovedDir + "/ when the app works. The doctor check web-server-files reports it until then."})
+	}
+	for _, name := range packageNames(root) {
+		manual = append(manual, Change{Path: "web/package.json", Desc: "Manual step: remove " + name + " from web/package.json"})
+	}
+	manual = append(manual, environmentWeb(root)...)
+	return append(changes, manual...), moves
+}
+
+// nodeCandidates returns the sorted candidate files and a manual step for each path that
+// it cannot inspect.
+func nodeCandidates(root *os.Root) ([]string, []Change) {
+	var found []string
+	var problems []Change
+	for _, name := range webServerFiles {
+		info, err := root.Lstat(name)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			problems = append(problems, Change{Path: name, Desc: fmt.Sprintf("Manual step: check %s by hand (%v)", name, err)})
+		case !info.IsDir():
+			found = append(found, name)
+		}
+	}
+	walk := func(dir string, match func(string) bool) {
+		err := fs.WalkDir(root.FS(), dir, func(name string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				if name == dir && errors.Is(err, fs.ErrNotExist) {
+					return fs.SkipDir
+				}
+				return err
+			}
+			if entry.IsDir() {
+				if entry.Name() == "node_modules" {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if match(entry.Name()) {
+				found = append(found, name)
+			}
+			return nil
+		})
+		if err != nil {
+			problems = append(problems, Change{Path: dir, Desc: fmt.Sprintf("Manual step: check %s for Node server files by hand (%v)", dir, err)})
+		}
+	}
+	walk("web/src/lib/server", func(string) bool { return true })
+	walk("web/src/routes", func(name string) bool {
+		return slices.ContainsFunc(webServerRouteFiles, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+	})
+	slices.Sort(found)
+	return slices.Compact(found), problems
+}
+
+// nodeRemovedTarget returns the free path under web/node-removed/ for from. A path that
+// exists is never overwritten: the target gets the first free suffix .1, .2, and so on.
+func nodeRemovedTarget(root *os.Root, from string) (string, error) {
+	base := nodeRemovedDir + "/" + strings.TrimPrefix(from, "web/")
+	for n := range 1000 {
+		target := base
+		if n > 0 {
+			target += "." + strconv.Itoa(n)
+		}
+		_, err := root.Lstat(target)
+		if errors.Is(err, fs.ErrNotExist) {
+			return target, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("%s and its suffixes .1 to .999 exist", base)
+}
+
+// moveNodeFile moves one candidate and removes the directories that the move empties.
+// It never overwrites a path.
+func moveNodeFile(root *os.Root, move nodeReportMove) error {
+	if _, err := root.Lstat(move.to); err == nil {
+		return fmt.Errorf("%s exists", move.to)
+	}
+	if err := root.MkdirAll(path.Dir(move.to), 0o755); err != nil {
+		return err
+	}
+	if err := root.Rename(move.from, move.to); err != nil {
+		return err
+	}
+	removeEmptyParents(root, path.Dir(move.from))
+	return nil
+}
+
+// removeEmptyParents removes dir and its parents while they are empty. It keeps web,
+// web/src, web/src/lib, web/src/routes, and deploy. An empty directory holds no content, and
+// the doctor check web-server-files reports an empty web/src/lib/server.
+func removeEmptyParents(root *os.Root, dir string) {
+	for ; dir != "." && !slices.Contains([]string{"web", "web/src", "web/src/lib", "web/src/routes", "deploy"}, dir); dir = path.Dir(dir) {
+		if entries, err := fs.ReadDir(root.FS(), dir); err != nil || len(entries) > 0 {
+			return
+		}
+		if root.Remove(dir) != nil {
+			return
+		}
+	}
+}
+
+// generatorRoute returns the top route directory of from when a lock entry under that
+// directory names the generator resource or page. It returns "" otherwise.
+func generatorRoute(lock *manifest.Lock, from string) string {
+	rest, ok := strings.CutPrefix(from, "web/src/routes/")
+	if !ok || lock == nil {
+		return ""
+	}
+	segment, _, nested := strings.Cut(rest, "/")
+	if !nested {
+		return ""
+	}
+	route := "web/src/routes/" + segment
+	for name, entry := range lock.Files {
+		if strings.HasPrefix(name, route+"/") && (entry.Template == "gen/resource" || entry.Template == "gen/page") {
+			return route
+		}
+	}
+	return ""
+}
+
+// nodePattern names the section of docs/upgrade/remove-node.md for a moved file.
+func nodePattern(root *os.Root, from string) string {
+	name := path.Base(from)
+	switch {
+	case strings.HasPrefix(from, "web/src/lib/server/"):
+		return "server-only module"
+	case strings.HasPrefix(name, "hooks.server.") || strings.HasPrefix(name, "instrumentation.server."):
+		return "hooks"
+	case strings.HasPrefix(name, "+server."):
+		return "endpoint"
+	}
+	data, err := root.ReadFile(from)
+	if err == nil && bytes.Contains(data, []byte("export const actions")) {
+		return "actions"
+	}
+	return "load"
+}
+
+// packageNames returns the removed names that web/package.json still holds. It reads the
+// JSON keys. When the file is not valid JSON (for example, it has conflict markers), it
+// searches for each name as a quoted string.
+func packageNames(root *os.Root) []string {
+	data, err := root.ReadFile("web/package.json")
+	if err != nil {
+		return nil
+	}
+	var pkg map[string]any
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		var names []string
+		for _, name := range removedWebPackages {
+			if bytes.Contains(data, []byte(strconv.Quote(name))) {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	var names []string
+	for _, name := range removedWebPackages {
+		_, top := pkg[name]
+		held := top
+		for _, field := range []string{"dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "engines"} {
+			if table, ok := pkg[field].(map[string]any); ok {
+				if _, ok := table[name]; ok {
+					held = true
+				}
+			}
+		}
+		if held {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// environmentWeb returns a manual step for each environment file that still configures the
+// web container. It reads the files with the TOML reader and never writes them.
+func environmentWeb(root *os.Root) []Change {
+	names, err := fs.Glob(root.FS(), "deploy/environments/*.toml")
+	if err != nil {
+		return nil
+	}
+	var changes []Change
+	for _, name := range names {
+		data, err := root.ReadFile(name)
+		if err != nil {
+			changes = append(changes, Change{Path: name, Desc: fmt.Sprintf("Manual step: check %s for replicas.web and [resources.web] by hand (%v)", name, err)})
+			continue
+		}
+		var env map[string]any
+		if err := toml.Unmarshal(data, &env); err != nil {
+			changes = append(changes, Change{Path: name, Desc: fmt.Sprintf("Manual step: check %s for replicas.web and [resources.web] by hand (the file is not valid TOML)", name)})
+			continue
+		}
+		web := false
+		for _, table := range []string{"replicas", "resources"} {
+			if values, ok := env[table].(map[string]any); ok {
+				if _, ok := values["web"]; ok {
+					web = true
+				}
+			}
+		}
+		if web {
+			changes = append(changes, Change{Path: name, Desc: "Manual step: remove web from " + name + " (the web container is gone)"})
+		}
+	}
+	return changes
+}
