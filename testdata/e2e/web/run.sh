@@ -317,13 +317,9 @@ if [[ "${1:-}" == "--list" ]]; then
 fi
 
 # The bundle check runs right before the built app is served. Each fixture has its own budget
-# file: the module fixture is another app (ADR 0039 section 11.13.3). ML8 of ADR 0041 renames
-# perf/budgets-embed.json to perf/budgets.json. Until then perf/budgets.json holds the budgets of
-# the removed node mode, so the main fixture reads perf/budgets-embed.json while it exists.
+# file: the module fixture is another app (ADR 0039 section 11.13.3).
 if [[ "$fixture" == modules ]]; then
   budgets="$repo/perf/budgets-embed-modules.json"
-elif [[ -f "$repo/perf/budgets-embed.json" ]]; then
-  budgets="$repo/perf/budgets-embed.json"
 else
   budgets="$repo/perf/budgets.json"
 fi

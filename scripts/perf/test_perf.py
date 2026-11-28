@@ -173,5 +173,45 @@ class LivePhaseTests(unittest.TestCase):
         self.assertEqual(by["live_stream_kib"]["median"], 20.0)
 
 
+class WebSuiteTests(unittest.TestCase):
+    """The bun and CSP helpers of suite_web.py. They need no server and no bun."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.web = load("suite_web")
+
+    def stack(self, d, text):
+        p = Path(d) / "internal" / "stackversions"
+        p.mkdir(parents=True)
+        (p / "stackversions.yaml").write_text(text)
+
+    def test_bun_floor_reads_the_npm_pin(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.stack(d, "go: 1.27.2\nnpm:\n  vite: 8.0.0\n  bun: 1.4.2   # the tool\nimages:\n  bun: 9.9.9\n")
+            self.assertEqual(self.web.bun_floor(d), "1.4.2")
+
+    def test_bun_floor_missing_is_a_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.stack(d, "images:\n  bun: 1.4.2\n")
+            with self.assertRaises(self.web.lib.Failure) as cm:
+                self.web.bun_floor(d)
+            self.assertIn("stackversions", cm.exception.hint)
+
+    def test_version_tuple(self):
+        self.assertEqual(self.web.version_tuple("1.4.2"), (1, 4, 2))
+        self.assertEqual(self.web.version_tuple("bun 1.10.0-canary"), (1, 10, 0))
+        self.assertIsNone(self.web.version_tuple("unknown"))
+        self.assertLess(self.web.version_tuple("1.3.9"), self.web.version_tuple("1.4.2"))
+
+    def test_script_src_needs_each_inline_hash(self):
+        body = "\n\t\t\t{ __sveltekit_x = {}; }\n\t\t"
+        page = f'<html><script type="module" src="/_app/immutable/a.js"></script><script>{body}</script></html>'
+        good = f"default-src 'self'; script-src 'self' {self.web.script_hash(body)}; object-src 'none'"
+        self.web.check_script_src(good, page, "/")
+        for csp in ("default-src 'self'", "script-src 'self'", "script-src 'self' 'unsafe-inline'"):
+            with self.assertRaises(self.web.lib.Failure, msg=csp):
+                self.web.check_script_src(csp, page, "/")
+
+
 if __name__ == "__main__":
     unittest.main()

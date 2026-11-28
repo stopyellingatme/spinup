@@ -27,9 +27,9 @@ def write(root, rel, size):
     p.write_bytes(b"x" * size)
 
 
-def node_build(root):
-    """A node build: client files under client/, server files that never count."""
-    imm = "client/_app/immutable/"
+def spa_build(root):
+    """An SPA build of adapter-static: the browser sees the build directory as /."""
+    imm = "_app/immutable/"
     write(root, imm + "entry/start.js", 1000)
     write(root, imm + "entry/start.js.br", 300)
     write(root, imm + "entry/start.js.gz", 400)
@@ -38,9 +38,9 @@ def node_build(root):
     write(root, imm + "assets/0.css.gz", 150)
     write(root, imm + "chunks/tiny.js", 20)  # no siblings: the plain size counts
     write(root, imm + "assets/logo.svg", 9999)  # not .js or .css
-    write(root, "client/_app/version.json", 50)  # not under immutable
-    write(root, "server/index.js", 77777)
-    write(root, "index.js", 6666)
+    write(root, "_app/version.json", 50)  # not under immutable
+    write(root, "index.html", 6666)  # not under immutable
+    write(root, "index.html.br", 666)
 
 
 def run_main(argv):
@@ -51,9 +51,9 @@ def run_main(argv):
 
 
 class MeasureTests(unittest.TestCase):
-    def test_node_build_sums_siblings_apart(self):
+    def test_spa_build_sums_siblings_apart(self):
         with tempfile.TemporaryDirectory() as d:
-            node_build(d)
+            spa_build(d)
             r = bundle.measure(d)
             self.assertEqual(r["files"], 3)
             self.assertEqual(r["raw_bytes"], 1520)
@@ -63,13 +63,21 @@ class MeasureTests(unittest.TestCase):
                              ["_app/immutable/entry/start.js", "_app/immutable/assets/0.css",
                               "_app/immutable/chunks/tiny.js"])
 
-    def test_embed_build_has_no_client_dir(self):
+    def test_spa_build_with_one_file(self):
         with tempfile.TemporaryDirectory() as d:
             write(d, "_app/immutable/a.js", 10)
             write(d, "_app/immutable/a.js.br", 4)
             write(d, "index.html", 100)
             r = bundle.measure(d)
             self.assertEqual((r["raw_bytes"], r["br_bytes"], r["gz_bytes"]), (10, 4, 10))
+
+    def test_client_dir_is_not_searched(self):
+        # The old layout with client/_app/immutable is not an SPA build.
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "client/_app/immutable/a.js", 10)
+            with self.assertRaises(bundle.BundleError) as cm:
+                bundle.measure(d)
+            self.assertIn("bun --bun run build", cm.exception.hint)
 
     def test_largest_keeps_five(self):
         with tempfile.TemporaryDirectory() as d:
@@ -87,18 +95,18 @@ class MeasureTests(unittest.TestCase):
 
     def test_measure_command_prints_json(self):
         with tempfile.TemporaryDirectory() as d:
-            node_build(d)
+            spa_build(d)
             rc, out, _ = run_main(["measure", d])
             self.assertEqual(rc, 0)
             self.assertEqual(json.loads(out)["br_bytes"], 420)
 
 
 class AssetsTests(unittest.TestCase):
-    def test_other_prefix_under_client(self):
+    def test_other_prefix_beside_default(self):
         with tempfile.TemporaryDirectory() as d:
-            write(d, "client/assets/a.js", 10)
-            write(d, "client/assets/a.js.br", 4)
-            write(d, "client/_app/immutable/z.js", 999)
+            write(d, "assets/a.js", 10)
+            write(d, "assets/a.js.br", 4)
+            write(d, "_app/immutable/z.js", 999)
             r = bundle.measure(d, assets="assets")
             self.assertEqual((r["files"], r["raw_bytes"], r["br_bytes"]), (1, 10, 4))
             self.assertEqual(r["largest"][0]["file"], "assets/a.js")
@@ -122,8 +130,8 @@ class AssetsTests(unittest.TestCase):
 
     def test_first_load_with_other_prefix(self):
         with tempfile.TemporaryDirectory() as d:
-            write(d, "client/assets/a.js", 50)
-            write(d, "client/assets/a.js.br", 7)
+            write(d, "assets/a.js", 50)
+            write(d, "assets/a.js.br", 7)
             page = '<script src="/assets/a.js"></script>'
             self.assertEqual(bundle.first_load_br_bytes(page, "/", d, assets="assets"), (7, 1))
 
@@ -150,7 +158,7 @@ class CheckTests(unittest.TestCase):
 
     def test_in_budget_prints_one_line(self):
         with tempfile.TemporaryDirectory() as d:
-            node_build(d)
+            spa_build(d)
             rc, out, err = run_main(["check", d, self.budgets(d, {"web_bundle_raw_bytes": 1520,
                                                                    "web_bundle_br_bytes": 420})])
             self.assertEqual(rc, 0, err)
@@ -159,14 +167,14 @@ class CheckTests(unittest.TestCase):
 
     def test_missing_key_means_no_limit(self):
         with tempfile.TemporaryDirectory() as d:
-            node_build(d)
+            spa_build(d)
             rc, out, _ = run_main(["check", d, self.budgets(d, {"other": 1})])
             self.assertEqual(rc, 0)
             self.assertIn("no limit", out)
 
     def test_raw_above_budget_fails(self):
         with tempfile.TemporaryDirectory() as d:
-            node_build(d)
+            spa_build(d)
             rc, _, err = run_main(["check", d, self.budgets(d, {"web_bundle_raw_bytes": 1519})])
             self.assertEqual(rc, 1)
             self.assertIn("raw_bytes 1,520 is above web_bundle_raw_bytes 1,519", err)
@@ -174,14 +182,14 @@ class CheckTests(unittest.TestCase):
 
     def test_br_above_budget_fails(self):
         with tempfile.TemporaryDirectory() as d:
-            node_build(d)
+            spa_build(d)
             rc, _, err = run_main(["check", d, self.budgets(d, {"web_bundle_br_bytes": 100})])
             self.assertEqual(rc, 1)
             self.assertIn("br_bytes 420 is above web_bundle_br_bytes 100", err)
 
     def test_bad_budgets_are_usage_errors(self):
         with tempfile.TemporaryDirectory() as d:
-            node_build(d)
+            spa_build(d)
             for data in ("{", "[]", {"web_bundle_br_bytes": -1}, {"web_bundle_raw_bytes": "big"},
                          {"web_bundle_raw_bytes": True}):
                 rc, _, err = run_main(["check", d, self.budgets(d, data)])
@@ -203,7 +211,7 @@ PAGE = """<!doctype html><html><head>
 <link href="./_app/immutable/assets/0.css" rel="stylesheet">
 <link href="https://cdn.example.com/x.js" rel="modulepreload">
 </head><body>
-<script nonce="abc">
+<script>
   import("./_app/immutable/entry/start.js").then(async (kit) => {
     const app = await import("./_app/immutable/entry/app.js");
   });
@@ -220,14 +228,14 @@ class FirstLoadTests(unittest.TestCase):
 
     def test_first_load_sums_brotli_siblings(self):
         with tempfile.TemporaryDirectory() as d:
-            node_build(d)
-            write(d, "client/_app/immutable/entry/app.js", 900)
-            write(d, "client/_app/immutable/entry/app.js.br", 200)
+            spa_build(d)
+            write(d, "_app/immutable/entry/app.js", 900)
+            write(d, "_app/immutable/entry/app.js.br", 200)
             self.assertEqual(bundle.first_load_br_bytes(PAGE, "/login", d), (300 + 20 + 200, 3))
 
     def test_first_load_missing_file_is_an_error(self):
         with tempfile.TemporaryDirectory() as d:
-            node_build(d)
+            spa_build(d)
             with self.assertRaises(bundle.BundleError):
                 bundle.first_load_br_bytes(PAGE, "/login", d)
 
