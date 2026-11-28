@@ -140,6 +140,15 @@ class Session:
         repo = lib.repo_info(self.repo)
         sha = repo.get("sha") or ""
         descs = [dsc.load(fid, a.apps_dir, harness_sha=sha) for fid in a.frameworks]
+        if a.reference_expect:  # F23: check the path now, not after the build and the seed
+            ref = Path(a.reference_expect)
+            try:
+                with ref.open("rb"):
+                    pass
+            except OSError as err:
+                raise HarnessError(f"cannot read the --reference-expect file {ref}", str(err),
+                                   "pass the expect file of a reference session, for example the reference-expect.txt "
+                                   "of its work directory") from None
         errors = dsc.check_set(descs, a.reference_expect)
         if errors:
             raise HarnessError("the descriptors of the session do not fit together", "; ".join(errors),
@@ -245,11 +254,15 @@ class Session:
         dest = self.work / "elf" / d["id"]
         dest.parent.mkdir(parents=True, exist_ok=True)
         self.docker("rm", "-f", name, check=False)
+        if self.guard is not None:  # a signal in the finally block must not leave this container
+            self.guard.own(name)
         try:
             self.docker("create", "--pull=never", "--name", name, d["_image"])
             self.docker("cp", f"{name}:{d['image']['binary']}", str(dest))
         finally:
             self.docker("rm", "-f", name, check=False)
+            if self.guard is not None:
+                self.guard.disown(name)
         return dest
 
     # S4 and S5
@@ -261,8 +274,8 @@ class Session:
 
     def calibrate(self):
         meta = self.res["meta"]
-        if self.guard is not None:  # a refusal here must not remove the containers of another session
-            self.guard.armed = False
+        # The guard stays disarmed until this check passed: before it, a fwbench- container can
+        # belong to another session, and a refusal or an early error must leave it alone.
         self.topo.refuse_if_busy(self.allowed_now())
         if self.guard is not None:
             self.guard.armed = True
@@ -350,6 +363,12 @@ class Session:
             result.fail_framework(self.res, fid, "setup", f"{err.what}: {err.why}", None, tail)
             self.proto.stopped.add(fid)
             self.event("setup", f"{fid}: {err.what}: {err.why}"[:600])
+            # F25: a framework that seeds from this one has no template, so it stops too.
+            for other in self.descs.values():
+                if other["seed_from"] == fid and other["id"] not in self.proto.stopped:
+                    result.fail_framework(self.res, other["id"], "setup", f"the seed source {fid} failed: {err.what}")
+                    self.proto.stopped.add(other["id"])
+                    self.event("setup", f"{other['id']}: stopped, because its seed source {fid} failed")
             self.write()
             return False
         digest = tmpl.stdout.strip().rsplit(" ", 1)[-1]
@@ -395,12 +414,20 @@ class Session:
                     raise SessionStopped(f"the reference {fid} stopped before the pre-check",
                                          "fix the reference, or pass --reference-expect")
                 continue
-            status = self.proto.repeat(d, cores, "precheck", 0, [], record=False)
+            attempt = 0
+            while True:  # F26: a transient start failure reruns the pre-check (design risk R8)
+                self.proto.last_repeat = None
+                status = self.proto.repeat(d, cores, "precheck", 0, [], attempt=attempt, record=False)
+                if status != "rerun_repeat":
+                    break
+                attempt += 1
             rep = getattr(self.proto, "last_repeat", None)
             if status != "ok" or rep is None:
                 if d["reference"] and not ref_given:
-                    raise SessionStopped(f"the reference {fid} failed the pre-check",
-                                         "read the conformance result in the work directory, fix the app, and run again")
+                    failure = self.res["frameworks"][fid].get("failure") or {}
+                    cause = f"{failure.get('step', status)}: {failure.get('detail', 'no detail')}"
+                    raise SessionStopped(f"the reference {fid} failed the pre-check ({cause})"[:600],
+                                         "read the failure and the log tail of the result file, fix the app, and run again")
                 continue
             conf = self.proto.last_conf
             pre = {k: conf.get(k) for k in ("passed", "statements_per_request", "statements", "explain", "protocol", "label",
@@ -428,13 +455,13 @@ class Session:
     def workloads(self, d):
         return [w for w in d["workloads"] if w in ("W1", "W2")]
 
-    def run_repeat(self, d, cores, phase, index, windows):
+    def run_repeat(self, d, cores, phase, index, windows, point=None, record=True):
         attempt = 0
         while True:
             self.reseed_if_old(d)
             if not self.live(d["id"]):
                 return "stop_framework"
-            status = self.proto.repeat(d, cores, phase, index, windows, attempt=attempt)
+            status = self.proto.repeat(d, cores, phase, index, windows, attempt=attempt, point=point, record=record)
             if status != "rerun_repeat":
                 return status
             attempt += 1
@@ -498,7 +525,14 @@ class Session:
                     continue
                 self.say(f"sustainable sweep: {fid} at {cores} cores")
                 own = (self.frozen.get((fid, cores)) or {}).get("W2", {}).get("own")
-                result.set_sustainable(self.res, fid, cores, self.proto.sustain(d, cores, own))
+                self.proto.last_sustain = None
+                try:
+                    sweep = self.proto.sustain(d, cores, own)
+                except SessionStopped:  # keep the steps that ran, with their window records
+                    if self.proto.last_sustain is not None:
+                        result.set_sustainable(self.res, fid, cores, dict(self.proto.last_sustain, status="stopped"))
+                    raise
+                result.set_sustainable(self.res, fid, cores, sweep)
                 self.write()
 
     def starts(self):
@@ -509,8 +543,8 @@ class Session:
                 if not self.live(fid):
                     continue
                 self.say(f"start series: {fid} at {cores} cores")
-                samples, warm = self.proto.starts(self.descs[fid], cores)
-                result.set_starts(self.res, fid, cores, samples, warm)
+                rec = self.proto.starts(self.descs[fid], cores)
+                result.set_starts(self.res, fid, cores, rec.pop("samples_ms"), rec.pop("warmup_ms"), extra=rec)
                 self.write()
 
     def w3(self):
@@ -562,7 +596,11 @@ class Session:
         fwreport.main(self.out_path, self.out_path.with_suffix(".md"), echo=False)
 
     def sweep(self, time_box_s=7200):
-        """The tuning sweep of ADR 0042 section 16: one W2 saturation window for each point."""
+        """The tuning sweep of ADR 0042 section 16.
+
+        Each point gets one W2 saturation window, then the sustainable steps of that saturation
+        with the knobs of the point. The score of a point is its sustainable rate (ADR 16.4).
+        """
         self.init()
         self.res["kind"] = "sweep"
         self.build()
@@ -582,10 +620,15 @@ class Session:
                         points.append(rec)
                         continue
                     w = rules.windows_for("rate", None, ["W2"], self.p)
-                    status = self.proto.repeat(d, cores, "sweep", i, w, point=point, record=False)
+                    self.proto.last_repeat = None
+                    status = self.run_repeat(d, cores, "sweep", i, w, point=point, record=False)
                     rep = getattr(self.proto, "last_repeat", None) or {}
                     sat = next((x["facts"].get("rps") for x in rep.get("windows", []) if x["status"] == "kept"), None)
-                    rec.update(saturation=sat, score=sat, status="run" if status == "ok" else status)
+                    rec.update(saturation=sat, status="run" if status == "ok" else status, steps=[])
+                    if status == "ok" and sat:
+                        sus = self.proto.sustain(d, cores, sat, point=point)
+                        rec.update(steps=sus["steps"], sustainable=sus["result"], sustain_status=sus["status"],
+                                   score=(sus["result"] or {}).get("rate"))
                     points.append(rec)
                     self.res["frameworks"][fid]["status"] = "ok"
                     self.proto.stopped.discard(fid)

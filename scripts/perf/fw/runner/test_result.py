@@ -218,3 +218,49 @@ class ConstructorTest(unittest.TestCase):
         self.assertEqual(len(core["rate_repeats"]), 1)
         self.assertEqual(len(core["repeats"]), 0)
         self.assertEqual(len(core["dropped"]), 1)
+
+
+class ReviewFixTest(unittest.TestCase):
+    def test_a_book_label_stays_with_its_workload(self):  # F9
+        res = make_result()
+        res["retry_book"] = {"limit": 3, "entries": [{"key": ["spinup", 1, "measured", 0, "w1_open_b"], "labels": ["overload"]},
+                                                     {"key": ["spinup", 1, "sustain", 40], "labels": ["dial limit"]}]}
+        result.aggregate(res)
+        summary = res["frameworks"]["spinup"]["cores"]["1"]["summary"]
+        self.assertIn("overload", summary["W1"]["labels"])
+        self.assertNotIn("overload", summary["W2"]["labels"])
+        self.assertNotIn("dial limit", summary["W2"]["labels"])
+        self.assertEqual(result.entry_workload(["spinup", 1, "measured", 0, "w2_sat"]), "W2")
+        self.assertIsNone(result.entry_workload(["spinup", 1, "measured", 0]))
+
+    def test_w3_gets_no_open_loop_summary(self):  # F22
+        res = make_result()
+        res["frameworks"]["spinup"]["descriptor"]["body"]["workloads"] = ["W1", "W2", "W3"]
+        result.aggregate(res)
+        self.assertEqual(sorted(res["frameworks"]["spinup"]["cores"]["1"]["summary"]), ["W1", "W2"])
+
+    def test_public_holds_no_absolute_host_path(self):  # F19
+        res = make_result()
+        work = tempfile.gettempdir() + "/fwbench"
+        res["meta"]["work"] = {"path": work}
+        res["meta"]["images"] = {"spinup": {"binary": work + "/spinup/83e2de7da7d8/img/api", "cli": work + "/spinup/k/bin/spinup",
+                                            "tag": "fwbench-spinup:k"}}
+        res["meta"]["args"] = ["run", "--out", "/private/tmp/claude-501/-Users-someone-x/rb.json", "--ceilings=/tmp/c/ceilings.json",
+                               "--work", "/var/folders/33/xyz/T/w"]
+        res["events"] = [{"t": "x", "kind": "setup", "detail": "read /Users/someone/apps/rails/fwbench.json and /fwdata/x/cookies.txt"}]
+        text = json.dumps(result.public(res, "/private/repo", "/Users/king", "secret-host"))
+        for bad in ("/private/", "/var/folders", "/Users/", "/tmp/", "someone"):
+            self.assertNotIn(bad, text)
+        pub = result.public(res, "/private/repo", "/Users/king", "secret-host")
+        self.assertEqual(pub["meta"]["images"]["spinup"]["binary"], "<work>/spinup/83e2de7da7d8/img/api")
+        self.assertIn("<host path>/rb.json", pub["meta"]["args"])
+        self.assertIn("/fwdata/x/cookies.txt", pub["events"][0]["detail"])
+        self.assertNotIn("path", pub["meta"]["work"])
+
+    def test_starts_record_keeps_the_gate(self):  # F17
+        res = make_result()
+        result.set_starts(res, "spinup", 1, [20, 21], 30, extra={"gate": {"timed_out": True}, "restore": {"timed_out": False}})
+        starts = res["frameworks"]["spinup"]["cores"]["1"]["starts"]
+        self.assertEqual(starts["gate"], {"timed_out": True})
+        self.assertEqual(starts["summary"]["median"], 20.5)
+        self.assertIn("a load gate failed", rules.refusals(res))

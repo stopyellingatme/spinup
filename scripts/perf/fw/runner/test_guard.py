@@ -31,6 +31,7 @@ class GuardTest(unittest.TestCase):
         self.lock = Path(self.tmp.name) / "runner.lock"
 
     def guard(self, state, **kw):
+        kw.setdefault("armed", True)  # the cleanup tests run as an armed session
         g = guard.Guard(topo(state), self.lock, out=lambda *_: None, sleep=lambda _s: None, **kw)
         self.addCleanup(g.restore_signals)
         return g
@@ -57,6 +58,22 @@ class GuardTest(unittest.TestCase):
             pass
         self.assertEqual(g.exit_code, 1)
         self.assertEqual(g.left, ["fwbench-stuck"])
+
+    def test_a_disarmed_guard_removes_only_its_own_names(self):
+        st = fakes.new_state()
+        for name in ("fwbench-pg", "fwbench-calib-4", "fwbench-elf-x"):
+            st["containers"][name] = {"running": True, "image": "x"}
+        g = self.guard(st, armed=False)
+        g.own("fwbench-elf-x")
+        with self.assertRaises(HarnessError):
+            with g:
+                raise HarnessError("a build failed", "a test fault", "nothing to do")
+        self.assertEqual(sorted(st["containers"]), ["fwbench-calib-4", "fwbench-pg"])
+        with self.guard(st):
+            with self.assertRaises(HarnessError) as ctx:
+                with self.guard(st):
+                    pass
+        self.assertNotIn("another --work", str(ctx.exception))
 
     def test_the_lock_stops_a_second_runner(self):
         st = fakes.new_state()

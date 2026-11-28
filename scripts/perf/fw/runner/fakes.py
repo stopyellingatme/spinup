@@ -42,6 +42,7 @@ LOAD_CORES = {"app": 0.97, "pg": 0.4, "lg": 0.5}  # cores of each role in a load
 def new_state(**kw):
     state = {"n": 0, "calls": [], "containers": {}, "networks": [], "images": {}, "loads": [], "foreign": [],
              "hide_once": [], "fail_at": None, "stop_at": None, "stmt_calls": 0, "xacts": 1000, "wal": 10**6,
+             "stats_delay_s": 10, "stats_pending": [],
              "rps_per_core": 5000.0, "conformance_fail": [], "oom": [], "app_crash": [], "pg_restart_at": None,
              "host_busy": 1.0, "noise": [], "script_sleep": 0.0, "id_seq": 0, "pg_ticks": {}, "lg_fail": []}
     state["images"]["postgres"] = {"id": "sha256:" + "1" * 64, "labels": {}, "size": 400 * MIB}
@@ -500,6 +501,7 @@ class FakeDocker:
         if cmd[0] != "psql":
             return 1, "", "fake docker: unknown pg command"
         sql = cmd[cmd.index("-c") + 1] if "-c" in cmd else ""
+        self._publish_stats()
         if sql == dbm.XACTS_SQL:
             st["xacts"] += 1
             return 0, f"{st['xacts']}\n", ""
@@ -522,6 +524,17 @@ class FakeDocker:
         if "pg_stat_activity" in sql:
             return 0, "0\n", ""
         return 0, "", ""
+
+    def _publish_stats(self):
+        st, now = self.state, self.now()
+        keep = []
+        for at, xacts, wal in st["stats_pending"]:
+            if at <= now:
+                st["xacts"] += xacts
+                st["wal"] += wal
+            else:
+                keep.append((at, xacts, wal))
+        st["stats_pending"] = keep
 
     def _loadgen(self, cmd):
         st = self.state
@@ -552,9 +565,10 @@ class FakeDocker:
         rate = _flag_value(args, "-rate")
         rps = float(rate) if rate else st["rps_per_core"] * cores
         requests = int(rps * d)
-        st["stmt_calls"] += requests
-        st["xacts"] += requests
-        st["wal"] += 10 * requests
+        st["stmt_calls"] += requests  # pg_stat_statements updates at once
+        # F14: an idle backend publishes its last transaction and WAL counters only after
+        # PGSTAT_IDLE_INTERVAL (10 s). The fake keeps them back for stats_delay_s of fake time.
+        st["stats_pending"].append((end + int(st["stats_delay_s"] * 1e9), requests, 10 * requests))
         mean_ns = 1_000_000
         idx = (mean_ns | 2047).bit_length() - 11
         hist = {"unit": "ns", "sig_digits": 3, "total": requests, "sum_ns": requests * mean_ns, "max_ns": 2 * mean_ns,
@@ -566,6 +580,11 @@ class FakeDocker:
                 "samples": requests, "max_in_flight": int(_flag_value(args, "-c", "64")),
                 "connections": {"dials": 64, "redials": 0}, "framing": {"content_length": requests, "chunked": 0, "other": 0},
                 "histogram": hist, "service_histogram": hist}
+        body["status"] = {"200": requests} if requests else {}
+        shed = int(requests * st.get("w3_shed_share", 0)) if "-body-file" in args and "-d" in args else 0
+        if shed:  # an app that sheds sign-ins with 503 (spinup over its hash slots). 503 is an error.
+            body["status"], body["errors"] = {"200": requests - shed, "503": shed}, shed
+            body["first_error"] = "status 503"
         if app["oom"]:
             body["errors"], body["window_failed"], body["window_failure"] = requests, True, "app died"
             return 1, json.dumps(body), "loadgen: errors"

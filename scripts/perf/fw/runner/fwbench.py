@@ -81,6 +81,7 @@ def parser():
     s = sub.add_parser("sweep", help="the tuning sweep of ADR 0042 section 16")
     s.add_argument("--framework", required=True)
     s.add_argument("--apps-dir")
+    s.add_argument("--reference-expect", help="the expect file of a reference session, for a framework that is not the reference")
     s.add_argument("--cores", type=cores, default=[1, 2])
     s.add_argument("--out")
     s.add_argument("--quick", action="store_true")
@@ -157,7 +158,7 @@ def cmd_sweep(a, argv):
     out = Path(a.out) if a.out else REPO / "perf" / "results" / "frameworks" / f"sweep-{lib.stamp()}.json"
     args = session.Args(quick=a.quick, frameworks=[a.framework], apps_dir=a.apps_dir, cores=a.cores,
                         out=str(out.resolve()), work=a.work, relaxed=a.quick, allow=a.allow_container, jobs=a.jobs,
-                        argv=argv, reference_expect=None)
+                        argv=argv, reference_expect=a.reference_expect)
     docker, host = fwlib.Docker(), host_cmd()
     s = session.Session(args, docker, host, RealClock())
     with guardmod.Guard(s.topo, s.work / "runner.lock", write_result=s.write_final) as g:
@@ -248,6 +249,10 @@ def main(argv=None):
             return cmd_sweep(a, argv)
         return {"check": cmd_check, "plan": cmd_plan, "report": cmd_report, "baseline": cmd_baseline,
                 "tools-image": cmd_tools_image, "build-spinup": cmd_build_spinup, "down": cmd_down}[a.cmd](a)
+    except OSError as err:  # F23: a file error ends with a Try line, not a traceback
+        print(f"error: a file operation failed: {err}\nTry: check the path and its permissions, then run the command again",
+              file=sys.stderr)
+        return 1
     except (HarnessError, guardmod.SessionStopped, lib.Failure, ValueError) as err:
         text = str(err)
         if "Try:" not in text:

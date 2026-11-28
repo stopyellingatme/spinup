@@ -2,8 +2,13 @@
 
 Guard takes the lock of the work directory, turns SIGINT, SIGTERM, and SIGHUP into Stop, and runs
 cleanup() one time on every exit path. cleanup() ignores the signals first, so a second Ctrl-C
-cannot stop 'docker rm'. It removes every fwbench- container, also one that a 'docker run -d' in
-flight made after the first list.
+cannot stop 'docker rm'.
+
+The topology names are global on the machine, so the guard starts disarmed. The session arms it
+after the busy check passed (Session.calibrate), before it makes its first topology container.
+An armed cleanup removes every fwbench- container, also one that a 'docker run -d' in flight made
+after the first list. A disarmed cleanup removes only the one-shot containers that this session
+named with own(), so an early error or a signal leaves the containers of another session alone.
 """
 
 import atexit
@@ -36,7 +41,7 @@ class SessionStopped(Exception):
 
 
 class Guard:
-    def __init__(self, topo, lock_path, write_result=None, out=print, sleep=None):
+    def __init__(self, topo, lock_path, write_result=None, out=print, sleep=None, armed=False):
         self.topo = topo
         self.lock_path = Path(lock_path)
         self.write_result = write_result
@@ -44,10 +49,11 @@ class Guard:
         self.sleep = sleep or __import__("time").sleep
         self.noise = None  # the running noise sampler, set by the protocol
         self.left = []  # fwbench- containers that stayed after the cleanup
-        # False while the session checks that no fwbench- container exists yet. A refusal in that
-        # check then leaves the containers of the other session alone (design section 8: the next
-        # run fails in refuse_if_busy, and the user runs 'down').
-        self.armed = True
+        # False until the busy check of the session passed. Before that, the fwbench- containers on
+        # the machine can belong to another session (design section 8: the next run fails in
+        # refuse_if_busy, and the user runs 'down').
+        self.armed = armed
+        self.owned = []  # one-shot containers of this session before the guard is armed
         self.exit_code = None
         self._fd = None
         self._done = False
@@ -64,7 +70,8 @@ class Guard:
             os.close(fd)
             raise HarnessError("another runner holds the lock",
                                f"{self.lock_path} is locked by a running fwbench.py process",
-                               "wait for the other session to end, or use another --work directory") from None
+                               "wait for the other session to end. The topology names are global, "
+                               "so two sessions cannot run at the same time") from None
         os.ftruncate(fd, 0)
         os.write(fd, f"{os.getpid()}\n".encode())
         self._fd = fd
@@ -72,6 +79,15 @@ class Guard:
             self._old[sig] = signal.signal(sig, self._on_signal)
         atexit.register(self.cleanup)
         return self
+
+    def own(self, name):
+        """Records a container that this session makes before the guard is armed."""
+        if name not in self.owned:
+            self.owned.append(name)
+
+    def disown(self, name):
+        if name in self.owned:
+            self.owned.remove(name)
 
     @staticmethod
     def _on_signal(signum, _frame):
@@ -110,6 +126,12 @@ class Guard:
             pass
         lib.kill_children()
         left = []
+        if not self.armed and self.owned:  # only the names that this session made
+            try:
+                self.topo.docker("rm", "-f", *self.owned, check=False)
+            except HarnessError as err:
+                self.out(f"cleanup: {err}")
+                left = list(self.owned)
         for i in range(PASSES if self.armed else 0):  # c. a 'docker run -d' in flight can make its container after the first list
             try:
                 self.topo.down()

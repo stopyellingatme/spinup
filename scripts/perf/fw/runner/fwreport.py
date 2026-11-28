@@ -30,6 +30,10 @@ def _number(value):
     return fmt(value) if value is not None else "no data"
 
 
+def _count(value):
+    return f"{value:,}" if isinstance(value, int) and not isinstance(value, bool) else _number(value)
+
+
 def _range(value):
     if not value:
         return "no data"
@@ -61,13 +65,21 @@ def _signin(out, result):
             first = (run_a.get("first") or {}).get("latency_ms") or {}
             samples = (run_a.get("samples") or {}).get("latency_ms") or {}
             per = run_b.get("app_cpu_s_per_signin")
+            signins = run_b.get("signins_per_s_summary")
+            shed = run_b.get("shed_503_per_s_summary")
             rows.append([fw_id, core, _number(first.get("max")), _number(samples.get("p50")), _number(samples.get("max")),
-                         _number(run_b.get("signins_per_s")), _number(per * 1000 if per is not None else None),
-                         _number(run_b.get("errors")) + (f" ({run_b['first_error']})" if run_b.get("errors") and run_b.get("first_error") else "")])
+                         _range(signins) if signins else _number(run_b.get("signins_per_s")),
+                         _range(shed) if shed else _number(run_b.get("shed_503_per_s")),
+                         _number(per * 1000 if per is not None else None),
+                         _number(run_b.get("errors")) + (f" ({run_b['first_error']})" if run_b.get("errors") and run_b.get("first_error") else ""),
+                         str(run_b.get("kept", 1)) if run_b else "no data"])
     _table(out, ["Framework", "Cores", "First sign-in ms", "Sign-in p50 ms (20)", "Sign-in max ms (20)",
-                 "Sign-ins/s (c8)", "App CPU ms/sign-in", "Errors (c8)"], rows)
+                 "Sign-ins/s (c8)", "Shed 503 answers/s (c8)", "App CPU ms/sign-in", "Errors (c8)", "Repeats (c8)"], rows)
     out.extend(["Run (a) uses one connection: one first sign-in, five warmups, then 20 samples. "
-                "Run (b) is one closed window at 8 connections with 4 GiB of memory. Sign-ins/s counts only the good answers. "
+                "Run (b) is a closed window at 8 connections with 4 GiB of memory, with 5 repeats in a full session (ADR 14.13). "
+                "Each repeat is a new container start and a new database. Sign-ins/s counts only the good answers. "
+                "An app can shed sign-ins over its hash slots with 503 and Retry-After. The shed column counts these answers. "
+                "The errors column counts every answer that is not good, so it includes the shed answers. "
                 "The password hash settings differ between frameworks, so read the hash record of each result.", ""])
 
 
@@ -109,10 +121,22 @@ def _sustainable(core, workload):
     sweep = core.get("sustainable")
     if sweep is None:
         return "not run (sustainable sweep)"
-    if sweep.get("status") in ("skipped", "not run"):
+    status = sweep.get("status") or "no status"
+    if status in ("skipped", "not run"):
         return "not run (" + sweep.get("reason", "flag") + ")"
+    if status not in ("run", "complete"):  # F20: a sweep that did not run makes no claim about the latency
+        return status if status.startswith(("not run", "failed")) else f"failed: {status}"
     rate = (sweep.get("result") or {}).get("rate")
     return (_number(rate) if rate is not None else "n/a (no passing step)") + " one run"
+
+
+def _steps(steps):
+    """A short text of the sustainable steps: the percentage, the rate, the p99, and the result."""
+    if not steps:
+        return "none"
+    return ", ".join(f"{s.get('pct')}%: {_number(s.get('rate'))} req/s, p99 {_number(s.get('p99_ms'))} ms, "
+                     + ("pass" if s.get("passed") else "fail") + (" (marked)" if s.get("failure") else "")
+                     for s in steps)
 
 
 def _memory(summary):
@@ -221,17 +245,17 @@ def build(result: dict):
                     frozen = c.get("frozen", {}).get(workload, {})
                     if rate == "A" and (frozen.get("A") is None or frozen.get("below_A")):
                         absent = "pending (pilot #99)" if frozen.get("A") is None else "n/a (below rate A)"
-                        rows.append([fw_id, core, workload, rate] + [absent] * 7)
+                        rows.append([fw_id, core, workload, rate] + [absent] * 8)
                     elif opened:
                         merged = opened.get("merged") or {}
                         rows.append([fw_id, core, workload, rate, _number(opened.get("target_rate")),
                                      _number(opened.get("p50")), _number(opened.get("p99")), _number(merged.get("p50")),
                                      _number(merged.get("p99")), _number(merged.get("p999")) if merged.get("p999") is not None else "n/a (under 10,000 samples)",
-                                     _number(merged.get("samples"))])
+                                     _number(merged.get("samples")), _count(opened.get("errors"))])
                     else:
-                        rows.append([fw_id, core, workload, rate] + ["no data"] * 7)
+                        rows.append([fw_id, core, workload, rate] + ["no data"] * 8)
     _table(out, ["Framework", "Cores", "Workload", "Rate", "Target req/s", "Repeat p50 ms", "Repeat p99 ms",
-                 "Merged p50 ms", "Merged p99 ms", "Merged p99.9 ms", "Samples"], rows)
+                 "Merged p50 ms", "Merged p99 ms", "Merged p99.9 ms", "Samples", "Errors"], rows)
     out.extend(["Latency starts at the scheduled send time. This reduces coordinated omission.",
                 "Closed-loop latency can hide queues. Merged percentiles can differ from the median of repeat percentiles.", "",
                 "## Tuning sweeps", ""])
@@ -242,7 +266,7 @@ def build(result: dict):
             out.extend([f"### {md_cell(fw_id)}, {md_cell(core)} cores", ""])
             _table(out, ["Point", "Connections", "Knobs", "Saturation", "Steps", "Score", "Status"],
                    [[point.get("id", str(i)), _number(point.get("connections")), _json(point.get("knobs", {})),
-                     _number(point.get("saturation")), _json(point.get("steps", [])), _number(point.get("score")),
+                     _number(point.get("saturation")), _steps(point.get("steps", [])), _number(point.get("score")),
                      point.get("status", "no data")] for i, point in enumerate(sweep.get("points", []))])
             out.extend([f"Winner: {md_cell(sweep.get('winner') if sweep.get('winner') is not None else 'pending (pilot #99)')}.",
                         f"Time box used: {_number(sweep.get('time_box_s_used'))} s.", ""])
@@ -302,7 +326,7 @@ def build(result: dict):
                 "Difference between sessions: one session in this result (issue #102)",
                 "Placement spread is the absolute difference between the medians for A and B.",
                 "The placement flag compares this difference with the largest range inside either group.", ""])
-    metrics, placements, marked = [], [], []
+    metrics, placements, marked, errors = [], [], [], []
     def metrics_in(value, prefix):
         if not isinstance(value, dict):
             return
@@ -317,6 +341,8 @@ def build(result: dict):
             for workload, s in sorted(c.get("summary", {}).items()):
                 prefix = f"{fw_id}/{core}/{workload}"
                 metrics_in(s, prefix)
+                if "errors" in s:
+                    errors.append([prefix, str(s["errors"])])
                 placement = s.get("placement", {})
                 placements.append([prefix, _number(placement.get("spread")) if placement.get("spread") is not None else "not run (both placements required)",
                                    _number(placement.get("repeat_spread")) if placement.get("repeat_spread") is not None else "not run (both placements required)",
@@ -330,11 +356,21 @@ def build(result: dict):
                                            ", ".join(failed_checks) or _json(w.get("failure")), w.get("status", "kept")])
                     if rep.get("labels"):
                         marked.append([fw_id, core, phase, str(rep.get("index", "no data")), "repeat", ", ".join(rep["labels"]), "kept"])
+            sweep = c.get("sustainable") or {}
+            for step in sweep.get("steps", []):
+                for w in step.get("dropped", []) + ([step["window"]] if step.get("window") else []):
+                    if w.get("failure") or w.get("status") == "dropped":
+                        marked.append([fw_id, core, "sustainable", str(w.get("attempt", 0)), w.get("name", "no data"),
+                                       _json(w.get("failure")), w.get("status", "kept")])
             for attempt in c.get("dropped", []):
                 marked.append([fw_id, core, attempt.get("phase", "no data"), str(attempt.get("index", "no data")),
                                attempt.get("window", "repeat"), _json(attempt.get("failure")), attempt.get("action", "dropped")])
     _table(out, ["Metric", "Minimum", "Median", "Maximum", "Flag"], metrics)
     _table(out, ["Placement", "Spread", "Repeat spread", "Flag"], placements)
+    if errors:
+        out.extend(["The errors count every answer that is not good in the kept windows: transport errors, "
+                    "status codes other than 2xx, and body mismatches with the expect file. Saturation req/s counts only the good answers.", ""])
+        _table(out, ["Row", "Errors"], errors)
     out.extend(["Drift flag: " + md_cell(str(meta.get("calibration", {}).get("drift_flag", False))) + ".", ""])
     if marked:
         _table(out, ["Framework", "Cores", "Phase", "Index", "Window", "Check", "Status"], marked)

@@ -4572,6 +4572,7 @@
                 "n": 5
               },
               "cv_flag": false,
+              "errors": 0,
               "labels": [
                 "CPU bound",
                 "non-app share"
@@ -4637,6 +4638,7 @@
               },
               "open": {
                 "B": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -4767,6 +4769,7 @@
                 "n": 5
               },
               "cv_flag": false,
+              "errors": 0,
               "labels": [
                 "CPU bound",
                 "non-app share"
@@ -4832,6 +4835,7 @@
               },
               "open": {
                 "A": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -4873,6 +4877,7 @@
                   "target_rate": 2000
                 },
                 "B": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -4914,6 +4919,7 @@
                   "target_rate": 3000
                 },
                 "C": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -9624,6 +9630,7 @@
                 "n": 5
               },
               "cv_flag": false,
+              "errors": 0,
               "labels": [
                 "CPU bound",
                 "non-app share"
@@ -9689,6 +9696,7 @@
               },
               "open": {
                 "B": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -9819,6 +9827,7 @@
                 "n": 5
               },
               "cv_flag": false,
+              "errors": 0,
               "labels": [
                 "CPU bound",
                 "non-app share"
@@ -9884,6 +9893,7 @@
               },
               "open": {
                 "A": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -9925,6 +9935,7 @@
                   "target_rate": 4000
                 },
                 "B": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -9966,6 +9977,7 @@
                   "target_rate": 6000
                 },
                 "C": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -14749,6 +14761,7 @@
                 "n": 5
               },
               "cv_flag": false,
+              "errors": 0,
               "labels": [
                 "CPU bound",
                 "non-app share"
@@ -14814,6 +14827,7 @@
               },
               "open": {
                 "B": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -14944,6 +14958,7 @@
                 "n": 5
               },
               "cv_flag": false,
+              "errors": 0,
               "labels": [
                 "CPU bound",
                 "non-app share"
@@ -15009,6 +15024,7 @@
               },
               "open": {
                 "A": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -15050,6 +15066,7 @@
                   "target_rate": 2000
                 },
                 "B": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -15091,6 +15108,7 @@
                   "target_rate": 3000
                 },
                 "C": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -19801,6 +19819,7 @@
                 "n": 5
               },
               "cv_flag": false,
+              "errors": 0,
               "labels": [
                 "CPU bound",
                 "non-app share"
@@ -19866,6 +19885,7 @@
               },
               "open": {
                 "B": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -19996,6 +20016,7 @@
                 "n": 5
               },
               "cv_flag": false,
+              "errors": 0,
               "labels": [
                 "CPU bound",
                 "non-app share"
@@ -20061,6 +20082,7 @@
               },
               "open": {
                 "A": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -20102,6 +20124,7 @@
                   "target_rate": 4000
                 },
                 "B": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [
@@ -20143,6 +20166,7 @@
                   "target_rate": 6000
                 },
                 "C": {
+                  "errors": 0,
                   "histogram": {
                     "counts": [
                       [

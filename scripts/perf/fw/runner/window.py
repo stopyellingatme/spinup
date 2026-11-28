@@ -98,6 +98,19 @@ def parse_docker_time(text: str):
     return (delta.days * 86400 + delta.seconds) * 10**9 + int((match[2] or "").ljust(9, "0"))
 
 
+def good_rps(lg):
+    """The good answers for each second: (requests - errors) / duration. None without load output."""
+    if not lg:
+        return None
+    rps = lg.get("rps")
+    requests, errors, duration = lg.get("requests"), lg.get("errors") or 0, lg.get("duration_s")
+    if requests is None or not duration:
+        return rps
+    if not errors:
+        return rps
+    return round(max(0, requests - errors) / duration, 1)
+
+
 def build(raw: dict, p, ceiling: float | None):
     lg = raw.get("lg")
     start, end = (lg.get("start_ns", 0), lg.get("end_ns", 0)) if lg else (0, 0)
@@ -108,7 +121,12 @@ def build(raw: dict, p, ceiling: float | None):
     if "xacts" in after:
         after["xacts"] -= raw.get("pg_runner_xacts", 0)
     facts.update(pg_facts(before, after, requests, span))
-    facts["rps"] = lg.get("rps") if lg else None
+    # The load generator counts every answer in rps, also transport errors, non-2xx answers, and
+    # expect mismatches. Fast failures must not raise the rate, so rps counts the good answers only
+    # (F11). answers_rps keeps the rate of all answers.
+    facts["rps"] = good_rps(lg)
+    facts["answers_rps"] = lg.get("rps") if lg else None
+    facts["errors"] = lg.get("errors") if lg else None
     for role in ("app", "pg", "lg"):
         used = facts[role + "_cores"]
         facts[role + "_us_per_req"] = used * 1e6 / facts["rps"] if used is not None and facts["rps"] else None
@@ -130,6 +148,7 @@ def build(raw: dict, p, ceiling: float | None):
         placement = placement and facts["app_cores"] <= 1.05*n
     peaks = [memory_at([sample], raw["ids"]["app"], sample["t_ns"]) for sample in fwlib.inner_samples(raw["samples"], start, end)]
     peaks = [m["peak"] for m in peaks if m and m["peak"] is not None]
+    facts["mem_peak"] = max(peaks) if peaks else None
     limit = container.get("mem_limit_bytes")
     checks = {"calibration": not raw["calib_before"]["offenders"] and not raw["calib_after"]["offenders"],
               "gate": not raw["gate"]["timed_out"] and not raw["gate"]["foreign"],

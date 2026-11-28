@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -173,10 +174,13 @@ class Builder:
         if cacheoff:
             try:
                 out["spinup_cacheoff"] = self._cacheoff(env, out["spinup"])
-            except ImageError as err:
-                self.out(f"spinup_cacheoff: not built ({err.check}): {err}")
-                out["spinup_cacheoff"] = {"tag": None, "status": "not built", "check": err.check, "detail": str(err),
-                                          "proof": {"passed": False, "check": err.check}}
+            except (ImageError, HarnessError, lib.Failure) as err:
+                # F15: a failed overlay build or docker build refuses the variant. The session goes on
+                # (design section 3.3 item 7.8).
+                check = getattr(err, "check", "build")
+                self.out(f"spinup_cacheoff: not built ({check}): {err}")
+                out["spinup_cacheoff"] = {"tag": None, "status": "not built", "check": check, "detail": str(err),
+                                          "proof": {"passed": False, "check": check}}
         return out
 
     def _record_path(self, variant):
@@ -202,14 +206,18 @@ class Builder:
             return rec
         d = self.dir
         d.mkdir(parents=True, exist_ok=True)
+        # F27: a cache miss rebuilds from nothing. The build is deterministic for one key, so the
+        # old generated app, the binaries, and the records of this key can go (a pruned image, or a
+        # stopped build). Only the directories of this key under the work directory are removed.
+        (d / "done").unlink(missing_ok=True)
+        for name in ("gen", "img", "img-cacheoff", "cacheoff"):
+            shutil.rmtree(d / name, ignore_errors=True)
+        for variant in ("spinup", "spinup_cacheoff"):
+            self._record_path(variant).unlink(missing_ok=True)
         cli = d / "bin" / "spinup"
         self.out(f"spinup image: building the CLI, the app, and {tag} (GOFLAGS={env['GOFLAGS']})")
         self.run(["go", "build", "-o", str(cli), "./cmd/spinup"], cwd=self.repo, env=env, timeout=1200)
         gen = d / "gen"
-        if (gen / "app").exists():
-            raise ImageError("generate", "the spinup app directory exists already",
-                             f"{gen / 'app'} is left from a stopped build",
-                             f"remove {gen} by hand and run 'fwbench.py build-spinup' again")
         gen.mkdir(parents=True, exist_ok=True)
         shim = SimpleNamespace(cli=str(cli), resources=self.resources if self.resources is not None else lib.load_resources(),
                                cmd_env=lambda **kw: {**env, **{k: str(v) for k, v in kw.items()}})

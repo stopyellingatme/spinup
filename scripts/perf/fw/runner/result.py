@@ -3,6 +3,7 @@ import copy
 import json
 import math
 import os
+import re
 import tempfile
 from pathlib import Path
 import lib
@@ -57,9 +58,11 @@ def set_sustainable(res, fw_id, cores, sweep):
     _core(res, fw_id, cores)["sustainable"] = copy.deepcopy(sweep)
 
 
-def set_starts(res, fw_id, cores, samples_ms, warmup_ms):
-    _core(res, fw_id, cores)["starts"] = {"samples_ms": list(samples_ms), "warmup_ms": warmup_ms,
-                                          "summary": stats.summary(samples_ms)}
+def set_starts(res, fw_id, cores, samples_ms, warmup_ms, extra=None):
+    """extra holds the gate and the restore record of the series (F17, F24)."""
+    rec = copy.deepcopy(extra or {})
+    rec.update(samples_ms=list(samples_ms), warmup_ms=warmup_ms, summary=stats.summary(samples_ms))
+    _core(res, fw_id, cores)["starts"] = rec
 
 
 def fail_framework(res, fw_id, step, detail, conformance=None, log_tail=None):
@@ -72,6 +75,22 @@ def fail_framework(res, fw_id, step, detail, conformance=None, log_tail=None):
     fw.clear()
     fw.update(kept, status=status, failure={"step": step, "detail": detail,
               "conformance": copy.deepcopy(conformance), "log_tail": copy.deepcopy(log_tail or [])}, discarded_windows=discarded)
+
+
+SUMMARY_WORKLOADS = ("W1", "W2")
+MEASURED_PHASES = ("rate", "measured")
+
+
+def entry_workload(key):
+    """The workload of a RetryBook key (id, cores, phase, index, window), or None.
+
+    A key without a window name is a repeat key. Its label is in the kept window that got it.
+    A key outside the measured phases (sustain, sweep, restore) labels no headline row.
+    """
+    if len(key) < 5 or key[2] not in MEASURED_PHASES or not isinstance(key[4], str):
+        return None
+    prefix = key[4].split("_", 1)[0].upper()
+    return prefix if prefix in SUMMARY_WORKLOADS else None
 
 
 def _summary(items, key):
@@ -92,13 +111,15 @@ def aggregate(res):
             core["summary"] = {}
             reps = core.get("repeats", [])
             workloads = desc.get("workloads", sorted({w["workload"] for rep in reps for w in rep.get("windows", [])}))
-            for workload in workloads:
+            # Only W1 and W2 have closed and open windows in the repeats. W3 has its own section (F22).
+            for workload in [w for w in workloads if w in SUMMARY_WORKLOADS]:
                 windows = [w for rep in reps for w in rep.get("windows", [])
                            if w["workload"] == workload and w.get("status", "kept") == "kept"]
                 sat = [w for w in windows if w["mode"] == "closed"]
                 satfacts = [w.get("facts", {}) for w in sat]
                 matching = [rep for rep in reps if any(w in sat for w in rep.get("windows", []))]
                 s = {"repeats": len(matching), "saturation": _summary(satfacts, "rps"), "open": {}}
+                s["errors"] = sum(w.get("lg", {}).get("errors") or 0 for w in windows if w.get("lg"))
                 for key in ("app_us_per_req", "pg_us_per_req", "lg_us_per_req", "statements_per_req",
                             "wal_bytes_per_req", "xacts_per_req", "rows_per_req", "pg_share", "non_app_share"):
                     s[key] = _summary(satfacts, key)
@@ -111,6 +132,7 @@ def aggregate(res):
                     latencies = [w["lg"].get("latency_ms", {}) for w in opened]
                     s["open"][rate_name] = {"target_rate": opened[0].get("target_rate"), "p50": _summary(latencies, "p50"),
                                              "p99": _summary(latencies, "p99"), "histogram": histogram,
+                                             "errors": sum(w["lg"].get("errors") or 0 for w in opened),
                                              "merged": stats.percentiles_ms(histogram) if histogram else None}
                 memories = [rep.get("memory", {}) for rep in matching]
                 s["memory"] = {f"{phase}_{key}": _summary([m.get(phase, {}) for m in memories], key)
@@ -124,9 +146,11 @@ def aggregate(res):
                                    for w in rep.get("windows", []) if w in sat and w.get("facts", {}).get("rps") is not None]
                             for place in ("A", "B")}
                 s["placement"] = stats.placement_spread(by_place)
+                # A book label belongs to the workload of its window (F9). The kept window that got
+                # the label also holds it, so row_labels sees it there too.
                 book_labels = [label for entry in res.get("retry_book", {}).get("entries", [])
-                               if entry.get("key", [])[:2] == [fw_id, int(core_id)] for label in entry.get("labels", [])]
-                book_labels += [label for rep in matching for label in rep.get("labels", [])]
+                               if entry.get("key", [])[:2] == [fw_id, int(core_id)]
+                               and entry_workload(entry.get("key", [])) == workload for label in entry.get("labels", [])]
                 precheck = fw.get("precheck", {})
                 writes = bool(precheck.get("writes_each_request") or precheck.get("flags", {}).get("writes_each_request"))
                 s["labels"] = rules.row_labels(windows, len(matching), desc.get("labels", []), book_labels,
@@ -282,7 +306,34 @@ def public(res, repo_path, home, hostname):
             for child in value:
                 trim(child)
     trim(clean)
-    return perf._public_result(clean, str(repo_path or ""), str(home or ""), hostname or "")
+    meta = clean.get("meta") or {}
+    work = (meta.get("work") or {}).get("path")
+    out = perf._public_result(clean, str(repo_path or ""), str(home or ""), hostname or "")
+    # F19: the work directory and the temporary directory are outside the repository and the home
+    # directory, and the arguments can name any path. No absolute host path stays.
+    swaps = []
+    for path, name in ((work, "<work>"), (tempfile.gettempdir(), "<tmp>")):
+        if path:
+            for variant in {str(path), os.path.realpath(str(path))}:
+                swaps.append((variant.rstrip("/"), name))
+    swaps.sort(key=lambda pair: -len(pair[0]))
+    return _scrub(out, swaps)
+
+
+# The roots of host paths on macOS and Linux. Container paths (/fwdata, /fwbin, /api) do not match.
+HOST_PATH = re.compile(r"(?<![\w.~<>-])/(?:Users|private|var/folders|tmp|home|Volumes)/[^\s'\"<>|,;)\]]*")
+
+
+def _scrub(value, swaps):
+    if isinstance(value, dict):
+        return {key: _scrub(item, swaps) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_scrub(item, swaps) for item in value]
+    if isinstance(value, str):
+        for old, new in swaps:
+            value = value.replace(old, new)
+        return HOST_PATH.sub(lambda m: "<host path>/" + (m.group(0).rstrip("/").rsplit("/", 1)[-1]), value)
+    return value
 
 
 def baseline_paths(repo, cpu):

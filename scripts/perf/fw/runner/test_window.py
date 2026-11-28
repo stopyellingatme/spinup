@@ -117,3 +117,29 @@ class WindowBoundaryTest(unittest.TestCase):
         self.assertEqual(window.build(raw, rules.params(True), None)["facts"]["dials"], 64)
         raw["noise"]["values"] = [11, 11, 11]
         self.assertFalse(window.build(raw, rules.params(True), None)["checks"]["noise"])
+
+
+class ReviewFixTest(unittest.TestCase):
+    def test_missing_load_output_with_a_ceiling(self):  # F3
+        raw = raw_window()
+        raw["lg"] = None
+        record = window.build(raw, rules.params(True), 50000.0)
+        self.assertEqual(record["failure"], {"check": "harness", "class": "harness"})
+        self.assertNotIn("limited by load generator or PostgreSQL", record["labels"])
+        self.assertIsNone(record["facts"]["rps"])
+
+    def test_rps_counts_only_the_good_answers(self):  # F11
+        raw = raw_window()
+        raw["lg"].update(errors=6000, rps=6000)
+        f = window.build(raw, rules.params(True), None)["facts"]
+        self.assertEqual(f["rps"], 4800)
+        self.assertEqual(f["answers_rps"], 6000)
+        self.assertEqual(f["errors"], 6000)
+        self.assertEqual(window.build(raw_window(), rules.params(True), None)["facts"]["rps"], 6000)
+
+    def test_the_window_peak_is_a_fact(self):  # F21
+        raw = raw_window()
+        raw["samples"][3]["cg"]["app"]["mem_peak"] = 99 * 2**20
+        f = window.build(raw, rules.params(True), None)["facts"]
+        self.assertEqual(f["mem_peak"], 99 * 2**20)
+
