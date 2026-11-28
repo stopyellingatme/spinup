@@ -118,8 +118,10 @@ func spyScript(log string) string {
 }
 
 // spyBatch is the cmd.exe form of a spy. A percent sign in a batch file needs a second one.
+// %~dpn0 is the path of the spy without the .cmd suffix, so a log line has the same form on
+// each system: the path of the tool, a space, and the arguments.
 func spyBatch(log string) string {
-	return "@echo off\r\n>>\"" + strings.ReplaceAll(log, "%", "%%") + "\" echo %~f0 %*\r\nexit /b 127\r\n"
+	return "@echo off\r\n>>\"" + strings.ReplaceAll(log, "%", "%%") + "\" echo %~dpn0 %*\r\nexit /b 127\r\n"
 }
 
 // blockedTools are the names that a no-node PATH must not resolve to a real tool.
