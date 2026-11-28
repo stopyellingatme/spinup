@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/stopyellingatme/spinup/internal/manifest"
 )
 
 // handlerTestsGlob selects the generated resource tests, relative to the project root.
@@ -49,7 +51,8 @@ func staleBodyNullTests(root string) ([]string, error) {
 }
 
 // fixStaleBodyNullTests removes the stale case from each path and returns the changed paths.
-func fixStaleBodyNullTests(root string, paths []string) ([]string, error) {
+// It keeps the lock in step with each rewrite (see refreshPristineHash).
+func fixStaleBodyNullTests(root string, paths []string, lock *manifest.Lock) ([]string, error) {
 	var changed []string
 	for _, rel := range paths {
 		data, err := readRegular(root, rel)
@@ -66,9 +69,28 @@ func fixStaleBodyNullTests(root string, paths []string) ([]string, error) {
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), fixed, 0o644); err != nil {
 			return changed, fmt.Errorf("write %s: %w\nTry: check the file permissions", rel, err)
 		}
+		refreshPristineHash(lock, rel, data, fixed)
 		changed = append(changed, rel)
 	}
 	return changed, nil
+}
+
+// refreshPristineHash sets the lock hash of rel to the hash of fixed when the entry hash
+// equals the hash of old. The generator records each handler test in the lock, and
+// spinup destroy deletes only a file whose bytes match that hash. Without this step the
+// rewrite makes the test look edited, so destroy keeps it and deletes its handler. An
+// entry that differs from old belongs to a user edit and stays as it is. A nil lock or a
+// missing entry gets no new entry.
+func refreshPristineHash(lock *manifest.Lock, rel string, old, fixed []byte) {
+	if lock == nil {
+		return
+	}
+	entry, ok := lock.Files[rel]
+	if !ok || entry.Hash != manifest.Hash(old) {
+		return
+	}
+	entry.Hash = manifest.Hash(fixed)
+	lock.Files[rel] = entry
 }
 
 // readRegular reads a regular file under root. It returns nil for a missing file or a
