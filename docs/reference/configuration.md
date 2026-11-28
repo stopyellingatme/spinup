@@ -306,8 +306,8 @@ The file name must match the environment name. A new app has `staging.toml` and 
 | Key | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `smoke_urls` | list of strings | `[]` | Paths that the deploy requests after the switch. Each must answer with a 2xx status. The deploy always checks `/healthz` and `/version` too. |
-| `[replicas]` | table of integers | `1` for each service | How many containers of a service run in one version. The keys are `api`, `web`, and `worker`. |
-| `[resources.SERVICE]` | table | no limit | The `cpus` and `memory` limits of one service, such as `api`, `web`, `postgres`, or a sidecar service. |
+| `[replicas]` | table of integers | `1` for each service | How many containers of a service run in one version. The keys are `api` and `worker`. |
+| `[resources.SERVICE]` | table | no limit | The `cpus` and `memory` limits of one service, such as `api`, `postgres`, or a sidecar service. |
 
 ```toml
 smoke_urls = ["/", "/login"]

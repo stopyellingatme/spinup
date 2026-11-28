@@ -151,7 +151,7 @@ SPINUP_APP_GATE=1 make script RUN='app_gate_bun'
 Every other script that runs a web tool uses the same order.
 The permanent guard `testutil.NoNodeGuard` also covers every Go package that runs tools.
 It puts a spy for `node`, `npm`, `npx`, `corepack`, and `pnpm` first on `PATH`, and it fails the package when a spy is called.
-The Makefile target `test` also puts `scripts/ci/nonode` first on `PATH`.
+The Makefile target `test` also puts `scripts/ci/nonode` first on `PATH`. A spy writes each call to a log, and the target fails when the log is not empty.
 
 ## See also
 

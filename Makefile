@@ -20,12 +20,17 @@ help: ## List the targets
 build: ## Build every module
 	@for m in $(MODULES); do (cd $$m && go build ./...) || exit 1; done
 
-# scripts/ci/nonode holds spies named node, npm, npx, corepack, and pnpm. A test that calls one fails (ADR 0041).
+# scripts/ci/nonode holds spies named node, npm, npx, corepack, and pnpm (ADR 0041).
+# A spy exits 127 and writes its call to SPINUP_NONODE_LOG. The target fails when the log is not empty,
+# so a call whose failure the caller ignores also fails the run.
 test: export PATH := $(CURDIR)/scripts/ci/nonode:$(PATH)
 test: ## Unit tests with the race detector (PKGS=./internal/x/... to narrow the root module)
-	@go test -race $(PKGS)
-	@cd kit && go test -race ./...
-	@cd plugin-sdk && go test -race ./...
+	@log=$$(mktemp); export SPINUP_NONODE_LOG="$$log"; rc=0; \
+	go test -race $(PKGS) || rc=1; \
+	if [[ $$rc -eq 0 ]]; then (cd kit && go test -race ./...) || rc=1; fi; \
+	if [[ $$rc -eq 0 ]]; then (cd plugin-sdk && go test -race ./...) || rc=1; fi; \
+	if [[ -s "$$log" ]]; then echo "test: a test called a Node tool:"; sort -u "$$log"; echo "Try: use bun, or remove the call (ADR 0041)"; rc=1; fi; \
+	rm -f "$$log"; exit $$rc
 
 lint: ## golangci-lint on every module (offline)
 	@for m in $(MODULES); do (cd $$m && golangci-lint run ./...) || exit 1; done
