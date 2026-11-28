@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { uniqueEmail } from './helpers';
 
-// run.sh starts Node with ADDRESS_HEADER=X-Forwarded-For, so the web app passes the client
-// address of the browser request to the API. A loopback client is exempt, so the test sends a
+// Each browser context sends its own X-Forwarded-For header with the client address of the
+// request. A loopback client is exempt, so the test sends a
 // public address (from the documentation range 198.51.100.0/24).
 // The default login limit is a burst of 20 attempts, then one attempt every 3 seconds. A new
 // email for each attempt keeps the per-email lockout from answering first.

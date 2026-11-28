@@ -267,7 +267,7 @@ func TestService(ctx context.Context, runner spexec.Runner, root, name string, o
 }
 
 // legacyPackageService reports a service directory with package.json and no bun.lock.
-// Before ADR 0041, spinup tested such a service with Node and pnpm. Now it fails, so that
+// Before ADR 0041, spinup tested such a service with other JavaScript tools. Now it fails, so that
 // CI does not skip the tests of an old service in silence. The callers use it only when
 // DetectLang finds no language: a Rust or Python service can also hold a package.json.
 func legacyPackageService(dir string) bool {

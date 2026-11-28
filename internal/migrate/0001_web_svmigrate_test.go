@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	kit2Config = "import adapter from '@sveltejs/adapter-node';\nexport default { kit: { adapter: adapter() } };\n"
+	kit2Config = "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n"
 	kit2Vite   = "import { sveltekit } from '@sveltejs/kit/vite';\nexport default { plugins: [sveltekit()] };\n"
-	kit3Vite   = "import adapter from '@sveltejs/adapter-node';\nimport { sveltekit } from '@sveltejs/kit/vite';\nexport default { plugins: [sveltekit({ adapter: adapter() })] };\n"
+	kit3Vite   = "import adapter from '@sveltejs/adapter-static';\nimport { sveltekit } from '@sveltejs/kit/vite';\nexport default { plugins: [sveltekit({ adapter: adapter() })] };\n"
 	webPackage = "{\"name\": \"todo-web\"}\n"
 )
 
