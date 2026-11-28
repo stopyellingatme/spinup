@@ -1,0 +1,92 @@
+# Dataset and conformance of the framework benchmark
+
+Issue #85 of the epic #79. Every framework gets the same data and the same neutral contract.
+Run each command from `scripts/perf`. The code uses the Python standard library and `psql`.
+
+## Files
+
+| File | Use |
+|---|---|
+| `schema.sql` | The neutral `notes` table and the index on `(user_id, id)`. |
+| `seed.sql` | The deterministic seed: 100 users, 100 notes for each user, a 200 character body, fixed timestamps. |
+| `contract.json` | The W2 contract as a JSON schema. It is for readers. |
+| `contract.py` | The hand-written checker of the same rules. |
+| `conformance.py` | The conformance checker. |
+| `seed.py` | The seed driver and the template database tools. |
+| `mappings/<framework>.json` | The mapping of one framework. |
+
+## The W2 contract
+
+The list route answers `200` with a JSON object that has the key `items`. The array has exactly 50
+objects with exactly the fields `id`, `title`, `body`, `created_at`, and `updated_at`. The timestamps are
+RFC 3339 strings in any offset form. The checker compares them as instants. The items are the first 50
+notes of the cookie owner in `id` order. Other top-level keys, such as `total`, are allowed.
+A request without a cookie answers `401`.
+
+## How a framework author supplies a mapping
+
+Copy `mappings/spinup.json` and change these keys.
+
+- `framework`: the name of the framework.
+- `schema`: use `neutral` when the seed driver makes the table with `schema.sql`. Use `framework` when the
+  framework makes its own table with a migration.
+- `protocol`: `prepared` or `simple`. This is the query protocol of the database driver. The result file records it.
+- `table` and `columns`: the names of the table and of the columns `user`, `title`, `body`, `created`, `updated`. The key column is `id`.
+- `cookie_name`, `healthz_path`, `list_path`: the session cookie name and the two routes.
+- `email_pattern` and `password`: user `n` gets the email `email_pattern.format(n=n)`. All users share one password.
+- `signup` and `signin`: the method, the path, a JSON body with `{email}` and `{password}`, and the `ok_status` list.
+  `signin` also has `user_id_path`, the dotted path of the user id in the answer.
+- `app_role`: the database role of the app, or `null`. With `null`, the checker counts every role
+  except the monitor role.
+- `seed_env`: the environment that the app needs for the seed. For example, the rate limit must be off.
+
+## How a framework author supplies a seed command
+
+1. Start the app and PostgreSQL with a new empty database, the fixed secret keys that the measured container shares, and the `seed_env` of the mapping.
+2. Run the seed command. It signs up and signs in 100 users with the same password, loads the notes, writes the cookie file, stops the app, and copies the database to the template `bench_seed`.
+
+```
+python3 -m fw.dataset.seed seed --base-url http://127.0.0.1:8080 --mapping spinup \
+  --db-url postgres://postgres:postgres@127.0.0.1:5432/app --admin-url postgres://postgres:postgres@127.0.0.1:5432/postgres \
+  --cookie-file cookies.txt --stop-cmd "docker stop fwbench-app"
+```
+
+Before each measured run, restore a fresh database from the template.
+
+```
+python3 -m fw.dataset.seed restore --admin-url postgres://postgres:postgres@127.0.0.1:5432/postgres --target app
+```
+
+## The conformance command
+
+Start the app on the restored database. PostgreSQL must load `pg_stat_statements` with `track=all`
+and `track_utility=on`.
+
+```
+python3 -m fw.dataset.conformance --base-url http://127.0.0.1:8080 --db-url postgres://postgres:postgres@127.0.0.1:5432/app \
+  --cookie-file cookies.txt --mapping spinup --result result.json --expect-file expect.txt
+```
+
+The checks run in this order. The first failure stops the run and writes the failure in the result file.
+
+1. W1: 1,000 health requests answer `200` and make 0 database calls.
+2. W2 without a cookie answers `401`.
+3. W2 matches the contract for each cookie. The checker writes `expect.txt` here.
+4. No response cache: the checker changes one title in the database, and the next answer must show it.
+5. W3: the sign-in answers `200` with `Set-Cookie` and a user id.
+6. The window: 1,000 W2 requests. The checker resets `pg_stat_statements` before the window and leaves out the monitor role.
+   Statements for each request must be at most 6. The checker also reads transactions for each request from `pg_stat_database`
+   and WAL bytes from `pg_stat_wal`, each after a pause of 1.5 s. A framework with more than 100 WAL bytes for each request has the label `writes on each request`.
+7. The plan: the list query uses an index scan on `(user_id, id)` with a `Limit` step.
+
+The result file has the checks, the normalised SQL with the call counts, the `EXPLAIN` text, the protocol, and the label.
+The transaction count has an error of about one transaction in the window, because the checker reads the count twice.
+
+## Tests
+
+```
+python3 -I -B -m unittest discover -s scripts/perf -p 'test_*.py'
+```
+
+The tests use stub servers with deliberate faults. The tests that need PostgreSQL make a new database on
+`127.0.0.1:55433` (the variable `FW_TEST_PG` changes the base URL). They skip when the server does not answer.

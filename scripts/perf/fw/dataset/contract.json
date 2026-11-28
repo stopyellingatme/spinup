@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/stopyellingatme/spinup/scripts/perf/fw/dataset/contract.json",
+  "title": "W2: the neutral list of notes",
+  "description": "Answer of the list route for one cookie. This file is for readers. The checker in contract.py is hand-written and implements the same rules. Rules that a schema cannot say: the list has exactly 50 items, the ids rise, the timestamps are compared as instants, and the items are the first 50 notes of the cookie owner in id order.",
+  "type": "object",
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "minItems": 50,
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "body", "created_at", "updated_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "integer"},
+          "title": {"type": "string"},
+          "body": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}
