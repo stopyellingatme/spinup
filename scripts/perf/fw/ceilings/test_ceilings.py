@@ -1,7 +1,13 @@
 """Tests for the ceiling measure. They use fakes: no Docker, no network, no clock."""
 
+import contextlib
+import fcntl
+import io
 import json
+import os
 import re
+import signal
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -251,11 +257,18 @@ class FileTest(unittest.TestCase):
 class FakeDocker:
     def __init__(self):
         self.calls = []
+        self.topo = None  # set by FakeTopo: 'docker rm -f' removes the containers there
+        self.networks = [fw.NET]
 
     def __call__(self, *args, check=True, timeout=120, input=None, env=None, cwd=None):
         args = [str(a) for a in args]
         self.calls.append((args, input))
         line = " ".join(args)
+        if args[:2] == ["rm", "-f"] and self.topo is not None:
+            self.topo.bench = [n for n in self.topo.bench if n not in args[2:]]
+            return fw.Result(0, "")
+        if args[:2] == ["network", "ls"]:
+            return fw.Result(0, "\n".join(self.networks) + "\n")
         if args[:2] == ["exec", fw.PG] and "pgbench" in line:
             return fw.Result(0, PGBENCH_OUT)
         if "count(*) FROM notes" in line:
@@ -272,18 +285,33 @@ class FakeDocker:
 class FakeTopo:
     def __init__(self, docker):
         self.docker = docker
+        docker.topo = self
         self.host = lambda *a, **k: fw.Result(0, "")
         self.work = Path("/nonexistent-fwbench-work")
         self.repo = Path("/nonexistent-repo")
         self.ups = []
         self.downs = 0
+        self.bench = []  # the fwbench- containers that exist on the fake machine
+        self.created = []  # the containers that up() created, for the check of the owner
 
     def down(self):
         self.downs += 1
+        self.bench = []
+
+    def bench_containers(self):
+        return list(self.bench)
+
+    def refuse_if_busy(self, allow=()):
+        if self.bench:
+            raise fw.HarnessError("the topology is already up", "these fwbench containers exist: "
+                                  + ", ".join(self.bench), "run 'topology.py down' first")
 
     def up(self, cores, **kwargs):
+        self.refuse_if_busy()  # the real up() runs the busy check first
         self.docker.cores = cores
         self.ups.append((cores, kwargs))
+        self.created = [fw.PG, fw.APP, fw.LG]
+        self.bench = list(self.created)
         return {"cores": cores, "app_cpus": [2, 3][:cores], "pg_cpus": [4, 5, 6], "lg_cpus": [7, 8, 9],
                 "system_cpus": [0, 1], "allowed_containers": kwargs.get("allow"), "relaxed": kwargs.get("relaxed")}
 
@@ -336,6 +364,16 @@ class FakeMeasure(ce.Measure):
         return window(sat)
 
 
+def rm_calls(docker):
+    """The name lists of all 'docker rm -f' calls, sorted."""
+    return [sorted(args[2:]) for args, _ in docker.calls if args[:2] == ["rm", "-f"]]
+
+
+def other_session(topo):
+    """Puts the containers of another fwbench session on the fake machine."""
+    topo.bench = [fw.PG, fw.APP, fw.LG, fw.MONITOR]
+
+
 class RunTest(unittest.TestCase):
     def run_all(self, **kwargs):
         docker = FakeDocker()
@@ -354,7 +392,8 @@ class RunTest(unittest.TestCase):
         self.assertTrue(all(kw["allow"] == ["spinup-orch-pg"] and kw["relaxed"] for _, kw in topo.ups))
         self.assertEqual(topo.ups[0][1]["app_env"], ["GOMAXPROCS=1"])
         self.assertEqual(topo.ups[3][1]["app_cmd"], ["-g", "worker_processes 2; daemon off;"])
-        self.assertGreaterEqual(topo.downs, 5)  # one down for each start and one at the end
+        self.assertEqual(topo.downs, 0)  # the tool never runs a general down
+        self.assertEqual(rm_calls(docker).count(sorted(topo.created)), 4)  # the 3 later starts and the end
         self.assertEqual(sorted(results), [1, 2])
         go_w2 = results[1]["W2"]["go"]
         self.assertEqual(go_w2["median_rps"], 30000.0)
@@ -406,7 +445,8 @@ class RunTest(unittest.TestCase):
             measure.run()
         self.assertIn("Try:", str(ctx.exception))
         self.assertIn("wrong thread count", str(ctx.exception))
-        self.assertGreaterEqual(topo.downs, 1)  # the topology is removed after the error
+        self.assertEqual(topo.downs, 0)
+        self.assertEqual(rm_calls(docker), [sorted(topo.created)])  # the topology of this run is removed
 
     def test_a_failed_verify_stops_the_run(self):
         docker = FakeDocker()
@@ -441,6 +481,120 @@ class RunTest(unittest.TestCase):
         with self.assertRaises(fw.HarnessError) as ctx:
             measure.run()
         self.assertIn("saturation window failed", str(ctx.exception))
+
+    def test_the_busy_check_runs_before_any_removal(self):
+        docker = FakeDocker()
+        topo = FakeTopo(docker)
+        other_session(topo)
+        measure = FakeMeasure(topo, ce.Params.quick(), log=lambda s: None, sleep=lambda s: None)
+        with self.assertRaises(fw.HarnessError) as ctx:
+            measure.run()
+        self.assertIn("already up", str(ctx.exception))
+        self.assertIn("Try:", str(ctx.exception))
+        self.assertEqual(topo.downs, 0)
+        self.assertEqual(rm_calls(docker), [])  # a refusal removes nothing
+        self.assertFalse([a for a, _ in docker.calls if a[:2] == ["network", "rm"]])
+        self.assertEqual(topo.ups, [])
+        self.assertEqual(topo.bench, [fw.PG, fw.APP, fw.LG, fw.MONITOR])
+
+    def test_a_refusal_inside_up_removes_nothing(self):
+        # Another session starts between the first check and up(): up() refuses, and this run owns nothing.
+        docker = FakeDocker()
+        topo = FakeTopo(docker)
+        topo.refuse_if_busy = lambda allow=(): None
+        other_session(topo)
+        measure = FakeMeasure(topo, ce.Params.quick(), log=lambda s: None, sleep=lambda s: None)
+        orig_up = topo.up
+
+        def up(cores, **kw):
+            raise fw.HarnessError("the topology is already up", "a second session started", "run 'topology.py down'")
+
+        topo.up = up
+        with self.assertRaises(fw.HarnessError):
+            measure.run()
+        self.assertEqual(measure.owned, [])
+        self.assertEqual(rm_calls(docker), [])
+        self.assertEqual(topo.downs, 0)
+        topo.up = orig_up
+
+    def test_an_error_removes_only_the_containers_of_this_run(self):
+        class Wrong(FakeDocker):
+            def __call__(self, *args, **kw):
+                if args and args[0] == "logs":
+                    self.topo.bench.append("fwbench-foreign")  # appears after up(): this run did not create it
+                    return fw.Result(0, "listening on :8080 gomaxprocs=10\n")
+                return super().__call__(*args, **kw)
+
+        docker = Wrong()
+        topo = FakeTopo(docker)
+        measure = FakeMeasure(topo, ce.Params.quick(), log=lambda s: None, sleep=lambda s: None)
+        with self.assertRaises(fw.HarnessError):
+            measure.run()
+        self.assertEqual(rm_calls(docker), [sorted([fw.PG, fw.APP, fw.LG])])
+        self.assertEqual(topo.bench, ["fwbench-foreign"])  # the other container stays
+        self.assertFalse([a for a, _ in docker.calls if a[:2] == ["network", "rm"]])  # it still uses the network
+        self.assertEqual(topo.downs, 0)
+
+    def test_a_signal_removes_only_the_containers_of_this_run(self):
+        class Signalled(FakeMeasure):
+            def lg(self, args, timeout=600):
+                raise ce.Stopped("SIGTERM")
+
+        docker = FakeDocker()
+        topo = FakeTopo(docker)
+        measure = Signalled(topo, ce.Params.quick(), log=lambda s: None, sleep=lambda s: None)
+        with self.assertRaises(KeyboardInterrupt):
+            measure.run()
+        self.assertEqual(rm_calls(docker), [sorted(topo.created)])
+        self.assertEqual(topo.downs, 0)
+        self.assertEqual(measure.owned, [])
+
+    def test_release_removes_the_network_when_no_container_is_left(self):
+        docker = FakeDocker()
+        topo = FakeTopo(docker)
+        measure = FakeMeasure(topo, ce.Params.quick(), log=lambda s: None, sleep=lambda s: None)
+        topo.up(1)
+        measure.owned = sorted(topo.bench)
+        measure.release()
+        self.assertEqual([a for a, _ in docker.calls if a[:2] == ["network", "rm"]], [["network", "rm", fw.NET]])
+        measure.release()  # a second call does nothing
+        self.assertEqual(len(rm_calls(docker)), 1)
+
+    def test_the_lock_is_shared_with_the_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "runner.lock"
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the runner holds the lock
+            try:
+                docker = FakeDocker()
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = ce.main(["--out", str(Path(tmp) / "c.json"), "--work", tmp, "--quick"],
+                                   docker=docker, host=lambda *a, **k: fw.Result(0, ""))
+                self.assertEqual(code, 1)
+                self.assertIn("another fwbench program holds the lock", err.getvalue())
+                self.assertIn("Try:", err.getvalue())
+                self.assertEqual(docker.calls, [])  # nothing ran, nothing was removed
+                self.assertFalse((Path(tmp) / "c.json").exists())
+            finally:
+                os.close(fd)
+            with ce.WorkLock(tmp):
+                with self.assertRaises(fw.HarnessError):
+                    with ce.WorkLock(tmp):
+                        pass
+            with ce.WorkLock(tmp):  # the lock is free again
+                pass
+
+    def test_sigterm_and_sighup_run_the_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before = signal.getsignal(signal.SIGTERM)
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                with self.assertRaises(ce.Stopped) as ctx:
+                    with ce.WorkLock(tmp):
+                        os.kill(os.getpid(), sig)
+                self.assertEqual(ctx.exception.name, sig.name)
+                self.assertIsInstance(ctx.exception, KeyboardInterrupt)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), before)  # the handler is restored
 
     def test_command_line_checks(self):
         with self.assertRaises(fw.HarnessError):
