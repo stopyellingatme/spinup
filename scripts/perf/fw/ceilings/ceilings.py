@@ -230,12 +230,13 @@ def summarize_window(res):
 def build_ceilings(commit, measured_at, peers, pgbench, preliminary, extra=None):
     """Builds the ceiling file.
 
-    `peers` is {cores: {workload: {peer: case}}}. A case has "median_rps" and "open_max".
+    `peers` is {cores: {workload: {peer: case}}}. A case has "median_rps", "open_max", and
+    "open_max_loose" (the last is optional).
     `pgbench` is {cores: {"tps": the median tps, ...}}. The key of a core count is an int here.
     """
     data = {"schema": SCHEMA, "commit": commit, "measured_at": measured_at, "W1": {}, "W2": {},
             "loadgen_open_max": 0.0, "preliminary": bool(preliminary)}
-    loadgen, opens = {}, []
+    loadgen, opens, loose = {}, [], []
     for cores in sorted(peers):
         loadgen[str(cores)] = {}
         for workload in sorted(peers[cores]):
@@ -243,6 +244,7 @@ def build_ceilings(commit, measured_at, peers, pgbench, preliminary, extra=None)
             ceiling = lower_peer([c.get("median_rps") for c in cases.values()])
             loadgen[str(cores)][workload] = {"ceiling": ceiling, "peers": cases}
             opens += [c["open_max"] for c in cases.values() if c.get("open_max") is not None]
+            loose += [c["open_max_loose"] for c in cases.values() if c.get("open_max_loose") is not None]
             if workload == "W1" and ceiling is not None:
                 data["W1"][str(cores)] = round(ceiling, 1)
             if workload == "W2":
@@ -252,11 +254,17 @@ def build_ceilings(commit, measured_at, peers, pgbench, preliminary, extra=None)
                     None if final is None else "pgbench" if tps is not None and final == tps else "loadgen")
                 if final is not None:
                     data["W2"][str(cores)] = round(final, 1)
-    data["loadgen_open_max"] = float(max(opens)) if opens else 0.0
+    # The value is the highest rate with a dispatch lag p99 under 1 ms. A loaded machine can give
+    # none. A preliminary file then holds the highest rate under the loose limit (5 ms), and the
+    # detail names the basis. A final file never uses the loose value.
+    basis = "strict" if opens else "loose" if loose and preliminary else "none"
+    data["loadgen_open_max"] = float(max(opens)) if opens else float(max(loose)) if basis == "loose" else 0.0
     data["detail"] = {
         "loadgen": loadgen,
         "pgbench": {str(c): v for c, v in sorted(pgbench.items())},
         "body_bytes": {"W1": len(make_body(16, w1=True)), "W2": W2_BYTES},
+        "open_max_basis": basis,
+        "open_max_loose": float(max(loose)) if loose else None,
         **(extra or {}),
     }
     return data

@@ -184,12 +184,28 @@ class FileTest(unittest.TestCase):
         self.assertEqual(ce.ceiling_for(again, "W2", 1), 20000.0)
         self.assertEqual(ce.ceiling_for(again, "W1", 2), 88000.0)
 
+    def test_open_max_basis(self):
+        peers, pgbench = full_run()
+        for workloads in peers.values():
+            for cases in workloads.values():
+                for c in cases.values():
+                    c["open_max_loose"] = c["open_max"] * 2
+                    c["open_max"] = None  # a loaded machine: no step under 1 ms
+        final = ce.build_ceilings("abc", "t", peers, pgbench, False)
+        self.assertEqual((final["loadgen_open_max"], final["detail"]["open_max_basis"]), (0.0, "none"))
+        prelim = ce.build_ceilings("abc", "t", peers, pgbench, True)
+        self.assertEqual((prelim["loadgen_open_max"], prelim["detail"]["open_max_basis"]), (140000.0, "loose"))
+        self.assertEqual(prelim["detail"]["open_max_loose"], 140000.0)
+        full = full_run()[0]
+        self.assertEqual(ce.build_ceilings("abc", "t", full, pgbench, True)["detail"]["open_max_basis"], "strict")
+
     def test_the_keys_of_the_contract(self):
         peers, pgbench = full_run()
         data = ce.build_ceilings("abc", "2026-11-28T12:00:00Z", peers, pgbench, False)
         for key in ("schema", "commit", "measured_at", "W1", "W2", "loadgen_open_max", "detail"):
             self.assertIn(key, data)
-        self.assertEqual(sorted(data["detail"])[:3], ["body_bytes", "loadgen", "pgbench"])
+        for key in ("body_bytes", "loadgen", "pgbench"):
+            self.assertIn(key, data["detail"])
         self.assertIs(data["preliminary"], False)
         self.assertTrue(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", data["measured_at"]))
         for table in (data["W1"], data["W2"]):
