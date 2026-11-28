@@ -293,6 +293,13 @@ func RemoveNodeReportInputs(dir string) ([]string, error) {
 // exists is never overwritten: the target gets the first free suffix .1, .2, and so on.
 func nodeRemovedTarget(root *os.Root, from string) (string, error) {
 	base := nodeRemovedDir + "/" + strings.TrimPrefix(from, "web/")
+	// A parent that is a file blocks the move. Lstat of the target reports that only on some
+	// systems: Windows answers "not found" for a path below a file. Check each parent here.
+	for dir := path.Dir(base); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if info, err := root.Stat(dir); err == nil && !info.IsDir() {
+			return "", fmt.Errorf("%s is not a directory", dir)
+		}
+	}
 	for n := range 1000 {
 		target := base
 		if n > 0 {
