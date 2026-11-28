@@ -32,8 +32,9 @@ type kitTestEdit struct {
 
 func kitTestkit() Migration {
 	return Migration{
-		ID:    KitTestkitID,
-		Since: "0.1.0-alpha.419",
+		ID: KitTestkitID,
+		// The commit count identifies the release that shipped this codemod.
+		Since: "0.1.0-alpha.663",
 		Desc:  "Include kit migrations in generated test databases",
 		Stage: After,
 		Plan: func(c *Ctx) ([]Change, error) {

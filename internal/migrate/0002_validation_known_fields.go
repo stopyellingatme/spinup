@@ -16,8 +16,9 @@ func init() { Register(validationKnownFields()) }
 
 func validationKnownFields() Migration {
 	return Migration{
-		ID:    ValidationKnownFieldsID,
-		Since: "0.1.0-alpha.419",
+		ID: ValidationKnownFieldsID,
+		// The commit count identifies the release that shipped this codemod.
+		Since: "0.1.0-alpha.625",
 		Desc:  "Limit and validate JSON bodies in generated resource routes",
 		Stage: After,
 		Plan: func(c *Ctx) ([]Change, error) {

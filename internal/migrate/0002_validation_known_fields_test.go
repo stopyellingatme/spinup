@@ -25,10 +25,10 @@ func validationMigration(t *testing.T) migrate.Migration {
 func TestValidationKnownFieldsMigration(t *testing.T) {
 	t.Parallel()
 	m := validationMigration(t)
-	if m.Stage != migrate.After || m.Since != "0.1.0-alpha.419" {
+	if m.Stage != migrate.After || m.Since != "0.1.0-alpha.625" {
 		t.Fatalf("migration stage = %d, since = %s", m.Stage, m.Since)
 	}
-	pending, err := migrate.Pending("0.1.0-alpha.418", "0.1.0-alpha.419", []string{migrate.KitTestkitID}, migrate.After)
+	pending, err := migrate.Pending("0.1.0-alpha.624", "0.1.0-alpha.625", []string{migrate.KitTestkitID}, migrate.After)
 	if err != nil {
 		t.Fatal(err)
 	}
