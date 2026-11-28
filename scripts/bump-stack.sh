@@ -198,7 +198,7 @@ if [[ -f "$web_out/package.json.tmpl" ]]; then
   if command -v "$bun_bin" >/dev/null 2>&1; then
     (
       mkdir -p "$work/bunapp" && cd "$work/bunapp"
-      "$work/spinup-web" new demo --module "${placeholder%/api}" --modules "$all_modules" --package-manager bun --non-interactive --no-git >/dev/null
+      "$work/spinup-web" new demo --module "${placeholder%/api}" --modules "$all_modules" --non-interactive --no-git >/dev/null
       cd demo/web
       if [[ "${BUMP_STACK_FRESH:-0}" == 1 || ! -s bun.lock || "$(head -c 2 bun.lock)" == "{}" ]]; then rm -f bun.lock; fi
       "$bun_bin" install --lockfile-only

@@ -25,7 +25,7 @@ type Tool struct{ client string }
 const manager = "bun"
 
 // For selects tooling from answers. Only the answer api_client selects
-// anything. The legacy answer package_manager is ignored: bun is the only tool.
+// anything. An old answer for the package manager is ignored: bun is the only tool.
 // A missing answer selects the openapi-fetch client.
 func For(answers map[string]any) Tool {
 	t := Tool{client: "openapi-fetch"}

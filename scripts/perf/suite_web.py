@@ -201,11 +201,9 @@ class NodeServer:
 # ---------------------------------------------------------------------------
 
 
-def generate(ctx, parent, name, modules, frontend_mode=None, resource=True):
-    """`spinup new` and (for node mode) the note resource with its web pages. Returns the app dir."""
+def generate(ctx, parent, name, modules, resource=True):
+    """`spinup new` and (with resource) the note resource with its web pages. Returns the app dir."""
     argv = [ctx.cli, "new", name, "--module", lib.APP_MODULE, "--modules", modules, "--no-git", "--non-interactive"]
-    if frontend_mode:
-        argv += ["--frontend-mode", frontend_mode]
     lib.run(argv, cwd=parent, env=web_env(ctx), timeout=900, capture=True)
     app = Path(parent) / name
     if resource:
@@ -527,7 +525,7 @@ EMBED_METRICS = [("embed_binary_size", "B", "lower", "deterministic"), ("embed_i
 
 
 def embed_phase(ctx, parent, recs, servers):
-    app = generate(ctx, parent, "emb", EMBED_MODULES, frontend_mode="embed", resource=False)
+    app = generate(ctx, parent, "emb", EMBED_MODULES, resource=False)
     pnpm_install(ctx, app / "web")
     lib.run([ctx.cli, "build"], cwd=app, env=web_env(ctx), timeout=3600, capture=True)
     binary = app / "api" / "bin" / "api"
