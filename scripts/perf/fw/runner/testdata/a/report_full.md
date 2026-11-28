@@ -47,24 +47,24 @@ not run: W3 needs a POST body option in the load generator (follow-up F1)
 
 ## Open-loop latency
 
-| Framework | Cores | Workload | Rate | Target req/s | Repeat p50 ms | Repeat p99 ms | Merged p50 ms | Merged p99 ms | Merged p99.9 ms | Samples |
-|---|---|---|---|---|---|---|---|---|---|---|
-| spinup | 1 | W1 | B | 6,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 150,000 |
-| spinup | 1 | W2 | A | 2,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 50,000 |
-| spinup | 1 | W2 | B | 3,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 75,000 |
-| spinup | 1 | W2 | C | 4,800 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 120,000 |
-| spinup | 2 | W1 | B | 12,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 300,000 |
-| spinup | 2 | W2 | A | 4,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 100,000 |
-| spinup | 2 | W2 | B | 6,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 150,000 |
-| spinup | 2 | W2 | C | 9,600 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 240,000 |
-| spinup_cacheoff | 1 | W1 | B | 6,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 150,000 |
-| spinup_cacheoff | 1 | W2 | A | 2,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 50,000 |
-| spinup_cacheoff | 1 | W2 | B | 3,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 75,000 |
-| spinup_cacheoff | 1 | W2 | C | 4,800 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 120,000 |
-| spinup_cacheoff | 2 | W1 | B | 12,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 300,000 |
-| spinup_cacheoff | 2 | W2 | A | 4,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 100,000 |
-| spinup_cacheoff | 2 | W2 | B | 6,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 150,000 |
-| spinup_cacheoff | 2 | W2 | C | 9,600 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 240,000 |
+| Framework | Cores | Workload | Rate | Target req/s | Repeat p50 ms | Repeat p99 ms | Merged p50 ms | Merged p99 ms | Merged p99.9 ms | Samples | Errors |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| spinup | 1 | W1 | B | 6,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 150,000 | 0 |
+| spinup | 1 | W2 | A | 2,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 50,000 | 0 |
+| spinup | 1 | W2 | B | 3,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 75,000 | 0 |
+| spinup | 1 | W2 | C | 4,800 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 120,000 | 0 |
+| spinup | 2 | W1 | B | 12,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 300,000 | 0 |
+| spinup | 2 | W2 | A | 4,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 100,000 | 0 |
+| spinup | 2 | W2 | B | 6,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 150,000 | 0 |
+| spinup | 2 | W2 | C | 9,600 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 240,000 | 0 |
+| spinup_cacheoff | 1 | W1 | B | 6,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 150,000 | 0 |
+| spinup_cacheoff | 1 | W2 | A | 2,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 50,000 | 0 |
+| spinup_cacheoff | 1 | W2 | B | 3,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 75,000 | 0 |
+| spinup_cacheoff | 1 | W2 | C | 4,800 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 120,000 | 0 |
+| spinup_cacheoff | 2 | W1 | B | 12,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 300,000 | 0 |
+| spinup_cacheoff | 2 | W2 | A | 4,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 100,000 | 0 |
+| spinup_cacheoff | 2 | W2 | B | 6,000 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 150,000 | 0 |
+| spinup_cacheoff | 2 | W2 | C | 9,600 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 240,000 | 0 |
 
 Latency starts at the scheduled send time. This reduces coordinated omission.
 Closed-loop latency can hide queues. Merged percentiles can differ from the median of repeat percentiles.
@@ -353,6 +353,19 @@ The placement flag compares this difference with the largest range inside either
 | spinup_cacheoff/1/W2 | 0.00 | 40.0 | False |
 | spinup_cacheoff/2/W1 | not run (both placements required) | not run (both placements required) | n/a (both placements required) |
 | spinup_cacheoff/2/W2 | not run (both placements required) | not run (both placements required) | n/a (both placements required) |
+
+The errors count every answer that is not good in the kept windows: transport errors, status codes other than 2xx, and body mismatches with the expect file. Saturation req/s counts only the good answers.
+
+| Row | Errors |
+|---|---|
+| spinup/1/W1 | 0 |
+| spinup/1/W2 | 0 |
+| spinup/2/W1 | 0 |
+| spinup/2/W2 | 0 |
+| spinup_cacheoff/1/W1 | 0 |
+| spinup_cacheoff/1/W2 | 0 |
+| spinup_cacheoff/2/W1 | 0 |
+| spinup_cacheoff/2/W2 | 0 |
 
 Drift flag: False.
 

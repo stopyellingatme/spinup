@@ -189,7 +189,8 @@ def window_labels(facts: dict, checks: dict, mode: str, ceiling: float | None) -
             labels.add("pool or I/O limited")
         elif pg is not None and lg is not None and pg < .7 and lg < .7:
             labels.add("CPU bound")
-    if any(x is not None and x >= .7 for x in (pg, lg)) or (ceiling is not None and facts.get("rps", 0) >= .7 * ceiling):
+    # A window without load output has rps None. It gets no ceiling label (F3).
+    if any(x is not None and x >= .7 for x in (pg, lg)) or (ceiling is not None and (facts.get("rps") or 0) >= .7 * ceiling):
         labels.add("limited by load generator or PostgreSQL")
     for key, threshold, label in (("non_app_share", .05, "non-app share"),
             ("max_backend_cores", .95, "PostgreSQL backend limit")):
@@ -269,10 +270,13 @@ def refusals(result: dict):
     meta = result.get("meta", {})
     records = list(_records(result))
     preflight = meta.get("preflight", {})
-    failed_gate = any((isinstance(r.get("gate"), dict) and r["gate"].get("timed_out")) or r.get("checks", {}).get("gate") is False for r in records)
-    failed_gate |= any(r.get("timed_out") for r in records)
+    # Every record counts: kept and dropped windows, the steps of a sustainable sweep with their
+    # window records, and the R1 idle waits (the restore records) of every container start.
+    failed_gate = any((isinstance(r.get("gate"), dict) and r["gate"].get("timed_out")) or r.get("checks", {}).get("gate") is False
+                      or (r.get("failure") or {}).get("check") == "gate" for r in records)
+    failed_gate |= any(r.get("timed_out") is True for r in records)
     noisy = any(any(r.get("checks", {}).get(k) is False for k in ("calibration", "noise", "placement"))
-                or (r.get("failure") or {}).get("check") in ("calibration", "noise", "placement")
+                or (r.get("failure") or {}).get("class") == "noise"
                 for r in records)
     proof_missing = False
     for fw_id, fw in result.get("frameworks", {}).items():

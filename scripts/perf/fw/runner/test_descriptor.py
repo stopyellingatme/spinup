@@ -65,6 +65,20 @@ class DescriptorTest(unittest.TestCase):
                 self.assertIn(want, self.errors(change))
         self.assertEqual(self.errors(lambda d: None), "")
 
+    def test_review_fix_f28_types_and_names(self):
+        point = {"id": "p1", "connections": 8, "knobs": {}}
+        cases = {
+            "a knob value must be a text": lambda d: d["knobs"].update(FWBENCH_X=4),
+            "sweep['1'][0].knobs.FWBENCH_X is 4": lambda d: d.update(sweep={"1": [dict(point, knobs={"FWBENCH_X": 4})], "2": []}),
+            "sweep['1'][0].id 5 does not match": lambda d: d.update(sweep={"1": [dict(point, id=5)], "2": []}),
+            "sweep['1'][0].id 'P 1' does not match": lambda d: d.update(sweep={"1": [dict(point, id="P 1")], "2": []}),
+            "must be table names": lambda d: d.update(prewarm=["notes", "notes; DROP TABLE users"]),
+        }
+        for want, change in cases.items():
+            with self.subTest(want=want):
+                self.assertIn(want, self.errors(change))
+        self.assertEqual(self.errors(lambda d: d.update(prewarm=["notes", "users_idx"])), "")
+
     def test_sweep_point_may_change_a_worker_key(self):
         point = {"id": "p1", "connections": 8, "knobs": {"GOMAXPROCS": "4"}}
         self.assertEqual(self.errors(lambda d: d.update(sweep={"1": [point], "2": []})), "")

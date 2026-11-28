@@ -81,6 +81,20 @@ class ReportBoundaryTest(unittest.TestCase):
         self.assertIn("placement", text)
         self.assertIn("rerun_repeat", text)
 
+    def test_f20_a_sweep_that_did_not_run_makes_no_latency_claim(self):
+        cases = {"failed (container start)": "failed (container start)",
+                 "not run (no W2 saturation)": "not run (no W2 saturation)",
+                 "stopped": "failed: stopped"}
+        for status, want in cases.items():
+            with self.subTest(status=status):
+                got = fwreport._sustainable({"sustainable": {"status": status, "result": None}}, "W2")
+                self.assertEqual(got, want)
+                self.assertNotIn("no passing step", got)
+        ran = {"status": "run", "result": {"rate": None}}
+        self.assertEqual(fwreport._sustainable({"sustainable": ran}, "W2"), "n/a (no passing step) one run")
+        self.assertEqual(fwreport._sustainable({"sustainable": {"status": "run", "result": {"rate": 1200}}}, "W2"),
+                         "1,200 one run")
+
     def test_unverified_and_missing_data(self):
         res = make_result(True)
         res["frameworks"]["spinup"]["descriptor"]["body"]["verified"] = False

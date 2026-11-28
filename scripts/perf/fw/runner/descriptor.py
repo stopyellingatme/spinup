@@ -24,6 +24,7 @@ DESCRIPTORS = HERE / "descriptors"
 
 SCHEMA = 1
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
+TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")  # the same rule as pgops._NAME
 FAMILIES = ("go", "ruby", "php", "python", "beam", "js", "rust")  # the families of ADR 0042 section 12.9
 WORKLOADS = ("W1", "W2", "W3")
 DATA_PATHS = ("idiomatic", "raw_sql")
@@ -145,6 +146,8 @@ def _knob_errors(where, knobs, env, workers, allow_workers):
         return [f"{where} is not an object"]
     errors = []
     for key in sorted(knobs):
+        if not isinstance(knobs[key], str):  # F28: env() sends the value as it is
+            errors.append(f"{where}.{key} is {knobs[key]!r}, and a knob value must be a text")
         if key in env:
             errors.append(f"{where} sets {key}, and env sets it too")
         if not allow_workers and any(key in (workers.get(c) or {}) for c in CORES):
@@ -190,6 +193,10 @@ def validate(d):
     for key in ("cmd", "migrate", "prewarm", "labels"):
         if not isinstance(d[key], list) or not all(isinstance(x, str) for x in d[key]):
             errors.append(f"{key} must be a list of texts")
+    if isinstance(d["prewarm"], list):  # F28: R1 puts each name in SQL, so each name is a plain identifier
+        bad = [x for x in d["prewarm"] if isinstance(x, str) and not TABLE_RE.match(x)]
+        if bad:
+            errors.append(f"prewarm {bad!r} must be table names that match {TABLE_RE.pattern}")
     env = d["env"]
     if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
         errors.append("env must be an object of texts")
@@ -223,9 +230,12 @@ def validate(d):
                 if not isinstance(point, dict) or not {"id", "connections", "knobs"} <= set(point):
                     errors.append(f"{where} needs id, connections, and knobs")
                     continue
-                if point["id"] in ids:
+                if not isinstance(point["id"], str) or not ID_RE.match(point["id"]):  # F28
+                    errors.append(f"{where}.id {point['id']!r} does not match {ID_RE.pattern}")
+                elif point["id"] in ids:
                     errors.append(f"{where} repeats the id {point['id']!r}")
-                ids.add(point["id"])
+                else:
+                    ids.add(point["id"])
                 pc = point["connections"]
                 if not isinstance(pc, int) or not 1 <= pc <= MAX_CONNECTIONS:
                     errors.append(f"{where}.connections {pc!r} must be from 1 to {MAX_CONNECTIONS}")

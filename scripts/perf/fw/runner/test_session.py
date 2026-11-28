@@ -144,6 +144,98 @@ class BusyTest(unittest.TestCase):
             self.assertTrue(lock_free(Path(tmp) / "work" / "runner.lock"))
 
 
+class EarlyFailureTest(unittest.TestCase):
+    """F2, F5: an error or a signal before the busy check removes no container of another session."""
+
+    def other_session(self, st):
+        for name in ("fwbench-calib-4", "fwbench-pg"):
+            st["containers"][name] = {"running": True, "image": "postgres"}
+
+    def test_a_failed_preflight_leaves_the_containers_of_another_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, st = make(tmp)
+            self.other_session(st)
+            del st["images"][tools.IMAGE]  # the preflight fails: no tools image
+            rc, g = run_guarded(s)
+            self.assertIsInstance(rc, HarnessError)
+            self.assertFalse(g.armed)
+            self.assertIn("fwbench-calib-4", st["containers"])
+            self.assertIn("fwbench-pg", st["containers"])
+            self.assertFalse([c for c in st["calls"] if c[:2] == ["rm", "-f"] and "fwbench-pg" in c])
+            self.assertNotIn("fwbench-elf-fakeapp", st["containers"])
+
+    def test_a_signal_in_the_build_leaves_the_containers_of_another_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, st = make(tmp)
+            self.other_session(st)
+            orig = s.build
+
+            def build():
+                orig()
+                raise guard.Stop(signal.SIGINT)
+
+            s.build = build
+            rc, g = run_guarded(s)
+            self.assertEqual(rc, 128 + signal.SIGINT)
+            self.assertIn("fwbench-calib-4", st["containers"])
+            self.assertIn("fwbench-pg", st["containers"])
+
+    def test_a_signal_in_the_binary_copy_removes_the_copy_container(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, st = make(tmp)
+            orig = s.docker
+
+            class Docker:
+                argv = orig.argv
+
+                def __call__(self, *args, **kw):
+                    # the signal comes in the 'docker rm' of the finally block, after the create
+                    if args[:1] == ("rm",) and "fwbench-elf-fakeapp" in st["containers"]:
+                        raise guard.Stop(signal.SIGTERM)
+                    return orig(*args, **kw)
+
+                def __getattr__(self, name):
+                    return getattr(orig, name)
+
+            s.docker = Docker()
+            rc, g = run_guarded(s)
+            self.assertEqual(rc, 128 + signal.SIGTERM)
+            self.assertFalse(g.armed)
+            self.assertEqual(st["containers"], {})
+
+
+class CliTest(unittest.TestCase):
+    """F12, F23: the sweep takes --reference-expect, and a file error ends with a Try line."""
+
+    def test_the_sweep_takes_reference_expect(self):
+        from fw.runner import fwbench
+        a = fwbench.parser().parse_args(["sweep", "--framework", "fakeapp", "--reference-expect", "/x/expect.txt"])
+        self.assertEqual(a.reference_expect, "/x/expect.txt")
+
+    def test_a_file_error_ends_with_a_try_line(self):
+        import contextlib
+        import io
+        from unittest import mock
+        from fw.runner import fwbench
+        err = io.StringIO()
+        with mock.patch.object(fwbench, "cmd_plan", side_effect=PermissionError(13, "Permission denied", "/x/out.json")), \
+                mock.patch.object(fwbench.os, "nice"), contextlib.redirect_stderr(err):
+            rc = fwbench.main(["plan", "--seed", "ab"])
+        self.assertEqual(rc, 1)
+        self.assertIn("Permission denied", err.getvalue())
+        self.assertIn("\nTry: ", err.getvalue())
+
+    def test_a_missing_reference_expect_file_fails_before_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, st = make(tmp)
+            s.a.reference_expect = str(Path(tmp) / "missing.txt")
+            with self.assertRaises(HarnessError) as ctx:
+                s.init()
+            self.assertIn("--reference-expect", str(ctx.exception))
+            self.assertIn("Try:", str(ctx.exception))
+            self.assertFalse([c for c in st["calls"] if c[:1] == ["build"]])
+
+
 class StrictSessionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import lib
 from fw.runner import fakes, spinupimg
 
 REPO = Path(__file__).resolve().parents[4]
@@ -12,19 +13,28 @@ LINE = "\tsessionCacheMaxBytes   = 1024\n"
 
 
 class FakeRun:
-    """lib.run with a fixed exit code for go test."""
+    """lib.run with a fixed exit code for go test and for the overlay go build.
 
-    def __init__(self, test_rc=0):
+    As lib.run does, a non-zero exit raises lib.Failure when check is true (F15).
+    """
+
+    def __init__(self, test_rc=0, overlay_build_rc=0):
         self.test_rc = test_rc
+        self.overlay_build_rc = overlay_build_rc
         self.calls = []
 
     def __call__(self, argv, cwd=None, env=None, capture=False, check=True, timeout=None):
         self.calls.append((list(argv), cwd, dict(env or {})))
+        rc, out = 0, "go version go1.27.2 darwin/arm64\n"
         if argv[:2] == ["git", "-C"]:
-            return 0, "0123456789abcdef\n" if "rev-parse" in argv else "", ""
-        if argv[:2] == ["go", "test"]:
-            return self.test_rc, "--- FAIL: TestFwbenchCacheOff\n" if self.test_rc else "ok\n", ""
-        return 0, "go version go1.27.2 darwin/arm64\n", ""
+            rc, out = 0, "0123456789abcdef\n" if "rev-parse" in argv else ""
+        elif argv[:2] == ["go", "test"]:
+            rc, out = self.test_rc, "--- FAIL: TestFwbenchCacheOff\n" if self.test_rc else "ok\n"
+        elif argv[:2] == ["go", "build"] and "-overlay" in argv:
+            rc, out = self.overlay_build_rc, ""
+        if check and rc != 0:
+            raise lib.Failure(f"{' '.join(argv)} exited with code {rc}")
+        return rc, out, ""
 
 
 class PatchTest(unittest.TestCase):
@@ -124,6 +134,54 @@ class CacheOffTest(unittest.TestCase):
         self.assertIn("fwbench.cacheoff_proof=passed", seen["labels"])
         wants = [c[2]["FWBENCH_WANT_ENTRIES"] for c in run.calls if c[0][:2] == ["go", "test"]]
         self.assertEqual(wants, ["1", "0"])
+
+    def test_a_failed_overlay_build_refuses_the_variant(self):
+        # F15: lib.run raises lib.Failure. The session goes on without the variant.
+        b = self.builder(FakeRun(overlay_build_rc=2))
+        off = b.build(cacheoff=True)["spinup_cacheoff"]
+        self.assertIsNone(off["tag"])
+        self.assertEqual(off["status"], "not built")
+        self.assertEqual(off["check"], "build")
+        self.assertIn("exited with code 2", off["detail"])
+        self.assertFalse(off["proof"]["passed"])
+
+    def test_a_failed_docker_build_refuses_the_variant(self):
+        b = self.builder(FakeRun())
+
+        def image(env, img, tag, overlay, labels=()):
+            raise spinupimg.HarnessError("docker build failed", "no space left on device", "free some disk")
+
+        b._image = image
+        off = b.build(cacheoff=True)["spinup_cacheoff"]
+        self.assertIsNone(off["tag"])
+        self.assertEqual(off["check"], "build")
+
+
+class CacheMissTest(unittest.TestCase):
+    """F27: a cache miss removes the old app of the key, so a pruned image or a stopped build rebuilds."""
+
+    def test_a_cache_miss_removes_the_old_generated_app(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seen = {}
+
+            def gen_app(shim, gen, modules, api_only):
+                seen["stale"] = (gen / "app" / "stale.go").exists()
+                seen["old_img"] = (gen.parent / "img" / "api").exists()
+                (gen / "app").mkdir(parents=True)
+
+            b = spinupimg.Builder(Path(tmp) / "repo", Path(tmp) / "work", fakes.FakeDocker(), run=FakeRun(),
+                                  out=lambda *_: None, gen_app=gen_app, resources={})
+            b.key = "0123456789ab"
+            for rel in ("gen/app/stale.go", "img/api"):
+                (b.dir / rel).parent.mkdir(parents=True, exist_ok=True)
+                (b.dir / rel).write_text("old\n")
+            (b.dir / "spinup.json").write_text("{}")
+            b._image = lambda env, img, tag, overlay, labels=(): {"tag": tag, "id": "sha256:1", "binary_sha256": "e" * 64}
+            rec = b._cacheon({"GOFLAGS": "-p=2"})
+            self.assertEqual(seen, {"stale": False, "old_img": False})
+            self.assertEqual(rec["tag"], "fwbench-spinup:0123456789ab")
+            self.assertTrue((b.dir / "done").exists())
+            self.assertEqual(json.loads((b.dir / "spinup.json").read_text())["id"], "sha256:1")
 
 
 if __name__ == "__main__":

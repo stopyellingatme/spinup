@@ -16,7 +16,7 @@ import lib
 from fw.harness import fwlib
 from fw.harness.fwlib import APP, DATA_MOUNT, LG, NET, PG, PROBE, HarnessError
 from fw.runner import descriptor as dsc
-from fw.runner import pgops, result, rules, window
+from fw.runner import pgops, result, rules, stats, window
 from fw.runner.guard import SessionStopped
 
 RUN_DB = pgops.RUN_DB
@@ -29,6 +29,16 @@ MEMORY_LIMIT = "2g"
 # About 50 s after the PostgreSQL start, autovacuum analyzes template1 (about 362 KB of WAL and CPU
 # work, measured with pg_walinspect). No measured window starts earlier than this after the start.
 PG_SETTLE_S = 90
+# PostgreSQL 15 and later: an idle backend publishes its pending counters (transactions, WAL) up to
+# PGSTAT_IDLE_INTERVAL (10 s) after its last query. W9 waits longer, so the reads after a window see
+# the last second of the load (F14).
+STATS_SETTLE_S = 11
+# The failure of an R1 idle wait that timed out (design section 4.3: a noise failure).
+IDLE_FAILURE = {"check": "gate", "class": "noise"}
+# The classes that rerun a step of a sustainable sweep in strict mode (main loop ruling).
+STEP_RERUN_CLASSES = ("noise", "harness", "window")
+# The classes whose rerun is a rerun of the whole repeat. Their budget is the repeat key (F18).
+REPEAT_CLASSES = ("noise", "memory", "app")
 
 
 def spawn(docker, args):
@@ -71,6 +81,7 @@ class Protocol:
         self.descs = {}
         self.stopped = set()  # frameworks that stopped (no more rounds)
         self.expect_ref = None  # the reference expect file in /fwdata, or None
+        self.last_load_s = None  # the end of the last warm-up, for stats_settle (F14)
 
     # small helpers
 
@@ -153,6 +164,32 @@ class Protocol:
             if self.clock.time() - t0 >= IDLE_WAIT_S:
                 return {"prewarmed": prewarmed, "idle_wait_s": round(self.clock.time() - t0, 1), "timed_out": True}
             self.sleep(2)
+
+    def checked_restore(self, d, cores, phase):
+        """R1 for a container start outside the repeats (the sweep, the start series, W3).
+
+        A timeout is a noise failure. In strict mode it reruns R1 through the RetryBook, and the
+        session stops after the limit. In quick mode the record keeps its mark. The record holds the
+        dropped attempts, so the refusals see every timeout.
+        """
+        key = (d["id"], cores, phase, "restore")
+        dropped = []
+        while True:
+            rec = self.restore(d)
+            if not rec["timed_out"]:
+                break
+            rec["gate"] = {"timed_out": True}
+            self.event("idle", f"{d['id']} c{cores} {phase}: PostgreSQL was not idle after {IDLE_WAIT_S} s")
+            action = self.book.on_failure(key, IDLE_FAILURE, self.p.strict)
+            rec["action"] = action
+            if action == "stop_session":
+                raise SessionStopped(f"{d['id']} c{cores} {phase}: PostgreSQL was not idle after {self.book.limit} reruns",
+                                     "find the process that keeps PostgreSQL busy, then run the session again")
+            if not action.startswith("rerun"):
+                break
+            dropped.append(rec)
+        rec["dropped"] = dropped
+        return rec
 
     def start(self, d, cpus, env, memory=MEMORY_LIMIT):
         """R3: drops the caches, starts the probe and the app. Returns the container record."""
@@ -254,6 +291,7 @@ class Protocol:
                     self.event("warmup", f"{d['id']}: {err.what}")
                     self.topo.restart_lg(self.layout)
                     chunks.append(0.0)
+        self.last_load_s = self.clock.time()
         return {"chunks_rps": chunks, "seconds": len(chunks) * self.p.warmup_chunk_s, "status": state}
 
     def image(self, d):
@@ -297,6 +335,23 @@ class Protocol:
         self.sleep(wait)
         return round(wait, 1)
 
+    def stats_settle(self):
+        """Waits until STATS_SETTLE_S have passed since the last warm-up load. Returns the wait.
+
+        The counters of the warm-up tail must be in the reads before the window (W4), else the
+        window gets them (F14). In strict mode the load gate and the burn check take longer, so
+        the wait is 0.
+        """
+        last = self.last_load_s
+        if last is None:
+            return 0.0
+        wait = STATS_SETTLE_S - (self.clock.time() - last)
+        self.last_load_s = None
+        if wait <= 0:
+            return 0.0
+        self.sleep(wait)
+        return round(wait, 1)
+
     def window(self, d, cores, cpus, w, app_id, cookie, expect, attempt, conformance_writes):
         """W1 to W13 of one window. Returns the window record of window.build."""
         p = self.p
@@ -311,6 +366,7 @@ class Protocol:
         burn = self.topo.burn_check(cpus, p.burn_s)  # W3
         off_b, ms_b = self.topo.window_calibration(self.layout, p.calib_window_runs)
         ids = {"app": app_id, "pg": self.cid(PG), "lg": self.cid(LG)}
+        gate["stats_settle_s"] = self.stats_settle()
         before = self.pg.before(RUN_DB, window.parse_pid_stat)  # W4
         noise = self.noise_factory(self.sample).start()  # W5
         if self.guard is not None:
@@ -332,7 +388,7 @@ class Protocol:
             self.guard.noise = None
         if lg is None:
             self.topo.restart_lg(self.layout)
-        self.sleep(1.5)  # W9
+        self.sleep(STATS_SETTLE_S)  # W9
         after, runner_xacts = self.pg.after(RUN_DB, pgops.MONITOR_ROLE, d["_mapping"].get("app_role"), ticks)
         samples = self.topo.monitor_samples(tail=int(length) + 40)  # W10
         off_a, ms_a = self.topo.window_calibration(self.layout, p.calib_window_runs)  # W11
@@ -362,9 +418,27 @@ class Protocol:
         if point is not None:
             rep["point"] = point.get("id")
         rep["restore"] = self.restore(d)  # R1
-        if rep["restore"]["timed_out"]:
+        if rep["restore"]["timed_out"]:  # a noise failure (design section 4.3, F24)
             rep["restore"]["gate"] = {"timed_out": True}
             self.event("idle", f"{fid} c{cores} {phase} r{index}: PostgreSQL was not idle after {IDLE_WAIT_S} s")
+            action = self.book.on_failure(key, IDLE_FAILURE, p.strict)
+            rep["restore"]["action"] = action
+            if action == "stop_session":
+                result.add_dropped(self.res, fid, cores, {"phase": phase, "index": index, "attempt": attempt,
+                                                          "failure": dict(IDLE_FAILURE), "action": action,
+                                                          "restore": rep["restore"]})
+                self.res["retry_book"] = self.book.to_json()
+                self.write()
+                raise SessionStopped(f"{fid} c{cores} {phase} r{index}: PostgreSQL was not idle after "
+                                     f"{self.book.limit} reruns", "find the process that keeps PostgreSQL busy, then run the session again")
+            if action == "rerun_repeat":
+                result.add_dropped(self.res, fid, cores, {"phase": phase, "index": index, "attempt": attempt,
+                                                          "failure": dict(IDLE_FAILURE), "action": action,
+                                                          "restore": rep["restore"]})
+                self.res["retry_book"] = self.book.to_json()
+                self.write()
+                self.last_repeat = rep
+                return "rerun_repeat"
         cpus = rules.app_cpus(self.layout.app, cores, index)  # R2
         rep["app_cpus"], rep["placement"] = list(cpus), rules.placement_name(self.layout.app, cpus)
         env = self.app_env(d, cores, point=point)
@@ -415,8 +489,11 @@ class Protocol:
         st = self.container_state()  # R8
         rep["container"].update(oom_killed=st["oom_killed"], exit_code=st["exit_code"])
         peaks = [m for m in (idle, warm) if m]
-        rep["memory"] = {"idle": pick(idle), "warm": pick(warm),
-                         "peak": max((m["peak"] for m in peaks if m.get("peak") is not None), default=None),
+        # The peak covers the idle and warm samples and every kept window of the repeat (F21).
+        values = [m["peak"] for m in peaks if m.get("peak") is not None]
+        values += [w["facts"]["mem_peak"] for w in rep["windows"]
+                   if w.get("status") == "kept" and w.get("facts", {}).get("mem_peak") is not None]
+        rep["memory"] = {"idle": pick(idle), "warm": pick(warm), "peak": max(values, default=None),
                          "peak_source": next((m["peak_source"] for m in peaks if m.get("peak_source")), None)}
         rep["log_tail"] = self.topo.stop_app()
         if status == "ok" and record:
@@ -453,7 +530,10 @@ class Protocol:
             attempt = 0
             while True:
                 rec = self.window(d, cores, cpus, w, c["id"], cookie, expect, attempt, writes)
-                action = self.book.on_failure(key + (w["name"],), rec["failure"], p.strict)
+                # A rerun of the repeat counts on the repeat key, a rerun of the window on the window key.
+                cls = (rec["failure"] or {}).get("class")
+                book_key = key if cls in REPEAT_CLASSES else key + (w["name"],)
+                action = self.book.on_failure(book_key, rec["failure"], p.strict)
                 rec["action"] = action
                 if action in ("keep",) or action.startswith("keep_with_label:"):
                     if action.startswith("keep_with_label:"):
@@ -499,59 +579,114 @@ class Protocol:
 
     # one container start for a series of steps (the sustainable sweep, W3 run b)
 
-    def prepared(self, d, cores, index, memory=MEMORY_LIMIT, point=None):
-        """R1 to R6 without windows. Returns (cpus, container, cookie, expect, writes) or None on a failure."""
-        self.restore(d)
+    def prepared(self, d, cores, index, memory=MEMORY_LIMIT, point=None, phase="sustain"):
+        """R1 to R6 without windows. Returns a dict, or None on a failure (then self.last_prepared)."""
+        ready = {"restore": self.checked_restore(d, cores, phase)}
+        self.last_prepared = ready
         cpus = rules.app_cpus(self.layout.app, cores, index)
         try:
             c = self.start(d, cpus, self.app_env(d, cores, point=point), memory=memory)
         except HarnessError as err:
             self.topo.stop_app()
             self.event("app", f"{d['id']} c{cores}: the app did not start: {err.what}")
+            ready["error"] = f"the app did not start: {err.what}"
             return None
         if c["first_200_ns"] is None:
             self.topo.stop_app()
             self.event("app", f"{d['id']} c{cores}: no 200 on the health path")
+            ready["error"] = "no 200 on the health path"
             return None
         passed, conf_rec, _conf, expect = self.conformance(d, cores, "extra", index, 0)
         if not passed:
             self.topo.stop_app()
             self.event("conformance", f"{d['id']} c{cores}: {conf_rec['error']}")
+            ready["error"] = f"conformance: {conf_rec['error']}"
             return None
-        self.cooldown()
+        ready["cooldown"] = self.cooldown()
         cookie = f"{DATA_MOUNT}/{self.seed_id(d)}/cookies.txt"
-        self.warmup(d, cookie, expect)
-        return cpus, c, cookie, expect, conf_rec["flags"]["writes_each_request"]
+        ready["warmup"] = self.warmup(d, cookie, expect)
+        ready.update(cpus=cpus, container=c, cookie=cookie, expect=expect,
+                     writes=conf_rec["flags"]["writes_each_request"])
+        return ready
 
-    def sustain(self, d, cores, own_w2):
-        """S13: the steps of rules.sweep_steps in one container start. Stops at the first failed step."""
-        steps = []
+    def sustain(self, d, cores, own_w2, point=None):
+        """S13: the steps of rules.sweep_steps in one container start (ADR 0042 14.11).
+
+        The latency rule alone judges a step: p99 under 100 ms, zero errors, and no overload. A
+        noise, harness, or window failure goes through the RetryBook with the key of the step. In
+        strict mode the step runs again in the same container, and the session stops after the
+        limit. In quick mode the step keeps its mark, and the sweep goes on. Each step holds its
+        full window record and its dropped attempts, so the refusals see every gate and noise mark.
+        """
         if not own_w2:
             return {"status": "not run (no W2 saturation)", "steps": [], "result": None}
-        ready = self.prepared(d, cores, 0)
+        phase = "sustain" if point is None else f"sweep:{point['id']}"
+        rec_out = {"status": "run", "steps": [], "result": None, "point": point and point["id"]}
+        self.last_sustain = rec_out
+        ready = self.prepared(d, cores, 0, point=point, phase=phase)
         if ready is None:
-            return {"status": "failed (container start)", "steps": [], "result": None}
-        cpus, c, cookie, expect, writes = ready
-        for i, step in enumerate(rules.sweep_steps(own_w2, self.p)):
-            w = {"name": f"sustain_{step['pct']}", "workload": "W2", "mode": "open", "rate_name": None,
-                 "target_rate": step["rate"], "capped": False, "length_s": self.p.sweep_window_s}
-            rec = self.window(d, cores, cpus, w, c["id"], cookie, expect, 0, writes)
-            lg = rec.get("lg")
-            passed = rules.step_passes(lg) and rec["failure"] is None
-            steps.append({"pct": step["pct"], "rate": step["rate"], "p99_ms": (lg or {}).get("latency_ms", {}).get("p99"),
-                          "errors": (lg or {}).get("errors"), "overload": (lg or {}).get("overload"), "passed": passed,
-                          "failure": rec["failure"]})
-            self.write()
-            if not passed:
-                break
-            if i < len(rules.sweep_steps(own_w2, self.p)) - 1:
-                self.sleep(self.p.pause_s)
-        self.topo.stop_app()
-        return {"status": "run", "steps": steps, "result": rules.sustainable(steps)}
+            rec_out.update(status="failed (container start)", restore=self.last_prepared.get("restore"),
+                           reason=self.last_prepared.get("error"))
+            return rec_out
+        rec_out.update(restore=ready["restore"], cooldown=ready["cooldown"], warmup=ready["warmup"])
+        cpus, c = ready["cpus"], ready["container"]
+        steps = rec_out["steps"]
+        plan = rules.sweep_steps(own_w2, self.p)
+        try:
+            for i, step in enumerate(plan):
+                w = {"name": f"sustain_{step['pct']}", "workload": "W2", "mode": "open", "rate_name": None,
+                     "target_rate": step["rate"], "capped": False, "length_s": self.p.sweep_window_s}
+                key = (d["id"], cores, phase, step["pct"])
+                dropped, attempt = [], 0
+                while True:
+                    rec = self.window(d, cores, cpus, w, c["id"], ready["cookie"], ready["expect"], attempt, ready["writes"])
+                    failure = rec["failure"]
+                    action = "keep"
+                    if failure is not None and failure["class"] in STEP_RERUN_CLASSES:
+                        action = self.book.on_failure(key, failure, self.p.strict)
+                    rec["action"] = action
+                    if action.startswith("rerun") or action == "stop_session":
+                        rec["status"] = "dropped"
+                        dropped.append(rec)
+                        self.res["retry_book"] = self.book.to_json()
+                        if action == "stop_session":
+                            steps.append(step_record(step, rec, False, dropped))
+                            raise SessionStopped(f"{d['id']} c{cores} {w['name']}: {failure['check']} failed "
+                                                 f"after {self.book.limit} reruns ({failure['class']})")
+                        if failure["class"] == "harness":
+                            self.topo.restart_lg(self.layout)
+                        attempt += 1
+                        self.write()
+                        continue
+                    if action.startswith("keep_with_label:"):
+                        label = action.split(":", 1)[1]
+                        rec["labels"] = [x for x in rules.LABELS if x in rec["labels"] or x == label]
+                    break
+                passed = rules.step_passes(rec.get("lg"))
+                steps.append(step_record(step, rec, passed, dropped))
+                self.write()
+                if not passed:
+                    break
+                if i < len(plan) - 1:
+                    self.sleep(self.p.pause_s)
+        finally:
+            rec_out["result"] = rules.sustainable(steps)
+            self.topo.stop_app()
+        self.res["retry_book"] = self.book.to_json()
+        return rec_out
 
     def starts(self, d, cores):
-        """S14: 1 warm-up start and the samples of the start time. Returns (samples_ms, warmup_ms)."""
-        self.restore(d)
+        """S14: a load gate, 1 warm-up start, and the samples of the start time. Returns the record."""
+        rec = {"restore": self.checked_restore(d, cores, "starts")}
+        gate = {"waited_s": 0.0, "timed_out": False, "foreign": []}
+        try:  # design S14: the series starts after a load gate (F17)
+            gate["waited_s"] = round(fwlib.load_gate(self.sample, self.clock.monotonic, self.clock.sleep,
+                                                     quiet=self.p.gate_quiet_s, timeout=self.p.gate_timeout_s), 1)
+        except HarnessError:
+            gate["timed_out"] = True
+            self.event("gate", f"{d['id']} c{cores}: the load gate before the start series timed out")
+        gate["foreign"] = foreign(self.topo.running(), self.allow)
+        rec["gate"] = gate
         cpus = rules.app_cpus(self.layout.app, cores, 0)
         times = []
         for _ in range(self.p.start_warmups + self.p.start_samples):
@@ -563,13 +698,17 @@ class Protocol:
             self.topo.stop_app()
             times.append(c["start_ms"])
         warm = times[:self.p.start_warmups]
-        samples = [t for t in times[self.p.start_warmups:] if t is not None]
-        return samples, (warm[0] if warm else None)
+        rec["samples_ms"] = [t for t in times[self.p.start_warmups:] if t is not None]
+        rec["warmup_ms"] = warm[0] if warm else None
+        return rec
 
     def w3(self, d, cores):
-        """S15: W3 run (a) and run (b) of ADR 0042 section 9.3 in one container start with 4 GiB.
+        """S15: W3 run (a) and run (b) of ADR 0042 section 9.3, with 4 GiB of memory.
 
-        Returns the record of this pair. The caller restores run_db afterward (ADR 9.3.11).
+        Run (a) runs one time, in the first container start. Run (b) has p.repeats repeats (ADR
+        14.13: 5 in strict mode). Each repeat is a new container start after a restore of run_db
+        (ADR 15.2), because each sign-in adds a session row (ADR 9.3.11). The caller restores run_db
+        afterward.
         """
         from fw.dataset import mapping as mp
 
@@ -578,17 +717,39 @@ class Protocol:
         path = self.data(d["id"]) / "w3-body.json"
         path.write_text(json.dumps(body, separators=(",", ":")))
         body_file = f"{DATA_MOUNT}/{d['id']}/w3-body.json"
-        self.restore(d)
         cpus = rules.app_cpus(self.layout.app, cores, 0)
         # W3 measures the sign-in, so the sign-in rate limit must be off as in the seed: the W3
         # container also gets the seed_env of the mapping. Else the load gets 429 answers.
         seed_env = {k: str(v) for k, v in (m.get("seed_env") or {}).items()}
-        try:
-            c = self.start(d, cpus, self.app_env(d, cores, extra=seed_env), memory=W3_MEMORY)
-        except HarnessError as err:
-            self.topo.stop_app()
-            return {"status": "failed", "reason": f"the app did not start: {err.what}"}
         url = self.url(d, m["signin"]["path"])
+        ok_status = [str(x) for x in m["signin"].get("ok_status", [200])]
+        out = {"status": "run", "app_cpus": cpus, "memory": W3_MEMORY, "seed_env": seed_env, "run_a": {},
+               "hash": d.get("hash") or {}, "restores": [], "log_tail": []}
+        repeats = []
+        for index in range(max(1, self.p.repeats)):
+            out["restores"].append(self.checked_restore(d, cores, f"w3-r{index}"))
+            try:
+                c = self.start(d, cpus, self.app_env(d, cores, extra=seed_env), memory=W3_MEMORY)
+            except HarnessError as err:
+                tail = self.topo.stop_app()
+                if not repeats:
+                    return {"status": "failed", "reason": f"the app did not start: {err.what}", "restores": out["restores"],
+                            "log_tail": tail[-10:]}
+                repeats.append({"index": index, "status": "failed", "reason": f"the app did not start: {err.what}"})
+                continue
+            if index == 0:
+                out["run_a"] = self.w3_run_a(url, m, body_file)
+            self.cooldown()
+            w = {"name": "w3_sat", "workload": "W3", "mode": "closed", "rate_name": None, "target_rate": None,
+                 "capped": False, "length_s": self.p.sat_window_s, "connections": W3_CONNECTIONS, "body_file": body_file}
+            rec = self.window(d, cores, cpus, w, c["id"], None, None, 0, True)
+            out["log_tail"] = self.topo.stop_app()[-10:]
+            repeats.append(w3_repeat(index, rec, ok_status, w["length_s"]))
+            self.write()
+        out["run_b"] = w3_summary(repeats)
+        return out
+
+    def w3_run_a(self, url, m, body_file):
         base = ["-url", url, "-method", m["signin"].get("method", "POST"), "-body-file", body_file, "-warmup", "0s"]
         run_a = {}
         try:
@@ -599,26 +760,55 @@ class Protocol:
         except HarnessError as err:
             self.topo.restart_lg(self.layout)
             run_a["error"] = err.what
-        self.cooldown()
-        w = {"name": "w3_sat", "workload": "W3", "mode": "closed", "rate_name": None, "target_rate": None,
-             "capped": False, "length_s": self.p.sat_window_s, "connections": W3_CONNECTIONS, "body_file": body_file}
-        rec = self.window(d, cores, cpus, w, c["id"], None, None, 0, True)
-        tail = self.topo.stop_app()
-        lg = rec.get("lg") or {}
-        # Count only the good sign-ins. An app that sheds load (503) answers fast, so rps alone
-        # would show the shed answers as sign-ins.
-        ok_status = [str(x) for x in m["signin"].get("ok_status", [200])]
-        counts = lg.get("status") or {}
-        ok = sum(int(counts.get(code, 0)) for code in ok_status) if counts else lg.get("requests", 0) - (lg.get("errors") or 0)
-        span = lg.get("duration_s") or w["length_s"]
-        app_cores = rec["facts"].get("app_cores")
-        return {"status": "run", "app_cpus": cpus, "memory": W3_MEMORY, "seed_env": seed_env, "run_a": run_a,
-                "run_b": {"connections": W3_CONNECTIONS, "length_s": w["length_s"],
-                          "signins_per_s": round(ok / span, 2) if ok and span else 0.0, "ok": ok,
-                          "answers_per_s": lg.get("rps"), "status": counts,
-                          "app_cpu_s_per_signin": app_cores * span / ok if app_cores is not None and ok else None,
-                          "errors": lg.get("errors"), "first_error": lg.get("first_error"), "window": rec},
-                "hash": d.get("hash") or {}, "log_tail": tail[-10:]}
+        return run_a
+
+
+def step_record(step, rec, passed, dropped):
+    lg = rec.get("lg") or {}
+    return {"pct": step["pct"], "rate": step["rate"], "p99_ms": lg.get("latency_ms", {}).get("p99"),
+            "errors": lg.get("errors"), "overload": lg.get("overload"), "passed": passed,
+            "failure": rec["failure"], "action": rec.get("action"), "window": rec, "dropped": dropped}
+
+
+def w3_repeat(index, rec, ok_status, length_s):
+    """One repeat of W3 run (b). Counts the good sign-ins and the shed answers (503) apart.
+
+    An app that sheds load (503 with Retry-After) answers fast, so rps alone would show the shed
+    answers as sign-ins. spinup sheds on purpose over its hash slots.
+    """
+    lg = rec.get("lg") or {}
+    counts = lg.get("status") or {}
+    ok = sum(int(counts.get(code, 0)) for code in ok_status) if counts else lg.get("requests", 0) - (lg.get("errors") or 0)
+    shed = int(counts.get("503", 0))
+    span = lg.get("duration_s") or length_s
+    app_cores = rec["facts"].get("app_cores")
+    return {"index": index, "status": "run", "connections": W3_CONNECTIONS, "length_s": length_s,
+            "signins_per_s": round(ok / span, 2) if ok and span else 0.0, "ok": ok,
+            "shed_503": shed, "shed_503_per_s": round(shed / span, 2) if span else None,
+            "answers_per_s": lg.get("rps"), "status_counts": counts,
+            "app_cpu_s_per_signin": app_cores * span / ok if app_cores is not None and ok else None,
+            "errors": lg.get("errors"), "first_error": lg.get("first_error"), "window": rec}
+
+
+def w3_summary(repeats):
+    """Run (b) over its repeats: the medians for the report, the summaries, and each repeat."""
+    run = [r for r in repeats if r.get("status") == "run"]
+
+    def med(key):
+        values = [r[key] for r in run if r.get(key) is not None]
+        return stats.summary(values)
+
+    out = {"connections": W3_CONNECTIONS, "repeats": repeats, "kept": len(run)}
+    for key in ("signins_per_s", "shed_503_per_s", "answers_per_s", "app_cpu_s_per_signin"):
+        summ = med(key)
+        out[key + "_summary"] = summ
+        out[key] = summ["median"] if summ else None
+    out["ok"] = sum(r["ok"] for r in run)
+    out["shed_503"] = sum(r["shed_503"] for r in run)
+    out["errors"] = sum(r.get("errors") or 0 for r in run)
+    out["first_error"] = next((r["first_error"] for r in run if r.get("first_error")), None)
+    out["length_s"] = run[0]["length_s"] if run else None
+    return out
 
 
 def foreign(names, allow):
