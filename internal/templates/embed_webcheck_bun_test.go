@@ -15,9 +15,9 @@ import (
 	"github.com/stopyellingatme/spinup/internal/testutil"
 )
 
-// TestEmbedWebCheckBun is the bun variant of TestEmbedWebCheck (ADR 0039 section 12.9). It
-// renders a bun embed app and installs, checks, and tests the web app with no Node. It needs a
-// warm bun cache, so it runs only for a unit that sets SPINUP_WEB_CHECK=1.
+// TestEmbedWebCheckBun renders a web app (ADR 0039 section 12.9) and installs, checks, and tests
+// it with bun and no Node. It needs a warm bun cache, so it runs only for a unit that sets
+// SPINUP_WEB_CHECK=1.
 func TestEmbedWebCheckBun(t *testing.T) {
 	if os.Getenv("SPINUP_WEB_CHECK") != "1" {
 		t.Skip("set SPINUP_WEB_CHECK=1 to run the offline web check")
@@ -31,10 +31,7 @@ func TestEmbedWebCheckBun(t *testing.T) {
 	modules := strings.Split(moduleList, ",")
 	packs := bunWebCheckPacks(t, modules)
 
-	answers := embedAuthAnswers(strings.Join(modules, ","), false)
-	answers["package_manager"] = "bun"
-	answers["frontend_mode"] = "embed"
-	fsys := testutil.RenderPack(t, packs, answers)
+	fsys := testutil.RenderPack(t, packs, webAppAnswers(strings.Join(modules, ",")))
 	checkEmbedRender(t, fsys)
 	webDir := filepath.Join(t.TempDir(), "web")
 	bunWebCheckWrite(t, fsys, webDir)
@@ -112,4 +109,13 @@ func bunWebCheckRun(t *testing.T, dir, bun string, env, args []string) []byte {
 		t.Fatalf("bun %s failed: %v\n%s", strings.Join(args, " "), err, webCheckTail(output))
 	}
 	return output
+}
+
+// webCheckTail returns the last 40 lines of a tool output.
+func webCheckTail(output []byte) string {
+	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
+	if len(lines) > 40 {
+		lines = lines[len(lines)-40:]
+	}
+	return strings.Join(lines, "\n")
 }

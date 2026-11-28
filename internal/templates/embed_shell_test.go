@@ -40,9 +40,17 @@ func shellEmbedGolden(t *testing.T, tree, name string) string {
 	return string(data)
 }
 
+// webAppAnswers are the answers of a web app with modules and agent guidance. They hold no
+// frontend_mode and no package_manager: the defaults are embed and bun (ADR 0041).
+func webAppAnswers(modules string) map[string]any {
+	return map[string]any{
+		"app_name": "todo", "module": "example.com/todo", "modules": modules, "agent_guidance": true, "auth_oidc": false,
+	}
+}
+
 func shellEmbedRender(t *testing.T, packs []string, modules string) fs.FS {
 	t.Helper()
-	return testutil.RenderPack(t, packs, embedAuthAnswers(modules, false))
+	return testutil.RenderPack(t, packs, webAppAnswers(modules))
 }
 
 func TestEmbedShell(t *testing.T) {
@@ -134,10 +142,10 @@ func TestEmbedShell(t *testing.T) {
 
 	t.Run("plain-golden-bytes", func(t *testing.T) {
 		t.Parallel()
-		all := testutil.RenderPack(t, []string{"base", "api", "web", "deploy"}, map[string]any{"app_name": "todo", "module": "example.com/todo", "frontend_mode": "embed"})
+		all := testutil.RenderPack(t, []string{"base", "api", "web", "deploy"}, map[string]any{"app_name": "todo", "module": "example.com/todo"})
 		const name = "web/vite.config.js"
-		if shellEmbedRead(t, all, name) != shellEmbedGolden(t, "web-embed", name) {
-			t.Errorf("%s differs from the web-embed golden tree", name)
+		if shellEmbedRead(t, all, name) != shellEmbedGolden(t, "web", name) {
+			t.Errorf("%s differs from the web golden tree", name)
 		}
 	})
 }

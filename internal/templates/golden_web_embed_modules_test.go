@@ -40,7 +40,7 @@ func TestGoldenWebEmbedModules(t *testing.T) {
 		t.Skipf("golden tree %s is created by the main loop", name)
 	}
 	render := func() (fs.FS, error) {
-		all := testutil.RenderPack(t, shellEmbedModulesPacks, embedAuthAnswers(shellEmbedModules, false))
+		all := shellEmbedRender(t, shellEmbedModulesPacks, shellEmbedModules)
 		checkEmbedRender(t, all)
 		selected := fstest.MapFS{}
 		for _, file := range embedModulesGoldenFiles {
