@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -115,8 +116,19 @@ func TestPercentiles(t *testing.T) {
 		xs = append(xs, time.Duration(i)*time.Millisecond)
 	}
 	l := percentiles(xs)
-	if l.P50 != 50 || l.P90 != 90 || l.P99 != 99 || l.P999 != 100 || l.Max != 100 || l.Mean != 50.5 {
-		t.Fatalf("percentiles = %+v", l)
+	// The histogram has a relative error of 0.1 percent or less. The mean and the maximum are exact.
+	near := func(name string, got, want float64) {
+		t.Helper()
+		if math.Abs(got-want) > want*0.001 {
+			t.Errorf("%s = %v, want %v within 0.1 percent", name, got, want)
+		}
+	}
+	near("p50", l.P50, 50)
+	near("p90", l.P90, 90)
+	near("p99", l.P99, 99)
+	near("p999", l.P999, 100)
+	if l.Max != 100 || l.Mean != 50.5 {
+		t.Fatalf("percentiles = %+v, want max 100 and mean 50.5", l)
 	}
 	if got := percentiles(nil); got != (Latency{}) {
 		t.Fatalf("percentiles(nil) = %+v, want zero", got)
