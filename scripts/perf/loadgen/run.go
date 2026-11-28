@@ -17,6 +17,7 @@ const (
 	overloadSecs   = 5     // the backlog limit in seconds of the rate
 	defaultPoolMin = 64
 	defaultPoolMax = 512
+	capHold        = time.Second // the pool must stay at its cap with waiting requests this long
 )
 
 // worker is the state of one worker goroutine.
@@ -306,6 +307,7 @@ func runOpen(ctx context.Context, cfg Config, factory senderFactory, rec *record
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	var next int64
+	var capSince time.Time // when the pool began to stay at its cap with waiting requests
 dispatch:
 	for next < total && ictx.Err() == nil {
 		due := schedule(next)
@@ -340,13 +342,21 @@ dispatch:
 		// that did not read the queue yet do not count, so a burst does not grow the pool.
 		if queued := len(jobs); queued > 0 && int(busy.Load()) >= poolSize {
 			if poolSize >= cfg.PoolMax {
-				stop(fmt.Sprintf("the pool is at its cap of %d workers, and %d requests wait", cfg.PoolMax, queued))
-				if !cfg.KeepGoing {
-					break
+				// A short pause does not count. The pool must stay at its cap for capHold.
+				if capSince.IsZero() {
+					capSince = now
+				}
+				if now.Sub(capSince) >= capHold {
+					stop(fmt.Sprintf("the pool is at its cap of %d workers, and %d requests wait", cfg.PoolMax, queued))
+					if !cfg.KeepGoing {
+						break
+					}
 				}
 			} else {
 				spawn(min(queued, cfg.PoolMax-poolSize))
 			}
+		} else {
+			capSince = time.Time{}
 		}
 	}
 	if o.overload && !cfg.KeepGoing {
@@ -417,7 +427,7 @@ func summarize(cfg Config, rec *recorder, op openOutcome, elapsed time.Duration,
 	}
 	res.P999Reliable = res.Samples >= minP999Samples
 	if open && !res.P999Reliable {
-		res.Latency.P999, res.Service.P999 = 0, 0
+		res.Latency.P999, res.Service.P999, res.TTFB.P999, res.Jitter.P999 = 0, 0, 0, 0
 	}
 
 	res.Conns = ConnResult{Dials: after.dials - before.dials, PeakOpen: after.peakOpen,
