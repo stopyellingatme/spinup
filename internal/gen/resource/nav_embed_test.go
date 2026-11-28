@@ -77,3 +77,44 @@ func TestPlanNavEmpty(t *testing.T) {
 		}
 	}
 }
+
+// TestPlanNavKeepsFormerNodeResource keeps a resource of a former Node app in the
+// rebuilt navigation: the route has +page.svelte, schema.ts, and fields.svelte and no
+// form.ts (ADR 0041). The sign-in pages (schema.ts and no fields.svelte) stay out.
+func TestPlanNavKeepsFormerNodeResource(t *testing.T) {
+	t.Parallel()
+	root := embedAuthApp(t)
+	write(t, root, map[string]string{
+		"web/src/routes/projects/+page.svelte":  "<h1 />\n",
+		"web/src/routes/projects/schema.ts":     "export {};\n",
+		"web/src/routes/projects/fields.svelte": "<div />\n",
+		"web/src/routes/login/+page.svelte":     "<h1 />\n",
+		"web/src/routes/login/schema.ts":        "export {};\n",
+		"web/src/routes/reset/+page.svelte":     "<h1 />\n",
+		"web/src/routes/reset/schema.ts":        "export {};\n",
+		// fields.svelte with no schema.ts and no form.ts is not a resource.
+		"web/src/routes/about/+page.svelte":  "<h1 />\n",
+		"web/src/routes/about/fields.svelte": "<div />\n",
+	})
+	plan := vfs.Plan{Files: []vfs.File{
+		{Path: "web/src/routes/tags/+page.svelte", Data: []byte("<h1 />\n"), Class: string(manifest.Scaffold)},
+		{Path: "web/src/routes/tags/form.ts", Data: []byte("export {};\n"), Class: string(manifest.Scaffold)},
+	}}
+	got, err := PlanNav(root, plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, _ := got.Get(navPath)
+	want := "export const nav: NavItem[] = [\n" +
+		"\t{ href: '/projects', label: 'Projects' },\n" +
+		"\t{ href: '/tags', label: 'Tags' },\n" +
+		"];\nexport const home: string = '/projects';\n"
+	if !strings.HasSuffix(string(nav.Data), want) {
+		t.Fatalf("navigation =\n%s\nwant suffix:\n%s", nav.Data, want)
+	}
+	for _, route := range []string{"login", "register", "account", "reset", "about"} {
+		if strings.Contains(string(nav.Data), "'/"+route+"'") {
+			t.Errorf("navigation lists /%s", route)
+		}
+	}
+}

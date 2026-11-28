@@ -6,12 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stopyellingatme/spinup/internal/maintain"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/project"
 )
 
 // TestUpgradeServicesHaveNoWeb checks that the upgrade names no web service, also for an app
-// with the web pack. The api serves the SPA, and the Compose has no web (ADR 0041 §9).
+// with the web pack. The api serves the SPA, and the Compose has no web (ADR 0041 §9). The
+// plan names web only in the guard step of RefuseWebRelease.
 func TestUpgradeServicesHaveNoWeb(t *testing.T) {
 	t.Parallel()
 	for _, web := range []bool{false, true} {
@@ -34,7 +36,9 @@ func TestUpgradeServicesHaveNoWeb(t *testing.T) {
 				t.Fatalf("serviceText = %q, want api", got)
 			}
 			u.plan()
-			if !strings.Contains(out.String(), "Plan: Stop api of both colors") || strings.Contains(out.String(), "web") {
+			// The only web line is the guard that refuses a release from before ADR 0041.
+			guard := "Plan: " + maintain.WebReleaseStep + "\n"
+			if !strings.Contains(out.String(), guard) || !strings.Contains(out.String(), "Plan: Stop api of both colors") || strings.Contains(strings.Replace(out.String(), guard, "", 1), "web") {
 				t.Fatalf("plan:\n%s", out.String())
 			}
 		})

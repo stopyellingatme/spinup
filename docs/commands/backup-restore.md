@@ -85,6 +85,7 @@ $ spinup backup restore --env staging --into in-place --plan
 Plan: Check --i-know, protected confirmation, and maintenance window
 Plan: Take the deploy lock
 Plan: Resolve and check the restore target
+Plan: Read the live release and stop if it has a web container (Try: run spinup deploy first)
 Plan: Take a safety backup
 ...
 Plan: Release the deploy lock
@@ -120,16 +121,34 @@ What the command does, in order:
 
 1. It takes the deploy lock. If another deploy holds it, the command exits with code 5.
 2. It checks that the restore target exists.
-3. It takes a full safety backup, so you can undo the restore. For pgBackRest, this backup keeps the target backup from expiring.
-4. It stops `api` and `web`, restores the database, and starts PostgreSQL.
-5. It runs the migrations of the live release, starts the live color, and runs the deploy smoke checks.
-6. It releases the lock, also after a failure.
+3. It reads the live release on the VM. If that release has a `web` container, the command stops with no change. See [A release from before the Node removal](#a-release-from-before-the-node-removal).
+4. It takes a full safety backup, so you can undo the restore. For pgBackRest, this backup keeps the target backup from expiring.
+5. It stops the app services of both colors, restores the database, and starts PostgreSQL.
+6. It runs the migrations of the live release, starts the live color, and runs the deploy smoke checks.
+7. It releases the lock, also after a failure.
 
 With `pgdump`, PostgreSQL keeps running.
 spinup restores the dump into `<db>_restore`, then swaps the database names.
 The previous database stays as `<db>_old_<label>` and uses disk space.
 After you check the app, run the printed `dropdb` command on the VM.
 Remove that database before you restore the same label again.
+
+### A release from before the Node removal
+
+After `spinup upgrade` removes Node from an app, the VM keeps the old release until the next deploy.
+That release has a `web` container, and its Caddyfile sends the pages and `/version` to it.
+This spinup cannot restart that container, so an in-place restore refuses to start:
+
+<!-- doctest: skip -->
+```console
+$ spinup backup restore --env production --into in-place --i-know
+Error: Cannot restore the live database
+  the live release 20261015T082351Z-abcdef123456 has a web container. The VM still runs a release from before the Node removal, and this spinup cannot restart its web container
+  Try: run spinup deploy first
+[exit 1]
+```
+
+Run `spinup deploy` first, then run the restore again. A restore `--into new` does not stop the app, so it has no such check.
 
 ## Recover after you lose the VM
 

@@ -61,7 +61,7 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 			fmt.Fprintln(out, "Plan: restore into a new container at 127.0.0.1:5433")
 			return nil
 		}
-		steps := []string{"Check --i-know, protected confirmation, and maintenance window", "Take the deploy lock", "Resolve and check the restore target"}
+		steps := []string{"Check --i-know, protected confirmation, and maintenance window", "Take the deploy lock", "Resolve and check the restore target", maintain.WebReleaseStep}
 		if !o.NoSafetyBackup {
 			steps = append(steps, "Take a safety backup")
 		}
@@ -146,6 +146,12 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 	}
 	rel, err := readLiveRelease(ctx, s)
 	if err != nil {
+		return err
+	}
+	// The restore stops both colors, restarts the live color, and checks /version on
+	// the public URL. A release from before ADR 0041 has a web container that this
+	// spinup cannot restart, so refuse before the safety backup and any stop.
+	if err = maintain.RefuseWebRelease(rel, "restore the live database"); err != nil {
 		return err
 	}
 	if _, err = deploy.LoadEnvFile(s.Root, s.Environment.Name); err != nil {

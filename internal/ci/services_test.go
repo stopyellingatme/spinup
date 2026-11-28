@@ -549,3 +549,31 @@ func TestServiceRejectsPackageWithoutBunLock(t *testing.T) {
 		t.Fatal("a rejected service executed Docker")
 	}
 }
+
+// TestServiceAcceptsPackageInRustAndPython keeps a Rust or Python service that also has
+// a package.json (for a CSS build, for example). The legacy check applies only when no
+// language matches.
+func TestServiceAcceptsPackageInRustAndPython(t *testing.T) {
+	t.Parallel()
+	root := serviceProject(t, serviceTable("engine", 8101)+serviceTable("report", 8102))
+	for _, file := range []string{"engine/Cargo.toml", "engine/package.json", "report/pyproject.toml", "report/uv.lock", "report/package.json"} {
+		writeServiceFile(t, filepath.Join(root, "services", filepath.FromSlash(file)), "{}\n")
+	}
+	doc, err := ci.Matrix(root)
+	if err != nil {
+		t.Fatalf("Matrix: %v", err)
+	}
+	want := []ci.MatrixEntry{{Name: "engine", Lang: "rust"}, {Name: "report", Lang: "python"}}
+	if !reflect.DeepEqual(doc.Include, want) {
+		t.Fatalf("matrix = %+v, want %+v", doc.Include, want)
+	}
+	for _, name := range []string{"engine", "report"} {
+		var out bytes.Buffer
+		if err := ci.TestService(context.Background(), new(spexec.Fake), root, name, ci.TestServiceOptions{DryRun: true, Out: &out}); err != nil {
+			t.Fatalf("TestService %s: %v", name, err)
+		}
+		if !strings.Contains(out.String(), "FROM ") {
+			t.Fatalf("TestService %s printed no Dockerfile:\n%s", name, out.String())
+		}
+	}
+}

@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,4 +206,52 @@ func TestRestoreNewNeedsNoConfirmation(t *testing.T) {
 		t.Fatalf("new: %s %v", out.String(), err)
 	}
 	vm.AssertDone(t)
+}
+
+// TestRestoreInPlaceRefusesWebRelease refuses an in-place restore while the live release
+// still holds a web image (ADR 0041 §15.1). The refusal comes after the read of
+// release.json and before the safety backup and any stop or restart.
+func TestRestoreInPlaceRefusesWebRelease(t *testing.T) {
+	t.Parallel()
+	vm := &remote.Fake{}
+	expectRestoreLock(vm)
+	vm.ExpectUpload(RemoteConfigPath("todo"))
+	vm.Expect(Command("todo", "--output=json", "info")...).Return(fixture(t, "info.json"), "", 0)
+	rel := deploy.Release{Release: liveRelease, Color: deploy.Blue, GitSHA: "abcdef1234567890", Images: []deploy.Image{{Service: "api", Tag: "todo-api:r1", Ref: "todo-api:r1"}, {Service: "web", Tag: "todo-web:r1", Ref: "todo-web:r1"}}}
+	data, err := json.Marshal(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.Expect("cat", "/opt/todo/current/release.json").Return(string(data), "", 0)
+	vm.Expect("sh", "-c").Return("", "", 0) // Release the lock.
+	var out, errOut strings.Builder
+	err = Restore(context.Background(), RestoreOptions{Options: Options{Dir: newProject(t, true, "", nil), Env: "staging", Remote: vm, Out: &out, ErrOut: &errOut}, Into: "in-place", IKnow: true, HTTPGet: func(context.Context, string) (int, []byte, error) {
+		t.Error("the refused restore ran a smoke check")
+		return 0, nil, nil
+	}})
+	var ue *ui.Error
+	if !errors.As(err, &ue) || ue.Try != "run spinup deploy first" || !strings.Contains(err.Error(), "Cannot restore the live database: the live release "+liveRelease+" has a web container") {
+		t.Fatalf("error = %v, want the web release refusal", err)
+	}
+	vm.AssertDone(t)
+	for _, call := range vm.Calls() {
+		if slices.Contains(call.Argv, "stop") || slices.Contains(call.Argv, "start") || slices.Contains(call.Argv, "up") || slices.Contains(call.Argv, "backup") {
+			t.Errorf("the refused restore ran %v", call.Argv)
+		}
+	}
+	if strings.Contains(errOut.String(), "Safety backup") || strings.Contains(out.String(), "Stopping") {
+		t.Fatalf("output: %s %s", out.String(), errOut.String())
+	}
+}
+
+func TestRestorePlanNamesWebReleaseGuard(t *testing.T) {
+	t.Parallel()
+	vm := &remote.Fake{}
+	var out strings.Builder
+	if err := Restore(context.Background(), RestoreOptions{Options: Options{Dir: newProject(t, true, "", nil), Env: "staging", Remote: vm, Out: &out}, Into: "in-place", Plan: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Plan: Resolve and check the restore target\nPlan: Read the live release and stop if it has a web container (Try: run spinup deploy first)\n") || len(vm.Calls()) != 0 {
+		t.Fatalf("plan:\n%s", out.String())
+	}
 }

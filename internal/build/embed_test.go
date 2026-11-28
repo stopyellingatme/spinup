@@ -104,9 +104,9 @@ func TestEmbedLocal(t *testing.T) {
 			t.Parallel()
 			root := embedProject(t)
 			writeBuildFile(t, root, "api/internal/webdist/dist/old.js", "stale")
-			if tc.fail != "copy" {
-				writeBuildFile(t, root, "web/build/_app/immutable/start.js", "new asset")
-			}
+			// A web/build from an earlier build. spinup build removes it first.
+			writeBuildFile(t, root, "web/build/index.html", "old build")
+			writeBuildFile(t, root, "web/build/_app/immutable/old.js", "old asset")
 			installArgs := []string{"install", "--frozen-lockfile"}
 			webArgs := []string{"--bun", "run", "build"}
 			webDir := filepath.Join(root, "web")
@@ -133,16 +133,24 @@ func TestEmbedLocal(t *testing.T) {
 					if c.Dir != webDir {
 						t.Errorf("web directory=%q, want %q", c.Dir, webDir)
 					}
-					if reflect.DeepEqual(c.Args, webArgs) && tc.fail == "" {
-						writeBuildFile(t, root, "web/build/index.html", "fresh build")
+					if reflect.DeepEqual(c.Args, webArgs) {
+						if _, err := os.Stat(filepath.Join(root, "web/build")); !errors.Is(err, os.ErrNotExist) {
+							t.Errorf("web/build exists before the web build: %v", err)
+						}
+						if tc.fail == "" || tc.fail == "go" {
+							writeBuildFile(t, root, "web/build/index.html", "fresh build")
+							writeBuildFile(t, root, "web/build/_app/immutable/start.js", "new asset")
+						}
 					}
 					return nil
 				}
 				if c.Dir != filepath.Join(root, "api") {
 					t.Errorf("go directory=%q", c.Dir)
 				}
-				if _, err := os.Stat(filepath.Join(root, "api/internal/webdist/dist/old.js")); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("old asset remains: %v", err)
+				for _, old := range []string{"api/internal/webdist/dist/old.js", "api/internal/webdist/dist/_app/immutable/old.js"} {
+					if _, err := os.Stat(filepath.Join(root, old)); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("old asset %s remains: %v", old, err)
+					}
 				}
 				data, err := os.ReadFile(filepath.Join(root, "api/internal/webdist/dist/_app/immutable/start.js"))
 				if err != nil || string(data) != "new asset" {
@@ -162,6 +170,16 @@ func TestEmbedLocal(t *testing.T) {
 				if err == nil || !strings.Contains(errorText(err), "Try:") {
 					t.Fatalf("error=%v", err)
 				}
+				if tc.fail == "copy" {
+					text := errorText(err)
+					if !strings.Contains(text, "bun --bun run build wrote no web/build/index.html") || !strings.Contains(text, "Try: run spinup doctor") {
+						t.Fatalf("error=%s, want the missing index.html", text)
+					}
+					data, err := os.ReadFile(filepath.Join(root, "api/internal/webdist/dist/old.js"))
+					if err != nil || string(data) != "stale" {
+						t.Fatalf("a failed build changed the embedded assets: %q, %v", data, err)
+					}
+				}
 			} else if err != nil {
 				t.Fatal(err)
 			}
@@ -170,7 +188,7 @@ func TestEmbedLocal(t *testing.T) {
 				if len(runner.fake.Calls()) != 0 {
 					t.Fatal("dry run executed a command")
 				}
-				for _, want := range []string{"cd web && bun install --frozen-lockfile", "cd web && bun --bun run build", "web/build", "api/internal/webdist/dist", "go build -tags embedweb"} {
+				for _, want := range []string{"cd web && bun install --frozen-lockfile", "Remove web/build\ncd web && bun --bun run build", "web/build", "api/internal/webdist/dist", "go build -tags embedweb"} {
 					if !strings.Contains(out.String(), want) {
 						t.Errorf("output lacks %q: %s", want, &out)
 					}
@@ -179,8 +197,40 @@ func TestEmbedLocal(t *testing.T) {
 				if err != nil || string(data) != "stale" {
 					t.Fatalf("dry run changed assets: %q, %v", data, err)
 				}
+				if _, err := os.Stat(filepath.Join(root, "web/build/index.html")); err != nil {
+					t.Fatalf("dry run removed web/build: %v", err)
+				}
 			}
 		})
+	}
+}
+
+// TestEmbedLocalRefusesServerFiles stops spinup build before any command when web/src
+// holds a SvelteKit server file. The quarantine web/node-removed/ does not stop it.
+func TestEmbedLocalRefusesServerFiles(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"web/src/hooks.server.ts", "web/src/routes/+page.server.ts", "web/src/routes/(app)/+layout.server.ts", "web/src/routes/feed.xml/+server.ts", "web/src/lib/server/db.ts"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			root := embedProject(t)
+			writeBuildFile(t, root, file, "x")
+			file = strings.TrimSuffix(file, "/db.ts")
+			fake := &run.Fake{}
+			err := Local(t.Context(), Options{Dir: root, DryRun: true, Out: &bytes.Buffer{}}, fake)
+			text := errorText(err)
+			if err == nil || !strings.Contains(text, "Cannot build the web app") || !strings.Contains(text, file) || !strings.Contains(text, "Try: follow docs/upgrade/remove-node.md") {
+				t.Fatalf("error=%v, want a refusal that names %s", err, file)
+			}
+			if len(fake.Calls()) != 0 {
+				t.Fatal(fake.Calls())
+			}
+		})
+	}
+	root := embedProject(t)
+	writeBuildFile(t, root, "web/node-removed/src/hooks.server.ts", "x")
+	var out bytes.Buffer
+	if err := Local(t.Context(), Options{Dir: root, DryRun: true, Out: &out}, &run.Fake{}); err != nil {
+		t.Fatalf("web/node-removed/ stopped the build: %v", err)
 	}
 }
 

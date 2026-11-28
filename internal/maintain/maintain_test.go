@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stopyellingatme/spinup/internal/deploy"
 	runexec "github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/remote"
 	"github.com/stopyellingatme/spinup/internal/ui"
@@ -398,4 +400,23 @@ func TestPruneRemovesOnlySelectedImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	vm.AssertDone(t)
+}
+
+func TestRefuseWebRelease(t *testing.T) {
+	t.Parallel()
+	api := deploy.Image{Service: "api", Tag: "todo-api:r1", Ref: "todo-api:r1"}
+	web := deploy.Image{Service: "web", Tag: "todo-web:r1", Ref: "todo-web:r1"}
+	if err := RefuseWebRelease(deploy.Release{Release: "20261101T000000Z-abc", Images: []deploy.Image{api}}, "upgrade PostgreSQL"); err != nil {
+		t.Fatalf("api-only release: %v", err)
+	}
+	err := RefuseWebRelease(deploy.Release{Release: "20261101T000000Z-abc", Images: []deploy.Image{api, web}}, "upgrade PostgreSQL")
+	var ue *ui.Error
+	if !errors.As(err, &ue) || ue.Try != "run spinup deploy first" {
+		t.Fatalf("error = %#v, want a ui.Error with Try: run spinup deploy first", err)
+	}
+	for _, want := range []string{"Cannot upgrade PostgreSQL", "20261101T000000Z-abc", "from before the Node removal", "cannot restart its web container"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
 }

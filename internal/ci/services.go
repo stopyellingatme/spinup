@@ -73,12 +73,13 @@ func Matrix(root string) (MatrixDoc, error) {
 			return MatrixDoc{}, &ui.Error{What: "Cannot list services", Why: err.Error(), Try: "correct the service name in spinup.toml", Err: err}
 		}
 		dir := filepath.Join(root, filepath.FromSlash(services.ContextDir(service.Name)))
-		if legacyPackageService(dir) {
+		lang := DetectLang(dir)
+		if lang == "none" && legacyPackageService(dir) {
 			return MatrixDoc{}, &ui.Error{What: "Cannot list services", Why: legacyPackageWhy(service.Name), Try: legacyPackageTry}
 		}
 		doc.Include = append(doc.Include, MatrixEntry{
 			Name: service.Name,
-			Lang: DetectLang(dir),
+			Lang: lang,
 		})
 	}
 	return doc, nil
@@ -219,10 +220,10 @@ func TestService(ctx context.Context, runner spexec.Runner, root, name string, o
 	if opts.Out == nil {
 		opts.Out = io.Discard
 	}
-	if legacyPackageService(dir) {
+	lang := DetectLang(dir)
+	if lang == "none" && legacyPackageService(dir) {
 		return serviceTestError(name, legacyPackageWhy(name), legacyPackageTry, nil)
 	}
-	lang := DetectLang(dir)
 	if lang == "none" {
 		if _, err := fmt.Fprintf(opts.Out, "Service %s: no tests detected\n", name); err != nil {
 			return serviceTestError(name, err.Error(), "check the output destination", err)
@@ -267,7 +268,8 @@ func TestService(ctx context.Context, runner spexec.Runner, root, name string, o
 
 // legacyPackageService reports a service directory with package.json and no bun.lock.
 // Before ADR 0041, spinup tested such a service with Node and pnpm. Now it fails, so that
-// CI does not skip the tests of an old service in silence.
+// CI does not skip the tests of an old service in silence. The callers use it only when
+// DetectLang finds no language: a Rust or Python service can also hold a package.json.
 func legacyPackageService(dir string) bool {
 	info, err := os.Stat(filepath.Join(dir, "package.json"))
 	if err != nil || !info.Mode().IsRegular() {

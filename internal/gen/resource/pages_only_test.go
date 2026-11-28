@@ -17,9 +17,18 @@ import (
 func TestResourcePagesOnly(t *testing.T) {
 	t.Parallel()
 	root := embedAuthApp(t)
-	// Invalid API configuration must not affect page regeneration.
+	config, err := os.ReadFile(filepath.Join(root, "spinup.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Invalid API configuration must not affect page regeneration without a role flag.
 	write(t, root, map[string]string{"spinup.toml": "invalid = [", "api/db/migrations/00020_create_notes.sql": "-- +goose Up\nCREATE TABLE notes (id bigint, title text);\n"})
 	lock := &manifest.Lock{Packs: []string{"base", "api", "web", "auth"}}
+	if _, err := run(t.Context(), gen.Input{Root: root, Lock: lock, Args: []string{"notes", "title:string"}, Flags: flagSet(t, "--pages-only")}); err != nil {
+		t.Fatal(err)
+	}
+	// --role reads the declared roles, as a full run does.
+	write(t, root, map[string]string{"spinup.toml": string(config)})
 	out, err := run(t.Context(), gen.Input{Root: root, Lock: lock, Args: []string{"notes", "title:string"}, Flags: flagSet(t, "--pages-only", "--role", "manager")})
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +73,63 @@ func TestResourcePagesOnlyErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestResourcePagesOnlyRefusesLikeFullRun runs the module and role checks of a full
+// run with --pages-only: each flag that a full run refuses stops --pages-only with
+// the same error, before any page is planned.
+func TestResourcePagesOnlyRefusesLikeFullRun(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		modules []string
+		args    []string
+		edit    map[string]string
+		want    string
+	}{
+		{"live without the live module", []string{"auth"}, []string{"--live"}, nil, "cannot generate a live feed because the live module is missing\nTry: spinup module add live"},
+		{"undeclared role", []string{"auth"}, []string{"--role", "managr"}, nil, `role "managr" is not declared`},
+		{"empty role list", []string{"auth"}, []string{"--role", ","}, nil, "the --role list is empty"},
+		{"stale roles file", []string{"auth"}, []string{"--role", "manager"}, map[string]string{"api/internal/roles/roles.gen.go": "package roles\n"}, "differs from [auth] in spinup.toml\nTry: spinup g roles"},
+		{"role without auth", nil, []string{"--role", "manager"}, nil, "the auth module is missing\nTry: spinup module add auth"},
+		{"shared without auth", nil, []string{"--shared"}, nil, "cannot generate a shared resource without the auth module\nTry: drop --shared"},
+		{"audit without the audit module", []string{"auth"}, []string{"--audit"}, nil, "cannot audit the resource because the audit module is missing\nTry: spinup module add audit"},
+		{"audit and no-audit", []string{"auth", "audit"}, []string{"--audit", "--no-audit"}, nil, "cannot combine --audit and --no-audit\nTry: choose one audit flag"},
+		{"undeclared history role", []string{"auth", "audit"}, []string{"--history-role", "auditor"}, nil, `cannot use history role "auditor" because it is not declared`},
+		{"history role without audit", []string{"auth"}, []string{"--history-role", "manager"}, nil, "cannot configure audit because audit is disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := embedApp(t, tc.modules, nil)
+			write(t, root, tc.edit)
+			lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := gen.Input{Root: root, Lock: lock, Args: []string{"note", "title:string"}, Flags: liveFlags(t, tc.args...)}
+			_, fullErr := run(t.Context(), in)
+			if fullErr == nil || !strings.Contains(fullErr.Error(), tc.want) {
+				t.Fatalf("full run error = %v, want %q", fullErr, tc.want)
+			}
+			in.Flags = liveFlags(t, append(tc.args, "--pages-only", "--force")...)
+			out, err := run(t.Context(), in)
+			if err == nil || err.Error() != fullErr.Error() {
+				t.Fatalf("pages-only error = %v (output %v), want the full run error %q", err, out, fullErr)
+			}
+		})
+	}
+	t.Run("mcp without the mcp module", func(t *testing.T) {
+		t.Parallel()
+		root := embedAuthApp(t)
+		lock, err := manifest.Load(filepath.Join(root, "spinup.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = run(t.Context(), gen.Input{Root: root, Lock: lock, Args: []string{"note", "title:string"}, Flags: liveFlags(t, "--mcp", "--pages-only")})
+		if err == nil || !strings.Contains(err.Error(), "mcp") || !strings.Contains(err.Error(), "Try: spinup module add mcp") {
+			t.Fatalf("pages-only error = %v, want the missing mcp module", err)
+		}
+	})
 }
 
 func TestResourcePagesOnlyNav(t *testing.T) {

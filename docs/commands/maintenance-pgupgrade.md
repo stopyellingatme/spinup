@@ -23,6 +23,7 @@ $ printf '\n[env.production]\nhost = "app.example.com"\nuser = "deploy"\n' >> sp
 $ spinup maintenance pg-upgrade-in-place --env production --to 18 --plan
 Plan: Check the maintenance window and protected confirmation
 Plan: Take the deploy lock
+Plan: Read the live release and stop if it has a web container (Try: run spinup deploy first)
 Plan: Build the helper image on the VM from both pinned PostgreSQL images
 Plan: Take a full backup with the configured backend
 Plan: Save recovery files and the exact backup restore command
@@ -76,13 +77,14 @@ $ spinup maintenance pg-upgrade-in-place --env production --to 18 --i-know
 ...
 ```
 
-The command works in five stages:
+The command works in six stages:
 
-1. **Prepare.** It builds a helper image on the VM from both PostgreSQL images, takes a full backup with your backend, and saves the recovery files.
-2. **Stop.** It stops `api` and `web` of both colors, then PostgreSQL. The app is down until the migrations and smoke checks pass.
-3. **Check.** It creates the new data directory `<major>/docker` on the same volume, then runs `pg_upgrade --check --link`. Any problem stops the command here.
-4. **Upgrade.** It runs `pg_upgrade --link`, switches the image and `PGDATA`, and starts PostgreSQL. With pgBackRest, it also runs `stanza-upgrade` and takes a full backup.
-5. **Finish.** It runs `vacuumdb --all --analyze-in-stages`, migrates, starts the live color, and runs the smoke checks.
+1. **Read.** It reads the live release on the VM. If that release has a `web` container, the command stops with no change. See [PostgreSQL upgrades](maintenance-pg.md#a-release-from-before-the-node-removal).
+2. **Prepare.** It builds a helper image on the VM from both PostgreSQL images, takes a full backup with your backend, and saves the recovery files.
+3. **Stop.** It stops the app services of both colors, then PostgreSQL. The app is down until the migrations and smoke checks pass.
+4. **Check.** It creates the new data directory `<major>/docker` on the same volume, then runs `pg_upgrade --check --link`. Any problem stops the command here.
+5. **Upgrade.** It runs `pg_upgrade --link`, switches the image and `PGDATA`, and starts PostgreSQL. With pgBackRest, it also runs `stanza-upgrade` and takes a full backup.
+6. **Finish.** It runs `vacuumdb --all --analyze-in-stages`, migrates, starts the live color, and runs the smoke checks.
 
 If a step fails before the link upgrade, the command removes the new directory it made, restarts the old cluster and the live color, and releases the recovery directory.
 You can fix the cause and run it again.
