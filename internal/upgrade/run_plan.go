@@ -108,6 +108,9 @@ func (r *Runner) preview(ctx context.Context, lock *manifest.Lock, versions []st
 	if err := addPlanGeneratorPaths(r.Root, paths); err != nil {
 		return nil, err
 	}
+	if err := addPlanNodeServerPaths(r.Root, paths); err != nil {
+		return nil, err
+	}
 	for _, version := range versions {
 		to, loadErr := r.Source.Load(ctx, version)
 		if loadErr != nil {
@@ -219,6 +222,20 @@ func addPlanGeneratorPaths(source string, paths map[string]bool) error {
 		if strings.HasSuffix(entry.Name(), ".go") {
 			paths["api/internal/mcp/"+entry.Name()] = true
 		}
+	}
+	return nil
+}
+
+// addPlanNodeServerPaths includes the inputs of the codemod 0008 that need not appear in the
+// lock: user server files and the files under web/node-removed/. The preview then names the
+// same moves as the upgrade (ADR 0041 section 13.2).
+func addPlanNodeServerPaths(source string, paths map[string]bool) error {
+	inputs, err := migrate.RemoveNodeReportInputs(source)
+	if err != nil {
+		return fmt.Errorf("inspect the Node server files for planning: %w\nTry: check permissions on web/src and web/node-removed", err)
+	}
+	for _, name := range inputs {
+		paths[name] = true
 	}
 	return nil
 }

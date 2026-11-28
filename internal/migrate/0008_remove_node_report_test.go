@@ -178,3 +178,104 @@ func TestRemoveNodeReportConflictedPackage(t *testing.T) {
 		t.Fatalf("Plan = %+v, %v", changes, err)
 	}
 }
+
+// The pnpm workspace file of an old app, as the old web pack rendered it and as a user edited it.
+const (
+	pristineWorkspace = "allowBuilds:\n  esbuild: true\n"
+	editedWorkspace   = "allowBuilds:\n  esbuild: true\n  sharp: true\noverrides:\n  \"lodash@<4.17.21\": 4.17.21\n"
+)
+
+var workspaceLines = []string{
+	"Migration 0008_remove_node_report: move web/pnpm-workspace.yaml to web/node-removed/pnpm-workspace.yaml",
+	"Manual step: move the overrides of web/node-removed/pnpm-workspace.yaml to the overrides key of web/package.json. bun reads trustedDependencies in web/package.json in place of allowBuilds.",
+	"Manual step: delete web/node-removed/ when the app works. The doctor check web-server-files reports it until then.",
+}
+
+// TestRemoveNodeReportWorkspace covers web/pnpm-workspace.yaml (review finding 1). The engine
+// deletes a pristine copy and orphans an edited one. 0008 moves the edited copy, prints the
+// manual step, and drops the orphan from the lock. It leaves a pristine tracked copy to the
+// engine, as the upgrade preview sees it before the delete.
+func TestRemoveNodeReportWorkspace(t *testing.T) {
+	t.Parallel()
+	tracked := func(data string) *manifest.Lock {
+		return &manifest.Lock{Packs: []string{"web"}, Files: map[string]manifest.FileEntry{
+			"web/pnpm-workspace.yaml": {Class: manifest.Managed, Template: "web/files/web/pnpm-workspace.yaml", Hash: manifest.Hash([]byte(data)), Mode: "0644"},
+		}}
+	}
+	for _, tc := range []struct {
+		name, disk string
+		lock       *manifest.Lock
+		lines      []string
+		moved      bool
+	}{
+		// After the engine: the edited file is an orphan and has no lock entry.
+		{"orphaned", editedWorkspace, &manifest.Lock{Packs: []string{"web"}, Orphans: []string{"deploy/compose.yml", "web/pnpm-workspace.yaml"}}, workspaceLines, true},
+		// In the preview: the lock still tracks the file with the old hash.
+		{"hash mismatch", editedWorkspace, tracked(pristineWorkspace), workspaceLines, true},
+		// In the preview: the engine deletes a pristine file, so 0008 has nothing to do.
+		{"pristine", pristineWorkspace, tracked(pristineWorkspace), nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			before := writeTree(t, map[string]string{"web/package.json": "{}\n", "web/pnpm-workspace.yaml": tc.disk})
+			want := map[string]string{"web/package.json": "{}\n", "web/pnpm-workspace.yaml": tc.disk}
+			if tc.moved {
+				want = map[string]string{"web/package.json": "{}\n", "web/node-removed/pnpm-workspace.yaml": tc.disk}
+			}
+			changes, err := migrate.RemoveNodeReportWith(&bytes.Buffer{}).Plan(&migrate.Ctx{Root: before, Lock: tc.lock})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var planned []string
+			for _, change := range changes {
+				line := change.Desc
+				if !strings.HasPrefix(line, "Manual step: ") {
+					line = "Migration " + migrate.RemoveNodeReportID + ": " + line
+				}
+				planned = append(planned, line)
+			}
+			if !slices.Equal(planned, tc.lines) {
+				t.Fatalf("Plan:\n%s\nwant:\n%s", strings.Join(planned, "\n"), strings.Join(tc.lines, "\n"))
+			}
+			var out bytes.Buffer
+			migratetest.Run(t, migrate.RemoveNodeReportWith(&out), before, writeTree(t, want), migratetest.WithLock(tc.lock))
+			if got := nonEmptyLines(out.String()); !slices.Equal(got, tc.lines) {
+				t.Fatalf("printed:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.lines, "\n"))
+			}
+			if slices.Contains(tc.lock.Orphans, "web/pnpm-workspace.yaml") {
+				t.Fatalf("the lock keeps the orphan web/pnpm-workspace.yaml: %v", tc.lock.Orphans)
+			}
+			if tc.name == "orphaned" && !slices.Equal(tc.lock.Orphans, []string{"deploy/compose.yml"}) {
+				t.Fatalf("orphans = %v, want only deploy/compose.yml", tc.lock.Orphans)
+			}
+		})
+	}
+}
+
+// TestRemoveNodeReportInputs lists the files that the upgrade preview copies for 0008.
+func TestRemoveNodeReportInputs(t *testing.T) {
+	t.Parallel()
+	root := writeTree(t, map[string]string{
+		"web/pnpm-workspace.yaml":              "packages: []\n",
+		"web/src/routes/api/x/+server.ts":      "export const GET = () => new Response();\n",
+		"web/src/routes/+page.svelte":          "<h1>demo</h1>\n",
+		"web/src/lib/server/y.ts":              "export const y = 1;\n",
+		"web/src/lib/api/client.ts":            "export const client = 1;\n",
+		"web/node-removed/src/hooks.server.ts": "old\n",
+		"deploy/Dockerfile.web":                "FROM scratch\n",
+	})
+	got, err := migrate.RemoveNodeReportInputs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"deploy/Dockerfile.web", "web/node-removed/src/hooks.server.ts", "web/pnpm-workspace.yaml",
+		"web/src/lib/server/y.ts", "web/src/routes/api/x/+server.ts",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("inputs = %q, want %q", got, want)
+	}
+	if got, err := migrate.RemoveNodeReportInputs(t.TempDir()); err != nil || len(got) != 0 {
+		t.Fatalf("inputs of an empty tree = %q, %v", got, err)
+	}
+}

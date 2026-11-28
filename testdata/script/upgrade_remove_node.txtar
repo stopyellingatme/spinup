@@ -21,10 +21,15 @@ exec git add -A
 exec git commit -q -m 'legacy node app'
 rm $WORK/stub/install.log
 
-# The plan shows the actions of 0007 and changes nothing in the app.
+# The plan shows the actions of 0007 and 0008 and changes nothing in the app. It names the
+# moves of the server files that the lock does not track, as the upgrade does.
 exec spinup upgrade --plan --offline --to $REMOVE_NODE_SINCE
 stdout 'Migration 0007_remove_node: spinup.lock: drop the answer frontend_mode'
 stdout 'Migration 0007_remove_node: web/pnpm-lock.yaml: delete the seed web/pnpm-lock.yaml \(bun writes web/bun.lock\)'
+! stdout 'delete the seed web/pnpm-workspace.yaml'
+stdout '^Migration 0008_remove_node_report: web/src/routes/todos/\+page.server.ts: move web/src/routes/todos/\+page.server.ts to web/node-removed/src/routes/todos/\+page.server.ts$'
+stdout '^Migration 0008_remove_node_report: web/src/lib/server/auth.ts: move web/src/lib/server/auth.ts to web/node-removed/src/lib/server/auth.ts$'
+stdout '^Migration 0008_remove_node_report: web/pnpm-workspace.yaml: move web/pnpm-workspace.yaml to web/node-removed/pnpm-workspace.yaml$'
 exists web/pnpm-lock.yaml web/src/hooks.server.ts
 grep '"frontend_mode": "node"' spinup.lock
 
@@ -32,8 +37,10 @@ exec spinup upgrade --yes --no-verify --offline --to $REMOVE_NODE_SINCE
 stdout '^Migration 0007_remove_node: drop the answer frontend_mode$'
 stdout '^Migration 0007_remove_node: drop the answer package_manager$'
 stdout '^Migration 0007_remove_node: delete the seed web/pnpm-lock.yaml \(bun writes web/bun.lock\)$'
-stdout '^Migration 0007_remove_node: delete the seed web/pnpm-workspace.yaml \(bun writes web/bun.lock\)$'
+! stdout 'delete the seed web/pnpm-workspace.yaml'
 stdout '^Migration 0008_remove_node_report: move deploy/Dockerfile.web to web/node-removed/deploy/Dockerfile.web$'
+stdout '^Migration 0008_remove_node_report: move web/pnpm-workspace.yaml to web/node-removed/pnpm-workspace.yaml$'
+stdout '^Manual step: move the overrides of web/node-removed/pnpm-workspace.yaml to the overrides key of web/package.json. bun reads trustedDependencies in web/package.json in place of allowBuilds.$'
 stdout '^Migration 0008_remove_node_report: move web/src/hooks.server.ts to web/node-removed/src/hooks.server.ts$'
 stdout '^Migration 0008_remove_node_report: move web/src/lib/server/auth.ts to web/node-removed/src/lib/server/auth.ts$'
 stdout '^Migration 0008_remove_node_report: move web/src/routes/todos/\+page.server.ts to web/node-removed/src/routes/todos/\+page.server.ts$'
@@ -61,6 +68,10 @@ grep '"0008_remove_node_report"' spinup.lock
 ! exists web/pnpm-lock.yaml web/pnpm-workspace.yaml
 ! grep '"web/pnpm-lock.yaml"' spinup.lock
 ! grep '"web/pnpm-workspace.yaml"' spinup.lock
+cmp web/node-removed/pnpm-workspace.yaml $WORK/want/pnpm-workspace.yaml
+# The lock keeps no orphan for a moved file.
+! grep '"web/src/hooks.server.ts"' spinup.lock
+! grep '"deploy/Dockerfile.web"' spinup.lock
 exists web/bun.lock
 grep '"web/bun.lock"' spinup.lock
 ! exists web/src/hooks.server.ts web/src/lib/server web/src/routes/todos/+page.server.ts deploy/Dockerfile.web
@@ -108,6 +119,13 @@ exit 127
 -- want/hooks.server.ts --
 // The user changed the hook of the old app.
 export const handle = async ({ event, resolve }) => resolve(event);
+-- want/pnpm-workspace.yaml --
+# The user added a build and an override to the managed file of the old app.
+allowBuilds:
+  esbuild: true
+  sharp: true
+overrides:
+  "lodash@<4.17.21": 4.17.21
 -- legacy.go --
 package main
 
@@ -143,9 +161,12 @@ func main() {
  if err := os.Remove("web/bun.lock"); err != nil { panic(err) }
  delete(files, "web/bun.lock")
  write("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
- write("web/pnpm-workspace.yaml", "packages: []\n")
  files["web/pnpm-lock.yaml"] = map[string]any{"class": "seed"}
- files["web/pnpm-workspace.yaml"] = map[string]any{"class": "seed"}
+ // The old web pack rendered web/pnpm-workspace.yaml as a managed file. The user edited it.
+ workspace, err := os.ReadFile("../want/pnpm-workspace.yaml")
+ if err != nil { panic(err) }
+ write("web/pnpm-workspace.yaml", string(workspace))
+ files["web/pnpm-workspace.yaml"] = map[string]any{"class": "managed", "template": "web/files/web/pnpm-workspace.yaml", "hash": hash("allowBuilds:\n  esbuild: true\n"), "mode": "0644"}
  // Tracked files of the old templates that the user edited: the engine orphans them.
  hook, err := os.ReadFile("../want/hooks.server.ts")
  if err != nil { panic(err) }

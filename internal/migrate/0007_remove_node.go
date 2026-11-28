@@ -7,6 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+
+	"github.com/stopyellingatme/spinup/internal/compat"
+	"github.com/stopyellingatme/spinup/internal/manifest"
 )
 
 // RemoveNodeID identifies the codemod that drops the answers of Node mode and pnpm
@@ -21,9 +24,19 @@ const RemoveNodeSince = "0.1.0-alpha.1207"
 // removedNodeAnswers are the answers that ADR 0041 removed, in the order of the printed lines.
 var removedNodeAnswers = []string{"frontend_mode", "package_manager"}
 
-// pnpmSeeds are the pnpm seed files of the web pack. The engine never removes a seed, so
-// the codemod deletes them. The engine then drops their lock entries.
-var pnpmSeeds = []string{"web/pnpm-lock.yaml", "web/pnpm-workspace.yaml"}
+// pnpmSeed is the pnpm seed file of the web pack. The engine never removes a seed, so the
+// codemod deletes it. The engine then drops its lock entry. The old web pack also rendered
+// web/pnpm-workspace.yaml, but as a managed file: the engine deletes a pristine copy and
+// orphans an edited one, and 0008 moves the orphan to web/node-removed/.
+const pnpmSeed = "web/pnpm-lock.yaml"
+
+// removeNodeAnswersSince is the first template version that records the answers
+// frontend_mode and package_manager. Before it, every web app used Node mode and pnpm.
+const removeNodeAnswersSince = "0.1.0-alpha.302"
+
+// removeNodeFirstRelease is the first released template version. The lower versions
+// (0.0.x and 0.0.0-dev) come from dev builds and tests, so their missing answers mean nothing.
+const removeNodeFirstRelease = "0.1.0-alpha.0"
 
 // removeNodeKind is the kind of app that the lock answers describe.
 type removeNodeKind string
@@ -56,7 +69,7 @@ func removeNode(out io.Writer) Migration {
 			}
 			defer root.Close()
 			for _, change := range changes {
-				if slices.Contains(pnpmSeeds, change.Path) {
+				if change.Path == pnpmSeed {
 					if err := root.Remove(change.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 						return removeNodeError(change.Path, err)
 					}
@@ -73,7 +86,7 @@ func removeNode(out io.Writer) Migration {
 	}
 }
 
-// planRemoveNode lists the actions of 0007 in order: the removed answers, then the pnpm seeds.
+// planRemoveNode lists the actions of 0007 in order: the removed answers, then the pnpm seed.
 func planRemoveNode(c *Ctx) ([]Change, error) {
 	var changes []Change
 	for _, key := range removedNodeAnswers {
@@ -81,7 +94,7 @@ func planRemoveNode(c *Ctx) ([]Change, error) {
 			changes = append(changes, Change{Path: "spinup.lock", Desc: "drop the answer " + key})
 		}
 	}
-	kind := removeNodeKindOf(c)
+	kind := removeNodeKindOf(c.Lock, c.Answers)
 	if kind != removeNodeNode && kind != removeNodePnpmEmbed {
 		return changes, nil
 	}
@@ -90,34 +103,72 @@ func planRemoveNode(c *Ctx) ([]Change, error) {
 		return nil, removeNodeError(".", err)
 	}
 	defer root.Close()
-	for _, path := range pnpmSeeds {
-		info, err := root.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, removeNodeError(path, err)
-		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("remove the pnpm seed %s: the path is a directory\nTry: move %s out of web/, then run spinup upgrade again", path, path)
-		}
-		changes = append(changes, Change{Path: path, Desc: "delete the seed " + path + " (bun writes web/bun.lock)"})
+	info, err := root.Lstat(pnpmSeed)
+	if errors.Is(err, fs.ErrNotExist) {
+		return changes, nil
 	}
-	return changes, nil
+	if err != nil {
+		return nil, removeNodeError(pnpmSeed, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("remove the pnpm seed %s: the path is a directory\nTry: move %s out of web/, then run spinup upgrade again", pnpmSeed, pnpmSeed)
+	}
+	return append(changes, Change{Path: pnpmSeed, Desc: "delete the seed " + pnpmSeed + " (bun writes web/bun.lock)"}), nil
 }
 
-// removeNodeKindOf reads the kind of app from the answers and the packs of the lock.
-func removeNodeKindOf(c *Ctx) removeNodeKind {
-	switch {
-	case c.Lock == nil || !slices.Contains(c.Lock.Packs, "web"):
+// LegacyNodeLock reports whether lock belongs to an app that still uses Node mode or pnpm.
+// The legacy guard of the CLI uses it (ADR 0041 section 4.2).
+func LegacyNodeLock(lock *manifest.Lock) bool {
+	if lock == nil {
+		return false
+	}
+	kind := removeNodeKindOf(lock, lock.Answers)
+	return kind == removeNodeNode || kind == removeNodePnpmEmbed
+}
+
+// removeNodeKindOf reads the kind of app from the packs and the version of the lock and from
+// the answers. An answer that answers does not hold comes from the lock answers. A web app
+// before removeNodeAnswersSince has no answers: it used Node mode and pnpm. A lock at or
+// after RemoveNodeSince is never a Node or pnpm app.
+func removeNodeKindOf(lock *manifest.Lock, answers map[string]any) removeNodeKind {
+	if lock == nil || !slices.Contains(lock.Packs, "web") {
 		return removeNodeAPIOnly
-	case c.Answers["frontend_mode"] == "node":
+	}
+	version, err := compat.ParseVersion(lock.TemplateVersion)
+	known := err == nil
+	if known && version.Compare(mustVersion(RemoveNodeSince)) >= 0 {
+		return removeNodeBunEmbed
+	}
+	beforeAnswers := known && version.Compare(mustVersion(removeNodeFirstRelease)) >= 0 && version.Compare(mustVersion(removeNodeAnswersSince)) < 0
+	answer := func(key, old string) any {
+		if value, ok := answers[key]; ok {
+			return value
+		}
+		if value, ok := lock.Answers[key]; ok {
+			return value
+		}
+		if beforeAnswers {
+			return old
+		}
+		return nil
+	}
+	switch {
+	case answer("frontend_mode", "node") == "node":
 		return removeNodeNode
-	case c.Answers["package_manager"] == "pnpm":
+	case answer("package_manager", "pnpm") == "pnpm":
 		return removeNodePnpmEmbed
 	default:
 		return removeNodeBunEmbed
 	}
+}
+
+// mustVersion parses a version constant of this package.
+func mustVersion(s string) compat.Version {
+	version, err := compat.ParseVersion(s)
+	if err != nil {
+		panic(err)
+	}
+	return version
 }
 
 func removeNodeError(path string, err error) error {

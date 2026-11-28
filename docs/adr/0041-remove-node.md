@@ -184,9 +184,9 @@ The flags come from the questions, so they vanish with the questions (ML4). Cobr
 ### 4.2 The legacy-lock guard
 
 - File: `internal/cli/legacy_guard.go` (new). Function: `legacyGuard(cmd *cobra.Command, app *App) error`. `internal/cli/root.go` calls it in `PersistentPreRunE`, after `printPinNotice`.
-- It skips the commands that `printPinNotice` skips (`new`, `upgrade`, `self-update`, `version`, `doctor`, `docs`, `completion`, `help`), every subcommand of `upgrade`, and `module list`.
+- It skips the commands that `printPinNotice` skips (`new`, `upgrade`, `self-update`, `version`, `doctor`, `docs`, `completion`, `help`), every subcommand of `upgrade`, `module list`, and the hidden shell completion commands `__complete` and `__completeNoDesc`.
 - It loads the lock with `manifest.Load` from the project root (the same root lookup as `printPinNotice`). With no lock it returns nil.
-- It returns the error of section 4 when the lock packs contain `web` and `answers["frontend_mode"] == "node"` or `answers["package_manager"] == "pnpm"`. An API-only lock that holds `frontend_mode=node` is not guarded, because it has no web pack. An app with `embed` and `bun` is not guarded.
+- It returns the error of section 4 when `migrate.LegacyNodeLock` is true: the lock packs contain `web` and `answers["frontend_mode"] == "node"` or `answers["package_manager"] == "pnpm"`. A web lock from `0.1.0-alpha.0` up to (not including) `0.1.0-alpha.302` has no such answers. A missing answer then counts as `node` or `pnpm`, the only values before alpha.302. 0007 uses the same rule. An API-only lock that holds `frontend_mode=node` is not guarded, because it has no web pack. An app with `embed` and `bun`, a lock at or after `RemoveNodeSince`, and a dev or test version below `0.1.0-alpha.0` are not guarded.
 - The doctor is not guarded. After S9 it shows the check `web-server-files` for a node app.
 
 ## 5. The web pack (`internal/templates/packs/web`)
@@ -352,7 +352,7 @@ Two codemods register in `internal/migrate/` (`Register(...)` in `init()`).
 **`0007_remove_node`** (file `0007_remove_node.go`, `RemoveNodeID = "0007_remove_node"`, `Since: RemoveNodeSince`, Stage `Before`). In this order:
 1. It reads `c.Answers` and decides the kind: `node` (web pack and `frontend_mode == "node"`), `pnpm-embed` (web pack, embed, `package_manager == "pnpm"`), `bun-embed` (web pack, embed, bun), or `api-only` (no web pack in `c.Lock`).
 2. It drops the keys `frontend_mode` and `package_manager` from `c.Answers` for every kind. OLD still renders with the lock answers.
-3. For `node` and `pnpm-embed`: it deletes `web/pnpm-lock.yaml` and `web/pnpm-workspace.yaml` if present. These are seeds. The engine never removes a seed, so the codemod does. The engine rebuilds the lock file list from the render, so the lock entry goes with the file. A test in `internal/upgrade` proves this. If the engine keeps the entry, M3.17 fixes it in `internal/upgrade` (not in `contract.go`).
+3. For `node` and `pnpm-embed`: it deletes `web/pnpm-lock.yaml` if present. It is a seed. The engine never removes a seed, so the codemod does. The engine rebuilds the lock file list from the render, so the lock entry goes with the file. A test in `internal/upgrade` proves this. `web/pnpm-workspace.yaml` is a managed file, so 0007 does not touch it. The engine deletes a pristine copy and orphans an edited one. 0008 moves the edited copy to `web/node-removed/pnpm-workspace.yaml`, drops the orphan from the lock, and prints a manual step for `overrides` and `allowBuilds`.
 4. For `api-only`: it drops the keys and stops.
 5. It prints one line per action: `Migration 0007_remove_node: <desc>`. `Plan` returns the same list as `Change` values for `upgrade --plan`.
 
