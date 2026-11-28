@@ -36,7 +36,7 @@
 	// The forms that wait for the API. A form clears its entry on every outcome.
 	let pending: Record<string, true> = $state({});
 
-	// The plan form. The values stay in component state, so a save keeps them, as in node mode.
+	// The plan form. The values stay in component state, so a save keeps them.
 	let email = $state('');
 	let chosen: string | undefined = $state();
 	const plan = $derived(chosen ?? admin.default_plan);

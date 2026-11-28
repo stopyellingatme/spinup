@@ -1,7 +1,7 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
 // The key pages of embed mode call the key endpoints of the Go API from the browser with these
 // helpers (ADR 0030, ADR 0039 section 11.3). The Go API checks the session and the admin role on
-// every call. Node mode keeps the same helpers in lib/server/apikeys.ts.
+// every call.
 import { observedFetch } from '#lib/session-watch.js';
 
 /** APIKEYS_DEP is the dependency key of the keys load. A create or a revoke invalidates it. */
