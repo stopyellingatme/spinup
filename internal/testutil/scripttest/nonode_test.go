@@ -26,7 +26,11 @@ func TestNoNodeScript(t *testing.T) {
 		Cmds: bunCmds(bun),
 		Setup: func(env *testscript.Env) error {
 			env.Values[noNodeKey{}] = &noNodeState{}
-			env.Setenv("PATH", os.Getenv("PATH"))
+			spyBin, err := scriptSpies(env)
+			if err != nil {
+				return err
+			}
+			env.Setenv("PATH", spyBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			env.Setenv("SPINUP_REPO", testutil.RepoRoot(t))
 			env.Setenv("HOME", env.WorkDir)
 			return nil

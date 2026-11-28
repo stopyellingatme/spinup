@@ -135,16 +135,10 @@ func TestScripts(t *testing.T) {
 			}
 			env.Setenv("GOCACHE", caches[0])
 			env.Setenv("GOMODCACHE", caches[1])
-			// pnpm and corepack also find their caches through HOME; pin them so web
-			// scripts install offline from the real store.
-			for key, value := range nodeCaches() {
-				env.Setenv(key, value)
+			// The docker CLI finds its context (Docker Desktop's socket) through ~/.docker.
+			if dir := dockerConfig(); dir != "" {
+				env.Setenv("DOCKER_CONFIG", dir)
 			}
-			cacheDir, err := seedPnpmCache(env.Getenv("SPINUP_PNPM_HOME"), env.WorkDir)
-			if err != nil {
-				return err
-			}
-			env.Setenv("npm_config_cache_dir", cacheDir)
 			for _, key := range []string{"GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "PATH", "DATABASE_URL", "CI"} {
 				if value, ok := os.LookupEnv(key); ok {
 					env.Setenv(key, value)
@@ -164,7 +158,13 @@ func TestScripts(t *testing.T) {
 			for key, value := range removeNode {
 				env.Setenv(key, value)
 			}
-			env.Setenv("PATH", binDir+string(os.PathListSeparator)+env.Getenv("PATH"))
+			// Each script gets its own spies of testutil.WriteSpies, and a final check of
+			// their log (ADR 0041 section 17.7).
+			spyBin, err := scriptSpies(env)
+			if err != nil {
+				return err
+			}
+			env.Setenv("PATH", strings.Join([]string{binDir, spyBin, env.Getenv("PATH")}, string(os.PathListSeparator)))
 			env.Setenv("HOME", env.WorkDir)
 			env.Setenv("SPINUP_NO_UPDATE_CHECK", "1")
 			env.Setenv("NO_COLOR", "1")
@@ -177,7 +177,45 @@ func TestScripts(t *testing.T) {
 type noNodeKey struct{}
 
 // noNodeState holds the spy of one script after nonode. Setup stores one for each script.
-type noNodeState struct{ env *testutil.NoNode }
+// wantCalls is true after "! nonode-check" passed: the script called the spy on purpose.
+type noNodeState struct {
+	env       *testutil.NoNode
+	wantCalls bool
+}
+
+// scriptSpies writes the spies of one script (testutil.WriteSpies) to a new directory of the
+// subtest and returns the directory to put first on PATH. When the script ends, a call of one of
+// these spies, or of the spy of nonode, fails the script (ADR 0041 section 17.7).
+func scriptSpies(env *testscript.Env) (string, error) {
+	tb, ok := env.T().(testing.TB)
+	if !ok {
+		return "", fmt.Errorf("give the script its spies: the runner is not a testing.TB\nTry: run the scripts with testscript.Run")
+	}
+	bin, log, err := testutil.WriteSpies(tb.TempDir())
+	if err != nil {
+		return "", err
+	}
+	state, _ := env.Values[noNodeKey{}].(*noNodeState)
+	env.Defer(func() {
+		calls, err := testutil.SpyCalls(log)
+		if err != nil {
+			tb.Errorf("no-node guard: %v", err)
+			return
+		}
+		if state != nil && state.env != nil && !state.wantCalls {
+			more, err := state.env.Calls()
+			if err != nil {
+				tb.Errorf("no-node guard: %v", err)
+				return
+			}
+			calls += more
+		}
+		if calls != "" {
+			tb.Errorf("no-node guard: the script called a blocked tool:\n%sTry: run each JavaScript tool as bun --bun or bunx --bun. A script must never call Node", calls)
+		}
+	})
+	return bin, nil
+}
 
 // scriptBun is the bun that FindBun found in the test process, or "" when there is none.
 type scriptBun string
@@ -272,6 +310,8 @@ func bunCmds(bun scriptBun) map[string]func(ts *testscript.TestScript, neg bool,
 				ts.Fatalf("nonode-check: the spy log is empty, want a node call")
 			case !neg && calls != "":
 				ts.Fatalf("nonode-check: a blocked tool was called:\n%s\nTry: run each JavaScript tool as bun --bun or bunx --bun", calls)
+			case neg:
+				state.wantCalls = true
 			}
 		},
 	}
@@ -333,47 +373,17 @@ func makeVersion(root, dir, version, overlay string) error {
 	})
 }
 
-// nodeCaches returns the variables that let pnpm (scripts/bin/pnpm) and corepack use the real
-// user's home, store, and caches while the script has its own HOME.
-func nodeCaches() map[string]string {
-	caches := map[string]string{}
+// dockerConfig returns the docker CLI configuration of the real user: DOCKER_CONFIG, or
+// ~/.docker. Scripts have their own HOME, so the CLI would not find its context.
+func dockerConfig() string {
+	if value := os.Getenv("DOCKER_CONFIG"); value != "" {
+		return value
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return caches
+		return ""
 	}
-	caches["SPINUP_PNPM_HOME"] = home
-	// Scripts install offline from this pnpm store. CI sets SPINUP_PNPM_STORE (or
-	// npm_config_store_dir) to the store that scripts/ci/warm-cache.sh filled.
-	// Without them, use the default store of pnpm on this platform.
-	if value := os.Getenv("npm_config_store_dir"); value != "" {
-		caches["npm_config_store_dir"] = value
-	}
-	switch {
-	case os.Getenv("SPINUP_PNPM_STORE") != "":
-		caches["SPINUP_PNPM_STORE"] = os.Getenv("SPINUP_PNPM_STORE")
-	case os.Getenv("npm_config_store_dir") != "":
-		caches["SPINUP_PNPM_STORE"] = os.Getenv("npm_config_store_dir")
-	case runtime.GOOS == "darwin":
-		caches["SPINUP_PNPM_STORE"] = filepath.Join(home, "Library", "pnpm", "store")
-	default:
-		data := os.Getenv("XDG_DATA_HOME")
-		if data == "" {
-			data = filepath.Join(home, ".local", "share")
-		}
-		caches["SPINUP_PNPM_STORE"] = filepath.Join(data, "pnpm", "store")
-	}
-	// The docker CLI finds its context (Docker Desktop's socket) through ~/.docker.
-	if value := os.Getenv("DOCKER_CONFIG"); value != "" {
-		caches["DOCKER_CONFIG"] = value
-	} else {
-		caches["DOCKER_CONFIG"] = filepath.Join(home, ".docker")
-	}
-	if value := os.Getenv("COREPACK_HOME"); value != "" {
-		caches["COREPACK_HOME"] = value
-	} else {
-		caches["COREPACK_HOME"] = filepath.Join(home, ".cache", "node", "corepack")
-	}
-	return caches
+	return filepath.Join(home, ".docker")
 }
 
 var scriptDatabases atomic.Int64

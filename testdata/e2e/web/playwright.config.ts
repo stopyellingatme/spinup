@@ -19,7 +19,7 @@ if (process.env.E2E_BROWSERS === 'all') {
 const fixture = process.env.E2E_FIXTURE ?? '';
 if (fixture !== '' && fixture !== 'modules') {
 	throw new Error(
-		`E2E_FIXTURE=${fixture} is not known: use an empty value or "modules".\n  Try: E2E_FRONTEND_MODE=embed E2E_FIXTURE=modules testdata/e2e/web/run.sh`
+		`E2E_FIXTURE=${fixture} is not known: use an empty value or "modules".\n  Try: E2E_FIXTURE=modules testdata/e2e/web/run.sh`
 	);
 }
 const selection = fixture === 'modules' ? { testMatch: '**/modules/**/*.spec.ts' } : { testIgnore: ['**/modules/**'] };

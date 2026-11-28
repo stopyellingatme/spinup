@@ -159,7 +159,7 @@ func TestNoNodeEnv(t *testing.T) {
 		t.Fatalf("command -v node = %q, %v, want %s/node", res.Stdout, err, bin)
 	}
 	// No PATH directory other than bin/ has a node.
-	res, err = runEnv(t, n.Env, "sh", "-c", `IFS=:; for d in $PATH; do for b in node nodejs npm npx corepack pnpm pnpx yarn yarnpkg; do [ -x "$d/$b" ] && echo "$d/$b"; done; done; true`)
+	res, err = runEnv(t, n.Env, "sh", "-c", `IFS=:; for d in $PATH; do for b in `+strings.Join(blockedTools, " ")+`; do [ -x "$d/$b" ] && echo "$d/$b"; done; done; true`)
 	if err != nil {
 		t.Fatal(err)
 	}

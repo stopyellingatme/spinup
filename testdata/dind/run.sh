@@ -23,7 +23,6 @@
 #
 # Needs: docker (with network access to build the VM and to pull images in it), go, git,
 # ssh, ssh-keygen, ssh-keyscan, sops, age-keygen, curl, and python3.
-# Set DIND_WEB=1 to generate a full app (api and web). The web image build needs the network.
 # Set DIND_KEEP=1 to keep the work directory and its logs. The trap still removes the VM.
 # Set DIND_CONSOLE=1 to run the console stage (testdata/dind/console.sh, ADR 0037) instead of
 # steps 2 to 8. The app then also has the monitoring (lite), backups (pgdump), and console modules.
@@ -37,7 +36,6 @@ export SPINUP_NO_UPDATE_CHECK=1
 GO="${GO:-go}"
 
 app=spinup-dind-app
-web="${DIND_WEB:-}"
 console_on="${DIND_CONSOLE:-}"
 # The sidecar service of step 7. Before step 7, the app declares no service.
 svc="echo"
@@ -128,18 +126,9 @@ vm_sh() { docker exec -i "$vm" sh -s; }
 # http_get <path> prints the body of a request through the public port of the VM.
 http_get() { curl -fsS -m 10 "http://localhost:$http_port$1"; }
 
-# api_get <path> prints the body of a request to the API. An API-only app serves the API on
-# public_url. In a full app, Caddy sends / to web, so the request goes from the Caddy container
-# to the API alias of the live color.
-api_get() {
-  if [[ -z "$web" ]]; then
-    http_get "$1"
-    return
-  fi
-  local project
-  project="$(live_projects | head -n 1)"
-  docker exec "$vm" docker exec "$app-caddy-1" wget -q -T 10 -O - "http://api-${project##*-}:8080$1"
-}
+# api_get <path> prints the body of a request to the API. The API-only app serves the API on
+# public_url.
+api_get() { http_get "$1"; }
 
 expect_version() {
   local want=$1 body
@@ -186,10 +175,6 @@ new_release() {
     printf 'COPY console /console\n' >>"$work/img/Dockerfile"
   fi
   echo "$app-api:$rel" >>"$work/images"
-  if [[ -n "$web" ]]; then
-    echo "$app-web:$rel" >>"$work/images"
-    docker tag "$app-web:dind-base" "$app-web:$rel"
-  fi
   if [[ -n "$svc_on" ]]; then
     # The service source does not change between releases, so each release tags one image.
     echo "$app-$svc:$rel" >>"$work/images"
@@ -290,7 +275,7 @@ check_public() {
     status="$(curl -sS -m 10 -o "$work/public-fallback.body" -w '%{http_code}' \
       "http://localhost:$http_port$path")" || fail "$path does not answer"
     [[ "$status" == 200 || "$status" == 404 ]] ||
-      fail "$path does not reach the web or API fallback" "got: $status"
+      fail "$path does not reach the API fallback" "got: $status"
     body="$(cat "$work/public-fallback.body")"
     [[ "$body" != ok && "$body" != *'"greeting":'* ]] ||
       fail "$path reaches the $svc service instead of the fallback" "got: $body"
@@ -401,7 +386,6 @@ ssh -F "$work/ssh_config" -o BatchMode=yes "$host_alias" 'echo "    $(id -un) on
 step "generate the app"
 export SPINUP_KEYS_DIR="$work/keys"
 shape=(--api-only)
-if [[ -n "$web" ]]; then shape=(); fi
 modules=ci,deploy,secrets,jobs
 if [[ -n "$console_on" ]]; then
   modules=ci,deploy,secrets,jobs,monitoring,backups,console
@@ -425,13 +409,6 @@ EOF
 # A first build resolves the kit replace, so go.mod and go.sum do not change after the commit.
 (cd "$work/$app/api" && GOWORK=off GOFLAGS=-mod=mod "$GO" build ./...) >"$logs/warm-build.log" 2>&1 ||
   { show_log warm-build; fail "the generated API does not build"; }
-if [[ -n "$web" ]]; then
-  # The web image does not depend on the kit or the release, so one build serves every release.
-  echo "$app-web:dind-base" >>"$work/images"
-  docker build -q -f "$work/$app/deploy/Dockerfile.web" --build-arg PUBLIC_ORIGIN="http://localhost:$http_port" \
-    -t "$app-web:dind-base" "$work/$app/web" >"$logs/web-build.log" 2>&1 ||
-    { show_log web-build; fail "the web image did not build"; }
-fi
 git -C "$work/$app" init -q
 git -C "$work/$app" config user.email dind@example.com
 git -C "$work/$app" config user.name "spinup dind"
@@ -486,10 +463,6 @@ sp deploy-1 deploy --env staging --skip-build --tag "$rel1" --yes ||
   { show_log deploy-1 60; fail "the first deploy failed"; }
 http_get /healthz >/dev/null || fail "/healthz does not answer after the first deploy"
 echo "    /healthz answers"
-if [[ -n "$web" ]]; then
-  http_get / >/dev/null || fail "the web app does not answer / after the first deploy"
-  echo "    the web app answers /"
-fi
 expect_version "$rel1"
 
 # ---------------------------------------------------------------------------------------------
