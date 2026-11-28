@@ -374,10 +374,10 @@ var goldenOldKeys = []string{"url", "concurrency", "requests", "errors", "durati
 var goldenLatencyKeys = []string{"max", "mean", "p50", "p90", "p99", "p999"}
 
 // goldenAllKeys is the full key list of a closed-loop run. A new key needs a change here on purpose.
-var goldenAllKeys = []string{"body_mismatches", "bytes_received", "concurrency", "connections", "cookies", "dispatch_lag_ms",
+var goldenAllKeys = []string{"body_bytes", "body_mismatches", "bytes_received", "concurrency", "connections", "cookies", "dispatch_lag_ms",
 	"duration_s", "end_ns", "errors", "first_error", "framing", "gomaxprocs", "histogram", "latency_ms", "max_in_flight", "mode", "overload",
 	"overload_reason", "p999_reliable", "requests", "rps", "samples", "scheduled", "service_histogram", "service_ms", "start_ns", "status",
-	"target_rate", "achieved_rate", "ttfb_ms", "url", "warmup_s", "window_failed", "window_failure"}
+	"method", "target_rate", "achieved_rate", "ttfb_ms", "url", "warmup_s", "window_failed", "window_failure"}
 
 func keysOf(m map[string]any) []string {
 	var keys []string

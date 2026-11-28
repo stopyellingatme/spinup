@@ -60,6 +60,8 @@
 // # Flags
 //
 //	-url URL           the URL to load (required)
+//	-method METHOD     the request method (default GET)
+//	-body-file FILE    the request body for every request
 //	-c N               closed loop: the workers (default 32)
 //	-n N | -d D        the measured requests, or the measured duration (set one)
 //	-warmup D          the warm-up before the measured part (at the rate in open loop)
@@ -111,6 +113,9 @@ import (
 // Config is the parsed command line of one load run.
 type Config struct {
 	URL         string
+	Method      string
+	BodyFile    string
+	Body        []byte
 	Concurrency int
 	Requests    int64
 	Duration    time.Duration
@@ -176,6 +181,8 @@ type Result struct {
 	StartNS     int64          `json:"start_ns"` // Unix time in ns of the start of the measured window, after the warm-up
 	EndNS       int64          `json:"end_ns"`   // Unix time in ns of the end of the measured window
 
+	Method           string        `json:"method"`
+	BodyBytes        int           `json:"body_bytes"`
 	Mode             string        `json:"mode"` // "closed" or "open"
 	TargetRate       float64       `json:"target_rate"`
 	AchievedRate     float64       `json:"achieved_rate"`
@@ -241,6 +248,8 @@ func parseFlags(args []string, out io.Writer) (Config, error) {
 	fs.SetOutput(out)
 	var cfg Config
 	fs.StringVar(&cfg.URL, "url", "", "the URL to load (required)")
+	fs.StringVar(&cfg.Method, "method", http.MethodGet, "the request method")
+	fs.StringVar(&cfg.BodyFile, "body-file", "", "a file with the request body")
 	fs.IntVar(&cfg.Concurrency, "c", 32, "closed loop: the number of concurrent keep-alive workers")
 	fs.Int64Var(&cfg.Requests, "n", 0, "the number of measured requests (or use -d)")
 	fs.DurationVar(&cfg.Duration, "d", 0, "the measured duration (or use -n)")
@@ -281,6 +290,15 @@ func parseFlags(args []string, out io.Writer) (Config, error) {
 	u, err := url.Parse(cfg.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return cfg, fmt.Errorf("loadgen: -url %q is not an http or https URL\nTry: -url http://127.0.0.1:8080/healthz", cfg.URL)
+	}
+	if _, err := http.NewRequestWithContext(context.Background(), cfg.Method, cfg.URL, nil); err != nil {
+		return cfg, fmt.Errorf("loadgen: -method %q is invalid: %w\nTry: -method POST", cfg.Method, err)
+	}
+	if cfg.BodyFile != "" {
+		cfg.Body, err = os.ReadFile(cfg.BodyFile)
+		if err != nil {
+			return cfg, fmt.Errorf("loadgen: cannot read -body-file %q: %w\nTry: check the file path and read access", cfg.BodyFile, err)
+		}
 	}
 	if cfg.CookieFile != "" {
 		if cfg.Cookies, err = ReadCookieFile(cfg.CookieFile); err != nil {

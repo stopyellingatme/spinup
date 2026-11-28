@@ -51,13 +51,19 @@ func newSenderFactory(client *http.Client, cfg Config) senderFactory {
 		cookies[i] = []string{c}
 	}
 	return func(ctx context.Context) sender {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, cfg.URL, nil)
+		req, err := http.NewRequestWithContext(ctx, cfg.Method, cfg.URL, nil)
 		if err != nil {
 			return func(int64) outcome { return outcome{err: err} }
 		}
 		for name, values := range cfg.Headers {
 			for _, value := range values {
 				req.Header.Add(name, value)
+			}
+		}
+		if cfg.Body != nil {
+			req.ContentLength = int64(len(cfg.Body))
+			if req.Header.Get("Content-Type") == "" {
+				req.Header.Set("Content-Type", "application/json")
 			}
 		}
 		buf := make([]byte, 32*1024)
@@ -69,6 +75,9 @@ func newSenderFactory(client *http.Client, cfg Config) senderFactory {
 				if len(cfg.Expects) > 0 {
 					want = cfg.Expects[idx%int64(len(cfg.Expects))]
 				}
+			}
+			if cfg.Body != nil {
+				req.Body = io.NopCloser(bytes.NewReader(cfg.Body))
 			}
 			start := time.Now()
 			resp, err := client.Do(req)
