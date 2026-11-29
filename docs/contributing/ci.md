@@ -104,7 +104,7 @@ scripts/ci/warm-cache.sh bun
 | --- | --- |
 | `dind.yml` | Each push to `main`, and each Monday. A newer push cancels a run that is in progress. See [Docker-in-Docker deploy suite](dind.md). |
 | `monitoring.yml` | A pull request or push that changes the monitoring paths, and each Monday. See [Monitoring stack boot test](monitoring-boot.md). |
-| `nightly.yml` | Each night. It downloads from the network, finds package drift, and checks bundle bytes. See [Browser end-to-end suite](e2e.md). |
+| `nightly.yml` | Each night. It downloads from the network, finds package drift, and checks bundle bytes. See [Browser end-to-end suite](e2e.md). For longer fuzz runs, see [Long fuzz runs](fuzz-long.md). |
 | `kit-compat.yml` | A pull request that changes `kit/`. |
 | `docs.yml` | A push to `main` that changes `docs/`. |
 | `canary-*.yml`, `bump.yml`, `shas.yml`, `dr.yml` | Once a week. |

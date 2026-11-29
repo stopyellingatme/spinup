@@ -1,0 +1,14 @@
+# Example systemd user timer: start the long fuzz run every night.
+# Install steps: docs/contributing/fuzz-long.md
+[Unit]
+Description=Nightly long fuzz run of spinup
+
+[Timer]
+OnCalendar=*-*-* 01:30:00
+# Run a missed start when the host was off at 01:30.
+Persistent=true
+RandomizedDelaySec=10min
+Unit=spinup-fuzz.service
+
+[Install]
+WantedBy=timers.target
