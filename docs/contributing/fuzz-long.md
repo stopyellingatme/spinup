@@ -29,8 +29,10 @@ It is not part of `make` or CI.
 
 Run `scripts/fuzz-long.sh --list` to see the targets.
 
-The script takes the lock directory `lock` in the log directory, so two runs never overlap.
-If a run is killed, remove that directory.
+The script takes a lock in the log directory, so two runs never overlap.
+On Linux the lock is a `flock` on `lock.flock`, and the kernel frees it when the process ends.
+Without `flock` (macOS), the lock is the directory `lock` that holds the PID. The script removes the lock when that PID is dead.
+A killed run leaves no stale lock.
 
 ## Options
 
@@ -78,6 +80,8 @@ The script then exits with code 1 and says that it wrote no new crasher.
 ## Notify command
 
 If you set `FUZZ_NOTIFY_CMD`, the script runs it for each failed target.
+It also runs for a pre-flight failure (exit code 2: no Go, a held lock, or no matching target). `FUZZ_TARGET` is then `preflight`.
+If the unit fails before the script starts, run `systemctl --user list-units --failed`.
 The command reads these variables:
 
 | Variable | Value |
@@ -94,7 +98,7 @@ Keep the command free of secrets in the unit file. Put a token in the env file w
 The folder `contrib/systemd/` has an example user service and an example nightly timer.
 A user unit needs no root access, except for the `loginctl` step.
 
-1. Install Go 1.27.2 or later and git. The script sets `GOTOOLCHAIN=local`.
+1. Install Go 1.27.2 or later, git, and a C toolchain. The script sets `GOTOOLCHAIN=local`. On Debian, run `sudo apt install -y git build-essential util-linux`.
 2. Clone the repository to `~/spinup`.
 3. Copy the units and the env file:
 
@@ -113,18 +117,24 @@ A user unit needs no root access, except for the `loginctl` step.
    sudo loginctl enable-linger "$USER"
    ```
 
-7. Start the timer:
+7. Download the Go modules. The first build needs the network, and the service has no network step:
+
+   ```sh
+   cd ~/spinup && go mod download && (cd kit && go mod download)
+   ```
+
+8. Run one short job to test the setup, before you start the timer:
+
+   ```sh
+   FUZZ_TIME=10s ~/spinup/scripts/fuzz-long.sh --only 'kit .*FuzzDecodeJSON'
+   ```
+
+9. Start the timer, then check it:
 
    ```sh
    systemctl --user daemon-reload
    systemctl --user enable --now spinup-fuzz.timer
-   ```
-
-8. Check the timer, and run one short job to test the setup:
-
-   ```sh
    systemctl --user list-timers spinup-fuzz.timer
-   FUZZ_TIME=10s ~/spinup/scripts/fuzz-long.sh --only 'kit .*FuzzDecodeJSON'
    ```
 
 To read the output of a run, use `journalctl --user -u spinup-fuzz.service`.

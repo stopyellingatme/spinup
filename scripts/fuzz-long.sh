@@ -22,7 +22,8 @@
 #                               and FUZZ_MESSAGE. A failure of the command is ignored.
 #
 # Exit:   0 when no target failed. 1 when a target failed or a new crasher appeared under
-#         testdata/fuzz. 2 for a usage error. The script prints the path of each new crasher.
+#         testdata/fuzz. 2 for a usage or pre-flight error (the notify command also runs
+#         for a pre-flight error, with the target "preflight"). The script prints the path of each new crasher.
 set -euo pipefail
 
 export GOTOOLCHAIN=local
@@ -76,18 +77,6 @@ selected() {
 
 if [[ $list_only -eq 1 ]]; then targets; exit 0; fi
 
-command -v go >/dev/null 2>&1 || die "go is not on PATH" "install Go, or add its bin directory to PATH"
-
-list=$(selected)
-[[ -n $list ]] || die "no fuzz target matches: ${only:-<all>}" "scripts/fuzz-long.sh --list"
-
-mkdir -p "$log_dir"
-lock="$log_dir/lock"
-if ! mkdir "$lock" 2>/dev/null; then
-  die "another run holds the lock $lock" "wait for it to end, or remove the directory if no run is active"
-fi
-trap 'rmdir "$lock" 2>/dev/null || true' EXIT
-
 notify() { # target, crasher lines
   local message="fuzz-long: $1 failed"
   if [[ -n $2 ]]; then message="$message. New crasher: $(tr '\n' ' ' <<<"$2")"; fi
@@ -95,6 +84,40 @@ notify() { # target, crasher lines
   FUZZ_TARGET=$1 FUZZ_CRASHERS=$2 FUZZ_MESSAGE=$message bash -c "$FUZZ_NOTIFY_CMD" ||
     echo "fuzz-long: the notify command failed (ignored)" >&2
 }
+
+# preflight_die reports a failure before any target runs. It also runs the notify command,
+# so an unattended host does not fail in silence.
+preflight_die() {
+  echo "fuzz-long: $1" >&2
+  echo "Try: $2" >&2
+  notify "preflight" "" || true
+  exit 2
+}
+
+command -v go >/dev/null 2>&1 || preflight_die "go is not on PATH" "install Go, or add its bin directory to PATH"
+
+list=$(selected)
+[[ -n $list ]] || preflight_die "no fuzz target matches: ${only:-<all>}" "scripts/fuzz-long.sh --list"
+
+mkdir -p "$log_dir"
+lock="$log_dir/lock"
+if command -v flock >/dev/null 2>&1; then
+  # The kernel releases this lock when the process ends, so a crash or a power loss leaves no stale lock.
+  exec 9>"$log_dir/lock.flock"
+  flock -n 9 || preflight_die "another run holds the lock $log_dir/lock.flock" "wait for the other run to end"
+else
+  # Fallback without flock (macOS). The lock directory holds the PID. A dead PID makes the lock stale.
+  if ! mkdir "$lock" 2>/dev/null; then
+    if kill -0 "$(cat "$lock/pid" 2>/dev/null || echo 0)" 2>/dev/null; then
+      preflight_die "another run holds the lock $lock" "wait for it to end"
+    fi
+    echo "fuzz-long: removing the stale lock $lock" >&2
+    rm -rf "$lock"
+    mkdir "$lock" 2>/dev/null || preflight_die "cannot take the lock $lock" "remove the directory if no run is active"
+  fi
+  echo $$ >"$lock/pid"
+  trap 'rm -rf "$lock"' EXIT
+fi
 
 # trim_cache keeps the Go fuzz cache under the limit. A clean run costs only the cached corpus.
 trim_cache() {
@@ -110,7 +133,7 @@ trim_cache() {
 
 # crasher_files prints each file under every testdata/fuzz directory of the repository.
 crasher_files() {
-  (cd "$root" && find . -path '*/testdata/fuzz/*' -type f -not -path './docs/*' | sort)
+  (cd "$root" && find . \( -name node_modules -o -name .git \) -prune -o -path '*/testdata/fuzz/*' -type f -not -path './docs/*' -print | sort)
 }
 
 failed=0
