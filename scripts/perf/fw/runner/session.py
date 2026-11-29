@@ -24,6 +24,10 @@ REPO = fwlib.REPO
 LG_MAX_RATE = 60000  # ADR 0042 section 12.8
 
 
+# The message of docker cp when the host cannot set an extended attribute of the copied file.
+XATTR_FAILURE = "platform and architecture is not supported"
+
+
 @dataclasses.dataclass
 class Args:
     quick: bool = False
@@ -258,7 +262,18 @@ class Session:
             self.guard.own(name)
         try:
             self.docker("create", "--pull=never", "--name", name, d["_image"])
-            self.docker("cp", f"{name}:{d['image']['binary']}", str(dest))
+            res = self.docker("cp", f"{name}:{d['image']['binary']}", str(dest), check=False)
+            if res.returncode != 0:
+                msg = (res.stderr or res.stdout or "").strip()
+                # docker cp writes the file data first. Then it sets the extended attributes. macOS cannot set
+                # a Linux file capability (the FrankenPHP binary has one), so docker cp fails after a full copy.
+                if XATTR_FAILURE in msg and dest.is_file() and dest.stat().st_size > 0:
+                    self.out(f"note: docker cp could not set the extended attributes of {d['image']['binary']}"
+                             f" of {d['id']} ({msg.splitlines()[-1]}). The file data is complete. The ELF check goes on.")
+                else:
+                    tail = msg.splitlines()[-1:] or ["no output"]
+                    raise HarnessError(f"docker cp {name}:{d['image']['binary']} failed with exit {res.returncode}",
+                                       tail[0], "check the binary path of image.binary in the descriptor")
         finally:
             self.docker("rm", "-f", name, check=False)
             if self.guard is not None:

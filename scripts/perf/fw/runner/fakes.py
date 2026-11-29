@@ -327,6 +327,10 @@ class FakeDocker:
         if ":" not in src or src.split(":", 1)[0] not in self.state["containers"]:
             return 1, "", "No such container"
         Path(dest).write_bytes(ELF_AARCH64)
+        if self.state.get("cp_xattr_error"):  # docker cp on macOS with a file capability on the binary
+            return 1, "", "platform and architecture is not supported"
+        if self.state.get("cp_error"):
+            return 1, "", "Could not find the file /bin/app in container"
         return 0, "", ""
 
     def do_wait(self, rest, _input):

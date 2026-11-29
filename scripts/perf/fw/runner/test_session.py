@@ -65,6 +65,23 @@ class QuickSessionTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
+    def test_copy_binary_keeps_a_full_copy_after_an_xattr_failure(self):
+        s, st = make(self.tmp.name)
+        st["cp_xattr_error"] = True
+        notes = []
+        s.out = notes.append
+        d = {"id": "fakeapp", "_image": "fwbench-fakeapp:test", "image": {"binary": "/usr/local/bin/frankenphp"}}
+        dest = s.copy_binary(d)
+        self.assertEqual(dest.read_bytes(), fakes.ELF_AARCH64)
+        self.assertTrue(any("extended attributes" in n for n in notes), notes)
+
+    def test_copy_binary_fails_on_another_cp_error(self):
+        s, st = make(self.tmp.name)
+        st["cp_error"] = True
+        d = {"id": "fakeapp", "_image": "fwbench-fakeapp:test", "image": {"binary": "/bin/app"}}
+        with self.assertRaises(HarnessError):
+            s.copy_binary(d)
+
     def test_quick_session_is_valid(self):
         s, st = make(self.tmp.name)
         rc, _ = run_guarded(s)
