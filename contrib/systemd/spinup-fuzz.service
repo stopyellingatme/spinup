@@ -1,0 +1,20 @@
+# Example systemd user unit: fuzz every Go target of spinup, one target at a time.
+# Install steps: docs/contributing/fuzz-long.md
+#
+# The unit expects a clone of spinup at ~/spinup and Go on PATH (see the Environment line).
+[Unit]
+Description=Long fuzz run of spinup
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/spinup
+# Put the Go install directory first. Change this line when Go lives elsewhere.
+Environment=PATH=/usr/local/go/bin:%h/go/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.config/spinup-fuzz.env
+ExecStart=%h/spinup/scripts/fuzz-long.sh
+# Keep the host usable for other jobs.
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+# The script stops each target itself. This limit stops a hung run.
+TimeoutStartSec=2d
