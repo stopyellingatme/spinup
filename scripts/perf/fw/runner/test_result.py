@@ -257,6 +257,23 @@ class ReviewFixTest(unittest.TestCase):
         self.assertIn("/fwdata/x/cookies.txt", pub["events"][0]["detail"])
         self.assertNotIn("path", pub["meta"]["work"])
 
+    def test_public_scrubs_paths_when_the_temporary_directory_is_tmp(self):  # F19 on Linux
+        res = make_result()
+        res["meta"]["work"] = {"path": "/tmp/fwbench"}
+        res["meta"]["args"] = ["run", "--out", "/private/tmp/claude-501/-Users-someone-x/rb.json",
+                               "--ceilings=/tmp/c/ceilings.json", "--work", "/tmp/fwbench/w", "--x", "/tmpfoo/a"]
+        with mock.patch.object(result.tempfile, "gettempdir", return_value="/tmp"):
+            pub = result.public(res, "/private/repo", "/Users/king", "secret-host")
+        text = json.dumps(pub)
+        for bad in ("/private/", "/Users/", "/tmp/", "someone"):
+            self.assertNotIn(bad, text)
+        args = pub["meta"]["args"]
+        # /private/tmp is the real path of /tmp on macOS only, so the out file is <tmp> or <host path>.
+        self.assertTrue({"<tmp>/rb.json", "<host path>/rb.json"} & set(args), args)
+        self.assertIn("--ceilings=<tmp>/ceilings.json", args)
+        self.assertIn("<work>/w", args)
+        self.assertIn("/tmpfoo/a", args)  # not a path under /tmp, so the swap must not cut it
+
     def test_starts_record_keeps_the_gate(self):  # F17
         res = make_result()
         result.set_starts(res, "spinup", 1, [20, 21], 30, extra={"gate": {"timed_out": True}, "restore": {"timed_out": False}})

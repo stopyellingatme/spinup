@@ -311,13 +311,24 @@ def public(res, repo_path, home, hostname):
     out = perf._public_result(clean, str(repo_path or ""), str(home or ""), hostname or "")
     # F19: the work directory and the temporary directory are outside the repository and the home
     # directory, and the arguments can name any path. No absolute host path stays.
+    # The work directory keeps its sub-path (the runner names its own files there). A path under
+    # the temporary directory keeps only its file name, because its sub-path can name a user.
     swaps = []
-    for path, name in ((work, "<work>"), (tempfile.gettempdir(), "<tmp>")):
+    for path, name, keep in ((work, "<work>", True), (tempfile.gettempdir(), "<tmp>", False)):
         if path:
             for variant in {str(path), os.path.realpath(str(path))}:
-                swaps.append((variant.rstrip("/"), name))
-    swaps.sort(key=lambda pair: -len(pair[0]))
+                swaps.append((variant.rstrip("/"), name, keep))
+    swaps.sort(key=lambda swap: -len(swap[0]))
     return _scrub(out, swaps)
+
+
+PATH_REST = r"/[^\s'\"<>|,;)\]]*"
+
+
+def _swap(rest, name, keep):
+    if keep or not rest.strip("/"):
+        return name + rest
+    return name + "/" + rest.rstrip("/").rsplit("/", 1)[-1]
 
 
 # The roots of host paths on macOS and Linux. Container paths (/fwdata, /fwbin, /api) do not match.
@@ -330,8 +341,11 @@ def _scrub(value, swaps):
     if isinstance(value, list):
         return [_scrub(item, swaps) for item in value]
     if isinstance(value, str):
-        for old, new in swaps:
-            value = value.replace(old, new)
+        # Swap a directory only where it starts a path and ends at a path boundary. On Linux the
+        # temporary directory is /tmp, and a plain replace would also cut /private/tmp/x in two.
+        for old, new, keep in swaps:
+            value = re.sub(r"(?<![\w.~/<>-])" + re.escape(old) + r"(?![\w.~-])(" + PATH_REST + r")?",
+                           lambda m, new=new, keep=keep: _swap(m.group(1) or "", new, keep), value)
         return HOST_PATH.sub(lambda m: "<host path>/" + (m.group(0).rstrip("/").rsplit("/", 1)[-1]), value)
     return value
 
