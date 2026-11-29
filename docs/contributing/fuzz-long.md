@@ -46,8 +46,10 @@ A killed run leaves no stale lock.
 | none | `FUZZ_NOTIFY_CMD` | empty | A command that `bash -c` runs when a target fails. |
 
 The total time is the number of targets times `--fuzztime`.
-With the default of `2h` and six targets, a run takes about 12 hours.
-For a nightly timer, use `1h` or less.
+The script default is `2h`. With six targets, a run takes about 12 hours.
+The example env file sets `FUZZ_TIME=30m` for a nightly run on a spare host.
+With `30m` and six targets, a run takes about 3 hours.
+The env file overrides the script default only when you copy it to `~/.config/spinup-fuzz.env`.
 
 ## The fuzz cache
 
@@ -109,7 +111,7 @@ A user unit needs no root access, except for the `loginctl` step.
    chmod 600 ~/.config/spinup-fuzz.env
    ```
 
-4. Edit `~/.config/spinup-fuzz.env`. Set the time and the workers.
+4. Edit `~/.config/spinup-fuzz.env`. The recommended time is `FUZZ_TIME=30m` for each target. Set the workers.
 5. Edit the `Environment=PATH=` line of the service when Go is not in `/usr/local/go/bin`.
 6. Keep your user services running after you log out:
 
