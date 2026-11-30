@@ -12,7 +12,7 @@ export PATH := $(HOME)/.spinup-ci/bin:$(PATH)
 MODULES := . ./kit ./plugin-sdk
 PKGS ?= ./...
 
-.PHONY: help build test lint vuln golden script app-gate doctest e2e dind tools-check bump-stack install perf perf-compare perf-gate perf-baseline
+.PHONY: help build test lint vuln golden script app-gate doctest e2e dind tools-check bump-stack install perf perf-compare perf-gate perf-baseline perf-fw-tools perf-fw perf-fw-quick perf-fw-baseline loadgen-linux
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -63,6 +63,22 @@ perf-gate: ## Deterministic perf gate: the allocation budgets of the kit, withou
 
 perf-baseline: ## Write perf/baseline/<cpu-slug>.{json,md} from a full result: NEW=<json> (ADR 0034 §7)
 	@python3 -I scripts/perf/perf.py baseline $(NEW)
+
+perf-fw-tools: ## Build the setup tools image fwbench-tools:local (needs the network once, ADR 0042 §8.7)
+	@python3 -I -B scripts/perf/fw/runner/fwbench.py tools-image
+
+perf-fw: ## Framework benchmark session (ADR 0042): FRAMEWORKS=spinup,spinup_cacheoff APPS=<bench checkout> RATE_A=<json> CEILINGS=<json> OUT=<json>
+	@python3 -I -B scripts/perf/fw/runner/fwbench.py run $(if $(FRAMEWORKS),--frameworks $(FRAMEWORKS)) $(if $(APPS),--apps-dir $(APPS)) $(if $(RATE_A),--rate-a $(RATE_A)) $(if $(CEILINGS),--ceilings $(CEILINGS)) $(if $(OUT),--out $(OUT)) $(if $(ALLOW),--allow-container $(ALLOW))
+
+perf-fw-quick: ## Short framework session for tests: spinup at 1 and 2 cores, one repeat, short windows, never a baseline (ADR 0042)
+	@python3 -I -B scripts/perf/fw/runner/fwbench.py run --quick --frameworks spinup --cores 1,2 --out $(or $(OUT),perf/results/frameworks/quick.json) $(if $(ALLOW),--allow-container $(ALLOW))
+	@python3 -I -B scripts/perf/fw/runner/fwbench.py check $(or $(OUT),perf/results/frameworks/quick.json)
+
+perf-fw-baseline: ## Write perf/baseline/frameworks/<cpu-slug>.{json,md} from a full session: NEW=<json> (ADR 0042 §14.18)
+	@python3 -I -B scripts/perf/fw/runner/fwbench.py baseline $(NEW)
+
+loadgen-linux: ## Build the static linux/arm64 load generator: OUT=<path>
+	@bash scripts/perf/loadgen/build-linux.sh $(or $(OUT),bin/loadgen-linux-arm64)
 
 e2e: ## Playwright smoke on a generated app with auth (needs DATABASE_URL and the Chromium browser)
 	@if [[ -z "$${DATABASE_URL:-}" ]]; then echo "e2e: DATABASE_URL is empty"; echo "Try: export DATABASE_URL=postgres://... (an empty database server you own)"; exit 1; fi

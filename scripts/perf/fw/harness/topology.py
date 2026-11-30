@@ -158,16 +158,12 @@ def run(args, docker=None, host=None):
     if args.command == "lg":
         rest = [a for a in args.args if a != "--"]
         # The load generator writes its JSON result also when the run failed (exit 1). Keep the JSON.
-        out = docker("exec", fw.LG, f"{fw.BIN_MOUNT}/loadgen", *rest, timeout=3600, check=False)
-        sys.stdout.write(out.stdout)
-        if out.returncode != 0:
-            tail = (out.stderr or "").strip().splitlines()[-1:] or ["no message"]
-            if not out.stdout.strip():
-                raise fw.HarnessError(f"the load generator gave no result (exit {out.returncode})", tail[0],
-                                      "check that 'topology.py up' ran, read the message, and run the command again")
-            print(f"topology.py: the load generator failed with exit {out.returncode}: {tail[0]}. "
+        code, data = topo.run_loadgen(rest, timeout=3600)
+        sys.stdout.write(json.dumps(data) + "\n")
+        if code != 0:
+            print(f"topology.py: the load generator failed with exit {code}. "
                   "Try: read the errors and the overload flag in the JSON result", file=sys.stderr)
-        return out.returncode
+        return code
     return 2
 
 

@@ -6,6 +6,14 @@ import subprocess
 
 from fw.dataset.errors import Failure
 
+# The three reads of a window. The conformance checker and the runner of issue #86 share them.
+STATEMENTS_SQL = """SELECT coalesce(json_agg(t), '[]') FROM (
+            SELECT s.query, s.calls, s.rows, r.rolname AS role FROM pg_stat_statements s
+            JOIN pg_roles r ON r.oid = s.userid
+            WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())) t"""
+XACTS_SQL = "SELECT xact_commit + xact_rollback FROM pg_stat_database WHERE datname = current_database()"
+WAL_SQL = "SELECT wal_bytes FROM pg_stat_wal"
+
 _TS = """to_char({c} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"""
 
 
@@ -50,17 +58,13 @@ class PsqlDb:
         psql(self.url, "SELECT pg_stat_statements_reset()")
 
     def statements(self):
-        return query_json(self.url, """SELECT coalesce(json_agg(t), '[]') FROM (
-            SELECT s.query, s.calls, s.rows, r.rolname AS role FROM pg_stat_statements s
-            JOIN pg_roles r ON r.oid = s.userid
-            WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())) t""")
+        return query_json(self.url, STATEMENTS_SQL)
 
     def xact_total(self):
-        return int(psql(self.url, "SELECT xact_commit + xact_rollback FROM pg_stat_database "
-                                  "WHERE datname = current_database()").strip())
+        return int(psql(self.url, XACTS_SQL).strip())
 
     def wal_bytes(self):
-        return int(float(psql(self.url, "SELECT wal_bytes FROM pg_stat_wal").strip()))
+        return int(float(psql(self.url, WAL_SQL).strip()))
 
     def expected_all(self):
         """Returns {user id: first 50 rows in id order} for every owner, as the five fields."""

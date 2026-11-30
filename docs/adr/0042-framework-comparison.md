@@ -488,7 +488,7 @@ The harness sets these values by hand. The sweep (section 16) may change a knob 
 | Loco | `TOKIO_WORKER_THREADS=1` | `TOKIO_WORKER_THREADS=2` | to verify in issue #94 |
 | Next.js | one process | two `server.js` processes with the cluster module (policy `none`) or `SO_REUSEPORT`, no round-robin proxy (custom topology) | https://nextjs.org/docs/app/api-reference/config/next-config-js/output |
 | Buffalo | `GOMAXPROCS=1` | `GOMAXPROCS=2` | to verify in issue #96 |
-| corten | `TOKIO_WORKER_THREADS=1` | `TOKIO_WORKER_THREADS=2` | https://github.com/corten-run/corten/blob/main/docs/guide/deploy.md (to verify in issue #97) |
+| corten | `TOKIO_WORKER_THREADS=1` | `TOKIO_WORKER_THREADS=2` | https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html#method.worker_threads (the Corten guide gives no worker advice. Checked in issue #97) |
 | Spinup | `GOMAXPROCS=1` | `GOMAXPROCS=2` | ADR 0042 section 4 |
 
 Notes for the app issues:

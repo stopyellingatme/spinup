@@ -228,6 +228,82 @@ $ python3 -I scripts/perf/fw/harness/topology.py down
 down: removed 4 containers (fwbench-lg, fwbench-probe, fwbench-monitor, fwbench-pg) and the network fwbench-net
 ```
 
+## Run a session
+
+`scripts/perf/fw/runner/fwbench.py` runs one full session of ADR 0042. It starts the topology, seeds each framework, runs the conformance check, measures the windows in a fixed order, and writes a result JSON file with a Markdown report.
+The runner starts and stops only `fwbench-` containers. It removes them on every exit path, also after an error or Ctrl-C.
+
+Before the first session, build the setup tools image one time. This step needs the network. The runner never pulls an image after this step.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py tools-image
+tools image: built fwbench-tools:local from python:3.15.2-slim-trixie@sha256:...
+```
+
+`plan` prints the order of a session from a seed. It needs no Docker. A session uses the first 8 hex digits of the repository commit as its seed.
+The doc test sets `SPINUP_KIT_REPLACE` to the `kit` directory of this repository, so the command finds the runner.
+
+```console
+$ python3 -I -B "$SPINUP_KIT_REPLACE/../scripts/perf/fw/runner/fwbench.py" plan --seed 105622ff --quick
+seed 105622ff, digest 960d14ce416bbb17
+rate 1: spinup c2, spinup_cacheoff c2, spinup c1, spinup_cacheoff c1
+measured 1: spinup c2, spinup_cacheoff c1, spinup c1, spinup_cacheoff c2
+...
+```
+
+A quick session is a development check, not a measurement. It runs one repeat at short windows, and it takes about 45 minutes.
+If other containers run on the machine, name each one with `--allow-container`. A glob such as `fwdev-*` also works.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py run --quick --frameworks spinup --cores 1,2 \
+    --allow-container spinup-orch-pg --out /tmp/quick.json
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py check /tmp/quick.json
+ok: session result, status complete, frameworks: spinup ok, w3: run
+```
+
+A full session measures `spinup` and `spinup_cacheoff` at 1 and 2 cores. Descriptors of other frameworks come from a checkout of `stopyellingatme/spinup-framework-bench`. Pass the checkout with `--apps-dir`.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py run --apps-dir ../spinup-framework-bench \
+    --frameworks spinup,spinup_cacheoff,gonet
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py report perf/results/frameworks/<stamp>.json
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py baseline perf/results/frameworks/<stamp>.json
+```
+
+The other commands:
+
+| Command | What it does |
+|---|---|
+| `build-spinup [--variant cacheoff]` | Builds `fwbench-spinup:<key>`. With `--variant cacheoff`, it also builds the cache-off image and its proof. |
+| `sweep --framework <id>` | Runs the tuning sweep of ADR 0042 section 16 for one framework. |
+| `down` | Removes every `fwbench-` container and the network `fwbench-net`. |
+
+`sweep` takes `--reference-expect <file>` as `run` does. Use it for a framework that is not the reference. The score of a sweep point is its sustainable rate (ADR 0042 section 16.4). Each point gets one W2 saturation window, then the sustainable steps with the knobs of the point.
+
+### How the runner handles a failure
+
+- The runner removes containers only after the busy check passed. Before that check, an error or Ctrl-C removes only the containers that this session made. The containers of another session stay.
+- The latency rule alone judges a sustainable step: p99 under 100 ms, zero errors, and no overload.
+- If a sustainable step gets a noise, gate, harness, or window mark in a quick session, the step keeps its mark. The sweep goes on.
+- If a sustainable step gets such a mark in a full session, the step runs again. After 3 reruns, the session stops.
+- Each step keeps its full window record and its dropped attempts. The refusals of `check` see every mark.
+- An R1 idle wait that times out is a noise failure. It follows the same rules as a noise mark.
+- Noise, memory, and app failures share one rerun budget for each repeat. A harness or window failure has a budget for each window.
+- A failed cache-off build refuses the `spinup_cacheoff` variant. The session goes on without it.
+- A failed setup also stops each framework that seeds from it (`seed_from`).
+
+### Counters and W3
+
+- The saturation req/s counts only the good answers: requests minus errors, divided by the duration. The result keeps the rate of all answers in `answers_rps`. The report shows the error counts.
+- PostgreSQL 15 and later publishes the transaction and WAL counters of an idle backend up to 10 s late. The runner waits 11 s after each window before it reads them. The first window after a warm-up waits until 11 s have passed since the warm-up.
+- W3 run (b) has one repeat for each measured repeat: 5 in a full session, 1 in a quick session. Each repeat gets a new container and a restore of `run_db`.
+- spinup sheds sign-ins with 503 when its hash slots are full. That is by design. The W3 table shows the good sign-ins and the shed 503 answers in different columns.
+
+The exit code is 0 for a complete session and 3 when one framework stopped. It is 1 for an error, a stopped session, or a container left after the cleanup. After a signal, the exit code is 128 plus the signal number.
+
 ## Tests
 
 The unit tests use a fake docker command. They need no Docker.

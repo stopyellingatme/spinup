@@ -109,6 +109,50 @@ class SeedTest(unittest.TestCase):
         for q in creates:
             self.assertTrue(q.endswith("STRATEGY file_copy"), q)
 
+    def test_vacuum_runs_before_the_template_copy(self):
+        seen = []
+        real = dbm.psql
+        dbm.psql = lambda url, sql, *a, **k: seen.append((url, sql)) or ""
+        try:
+            seed.prepare_template("postgres://x/app", "postgres://x/postgres", "app", "bench_seed")
+        finally:
+            dbm.psql = real
+        sqls = [q for _, q in seen]
+        vac = [i for i, q in enumerate(sqls) if q.startswith("VACUUM")]
+        create = [i for i, q in enumerate(sqls) if q.startswith("CREATE DATABASE")]
+        # Pass 1 analyzes. Pass 2 freezes the new rows of pg_statistic. Both come before the template copy.
+        self.assertEqual([sqls[i] for i in vac], ["VACUUM (FREEZE, ANALYZE)", "VACUUM (FREEZE)"])
+        self.assertEqual(len(create), 1)
+        self.assertLess(vac[-1], create[0])
+        for i in vac:
+            self.assertEqual(seen[i][0], "postgres://x/app")  # the seeded database, not the admin database
+
+    def test_seed_steps_run_in_order(self):
+        steps = []
+        saved = (seed.sign_up_all, seed.load_data, seed.write_cookie_file, seed.table_digest, seed.subprocess.run, dbm.psql)
+        seed.sign_up_all = lambda *a, **k: steps.append("signup") or ([1], ["c=1"])
+        seed.load_data = lambda *a, **k: steps.append("load")
+        seed.write_cookie_file = lambda *a, **k: steps.append("cookies")
+        seed.table_digest = lambda *a, **k: "digest"
+
+        class Done:
+            returncode, stderr = 0, ""
+        seed.subprocess.run = lambda *a, **k: steps.append("stop") or Done()
+
+        def fake_psql(url, sql, *a, **k):
+            steps.append("vacuum" if sql.startswith("VACUUM") else "template" if sql.startswith("CREATE DATABASE") else "other")
+            return ""
+        dbm.psql = fake_psql
+        try:
+            code = seed.main(["seed", "--base-url", "http://x", "--mapping", str(Path(__file__).parent / "mappings" / "spinup.json"),
+                              "--db-url", "postgres://x/app", "--admin-url", "postgres://x/postgres",
+                              "--cookie-file", "c.txt", "--users", "1", "--stop-cmd", "true"])
+        finally:
+            seed.sign_up_all, seed.load_data, seed.write_cookie_file, seed.table_digest, seed.subprocess.run, dbm.psql = saved
+        self.assertEqual(code, 0)
+        order = [s for s in steps if s != "other"]
+        self.assertEqual(order, ["signup", "load", "cookies", "stop", "vacuum", "vacuum", "template"])
+
     def test_template_restores_fast(self):
         name, url = self.newdb()
         seed.load_data(url, self.m, list(range(11, 111)))
@@ -149,6 +193,67 @@ class SeedTest(unittest.TestCase):
         self.assertEqual(seed.main(["restore", "--admin-url", self.admin, "--template", tpl, "--target", name + "_r"]), 0)
         self.dbs.append(name + "_r")
         self.assertEqual(dbm.psql(f"{BASE}/{name}_r", "SELECT count(*) FROM notes").strip(), "10000")
+
+
+class SeedSplitTest(unittest.TestCase):
+    """The runner additions: seed --no-template and the template command (stubbed psql, no server)."""
+
+    def setUp(self):
+        self.seen = []
+        real = dbm.psql
+
+        def fake(url, sql, *a, **k):
+            self.seen.append((url, sql if sql is not None else k.get("file")))
+            return "d41d8cd98f00b204e9800998ecf8427e\n" if sql and sql.startswith("SELECT md5") else ""
+
+        dbm.psql = fake
+        self.addCleanup(setattr, dbm, "psql", real)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.mfile = self.tmp / "m.json"
+        self.mfile.write_text(json.dumps(dict(MAPPING, schema="neutral")))
+
+    def test_no_template_skips_the_stop_command_and_the_template(self):
+        srv = _AuthStub()
+        self.addCleanup(srv.close)
+        calls = []
+        real = seed.create_template
+        seed.create_template = lambda *a: calls.append(a)
+        self.addCleanup(setattr, seed, "create_template", real)
+        flag = self.tmp / "stopped"
+        rc = seed.main(["seed", "--no-template", "--base-url", srv.url, "--mapping", str(self.mfile),
+                        "--db-url", "postgres://x/seed_a", "--admin-url", "postgres://x/postgres",
+                        "--cookie-file", str(self.tmp / "c.txt"), "--users", "3", "--stop-cmd", f"touch {flag}"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [])
+        self.assertFalse(flag.exists())
+        self.assertEqual(len((self.tmp / "c.txt").read_text().split("\n")), 5)  # header, 3 cookies, end
+        self.assertFalse(any("CREATE DATABASE" in str(q) for _, q in self.seen))
+
+    def test_template_freezes_then_copies_then_prints_the_digest(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = seed.main(["template", "--admin-url", "postgres://p:p@h:5432/postgres?sslmode=disable",
+                            "--source", "seed_a", "--template", "bench_seed_a", "--mapping", str(self.mfile)])
+        self.assertEqual(rc, 0)
+        sqls = [q for _, q in self.seen]
+        vac = sqls.index("VACUUM (FREEZE, ANALYZE)")
+        vac2 = sqls.index("VACUUM (FREEZE)")
+        create = next(i for i, q in enumerate(sqls) if q.startswith("CREATE DATABASE"))
+        digest = next(i for i, q in enumerate(sqls) if q.startswith("SELECT md5"))
+        self.assertLess(vac, vac2)
+        self.assertLess(vac2, create)
+        self.assertEqual(self.seen[vac2][0], "postgres://p:p@h:5432/seed_a?sslmode=disable")
+        self.assertLess(create, digest)
+        self.assertEqual(self.seen[vac][0], "postgres://p:p@h:5432/seed_a?sslmode=disable")
+        self.assertEqual(self.seen[digest][0], "postgres://p:p@h:5432/bench_seed_a?sslmode=disable")
+        self.assertIn('CREATE DATABASE "bench_seed_a" TEMPLATE "seed_a" STRATEGY file_copy', sqls)
+        self.assertIn("digest d41d8cd98f00b204e9800998ecf8427e", out.getvalue())
+
+    def test_db_url_refuses_a_bad_name(self):
+        with self.assertRaises(Failure):
+            seed.db_url("postgres://x/postgres", "a; DROP")
 
 
 class _AuthStub:
