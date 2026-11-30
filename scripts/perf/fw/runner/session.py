@@ -26,6 +26,7 @@ LG_MAX_RATE = 60000  # ADR 0042 section 12.8
 
 # The message of docker cp when the host cannot set an extended attribute of the copied file.
 XATTR_FAILURE = "platform and architecture is not supported"
+APP_CHECKS = {"image app", "binary app"}  # the preflight checks of one app (issue #111)
 
 
 @dataclasses.dataclass
@@ -228,22 +229,43 @@ class Session:
         tchecks, trec = tools.check_image(self.docker, pin)
         meta["images"]["tools"] = {"id": trec["id"], "base": trec["base"]}
         meta["toolchain"]["psql_tools"] = trec["psql_tools"]
-        checks, record = [], {}
+        # Issue #111: a failed check of one app refuses only that framework. A failed host check
+        # stops the session, because no framework can run on that host.
+        checks, record, refused, tried = [], {}, {}, 0
         for d in self.descs.values():
             if not d.get("_image"):
                 continue
+            tried += 1
             binary = d.get("_binary")
             if binary is None:
-                binary = self.copy_binary(d)
+                try:
+                    binary = self.copy_binary(d)
+                except HarnessError as err:
+                    refused[d["id"]] = [fwlib.Check("binary app", "fail", f"{err.what}: {err.why}", err.hint)]
+                    continue
             c, record = fwlib.preflight(self.docker, self.host, self.topo.pg_image, d["_image"], binary,
                                         self.p.relaxed, is_macos=self.is_macos)
-            checks += [x for x in c if x.name not in {y.name for y in checks}]
+            own = [x for x in c if x.name in APP_CHECKS]
+            for x in own:
+                self.out(f"{d['id']}: {x.line()}")
+            if any(x.status == "fail" for x in own):
+                refused[d["id"]] = [x for x in own if x.status == "fail"]
+            checks += [x for x in c if x.name not in APP_CHECKS and x.name not in {y.name for y in checks}]
             iid = self.docker("image", "inspect", d["_image"], "--format", "{{.Id}}", check=False).stdout.strip()
-            meta["images"].setdefault(d["id"], {})["id"] = iid or meta["images"][d["id"]].get("id")
+            meta["images"].setdefault(d["id"], {})["id"] = iid or meta["images"].get(d["id"], {}).get("id")
         checks += tchecks
         for check in checks:
             self.out(check.line())
+        for fid, bad in refused.items():
+            detail = "the preflight refused it: " + "; ".join(f"{c.name}: {c.detail}" for c in bad)
+            hint = bad[0].hint or "fix the failed check of this app"
+            result.fail_framework(self.res, fid, "preflight", f"{detail}. Try: {hint}")
+            self.descs[fid]["_image"] = None
+            self.proto_stop(fid)
+            meta["label_notes"].append(f"partial session: {fid} was refused by the preflight (issue #111)")
+            self.out(f"refused {fid}: {detail}\nTry: {hint}")
         record["allowed_containers"] = list(self.a.allow)
+        record["refused"] = sorted(refused)
         meta["preflight"] = record
         meta["images"]["postgres"] = {"ref": self.topo.pg_image}
         failed = [c for c in checks if c.status == "fail"]
@@ -251,6 +273,9 @@ class Session:
         if failed:
             raise HarnessError("the preflight failed", "; ".join(f"{c.name}: {c.detail}" for c in failed),
                                failed[0].hint or "fix the failed checks")
+        if tried and len(refused) == tried:
+            raise HarnessError("the preflight failed", "it refused every framework: " + ", ".join(sorted(refused)),
+                               "fix the failed app checks above")
 
     def copy_binary(self, d):
         """Copies the main binary of an external image out with docker create and docker cp."""

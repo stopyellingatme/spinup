@@ -161,6 +161,77 @@ class BusyTest(unittest.TestCase):
             self.assertTrue(lock_free(Path(tmp) / "work" / "runner.lock"))
 
 
+def three_apps(tmp):
+    """Copies the fake app as fakeapp (the reference), fakeb, and fakec. Returns the apps dir."""
+    root = Path(tmp) / "b3"
+    for fid in ("fakeapp", "fakeb", "fakec"):
+        dest = root / "apps" / fid
+        dest.mkdir(parents=True)
+        for src in (APPS / "apps" / "fakeapp").iterdir():
+            text = src.read_text().replace("fakeapp", fid)
+            if src.name == "fwbench.json" and fid != "fakeapp":
+                body = json.loads(text)
+                body["reference"] = False
+                text = json.dumps(body, indent=2)
+            (dest / src.name).write_text(text)
+    return root
+
+
+class PreflightRefusalTest(unittest.TestCase):
+    """Issue #111: a failed app check refuses that framework. The others run."""
+
+    def make3(self, tmp, bad=("fakeb",)):
+        s, st = make(tmp)
+        s.a = dataclasses.replace(s.a, frameworks=["fakeapp", "fakeb", "fakec"], apps_dir=str(three_apps(tmp)))
+        for fid in ("fakeb", "fakec"):
+            st["images"][f"fwbench-{fid}:test"] = dict(st["images"]["fwbench-fakeapp:test"])
+        for fid in bad:
+            st["images"][f"fwbench-{fid}:test"]["platform"] = "linux/amd64"
+        return s, st
+
+    def test_one_failed_app_check_refuses_only_that_framework(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, st = self.make3(tmp)
+            lines = []
+            s.out = lines.append
+            rc, _ = run_guarded(s)
+            self.assertEqual(rc, 3, s.res["events"] if s.res else rc)
+            res = json.loads(Path(s.out_path).read_text())
+            self.assertEqual(result.validate(res), [])
+            self.assertEqual(res["meta"]["status"], "complete")
+            fws = res["frameworks"]
+            self.assertEqual(fws["fakeapp"]["status"], "ok")
+            self.assertEqual(fws["fakec"]["status"], "ok")
+            self.assertEqual(fws["fakeb"]["status"], "setup_failed")
+            self.assertEqual(fws["fakeb"]["failure"]["step"], "preflight")
+            detail = fws["fakeb"]["failure"]["detail"]
+            self.assertIn("linux/amd64", detail)
+            self.assertIn("Try:", detail)
+            self.assertEqual(res["meta"]["preflight"]["refused"], ["fakeb"])
+            self.assertTrue(any("partial session: fakeb" in n for n in res["meta"]["label_notes"]))
+            self.assertTrue(any(line.startswith("refused fakeb:") for line in lines), lines)
+            for fid in ("fakeapp", "fakec"):
+                self.assertEqual(len(fws[fid]["cores"]["1"]["repeats"]), 1)
+            self.assertFalse([c for c in st["calls"] if c[:1] == ["run"] and "fwbench-fakeb:test" in c])
+            text = fwreport.build(res)
+            self.assertIn("partial session: fakeb", text)
+            self.assertEqual(st["containers"], {})
+
+    def test_every_app_refused_stops_the_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, st = self.make3(tmp, bad=("fakeapp", "fakeb", "fakec"))
+            rc, _ = run_guarded(s)
+            self.assertIsInstance(rc, HarnessError)
+            self.assertIn("refused every framework", str(rc))
+
+    def test_a_failed_host_check_still_stops_the_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s, st = self.make3(tmp, bad=())
+            del st["images"][tools.IMAGE]  # a host-wide check fails: no tools image
+            rc, _ = run_guarded(s)
+            self.assertIsInstance(rc, HarnessError)
+
+
 class EarlyFailureTest(unittest.TestCase):
     """F2, F5: an error or a signal before the busy check removes no container of another session."""
 

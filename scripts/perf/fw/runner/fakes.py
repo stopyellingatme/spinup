@@ -283,7 +283,7 @@ class FakeDocker:
             return 1, "", f"Error: No such image: {ref}"
         fmt = _flag_value(rest, "--format", "")
         if fmt.startswith("{{.Os}}"):
-            return 0, f"linux/arm64 {img['id']}\n", ""
+            return 0, f"{img.get('platform', 'linux/arm64')} {img['id']}\n", ""
         if fmt.startswith("{{index .Config.Labels"):
             key = re.search(r'"([^"]+)"', fmt).group(1)
             return 0, img["labels"].get(key, "") + "\n", ""
