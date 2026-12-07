@@ -44,9 +44,16 @@ class Params:
     relaxed: bool = False
     roles_tolerance: float = .05
     roles_retry_tolerance: float | None = None
+    smoke: bool = False
 
 
-def params(quick: bool):
+def params(quick: bool, smoke: bool = False):
+    """The rules profile. A smoke run uses the quick profile plus `smoke` (ADR 0042 amendment A).
+
+    A smoke layout has its own tolerance (15 percent), so it has no retry tolerance.
+    """
+    if smoke:
+        return dataclasses.replace(params(True), smoke=True, relaxed=True, roles_retry_tolerance=None)
     if not quick:
         return Params()
     return Params(quick=True, repeats=1, rate_repeats=1, sat_window_s=5, warmup_min_s=10,
@@ -285,6 +292,7 @@ def refusals(result: dict):
             proof = meta.get("images", {}).get(fw_id, {}).get("proof", {})
             proof_missing |= proof.get("passed") is not True
     tests = [(meta.get("repo", {}).get("dirty"), "dirty tree"), (meta.get("quick"), "quick run"),
+             (meta.get("smoke") or preflight.get("smoke"), "smoke run"),
              (meta.get("relaxed") or preflight.get("relaxed") or meta.get("layout_relaxed") or meta.get("allow_containers") or preflight.get("allow_containers") or preflight.get("allowed_containers"), "relaxed host checks"),
              (meta.get("status") != "complete" or meta.get("stop_reason"), "session not complete"),
              (failed_gate, "a load gate failed"), (noisy, "a window failed a noise check"),

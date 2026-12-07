@@ -78,6 +78,8 @@ class FakeHost:
     def __call__(self, *args, check=True, timeout=120, input=None, env=None, cwd=None):
         self.calls.append(list(args))
         text = " ".join(str(a) for a in args)
+        if text == "uname -s":
+            return Result(0, "Darwin\n")
         if text == "sw_vers -productVersion":
             return Result(0, "26.4.1\n")
         if text == "pmset -g batt":
@@ -413,7 +415,7 @@ class PreflightTest(unittest.TestCase):
                              ("image inspect", "linux/arm64 sha256:" + "1" * 64), ("memory.peak", "yes\n")])
         checks, _ = self.run_preflight(FakeHost(), docker=docker)
         self.assertEqual(self.status(checks, "vcpus"), "fail")
-        self.assertEqual(self.status(checks, "vm architecture"), "fail")
+        self.assertEqual(self.status(checks, "engine architecture"), "fail")
 
     def test_docker_that_does_not_answer(self):
         docker = FakeDocker([("info --format", Result(1, "", "Cannot connect to the Docker daemon"))])
@@ -951,8 +953,8 @@ class RunnerAdditionsTest(unittest.TestCase):
 
     def test_build_tools_with_jobs(self):
         host = FakeHost()
-        topo = fw.Topology(FakeDocker(), host, work=self.work, pg_image=PG_IMAGE, sleep=lambda s: None,
-                           out=lambda *a: None)
+        topo = fw.Topology(FakeDocker([("info --format", info_json())]), host, work=self.work, pg_image=PG_IMAGE,
+                           sleep=lambda s: None, out=lambda *a: None)
         seen = []
         real = host.__call__
 
@@ -964,6 +966,7 @@ class RunnerAdditionsTest(unittest.TestCase):
         topo.build_tools(force=True, jobs=2)
         self.assertEqual(len(seen), 3)
         self.assertTrue(all("-p=2" in env["GOFLAGS"] and "-mod=readonly" in env["GOFLAGS"] for env in seen))
+        self.assertTrue(all(env["GOARCH"] == "arm64" for env in seen))
         seen.clear()
         topo.build_tools(force=True)
         self.assertTrue(all("-p=" not in env["GOFLAGS"] for env in seen))
@@ -987,6 +990,465 @@ class RunnerAdditionsTest(unittest.TestCase):
         topo.restart_lg(self.layout)
         self.assertTrue(docker.had("rm -f fwbench-lg"))
         self.assertIn(":/fwdata:ro", docker.lines("--name fwbench-lg")[0])
+
+
+# --- the Linux port (D1 to D6) -----------------------------------------------------------------
+
+
+class LinuxHost:
+    """A host fake for a Linux machine. `files` maps a path to its text. 'ls' lists the files below a path."""
+
+    def __init__(self, files=None, os_name="Linux", ncpu=4):
+        self.files = dict(files or {})
+        self.os_name, self.ncpu = os_name, ncpu
+        self.calls = []
+        self.reads = []  # the cat sequence of /proc/stat can change: a list of texts, consumed in order
+        self.stats = []
+
+    def __call__(self, *args, check=True, timeout=120, input=None, env=None, cwd=None):
+        args = [str(a) for a in args]
+        self.calls.append(args)
+        if args == ["uname", "-s"]:
+            return Result(0, self.os_name + "\n")
+        if args == ["uname", "-r"]:
+            return Result(0, "6.12.0-amd64\n")
+        if args[0] == "nproc":
+            return Result(0, f"{self.ncpu}\n")
+        if args[0] == "cat" and args[1] == "/proc/stat" and self.stats:
+            return Result(0, self.stats.pop(0))
+        if args[0] == "cat":
+            return Result(0, self.files[args[1]]) if args[1] in self.files else Result(1, "", "No such file")
+        if args[0] == "ls":
+            prefix = args[1].rstrip("/") + "/"
+            names = sorted({k[len(prefix):].split("/")[0] for k in self.files if k.startswith(prefix)})
+            return Result(0, "".join(n + "\n" for n in names)) if names else Result(1, "", "No such directory")
+        return Result(0, "")
+
+
+CID = "a" * 64
+
+
+def good_files(ncpu=4, governor="performance", smt="1"):
+    files = {"/proc/cpuinfo": "processor\t: 0\nmodel name\t: Intel(R) N100\n",
+             "/sys/devices/system/cpu/smt/active": smt + "\n"}
+    for cpu in range(ncpu):
+        files[f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_governor"] = governor + "\n"
+        files[f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"] = f"{cpu % 2}-{cpu % 2 + 2}\n" \
+            if False else (f"{cpu - 2},{cpu}\n" if cpu >= 2 else f"{cpu},{cpu + 2}\n")
+    return files
+
+
+class PlatformTest(unittest.TestCase):
+    def test_architecture_names(self):
+        for name in ("x86_64", "amd64"):
+            self.assertEqual(fw.platform_for_arch(name), fw.Platform("amd64", "linux/amd64", 62))
+        for name in ("aarch64", "arm64"):
+            self.assertEqual(fw.platform_for_arch(name), fw.Platform("arm64", "linux/arm64", 183))
+
+    def test_other_architecture_is_an_error_with_a_try_line(self):
+        with self.assertRaises(fw.HarnessError) as ctx:
+            fw.platform_for_arch("riscv64")
+        self.assertIn("riscv64", str(ctx.exception))
+        self.assertIn("\nTry: ", str(ctx.exception))
+
+    def test_engine_platform_reads_docker_info(self):
+        docker = FakeDocker([("info --format", info_json(arch="x86_64"))])
+        self.assertEqual(fw.engine_platform(docker).goarch, "amd64")
+        self.assertEqual(len(docker.calls), 1)
+        with self.assertRaises(fw.HarnessError):
+            fw.engine_platform(FakeDocker([("info --format", Result(1, "", "no daemon"))]))
+
+    def test_image_and_binary_checks_follow_the_platform(self):
+        docker = FakeDocker([("image inspect", "linux/amd64 sha256:" + "1" * 64)])
+        self.assertEqual(fw.image_check(docker, "x", "app", fw.AMD64).status, "ok")
+        self.assertEqual(fw.image_check(docker, "x", "app").status, "fail")  # the default is arm64
+        arm = FakeDocker([("image inspect", "linux/arm64 sha256:" + "1" * 64)])
+        self.assertIn("linux/amd64", fw.image_check(arm, "x", "app", fw.AMD64).hint)
+        with tempfile.TemporaryDirectory() as tmp:
+            amd, arm = Path(tmp, "amd"), Path(tmp, "arm")
+            amd.write_bytes(ELF_AMD64)
+            arm.write_bytes(ELF_ARM64)
+            self.assertEqual(fw.binary_check(amd, "a", fw.AMD64).status, "ok")
+            self.assertEqual(fw.binary_check(arm, "a", fw.AMD64).status, "fail")
+            check = fw.binary_check(arm, "a", fw.AMD64)
+            self.assertIn("GOARCH=amd64", check.hint)
+
+    def test_build_tools_builds_for_the_engine_and_replaces_a_stale_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            write_arm_tools(work / "bin")  # arm64 binaries from another host
+            envs = []
+
+            def host(*args, **kw):
+                envs.append(kw.get("env"))
+                target = Path(args[args.index("-o") + 1])
+                target.write_bytes(ELF_AMD64)
+                return Result(0)
+
+            topo = fw.Topology(FakeDocker([("info --format", info_json(arch="x86_64"))]), host, work=work,
+                               pg_image=PG_IMAGE, out=lambda *a: None)
+            topo.build_tools()
+            self.assertEqual(len(envs), 3)  # the stale arm64 binaries were built again
+            self.assertTrue(all(e["GOARCH"] == "amd64" for e in envs))
+            envs.clear()
+            topo.build_tools()
+            self.assertEqual(envs, [])  # matching binaries are reused
+
+
+class HostTest(unittest.TestCase):
+    def test_host_os(self):
+        self.assertEqual(fw.host_os(LinuxHost()), "linux")
+        self.assertEqual(fw.host_os(LinuxHost(os_name="Darwin")), "darwin")
+        with self.assertRaises(fw.HarnessError) as ctx:
+            fw.host_os(LinuxHost(os_name="FreeBSD"))
+        self.assertIn("Try:", str(ctx.exception))
+
+    def test_host_ncpu(self):
+        self.assertEqual(fw.host_ncpu(LinuxHost(ncpu=6), "linux"), 6)
+
+        def mac(*args, **kw):
+            return Result(0, "10\n") if args == ("sysctl", "-n", "hw.ncpu") else Result(1)
+
+        self.assertEqual(fw.host_ncpu(mac, "darwin"), 10)
+
+    def test_nproc_falls_back_to_getconf(self):
+        calls = []
+
+        def host(*args, **kw):
+            calls.append(args[0])
+            return Result(1) if args[0] == "nproc" else Result(0, "8\n")
+
+        self.assertEqual(fw.host_ncpu(host, "linux"), 8)
+        self.assertEqual(calls, ["nproc", "getconf"])
+
+
+STAT0 = "cpu  1000 0 500 8000 100 0 0 0 0 0\ncpu0 1 2 3\n"
+
+
+def stat_text(busy_user, idle):
+    return f"cpu  {busy_user} 0 0 {idle} 0 0 0 0 0 0\ncpu0 1 2 3\n"
+
+
+class LinuxNoiseTest(unittest.TestCase):
+    def test_parse_proc_stat_and_busy_total(self):
+        stat = fw.parse_proc_stat("cpu  10 1 5 80 2 1 1 3 9 9\ncpu0 1 1 1 1\n")
+        self.assertEqual(stat["steal"], 3)
+        self.assertEqual(fw.proc_stat_busy_total(stat), (10 + 1 + 5 + 1 + 1 + 3, 21 + 80 + 2))
+        self.assertIsNone(fw.parse_proc_stat("intr 1 2 3\n"))
+
+    def test_parse_cpu_stat_usec(self):
+        self.assertEqual(fw.parse_cpu_stat_usec("usage_usec 12345\nuser_usec 1\n"), 12345)
+        self.assertIsNone(fw.parse_cpu_stat_usec("user_usec 1\n"))
+
+    def docker(self):
+        return FakeDocker([("ps --no-trunc", CID + "\n")])
+
+    def test_the_load_of_the_containers_is_not_noise(self):
+        # 4 CPUs, 1 s: 400 ticks in total. Busy delta 200 ticks (50 percent). The container used 1.5 s of CPU
+        # (150 ticks), so the host noise is 50 ticks of 400 = 12.5 percent.
+        host = LinuxHost()
+        host.stats = [stat_text(1000, 1000), stat_text(1200, 1200)]
+        path = fw.cgroup_cpu_stat_paths(CID)[0]
+        texts = iter(["usage_usec 1000000\n", "usage_usec 2500000\n"])
+        host.files[path] = ""
+        base = host.__call__
+        host.__class__ = type("H", (LinuxHost,), {"__call__": lambda self, *a, **k: Result(0, next(texts))
+                                                    if a[:1] == ("cat",) and a[1] == path else base(*a, **k)})
+        value = fw.sample_host_cpu_linux(host, self.docker(), sleep=lambda s: None)
+        self.assertAlmostEqual(value, 12.5)
+
+    def test_cgroupfs_fallback_and_no_containers(self):
+        host = LinuxHost()
+        host.stats = [stat_text(0, 0), stat_text(40, 360)]  # 40 busy of 400: 10 percent
+        value = fw.sample_host_cpu_linux(host, FakeDocker([("ps --no-trunc", "")]), sleep=lambda s: None)
+        self.assertAlmostEqual(value, 10.0)
+        host2 = LinuxHost({fw.cgroup_cpu_stat_paths(CID)[1]: "usage_usec 777\n"})
+        self.assertEqual(fw.container_cpu_usec(host2, CID), 777)
+        self.assertIsNone(fw.container_cpu_usec(LinuxHost(), CID))
+
+    def test_the_result_is_never_negative(self):
+        host = LinuxHost()
+        host.stats = [stat_text(0, 0), stat_text(10, 390)]
+        host.files[fw.cgroup_cpu_stat_paths(CID)[0]] = "usage_usec 0\n"
+        values = iter(["usage_usec 0\n", "usage_usec 9000000\n"])
+        host.__class__ = type("H", (LinuxHost,), {"__call__": lambda self, *a, **k: Result(0, next(values))
+                                                    if a[:1] == ("cat",) and "cpu.stat" in a[1] else LinuxHost.__call__(self, *a, **k)})
+        self.assertEqual(fw.sample_host_cpu_linux(host, self.docker(), sleep=lambda s: None), 0.0)
+
+    def test_a_missing_proc_stat_is_an_error(self):
+        host = LinuxHost()
+        host.stats = ["nothing\n", "nothing\n"]
+        with self.assertRaises(fw.HarnessError) as ctx:
+            fw.sample_host_cpu_linux(host, FakeDocker(), sleep=lambda s: None)
+        self.assertIn("Try:", str(ctx.exception))
+
+    def test_the_dispatcher_picks_the_sampler(self):
+        host = LinuxHost()
+        host.stats = [stat_text(0, 0), stat_text(40, 360)]
+        sample = fw.host_cpu_sampler(host, "linux", docker=FakeDocker([("ps --no-trunc", "")]), sleep=lambda s: None)
+        self.assertAlmostEqual(sample(), 10.0)
+        with self.assertRaises(fw.HarnessError):
+            fw.host_cpu_sampler(host, "linux")
+        top = "PID COMMAND %CPU\n5 busy 200.0\n"
+        mac = fw.host_cpu_sampler(lambda *a, **k: Result(0, top), "darwin", ncpu=10, skip_pids=())
+        self.assertAlmostEqual(mac(), 20.0)
+
+
+class LinuxPreflightTest(unittest.TestCase):
+    def rules(self, ncpu=4, arch="x86_64", platform="linux/amd64"):
+        return [("info --format", info_json(ncpu=ncpu, arch=arch)), ("image inspect", platform + " sha256:" + "1" * 64),
+                ("memory.peak", "yes\n")]
+
+    def run_pre(self, files=None, relaxed=False, smoke=False, ncpu=4, arch="x86_64", platform="linux/amd64"):
+        host = LinuxHost(good_files(4) if files is None else files)
+        return fw.preflight(FakeDocker(self.rules(ncpu, arch, platform)), host, PG_IMAGE, relaxed=relaxed,
+                            is_macos=False, smoke=smoke)
+
+    def status(self, checks, name):
+        return next(c.status for c in checks if c.name == name)
+
+    def test_record_and_platform(self):
+        checks, record = self.run_pre(ncpu=8)
+        self.assertFalse([c.line() for c in checks if c.status == "fail"])
+        self.assertEqual(record["platform"], {"goarch": "amd64", "oci": "linux/amd64", "elf_machine": 62})
+        self.assertEqual(record["host_os"], "linux")
+        host = record["host"]
+        self.assertEqual(host["kernel"], "6.12.0-amd64")
+        self.assertEqual(host["cpu_model"], "Intel(R) N100")
+        self.assertTrue(host["smt_active"])
+        self.assertEqual(host["siblings"][:2], [[0, 2], [1, 3]])
+        self.assertEqual(host["governors"], {"performance": "0-3"})
+        self.assertEqual(host["power_source"], "no battery")
+        self.assertIsNone(host["thermal_max_c"])
+        self.assertNotIn("macos", record)
+        self.assertEqual(self.status(checks, "engine architecture"), "ok")
+        self.assertEqual(self.status(checks, "smt"), "warn")
+
+    def test_an_arm64_engine_passes_with_arm64_images(self):
+        checks, record = self.run_pre(ncpu=8, arch="aarch64", platform="linux/arm64")
+        self.assertEqual(record["platform"]["goarch"], "arm64")
+        self.assertEqual(self.status(checks, "image postgres"), "ok")
+
+    def test_an_arm64_image_on_an_amd64_engine_fails(self):
+        checks, _ = self.run_pre(ncpu=8, platform="linux/arm64")
+        self.assertEqual(self.status(checks, "image postgres"), "fail")
+
+    def test_an_unknown_architecture_fails(self):
+        checks, _ = self.run_pre(ncpu=8, arch="riscv64")
+        self.assertEqual(self.status(checks, "engine architecture"), "fail")
+
+    def test_the_governor_must_be_performance(self):
+        checks, record = self.run_pre(good_files(4, governor="powersave"), ncpu=8)
+        gov = next(c for c in checks if c.name == "cpu governor")
+        self.assertEqual(gov.status, "fail")
+        self.assertIn("sudo cpupower frequency-set -g performance", gov.line())
+        self.assertEqual(record["host"]["governors"], {"powersave": "0-3"})
+        checks, _ = self.run_pre(good_files(4, governor="powersave"), ncpu=8, relaxed=True)
+        self.assertEqual(self.status(checks, "cpu governor"), "warn")
+
+    def test_no_cpufreq_is_ok(self):
+        files = {k: v for k, v in good_files(4).items() if "cpufreq" not in k}
+        checks, _ = self.run_pre(files, ncpu=8)
+        gov = next(c for c in checks if c.name == "cpu governor")
+        self.assertEqual((gov.status, gov.detail), ("ok", "no cpufreq"))
+
+    def test_a_battery_needs_ac_power(self):
+        files = good_files(4)
+        files["/sys/class/power_supply/BAT0/type"] = "Battery\n"
+        files["/sys/class/power_supply/AC/type"] = "Mains\n"
+        files["/sys/class/power_supply/AC/online"] = "0\n"
+        checks, record = self.run_pre(files, ncpu=8)
+        self.assertEqual(self.status(checks, "power"), "fail")
+        self.assertEqual(record["host"]["power_source"], "battery")
+        files["/sys/class/power_supply/AC/online"] = "1\n"
+        checks, record = self.run_pre(files, ncpu=8)
+        self.assertEqual(self.status(checks, "power"), "ok")
+        self.assertEqual(record["host"]["power_source"], "ac")
+
+    def test_the_thermal_zones_are_recorded_only(self):
+        files = good_files(4)
+        files["/sys/class/thermal/thermal_zone0/temp"] = "45000\n"
+        files["/sys/class/thermal/thermal_zone1/temp"] = "61500\n"
+        files["/sys/class/thermal/cooling_device0/temp"] = "99000\n"
+        checks, record = self.run_pre(files, ncpu=8)
+        self.assertEqual(record["host"]["thermal_max_c"], 61.5)
+        self.assertNotIn("thermal", [c.name for c in checks])
+
+    def test_the_vcpu_rule_and_smoke(self):
+        checks, _ = self.run_pre(ncpu=4)
+        vc = next(c for c in checks if c.name == "vcpus")
+        self.assertEqual(vc.status, "fail")
+        self.assertIn("pass --smoke for a test run", vc.hint)
+        self.assertNotIn("Docker Desktop", vc.detail + vc.hint)
+        checks, record = self.run_pre(ncpu=4, smoke=True)
+        self.assertEqual(self.status(checks, "vcpus"), "warn")
+        self.assertTrue(record["smoke"] and record["relaxed"])
+        self.assertEqual(self.status(checks, "smoke"), "warn")
+        checks, _ = self.run_pre(ncpu=2, smoke=True)
+        self.assertEqual(self.status(checks, "vcpus"), "fail")
+
+    def test_smoke_implies_relaxed(self):
+        checks, record = self.run_pre(good_files(4, governor="powersave"), ncpu=4, smoke=True)
+        self.assertEqual(self.status(checks, "cpu governor"), "warn")
+        self.assertTrue(record["relaxed"])
+
+    def test_the_darwin_record_has_no_smoke_key(self):
+        checks, record = fw.preflight(FakeDocker(PreflightTest.rules), FakeHost(), PG_IMAGE, relaxed=False, is_macos=True)
+        self.assertNotIn("smoke", record)
+        self.assertNotIn("host", record)
+        self.assertEqual(record["platform"]["goarch"], "arm64")
+        self.assertEqual(record["host_os"], "darwin")
+
+
+class SmokeRolesTest(unittest.TestCase):
+    MS4 = {0: 800.0, 1: 805.0, 2: 802.0, 3: 810.0}
+    SIB = [[0, 2], [1, 3]]
+
+    def test_t1_on_four_threads(self):
+        layout = fw.assign_smoke_roles(self.MS4, self.SIB)
+        self.assertEqual((layout.system, layout.app, layout.pg, layout.lg), ([0], [1], [2], [3]))
+        self.assertTrue(layout.smoke)
+        self.assertEqual(layout.tolerance, 0.15)
+        self.assertEqual(layout.siblings, self.SIB)
+        # core 0-2: system and postgres. Core 1-3: app and loadgen.
+        self.assertEqual(layout.shared, [["app", "loadgen"], ["postgres", "system"]])
+
+    def test_the_rest_splits_with_the_larger_half_for_postgres(self):
+        ms = {v: 800.0 for v in range(8)}
+        layout = fw.assign_smoke_roles(ms, [])
+        self.assertEqual((layout.app, layout.pg, layout.lg), ([1], [2, 3, 4], [5, 6, 7]))
+        ms = {v: 800.0 for v in range(7)}
+        layout = fw.assign_smoke_roles(ms, [])
+        self.assertEqual((layout.pg, layout.lg), ([2, 3, 4], [5, 6]))
+        self.assertEqual(layout.shared, [])
+
+    def test_t2_needs_six_vcpus(self):
+        with self.assertRaises(fw.HarnessError) as ctx:
+            fw.assign_smoke_roles(self.MS4, self.SIB, cores=2)
+        self.assertIn("\nTry: ", str(ctx.exception))
+        self.assertIn("--cores 1", str(ctx.exception))
+        ms = {v: 800.0 for v in range(6)}
+        layout = fw.assign_smoke_roles(ms, [], cores=2)
+        self.assertEqual((layout.system, layout.app, layout.pg, layout.lg), ([0], [1, 2], [3, 4], [5]))
+
+    def test_too_few_vcpus_for_t1(self):
+        with self.assertRaises(fw.HarnessError):
+            fw.assign_smoke_roles({0: 1.0, 1: 1.0, 2: 1.0}, [])
+
+    def test_a_slow_vcpu_beyond_fifteen_percent_is_excluded(self):
+        ms = {v: 800.0 for v in range(6)}
+        ms[3] = 940.0  # 17.5 percent above the median
+        layout = fw.assign_smoke_roles(ms, [])
+        self.assertEqual(layout.excluded, [3])
+        self.assertNotIn(3, layout.app + layout.pg + layout.lg)
+        ms[3] = 910.0  # 13.8 percent: inside the smoke tolerance
+        self.assertEqual(fw.assign_smoke_roles(ms, []).excluded, [])
+
+    def test_the_layout_round_trips_and_an_old_file_still_loads(self):
+        layout = fw.assign_smoke_roles(self.MS4, self.SIB)
+        again = fw.Layout.from_json(json.loads(json.dumps(layout.to_json())))
+        self.assertEqual(again, layout)
+        old = fw.assign_roles(GOOD_MS).to_json()
+        for key in ("smoke", "siblings", "shared", "tolerance"):
+            old.pop(key)
+        loaded = fw.Layout.from_json(old)
+        self.assertEqual((loaded.smoke, loaded.siblings, loaded.shared, loaded.tolerance), (False, [], [], 0.05))
+
+    def test_shared_core_roles_ignores_excluded_and_same_role(self):
+        layout = fw.assign_roles(GOOD_MS)
+        layout.excluded = [9]
+        layout.lg = [7, 8]
+        self.assertEqual(fw.shared_core_roles(layout, [[7, 8], [8, 9], [2, 3]]), [])
+        self.assertEqual(fw.shared_core_roles(layout, [[0, 2]]), [["app", "system"]])
+
+    def test_read_siblings(self):
+        host = LinuxHost(good_files(4))
+        self.assertEqual(fw.read_siblings(host, 4), [[0, 2], [1, 3]])
+        self.assertEqual(fw.read_siblings(LinuxHost(), 2), [[0], [1]])
+
+    def test_the_linux_hint_of_assign_roles(self):
+        with self.assertRaises(fw.HarnessError) as ctx:
+            fw.assign_roles({0: 1.0, 1: 1.0}, os_name="linux")
+        self.assertIn("pass --smoke for a test run", str(ctx.exception))
+        self.assertNotIn("Docker Desktop", str(ctx.exception))
+        with self.assertRaises(fw.HarnessError) as ctx:
+            fw.assign_roles({0: 1.0, 1: 1.0})
+        self.assertIn("Docker Desktop", str(ctx.exception))
+
+
+class SmokeSessionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.work = Path(self.tmp.name)
+        self.messages = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def topo(self, ncpu=4):
+        ms = {v: 800.0 + v for v in range(ncpu)}
+        docker = FakeDocker([("ps -a", ""), ("ps --format", ""), ("info --format {{.NCPU}}", f"{ncpu}\n"),
+                             ("-mode loop", loop_reply(ms))])
+        host = LinuxHost(good_files(4))
+        return fw.Topology(docker, host, work=self.work, pg_image=PG_IMAGE, sleep=lambda s: None,
+                           out=self.messages.append, platform=fw.AMD64), docker
+
+    def test_a_smoke_calibration_writes_the_smoke_layout_and_warns_about_shared_cores(self):
+        topo, _ = self.topo()
+        layout = topo.session_calibration(busy_check=False, smoke=True)
+        self.assertEqual((layout.system, layout.app), ([0], [1]))
+        stored = json.loads(topo.layout_file.read_text())
+        self.assertTrue(stored["smoke"] and stored["layout"]["smoke"])
+        self.assertEqual(stored["layout"]["tolerance"], 0.15)
+        self.assertTrue(any("share a physical core" in m for m in self.messages))
+        self.assertTrue(topo.load_session_layout(smoke=True).smoke)
+        with self.assertRaises(fw.HarnessError):
+            topo.load_session_layout(smoke=False)
+
+    def test_a_smoke_t2_calibration_on_four_threads_is_refused_before_it_runs(self):
+        topo, docker = self.topo()
+        with self.assertRaises(fw.HarnessError) as ctx:
+            topo.session_calibration(busy_check=False, smoke=True, cores=2)
+        self.assertIn("\nTry: ", str(ctx.exception))
+        self.assertFalse(docker.had("-mode loop"))
+
+    def test_a_normal_linux_calibration_warns_about_shared_cores_and_keeps_the_roles(self):
+        ms = {v: 800.0 + v for v in range(10)}
+        docker = FakeDocker([("info --format {{.NCPU}}", "10\n"), ("-mode loop", loop_reply(ms))])
+        host = LinuxHost({f"/sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list":
+                          f"{c - 1 if c % 2 else c},{c if c % 2 else c + 1}\n" for c in range(10)}, ncpu=10)
+        topo = fw.Topology(docker, host, work=self.work, pg_image=PG_IMAGE, out=self.messages.append,
+                           platform=fw.AMD64)
+        layout = topo.session_calibration(busy_check=False)
+        # the normal assignment does not change: the system role is vCPU 0 and the slowest, then the app
+        self.assertEqual((layout.system, layout.app), ([0, 9], [1, 2]))
+        self.assertFalse(layout.smoke)
+        self.assertEqual(layout.siblings[0], [0, 1])
+        self.assertIn(["app", "system"], layout.shared)
+        self.assertTrue(any("headline run needs roles on whole physical cores" in m for m in self.messages))
+
+    def test_load_gate_text_for_linux(self):
+        with self.assertRaises(fw.HarnessError) as ctx:
+            fw.load_gate(lambda: 40.0, clock=iter(range(0, 10000, 5)).__next__, sleep=lambda s: None,
+                         timeout=10, os_name="linux")
+        self.assertIn("benchmark containers", str(ctx.exception))
+        self.assertNotIn("Docker VM", str(ctx.exception))
+
+
+class TopologyCommandTest(unittest.TestCase):
+    def help_of(self, *argv):
+        import subprocess
+
+        done = subprocess.run([sys.executable, "-I", "-B", str(HERE / "topology.py"), *argv, "--help"],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_the_commands_that_assign_roles_take_smoke(self):
+        for command in ("preflight", "calib", "up"):
+            self.assertIn("--smoke", self.help_of(command), command)
+        self.assertIn("--cores", self.help_of("calib"))
+        self.assertNotIn("--smoke", self.help_of("verify"))
 
 
 if __name__ == "__main__":

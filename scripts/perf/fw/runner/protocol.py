@@ -66,7 +66,8 @@ def finish(proc, timeout):
 
 class Protocol:
     def __init__(self, docker, host, topo, pg, tools, clock, p, layout, res, book, out=print, allow=(),
-                 noise_factory=None, ceilings=None, write=None, ncpu=None, vm_re=fwlib.DEFAULT_VM_PROCESS, guard=None):
+                 noise_factory=None, ceilings=None, write=None, ncpu=None, vm_re=fwlib.DEFAULT_VM_PROCESS, guard=None,
+                 os_name=None):
         self.docker, self.host, self.topo, self.pg, self.tools = docker, host, topo, pg, tools
         self.clock, self.p, self.layout, self.res, self.book = clock, p, layout, res, book
         self.out = out
@@ -74,7 +75,9 @@ class Protocol:
         self.noise_factory = noise_factory or fwlib.NoiseSampler
         self.ceilings = ceilings
         self.write = write or (lambda: None)
-        self.ncpu = ncpu or os.cpu_count()
+        self.ncpu = ncpu
+        self.os_name = os_name or topo.os_name
+        self._sampler = None
         self.vm_re = vm_re
         self.guard = guard
         self.pg_started = None
@@ -89,7 +92,10 @@ class Protocol:
         self.res["events"].append({"t": lib.now_iso(), "kind": kind, "detail": detail})
 
     def sample(self):
-        return fwlib.sample_host_cpu(self.host, self.ncpu, self.vm_re)
+        if self._sampler is None:
+            self._sampler = fwlib.host_cpu_sampler(self.host, self.os_name, docker=self.docker, ncpu=self.ncpu,
+                                                   vm_pattern=self.vm_re, sleep=self.clock.sleep)
+        return self._sampler()
 
     def sleep(self, seconds):
         if seconds > 0:
@@ -358,7 +364,8 @@ class Protocol:
         gate = {"waited_s": 0.0, "timed_out": False, "foreign": [], "pg_settle_s": self.pg_settle()}
         try:  # W1
             gate["waited_s"] = round(fwlib.load_gate(self.sample, self.clock.monotonic, self.clock.sleep,
-                                                     quiet=p.gate_quiet_s, timeout=p.gate_timeout_s), 1)
+                                                     quiet=p.gate_quiet_s, timeout=p.gate_timeout_s,
+                                                     os_name=self.os_name), 1)
         except HarnessError:
             gate["timed_out"] = True
         gate["foreign"] = foreign(self.topo.running(), self.allow)
@@ -681,7 +688,8 @@ class Protocol:
         gate = {"waited_s": 0.0, "timed_out": False, "foreign": []}
         try:  # design S14: the series starts after a load gate (F17)
             gate["waited_s"] = round(fwlib.load_gate(self.sample, self.clock.monotonic, self.clock.sleep,
-                                                     quiet=self.p.gate_quiet_s, timeout=self.p.gate_timeout_s), 1)
+                                                     quiet=self.p.gate_quiet_s, timeout=self.p.gate_timeout_s,
+                                                     os_name=self.os_name), 1)
         except HarnessError:
             gate["timed_out"] = True
             self.event("gate", f"{d['id']} c{cores}: the load gate before the start series timed out")

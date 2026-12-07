@@ -25,20 +25,26 @@ def pin(path=None):
     return fwlib.stack_image(PIN_KEY, path, label="Python (tools image)")
 
 
-def build_argv(ref, context):
-    return ["build", "--build-arg", f"PYTHON_IMAGE={ref}", "--label", f"{LABEL}={ref}", "-t", IMAGE, "-f", "-",
+def build_argv(ref, context, platform=None):
+    argv = ["build", "--build-arg", f"PYTHON_IMAGE={ref}", "--label", f"{LABEL}={ref}", "-t", IMAGE, "-f", "-",
             str(context)]
+    if platform is not None:  # the image must match the engine architecture (D1)
+        argv[1:1] = ["--platform", platform.oci]
+    return argv
 
 
-def build_image(docker, ref, force=False, out=print):
-    """Builds fwbench-tools:local from the pin. This is the only runner call that can pull an image."""
+def build_image(docker, ref, force=False, out=print, platform=None):
+    """Builds fwbench-tools:local from the pin. This is the only runner call that can pull an image.
+
+    `platform` (a fwlib.Platform) selects the architecture. With none, Docker uses its own default.
+    """
     if not force:
         label = image_label(docker)
         if label == ref:
             out(f"tools image: {IMAGE} is current ({ref})")
             return False
     with tempfile.TemporaryDirectory(prefix="fwbench-tools-") as empty:
-        docker(*build_argv(ref, empty), input=DOCKERFILE.read_text(), timeout=1800)
+        docker(*build_argv(ref, empty, platform), input=DOCKERFILE.read_text(), timeout=1800)
     out(f"tools image: built {IMAGE} from {ref}")
     return True
 
@@ -48,12 +54,15 @@ def image_label(docker):
     return out.stdout.strip() if out.returncode == 0 else None
 
 
-def check_image(docker, ref):
-    """The preflight checks of the tools image. Returns (checks, record)."""
-    checks = [fwlib.image_check(docker, IMAGE, "tools")]
+def check_image(docker, ref, platform=None):
+    """The preflight checks of the tools image. Returns (checks, record). `platform` is the engine platform."""
+    checks = [fwlib.image_check(docker, IMAGE, "tools", platform)]
     record = {"id": None, "base": ref, "psql_tools": None}
     if checks[0].status == "fail":
-        checks[0].hint = "run 'fwbench.py tools-image' one time (it needs the network)"
+        if image_label(docker) is None:
+            checks[0].hint = "run 'fwbench.py tools-image' one time (it needs the network)"
+        else:  # the image exists, so it has the wrong architecture. Build it again for this engine.
+            checks[0].hint = "run 'fwbench.py tools-image --force' to build it for the architecture of this engine"
         return checks, record
     label = image_label(docker)
     if label != ref:

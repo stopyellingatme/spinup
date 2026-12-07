@@ -72,12 +72,16 @@ def parser():
     r.add_argument("--out")
     r.add_argument("--work")
     r.add_argument("--relaxed", action="store_true")
+    r.add_argument("--smoke", action="store_true",
+                   help="a test run on a small host (at least 4 logical CPUs): the quick profile, relaxed host checks, "
+                        "roles that may share a physical core. It is never a headline run, and baseline refuses it")
     r.add_argument("--allow-container", action="append", default=[], metavar="NAME",
                    help="a container name (or a glob such as 'fwdev-*') that may run beside the topology")
     r.add_argument("--skip", type=skips, default=[])
     r.add_argument("--jobs", type=int, default=2)
     r.add_argument("--lg-max-rate", type=int, default=session.LG_MAX_RATE)
-    r.add_argument("--vm-process", default=fwlib.DEFAULT_VM_PROCESS)
+    r.add_argument("--vm-process", default=fwlib.DEFAULT_VM_PROCESS,
+                   help="the name of the VM process for the host noise sampler (macOS only: Linux ignores it)")
     s = sub.add_parser("sweep", help="the tuning sweep of ADR 0042 section 16")
     s.add_argument("--framework", required=True)
     s.add_argument("--apps-dir")
@@ -117,7 +121,10 @@ def host_cmd():
 
 
 def start_caffeinate():
-    """S0: keeps the Mac awake for the session. caffeinate -w ends with this process."""
+    """S0: keeps the Mac awake for the session. caffeinate -w ends with this process.
+
+    It runs only when the benchmark host is this Mac. A Linux host has no caffeinate (D2).
+    """
     if sys.platform != "darwin" or os.environ.get("FWBENCH_HOST"):
         return None
     try:
@@ -135,8 +142,8 @@ def cmd_run(a, argv):
     args = session.Args(quick=a.quick, frameworks=frameworks, apps_dir=a.apps_dir, cores=a.cores, repeats=a.repeats,
                         rate_repeats=a.rate_repeats, rate_a=a.rate_a, ceilings=a.ceilings,
                         reference_expect=a.reference_expect, out=str(out.resolve()), work=a.work,
-                        relaxed=a.relaxed or a.quick, allow=a.allow_container, skip=a.skip, jobs=a.jobs,
-                        lg_max_rate=a.lg_max_rate, vm_process=a.vm_process, argv=argv)
+                        relaxed=a.relaxed or a.quick or a.smoke, allow=a.allow_container, skip=a.skip, jobs=a.jobs,
+                        lg_max_rate=a.lg_max_rate, vm_process=a.vm_process, smoke=a.smoke, argv=argv)
     docker, host = fwlib.Docker(), host_cmd()
     s = session.Session(args, docker, host, RealClock())
     rc = 1
@@ -183,6 +190,8 @@ def cmd_check(a):
     meta = res["meta"]
     fws = ", ".join(f"{k} {v['status']}" for k, v in sorted(res["frameworks"].items()))
     print(f"ok: {res['kind']} result, status {meta['status']}, frameworks: {fws}, w3: {res['w3'].get('status')}")
+    smoke = bool(meta.get("smoke"))
+    print("smoke: yes. " + fwlib.SMOKE_BANNER if smoke else "smoke: no")
     return 0
 
 
@@ -210,6 +219,15 @@ def cmd_report(a):
 
 
 def cmd_baseline(a):
+    try:
+        smoke = bool(json.loads(Path(a.file).read_text()).get("meta", {}).get("smoke"))
+    except (OSError, ValueError, AttributeError):
+        smoke = False  # result.write_baseline reports an unreadable file
+    if smoke:
+        print(f"error: {a.file} is a smoke result. A smoke run is not a headline run, so it cannot become a baseline.\n"
+              "Try: run a full session with strict checks, without --smoke, on a host with at least 8 logical CPUs",
+              file=sys.stderr)
+        return 1
     js, md = result.write_baseline(a.file, repo=REPO)
     print(f"baseline: {js}\nbaseline: {md}")
     return 0
@@ -217,7 +235,8 @@ def cmd_baseline(a):
 
 def cmd_tools_image(a):
     ref = tools.pin(REPO / "internal/stackversions/stackversions.yaml")
-    tools.build_image(fwlib.Docker(), ref, force=a.force)
+    docker = fwlib.Docker()
+    tools.build_image(docker, ref, force=a.force, platform=fwlib.engine_platform(docker))
     return 0
 
 

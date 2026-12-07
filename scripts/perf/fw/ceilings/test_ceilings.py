@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from fw.harness import fwlib as fw
+from fw.runner import fakes
 
 from . import ceilings as ce
 
@@ -293,6 +294,8 @@ class FakeTopo:
         self.downs = 0
         self.bench = []  # the fwbench- containers that exist on the fake machine
         self.created = []  # the containers that up() created, for the check of the owner
+        self.platform = fw.ARM64
+        self.os_name = "darwin"
 
     def down(self):
         self.downs += 1
@@ -602,6 +605,111 @@ class RunTest(unittest.TestCase):
         self.assertEqual(ce.parse_list("1, 2", ["1", "2"], "cores"), ["1", "2"])
         args = ce.build_parser().parse_args(["--out", "x.json", "--allow-container", "a", "--allow-container", "b"])
         self.assertEqual(args.allow_container, ["a", "b"])
+
+
+class PlatformTest(unittest.TestCase):
+    """The Go peer, the Nginx pull, and the smoke pass-through follow the engine platform."""
+
+    def measure(self, platform, tmp, **kwargs):
+        docker = FakeDocker()
+        topo = FakeTopo(docker)
+        topo.platform = platform
+        topo.work = Path(tmp)
+        topo.repo = Path(tmp)
+        self.builds = []
+
+        def host(*args, env=None, **k):
+            if args[:2] == ("go", "build"):
+                self.builds.append(env)
+                Path(args[args.index("-o") + 1]).write_bytes(
+                    fakes.ELF_AMD64 if env["GOARCH"] == "amd64" else fakes.ELF_AARCH64)
+            return fw.Result(0, "go version go1.27.2\n")
+
+        topo.host = host
+        return docker, ce.Measure(topo, ce.Params.quick(), log=lambda m: None, sleep=lambda s: None, **kwargs)
+
+    def test_build_static_uses_the_platform(self):
+        for platform in (fw.AMD64, fw.ARM64):
+            with tempfile.TemporaryDirectory() as tmp:
+                _, measure = self.measure(platform, tmp)
+                measure.build_static()
+                self.assertEqual(self.builds[0]["GOARCH"], platform.goarch)
+
+    def test_a_binary_of_the_wrong_machine_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, measure = self.measure(fw.AMD64, tmp)
+            measure.host = lambda *a, **k: (
+                Path(a[a.index("-o") + 1]).write_bytes(fakes.ELF_AARCH64) and None) or fw.Result(0, "")
+            with self.assertRaises(ce.CeilingError):
+                measure.build_static()
+
+    def test_nginx_pull_uses_the_platform(self):
+        for platform in (fw.AMD64, fw.ARM64):
+            with tempfile.TemporaryDirectory() as tmp:
+                docker, measure = self.measure(platform, tmp)
+                inspected = []
+
+                def call(*args, check=True, **k):
+                    inspected.append(list(args))
+                    if args[0] == "image" and args[1] == "inspect":
+                        n = sum(1 for a in inspected if a[:2] == ["image", "inspect"])
+                        return fw.Result(1 if n == 1 else 0, "" if n == 1 else platform.oci + "\n")
+                    return fw.Result(0, "")
+
+                measure.docker = call
+                measure.ensure_nginx_base()
+                pull = next(a for a in inspected if a[0] == "pull")
+                self.assertEqual(pull[2], platform.oci)
+
+    def test_the_nginx_image_of_another_platform_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, measure = self.measure(fw.AMD64, tmp)
+            measure.docker = lambda *a, **k: fw.Result(0, "linux/arm64\n")
+            with self.assertRaises(ce.CeilingError):
+                measure.ensure_nginx_base()
+
+    def test_smoke_flows_to_up(self):
+        docker = FakeDocker()
+        topo = FakeTopo(docker)
+        measure = FakeMeasure(topo, ce.Params.quick(), relaxed=True, smoke=True, log=lambda m: None,
+                              sleep=lambda s: None)
+        measure.run()
+        self.assertTrue(all(kw["smoke"] for _, kw in topo.ups))
+        topo2 = FakeTopo(FakeDocker())
+        FakeMeasure(topo2, ce.Params.quick(), relaxed=True, log=lambda m: None, sleep=lambda s: None).run()
+        self.assertFalse(any(kw["smoke"] for _, kw in topo2.ups))
+
+    def test_smoke_flag_and_order(self):
+        args = ce.build_parser().parse_args(["--out", "x.json", "--smoke"])
+        self.assertTrue(args.smoke)
+        self.assertFalse(ce.build_parser().parse_args(["--out", "x.json"]).smoke)
+
+    def test_the_gate_sampler_follows_the_host_os(self):
+        calls = []
+        orig = fw.host_cpu_sampler
+        fw.host_cpu_sampler = lambda host, os_name, **k: calls.append((os_name, k)) or (lambda: 0.0)
+        self.addCleanup(setattr, fw, "host_cpu_sampler", orig)
+        docker = FakeDocker()
+        topo = FakeTopo(docker)
+        topo.os_name = "linux"
+        args = ce.build_parser().parse_args(["--out", "x.json", "--gate", "--smoke", "--cores", "1,2",
+                                             "--peers", "go"])
+        orig_run = ce.Measure.run
+        seen = {}
+
+        def fake_run(self, cores_list, peers):
+            seen["cores"] = cores_list
+            return {}, None
+
+        ce.Measure.run = fake_run
+        self.addCleanup(setattr, ce.Measure, "run", orig_run)
+        try:
+            ce.measure_all(args, topo, topo.host)
+        except Exception:
+            pass
+        self.assertEqual(calls[0][0], "linux")
+        self.assertIs(calls[0][1]["docker"], docker)
+        self.assertEqual(seen["cores"], [2, 1])
 
 
 if __name__ == "__main__":
