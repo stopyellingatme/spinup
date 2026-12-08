@@ -227,7 +227,8 @@ def build(result: dict):
            "- Mode: " + ("quick" if meta.get("quick") else "full") + ". Host checks: "
            + ("relaxed" if meta.get("relaxed") or meta.get("preflight", {}).get("relaxed") or meta.get("layout_relaxed") else "strict") + "."]
     out.extend("- " + md_cell(note) for note in meta.get("label_notes", []))
-    out.extend(["", "This result covers one laptop, one VM, and one workload family. Placement and clock speed can affect scaling.",
+    scope = ("one Linux host, no VM" if meta.get("host_os") == "linux" else "one laptop, one VM")
+    out.extend(["", f"This result covers {scope}, and one workload family. Placement and clock speed can affect scaling.",
                 "This result measures cost on this setup. It cannot rank frameworks in general.", ""])
     rate_rows = [[fw_id, core, workload, _json(frozen)] for fw_id, fw in _frameworks(result)
                  for core, c in sorted(fw.get("cores", {}).items(), key=lambda x: int(x[0]))

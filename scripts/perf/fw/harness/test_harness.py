@@ -403,6 +403,12 @@ class PreflightTest(unittest.TestCase):
         peak = next(c for c in checks if c.name == "memory.peak")
         self.assertEqual(peak.status, "warn")
         self.assertIn("100 ms sampler", peak.detail)
+        self.assertIn("the kernel of the VM", peak.detail)
+
+    def test_memory_peak_text_names_the_host_kernel_on_linux(self):
+        docker = FakeDocker([("memory.peak", "yes\n")])
+        self.assertEqual(fw.memory_peak_check(docker, "pg").detail, "the kernel of the VM has memory.peak")
+        self.assertEqual(fw.memory_peak_check(docker, "pg", "the host").detail, "the kernel of the host has memory.peak")
 
     def test_an_x86_image_fails_the_preflight(self):
         docker = FakeDocker([("info --format", info_json()), ("image inspect", "linux/amd64 sha256:" + "1" * 64),

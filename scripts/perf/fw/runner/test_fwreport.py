@@ -26,6 +26,14 @@ class ReportTest(unittest.TestCase):
         self.assertIsNone(re.search(banned, text))
         self.assertIsNone(re.search(r"(?i)\b(best|fastest|winner overall)\b", text))
 
+    def test_scope_line_names_the_host_kind(self):
+        res = result.load(DATA / "result_full.json")
+        self.assertIn("covers one laptop, one VM, and one", fwreport.build(res))
+        res["meta"]["host_os"] = "linux"
+        text = fwreport.build(res)
+        self.assertIn("covers one Linux host, no VM, and one", text)
+        self.assertNotIn("one laptop", text)
+
     def test_absent_and_failed(self):
         res = make_result(True)
         res["meta"]["ceilings"] = None

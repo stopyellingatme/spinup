@@ -1042,18 +1042,18 @@ def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=F
         else:
             checks.append(Check("binary app", "warn", "no --app-binary given, so the ELF check is skipped"))
 
-    checks.append(memory_peak_check(docker, pg_image))
+    checks.append(memory_peak_check(docker, pg_image, "the VM" if is_macos else "the host"))
     return checks, record
 
 
-def memory_peak_check(docker, pg_image):
-    """Checks that the kernel of the VM has memory.peak. The fallback is a 100 ms sampler."""
+def memory_peak_check(docker, pg_image, kernel="the VM"):
+    """Checks that the kernel of the Docker engine (the VM on macOS) has memory.peak. The fallback is a 100 ms sampler."""
     script = f'test -e {CGROUP_MOUNT}$(cut -d: -f3 /proc/self/cgroup)/memory.peak && echo yes || echo no'
     out = docker("run", "--rm", "--pull=never", "--cgroupns=host", "-v", "/sys/fs/cgroup:" + CGROUP_MOUNT + ":ro",
                  "--entrypoint", "sh", pg_image, "-c", script, check=False)
     if out.stdout.strip() == "yes":
-        return Check("memory.peak", "ok", "the kernel of the VM has memory.peak")
-    return Check("memory.peak", "warn", "the kernel of the VM has no memory.peak. "
+        return Check("memory.peak", "ok", f"the kernel of {kernel} has memory.peak")
+    return Check("memory.peak", "warn", f"the kernel of {kernel} has no memory.peak. "
                  "The monitor uses its 100 ms sampler for the peak (mem_max_sampled)")
 
 
