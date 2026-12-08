@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "id": "spinup_cacheoff",
+  "name": "spinup (cache off)",
+  "tier": 1,
+  "family": "go",
+  "data_path": "idiomatic",
+  "data_path_note": "sqlc and pgx, session decode cache off",
+  "variant": "session decode cache off (patched copy of kit/auth/session_codec.go, sessionCacheMaxBytes = 0)",
+  "reference": false,
+  "workloads": [
+    "W2"
+  ],
+  "version": {
+    "value": "{harness_sha}",
+    "source": "https://github.com/stopyellingatme/spinup/commit/{harness_sha}"
+  },
+  "image": {
+    "build": "spinup-cacheoff"
+  },
+  "mapping": "spinup",
+  "seed_from": "spinup",
+  "session_lifetime_s": 604800,
+  "port": 8080,
+  "cmd": [],
+  "migrate": [
+    "migrate",
+    "up"
+  ],
+  "env": {
+    "SPINUP_ENV": "production",
+    "LOG_LEVEL": "warn",
+    "AUTH_RATE_LIMIT": "off",
+    "PORT": "{port}",
+    "PUBLIC_ORIGIN": "http://fwbench-app:{port}",
+    "DATABASE_URL": "{database_url}"
+  },
+  "workers": {
+    "1": {
+      "GOMAXPROCS": "1"
+    },
+    "2": {
+      "GOMAXPROCS": "2"
+    }
+  },
+  "knobs": {
+    "DATABASE_MAX_CONNS": "20"
+  },
+  "connections": 20,
+  "sweep": {
+    "1": [],
+    "2": []
+  },
+  "winner": null,
+  "prewarm": [
+    "notes",
+    "sessions",
+    "users"
+  ],
+  "labels": [],
+  "hash": {
+    "library": "golang.org/x/crypto/argon2",
+    "backend": "pure Go",
+    "params": "argon2id m=65536 t=3 p=4 (kit/auth/password.go defaultParams)"
+  },
+  "middleware": "the default kit production stack of the generated API",
+  "config_sheet": "docs/adr/0042-framework-comparison.md section 17",
+  "verified": true
+}

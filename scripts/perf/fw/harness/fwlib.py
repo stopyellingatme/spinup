@@ -43,6 +43,7 @@ BURN = PREFIX + "burn"
 CALIB = PREFIX + "calib"
 
 BIN_MOUNT = "/fwbin"
+DATA_MOUNT = "/fwdata"  # the data directory of the runner (cookie and expect files) in fwbench-lg
 CGROUP_MOUNT = "/hcg"
 OWNER_TEST_DB = "spinup-orch-pg"
 
@@ -55,6 +56,11 @@ GATE_TIMEOUT_S = 15 * 60
 NON_APP_LIMIT = 0.05  # share of busy time on the app vCPUs that is not the app
 BURN_THREADS = 4
 USER_HZ = 100
+MIN_VCPUS = 8  # a headline run needs at least this many logical CPUs in the engine
+SMOKE_TOLERANCE = 0.15  # the calibration tolerance of a smoke run (15 percent)
+SMOKE_MIN_VCPUS = 4  # a smoke run with T1 needs at least this many logical CPUs
+SMOKE_T2_MIN_VCPUS = 6  # a smoke run with T2 needs at least this many logical CPUs
+SMOKE_BANNER = "SMOKE RUN: not a headline run. These numbers are not comparable with any other run."
 
 # The settings of the PostgreSQL server of the benchmark (ADR 0042, section 8.3). All other
 # settings stay at the defaults of the image.
@@ -136,21 +142,27 @@ class Docker(Cmd):
 # --- stack versions --------------------------------------------------------------------------
 
 
-def postgres_image(path=None):
-    """Returns image:tag@digest of PostgreSQL from internal/stackversions/stackversions.yaml."""
+def stack_image(key, path=None, label=None):
+    """Returns image:tag@digest of the image `key` from internal/stackversions/stackversions.yaml."""
     path = Path(path or REPO / "internal/stackversions/stackversions.yaml")
     pattern = re.compile(
-        r'^\s+postgres:\s*\{\s*image:\s*(\S+),\s*tag:\s*"([^"]+)",\s*digest:\s*"(sha256:[0-9a-f]{64})"'
+        r'^\s+' + re.escape(key)
+        + r':\s*\{\s*image:\s*(\S+),\s*tag:\s*"([^"]+)",\s*digest:\s*"(sha256:[0-9a-f]{64})"'
     )
     for line in path.read_text().splitlines():
         match = pattern.match(line)
         if match:
             return f"{match.group(1)}:{match.group(2)}@{match.group(3)}"
     raise HarnessError(
-        f"no PostgreSQL image in {path}",
-        "the images section has no 'postgres:' line with image, tag, and digest",
+        f"no {label or key} image in {path}",
+        f"the images section has no '{key}:' line with image, tag, and digest",
         "check internal/stackversions/stackversions.yaml",
     )
+
+
+def postgres_image(path=None):
+    """Returns image:tag@digest of PostgreSQL from internal/stackversions/stackversions.yaml."""
+    return stack_image("postgres", path, label="PostgreSQL")
 
 
 # --- cpusets ---------------------------------------------------------------------------------
@@ -192,6 +204,11 @@ class Layout:
     excluded: list
     median_ms: float
     ms: dict
+    # New keys. An older layout file has none of them, so each has a default.
+    smoke: bool = False
+    siblings: list = dataclasses.field(default_factory=list)  # thread sibling groups, [[0, 2], [1, 3]]
+    shared: list = dataclasses.field(default_factory=list)  # role pairs on one physical core, [["app", "pg"]]
+    tolerance: float = CALIB_TOLERANCE
 
     def to_json(self):
         return {**dataclasses.asdict(self), "ms": {str(k): v for k, v in self.ms.items()}}
@@ -203,7 +220,20 @@ class Layout:
         return cls(**data)
 
 
-def assign_roles(ms, tolerance=CALIB_TOLERANCE, max_failed=MAX_FAILED_VCPUS):
+def _more_cpus_hint(os_name):
+    """The hint for a layout that has too few CPUs. Docker Desktop is a macOS term."""
+    if os_name == "linux":
+        return "use a host with at least 8 logical CPUs, or pass --smoke for a test run"
+    return "set Docker Desktop to 10 vCPUs (or 8 for the fallback) and run 'topology.py calib' again"
+
+
+def _fallback_hint(os_name):
+    if os_name == "linux":
+        return "use a host with more logical CPUs that run at the same speed, and run 'topology.py calib' again"
+    return "fall back to Docker Desktop with 8 vCPUs (the performance cores) and run 'topology.py calib' again"
+
+
+def assign_roles(ms, tolerance=CALIB_TOLERANCE, max_failed=MAX_FAILED_VCPUS, os_name="darwin"):
     """Assigns the vCPU roles from the calibration times (milliseconds for each vCPU).
 
     vCPU 0 and the slowest other vCPU form the system role. The remaining vCPUs are candidates
@@ -219,7 +249,7 @@ def assign_roles(ms, tolerance=CALIB_TOLERANCE, max_failed=MAX_FAILED_VCPUS):
             "cannot assign the vCPU roles",
             f"the calibration has {len(ms)} vCPUs and vCPU 0 is "
             f"{'present' if 0 in ms else 'missing'}",
-            "set Docker Desktop to 10 vCPUs (or 8 for the fallback) and run 'topology.py calib' again",
+            _more_cpus_hint(os_name),
         )
     others = [v for v in sorted(ms) if v != 0]
     slowest = max(others, key=lambda v: (ms[v], -v))
@@ -231,14 +261,15 @@ def assign_roles(ms, tolerance=CALIB_TOLERANCE, max_failed=MAX_FAILED_VCPUS):
         raise HarnessError(
             f"{len(excluded)} vCPUs differ by more than {tolerance * 100:.0f} percent from the median",
             f"vCPUs {cpuset_str(excluded)} (median {median:.1f} ms). The limit is {max_failed}",
-            "fall back to Docker Desktop with 8 vCPUs (the performance cores) and run 'topology.py calib' again",
+            _fallback_hint(os_name),
         )
     pool = [v for v in candidates if v not in excluded]
     if len(pool) < 4:
         raise HarnessError(
             "too few vCPUs for the pools",
             f"{len(pool)} vCPUs are left and the layout needs at least 4",
-            "give Docker Desktop more vCPUs and run 'topology.py calib' again",
+            "use a host with more logical CPUs and run 'topology.py calib' again" if os_name == "linux"
+            else "give Docker Desktop more vCPUs and run 'topology.py calib' again",
         )
     app, rest = pool[:2], pool[2:]
     nominal_rest = len(candidates) - 2
@@ -249,9 +280,78 @@ def assign_roles(ms, tolerance=CALIB_TOLERANCE, max_failed=MAX_FAILED_VCPUS):
         raise HarnessError(
             "too few vCPUs for PostgreSQL",
             f"{len(rest)} vCPUs are left after the app pool, and PostgreSQL needs 2 and the load generator 1",
-            "fall back to Docker Desktop with 8 vCPUs (the performance cores) and run 'topology.py calib' again",
+            _fallback_hint(os_name),
         )
     return Layout(system, app, rest[:pg_count], rest[pg_count:], excluded, median, dict(ms))
+
+
+def role_of(layout, vcpu):
+    """The role name of a vCPU in a layout: system, app, postgres, loadgen, excluded, or None."""
+    for name, cpus in (("system", layout.system), ("app", layout.app), ("postgres", layout.pg),
+                       ("loadgen", layout.lg), ("excluded", layout.excluded)):
+        if vcpu in cpus:
+            return name
+    return None
+
+
+def shared_core_roles(layout, siblings):
+    """Lists each pair of roles that share a physical core, as sorted [role, role] pairs.
+
+    `siblings` is a list of thread sibling groups (see read_siblings). An excluded vCPU has no role.
+    A group with only one role gives no pair.
+    """
+    pairs = set()
+    for group in siblings:
+        roles = sorted({r for r in (role_of(layout, v) for v in group) if r and r != "excluded"})
+        for i, first in enumerate(roles):
+            for second in roles[i + 1:]:
+                pairs.add((first, second))
+    return [list(pair) for pair in sorted(pairs)]
+
+
+def annotate_layout(layout, siblings):
+    """Records the sibling groups and the role pairs on one physical core in the layout. Returns it."""
+    layout.siblings = [sorted(g) for g in siblings]
+    layout.shared = shared_core_roles(layout, layout.siblings)
+    return layout
+
+
+def assign_smoke_roles(ms, siblings, cores=1, tolerance=SMOKE_TOLERANCE):
+    """Assigns the vCPU roles of a smoke run on a small host (D5). Smoke is never a headline run.
+
+    The system role is vCPU 0. The app role is the next vCPU for T1 (`cores` 1), or the next 2
+    vCPUs for T2 (`cores` 2). The rest are split between PostgreSQL (the larger half) and the load
+    generator, at least 1 each. A vCPU that is slower than the median by more than `tolerance` is
+    excluded. T1 needs at least 4 vCPUs and T2 needs at least 6. `siblings` (thread sibling groups,
+    may be empty) gives the layout the role pairs that share a physical core.
+    """
+    need = SMOKE_T2_MIN_VCPUS if cores == 2 else SMOKE_MIN_VCPUS
+    if 0 not in ms or len(ms) < need:
+        raise HarnessError(
+            "cannot assign the smoke roles" if cores != 2 else "a smoke run cannot use T2 (--cores 2)",
+            f"the calibration has {len(ms)} vCPUs and vCPU 0 is {'present' if 0 in ms else 'missing'}. "
+            f"A smoke run with {'T2' if cores == 2 else 'T1'} needs at least {need} vCPUs",
+            "run the smoke session with --cores 1, or use a host with at least "
+            f"{SMOKE_T2_MIN_VCPUS} logical CPUs for T2",
+        )
+    median = statistics.median(ms.values())
+    candidates = [v for v in sorted(ms) if v != 0]
+    excluded = [v for v in candidates if ms[v] - median > median * tolerance]
+    pool = [v for v in candidates if v not in excluded]
+    app_count = 2 if cores == 2 else 1
+    if len(pool) < app_count + 2:
+        raise HarnessError(
+            "too few vCPUs for the smoke pools",
+            f"{len(pool)} vCPUs are left after the system role and {len(excluded)} excluded vCPUs, "
+            f"and the layout needs {app_count + 2}",
+            "use a host with more logical CPUs, or stop other work and run the calibration again",
+        )
+    app, rest = pool[:app_count], pool[app_count:]
+    lg_count = max(1, len(rest) // 2)
+    pg_count = len(rest) - lg_count
+    layout = Layout([0], app, rest[:pg_count], rest[pg_count:], excluded, median, dict(ms),
+                    smoke=True, tolerance=tolerance)
+    return annotate_layout(layout, siblings or [])
 
 
 def calibration_offenders(base, now, vcpus, tolerance=CALIB_TOLERANCE):
@@ -325,6 +425,147 @@ def sample_host_cpu(host, ncpu, vm_pattern=DEFAULT_VM_PROCESS, skip_pids=None):
     return busy / ncpu
 
 
+# --- the host OS, host files, and the Linux noise sampler --------------------------------------
+
+
+def host_os(host):
+    """Returns 'darwin' or 'linux' for the benchmark host. It runs 'uname -s' through the host Cmd."""
+    out = host("uname", "-s", check=False).stdout.strip().lower()
+    if out in ("darwin", "linux"):
+        return out
+    raise HarnessError(
+        "the host OS is not supported",
+        f"'uname -s' answered {out or 'nothing'}, and the harness supports Darwin and Linux",
+        "run the harness on macOS or on a Linux host (set FWBENCH_HOST to reach a Linux host)",
+    )
+
+
+def host_ncpu(host, os_name):
+    """The number of logical CPUs of the host: sysctl on darwin, nproc on linux (through the host Cmd)."""
+    if os_name == "linux":
+        out = host("nproc", check=False)
+        if out.returncode != 0 or not out.stdout.strip().isdigit():
+            out = host("getconf", "_NPROCESSORS_ONLN")
+        return int(out.stdout.strip())
+    return int(host("sysctl", "-n", "hw.ncpu").stdout.strip())
+
+
+def read_host_file(host, path):
+    """The text of a host file, or None when it does not exist. It runs 'cat' through the host Cmd."""
+    out = host("cat", path, check=False)
+    return out.stdout if out.returncode == 0 else None
+
+
+def list_host_dir(host, path):
+    """The entry names of a host directory (empty when it does not exist). It runs 'ls' through the host Cmd."""
+    out = host("ls", path, check=False)
+    return out.stdout.split() if out.returncode == 0 else []
+
+
+def parse_proc_stat(text):
+    """Reads the aggregate 'cpu' line of /proc/stat as a dict of ticks. Returns None without that line."""
+    names = ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal")
+    for line in text.splitlines():
+        tokens = line.split()
+        if tokens and tokens[0] == "cpu":
+            values = [int(t) for t in tokens[1:9]]
+            return dict(zip(names, values + [0] * (len(names) - len(values))))
+    return None
+
+
+def proc_stat_busy_total(stat):
+    """(busy, total) ticks of a parse_proc_stat dict. Busy is user, nice, system, irq, softirq, and steal.
+
+    guest time is already in user, so the total does not add it.
+    """
+    busy = sum(stat[k] for k in ("user", "nice", "system", "irq", "softirq", "steal"))
+    return busy, busy + stat["idle"] + stat["iowait"]
+
+
+def parse_cpu_stat_usec(text):
+    """Reads usage_usec from the text of a cgroup v2 cpu.stat. Returns None when the key is missing."""
+    for line in text.splitlines():
+        key, _, value = line.partition(" ")
+        if key == "usage_usec" and value.strip().isdigit():
+            return int(value)
+    return None
+
+
+def cgroup_cpu_stat_paths(cid):
+    """The cpu.stat paths of a container: the systemd driver first, then the cgroupfs driver."""
+    return (f"/sys/fs/cgroup/system.slice/docker-{cid}.scope/cpu.stat",
+            f"/sys/fs/cgroup/docker/{cid}/cpu.stat")
+
+
+def container_cpu_usec(host, cid):
+    """usage_usec of a container from its cgroup v2 cpu.stat on the host. None when no path answers."""
+    for path in cgroup_cpu_stat_paths(cid):
+        text = read_host_file(host, path)
+        if text is not None:
+            usec = parse_cpu_stat_usec(text)
+            if usec is not None:
+                return usec
+    return None
+
+
+def bench_container_ids(docker):
+    """The full ids of the running fwbench- containers."""
+    out = docker("ps", "--no-trunc", "--filter", f"name={PREFIX}", "--format", "{{.ID}}", check=False)
+    return [i for i in out.stdout.split() if i]
+
+
+def _linux_snapshot(host, docker):
+    text = read_host_file(host, "/proc/stat")
+    stat = parse_proc_stat(text or "")
+    if stat is None:
+        raise HarnessError("cannot read /proc/stat", "the host gave no 'cpu' line",
+                           "check that the host is a Linux host and that FWBENCH_HOST reaches it")
+    usec = {}
+    for cid in bench_container_ids(docker):
+        value = container_cpu_usec(host, cid)
+        if value is not None:
+            usec[cid] = value
+    return stat, usec
+
+
+def sample_host_cpu_linux(host, docker, sleep=time.sleep, hz=USER_HZ):
+    """The CPU use of the host outside the fwbench containers, in percent of all host CPUs.
+
+    Method: read the aggregate line of /proc/stat twice, 1 s apart. The busy share is the delta of
+    busy ticks (user, nice, system, irq, softirq, steal) over the delta of all ticks. Then the
+    function subtracts the CPU time of the running fwbench containers in the same interval (the
+    delta of usage_usec in the cpu.stat of each container, as ticks of 1/hz s). Without this
+    subtraction the benchmark load would count as noise on a native Docker host.
+    """
+    stat0, usec0 = _linux_snapshot(host, docker)
+    sleep(1.0)
+    stat1, usec1 = _linux_snapshot(host, docker)
+    busy0, total0 = proc_stat_busy_total(stat0)
+    busy1, total1 = proc_stat_busy_total(stat1)
+    total = total1 - total0
+    if total <= 0:
+        raise HarnessError("the host CPU sample has no time", "/proc/stat did not advance in 1 s",
+                           "run 'topology.py noise' to test the sampler, then run the window again")
+    own = sum(usec1[c] - usec0[c] for c in usec1 if c in usec0) / 1e6 * hz
+    return max(busy1 - busy0 - own, 0.0) / total * 100.0
+
+
+def host_cpu_sampler(host, os_name, docker=None, ncpu=None, vm_pattern=DEFAULT_VM_PROCESS,
+                     skip_pids=None, sleep=time.sleep):
+    """Returns the one-second host noise sampler for the host OS: a function without arguments.
+
+    darwin: sample_host_cpu (top, `ncpu` from host_ncpu). linux: sample_host_cpu_linux, which needs
+    `docker`. The `vm_pattern` and `skip_pids` apply to darwin only.
+    """
+    if os_name == "linux":
+        if docker is None:
+            raise HarnessError("the Linux noise sampler needs docker", "no docker object was given",
+                               "pass the Docker object to host_cpu_sampler")
+        return lambda: sample_host_cpu_linux(host, docker, sleep=sleep)
+    count = ncpu or host_ncpu(host, "darwin")
+    return lambda: sample_host_cpu(host, count, vm_pattern, skip_pids)
+
+
 def noise_violation(samples, limit=NOISE_LIMIT, run=NOISE_RUN):
     """True when `run` samples in a row are above `limit`. Each sample covers one second."""
     streak = 0
@@ -380,7 +621,7 @@ class NoiseSampler:
 
 
 def load_gate(sample, clock=time.monotonic, sleep=time.sleep, limit=NOISE_LIMIT,
-              quiet=GATE_QUIET_S, timeout=GATE_TIMEOUT_S, log=None):
+              quiet=GATE_QUIET_S, timeout=GATE_TIMEOUT_S, log=None, os_name="darwin"):
     """Waits until the host stays at or below `limit` percent for `quiet` seconds.
 
     `sample` returns the host CPU in percent and takes about one second. The wait stops
@@ -403,9 +644,11 @@ def load_gate(sample, clock=time.monotonic, sleep=time.sleep, limit=NOISE_LIMIT,
         if now - start >= timeout:
             raise HarnessError(
                 "the load gate did not open",
-                f"the host CPU outside the Docker VM stayed above {limit:.0f} percent for part of "
+                f"the host CPU outside the {'benchmark containers' if os_name == 'linux' else 'Docker VM'} "
+                f"stayed above {limit:.0f} percent for part of "
                 f"the last {timeout / 60:.0f} minutes (last sample {value:.1f} percent)",
-                "close other applications, check 'top -o cpu', and run the command again",
+                "close other applications, check 'top', and run the command again" if os_name == "linux"
+                else "close other applications, check 'top -o cpu', and run the command again",
             )
         sleep(0)
 
@@ -476,6 +719,50 @@ EM_AARCH64 = 183
 EM_X86_64 = 62
 
 
+@dataclasses.dataclass(frozen=True)
+class Platform:
+    """The architecture of the Docker engine. Images and binaries must match it."""
+
+    goarch: str  # the GOARCH of every Go cross-build: amd64 or arm64
+    oci: str  # the image platform: linux/amd64 or linux/arm64
+    elf_machine: int  # the ELF machine number of a binary: 62 or 183
+
+    def to_json(self):
+        return dataclasses.asdict(self)
+
+
+AMD64 = Platform("amd64", "linux/amd64", EM_X86_64)
+ARM64 = Platform("arm64", "linux/arm64", EM_AARCH64)
+
+
+def platform_for_arch(arch):
+    """Maps the Architecture of 'docker info' to a Platform. Any other value is a HarnessError."""
+    value = str(arch or "").strip().lower()
+    if value in ("x86_64", "amd64"):
+        return AMD64
+    if value in ("aarch64", "arm64"):
+        return ARM64
+    raise HarnessError(
+        "the engine architecture is not supported",
+        f"'docker info' reports the architecture '{arch or 'none'}', and the harness supports amd64 and arm64",
+        "use a Docker engine on an amd64 or arm64 host, without emulation",
+    )
+
+
+def engine_platform(docker):
+    """Reads 'docker info' once and returns the Platform of the engine."""
+    info = docker("info", "--format", "{{json .}}", check=False)
+    try:
+        data = json.loads(info.stdout)
+    except json.JSONDecodeError:
+        raise HarnessError(
+            "cannot read the engine architecture",
+            "'docker info' did not answer with JSON: " + (info.stderr.strip().splitlines() or ["no output"])[-1],
+            "start Docker and run 'docker info'",
+        ) from None
+    return platform_for_arch(data.get("Architecture"))
+
+
 def elf_machine(path):
     """Returns the machine number of an ELF file (183 is AArch64), or None when it is no ELF file."""
     with open(path, "rb") as handle:
@@ -499,27 +786,35 @@ class Check:
         return text
 
 
-def image_check(docker, image, label):
-    """The image must be a linux/arm64 image. An emulated image runs 2 to 5 times slower."""
+def image_check(docker, image, label, platform=None):
+    """The image must match the engine platform (linux/arm64 when none is given).
+
+    An emulated image runs 2 to 5 times slower.
+    """
+    platform = platform or ARM64
     out = docker("image", "inspect", image, "--format", "{{.Os}}/{{.Architecture}} {{.Id}}", check=False)
     if out.returncode != 0:
         return Check(f"image {label}", "fail", f"{image} is not in the local image store",
-                     f"load the image once with 'docker pull {image}' before the session (a run never pulls)")
+                     f"load the image once with 'docker pull --platform {platform.oci} {image}' before the session "
+                     "(a run never pulls)")
     platform_name, _, image_id = out.stdout.strip().partition(" ")
-    if platform_name != "linux/arm64":
-        return Check(f"image {label}", "fail", f"{image} is {platform_name}, not linux/arm64. Docker would emulate it",
-                     "build or pull the linux/arm64 image and run the check again")
+    if platform_name != platform.oci:
+        return Check(f"image {label}", "fail",
+                     f"{image} is {platform_name}, not {platform.oci}. Docker would emulate it",
+                     f"build or pull the {platform.oci} image and run the check again")
     return Check(f"image {label}", "ok", f"{platform_name} {image_id[:19]}")
 
 
-def binary_check(path, label):
-    """The main binary of an app must have ELF machine AArch64."""
+def binary_check(path, label, platform=None):
+    """The main binary of an app must have the ELF machine of the engine platform (AArch64 when none is given)."""
+    platform = platform or ARM64
     machine = elf_machine(path) if Path(path).is_file() else None
-    if machine == EM_AARCH64:
-        return Check(f"binary {label}", "ok", f"ELF AArch64 ({path})")
+    if machine == platform.elf_machine:
+        return Check(f"binary {label}", "ok", f"ELF {'AArch64' if machine == EM_AARCH64 else 'x86-64'} ({path})")
     what = "is not an ELF file" if machine is None else f"has ELF machine {machine}"
-    return Check(f"binary {label}", "fail", f"{path} {what}, not AArch64 ({EM_AARCH64})",
-                 "build the binary with GOARCH=arm64 (or the target aarch64) for linux")
+    want = "AArch64" if platform.elf_machine == EM_AARCH64 else "x86-64"
+    return Check(f"binary {label}", "fail", f"{path} {what}, not {want} ({platform.elf_machine})",
+                 f"build the binary with GOARCH={platform.goarch} for linux")
 
 
 VM_MANAGERS = (
@@ -541,16 +836,113 @@ def vm_manager(host):
     return "unknown"
 
 
-def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=False,
-              is_macos=True):
-    """Runs the preflight checks. Returns (checks, record). `record` is a dict for the result file.
+def read_siblings(host, ncpu):
+    """The thread sibling groups of the host as sorted lists, for example [[0, 2], [1, 3]].
 
-    A failed host state check (power, Low Power Mode, caffeinate, thermal) is a warning when
-    `relaxed` is true. A relaxed session is not allowed for a headline run.
+    It reads cpuN/topology/thread_siblings_list through the host Cmd. A CPU with no file is a group of one.
+    """
+    groups = []
+    for cpu in range(ncpu):
+        text = read_host_file(host, f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
+        group = parse_cpuset(text) if text and text.strip() else [cpu]
+        if group not in groups:
+            groups.append(group)
+    return sorted(groups)
+
+
+def smt_active(host):
+    """True or False from /sys/devices/system/cpu/smt/active. None when the file is missing."""
+    text = read_host_file(host, "/sys/devices/system/cpu/smt/active")
+    return None if text is None or not text.strip() else text.strip() == "1"
+
+
+def cpu_model(host):
+    """The first 'model name' of /proc/cpuinfo ('unknown' when there is none, as on some arm64 hosts)."""
+    for line in (read_host_file(host, "/proc/cpuinfo") or "").splitlines():
+        key, _, value = line.partition(":")
+        if key.strip() == "model name" and value.strip():
+            return value.strip()
+    return "unknown"
+
+
+def linux_host_checks(host, ncpu, host_fail):
+    """The host state checks of a Linux host (D4). Returns (checks, record).
+
+    `host_fail` is 'fail' for a headline run and 'warn' for a relaxed run. The function never
+    changes the host. The Try: lines name the commands that the owner can run.
     """
     checks: list[Check] = []
+    kernel = host("uname", "-r", check=False).stdout.strip() or "unknown"
+    model = cpu_model(host)
+    smt = smt_active(host)
+    siblings = read_siblings(host, ncpu)
+    record: dict[str, object] = {"kernel": kernel, "cpu_model": model, "smt_active": smt, "siblings": siblings}
+    checks.append(Check("cpu", "ok", f"{model}, kernel {kernel}, {ncpu} logical CPUs"))
+    if smt:
+        checks.append(Check("smt", "warn", "SMT is on: " + ", ".join(cpuset_str(g) for g in siblings if len(g) > 1)
+                            + " share a physical core. A headline run needs roles on whole physical cores"))
+    else:
+        checks.append(Check("smt", "ok", "SMT is off or not present" if smt is False else "no SMT information"))
+
+    governors = {}
+    for cpu in range(ncpu):
+        text = read_host_file(host, f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_governor")
+        if text is not None and text.strip():
+            governors[cpu] = text.strip()
+    record["governors"] = {g: cpuset_str([c for c, v in governors.items() if v == g]) for g in sorted(set(governors.values()))}
+    if not governors:
+        checks.append(Check("cpu governor", "ok", "no cpufreq"))
+    else:
+        bad = {g: cpuset_str([c for c, v in governors.items() if v == g])
+               for g in sorted(set(governors.values())) if g != "performance"}
+        if bad:
+            checks.append(Check("cpu governor", host_fail,
+                                "not performance on CPUs " + ", ".join(f"{c} ({g})" for g, c in bad.items()),
+                                "sudo cpupower frequency-set -g performance"))
+        else:
+            checks.append(Check("cpu governor", "ok", "performance on all CPUs"))
+
+    supplies = list_host_dir(host, "/sys/class/power_supply")
+    kinds = {n: (read_host_file(host, f"/sys/class/power_supply/{n}/type") or "").strip() for n in supplies}
+    if "Battery" in kinds.values():
+        online = any(
+            (read_host_file(host, f"/sys/class/power_supply/{n}/online") or "").strip() == "1"
+            for n, kind in kinds.items() if kind == "Mains"
+        )
+        record["power_source"] = "ac" if online else "battery"
+        checks.append(Check("power", "ok" if online else host_fail,
+                            "power adapter connected" if online else "the host runs on battery",
+                            "connect the power adapter"))
+    else:
+        record["power_source"] = "no battery"
+        checks.append(Check("power", "ok", "no battery"))
+
+    temps = []
+    for name in list_host_dir(host, "/sys/class/thermal"):
+        if name.startswith("thermal_zone"):
+            text = read_host_file(host, f"/sys/class/thermal/{name}/temp")
+            if text and text.strip().lstrip("-").isdigit():
+                temps.append(int(text.strip()) / 1000.0)
+    record["thermal_max_c"] = max(temps) if temps else None
+    return checks, record
+
+
+def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=False,
+              is_macos=True, smoke=False):
+    """Runs the preflight checks. Returns (checks, record). `record` is a dict for the result file.
+
+    A failed host state check (power, Low Power Mode, caffeinate, thermal, governor) is a warning when
+    `relaxed` is true. A relaxed session is not allowed for a headline run. `smoke` implies
+    `relaxed`, turns the vCPU count failure into a warning, and needs at least 4 vCPUs.
+    `is_macos` False selects the Linux host checks.
+    """
+    relaxed = relaxed or smoke
+    checks: list[Check] = []
     record: dict[str, object] = {"relaxed": relaxed}
+    if smoke:
+        record["smoke"] = True
     host_fail = "warn" if relaxed else "fail"
+    record["host_os"] = "darwin" if is_macos else "linux"
 
     info = docker("info", "--format", "{{json .}}", check=False)
     try:
@@ -558,28 +950,57 @@ def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=F
     except json.JSONDecodeError:
         return [Check("docker", "fail", "'docker info' did not answer with JSON: "
                       + (info.stderr.strip().splitlines() or ["no output"])[-1],
-                      "start Docker Desktop and run 'docker info'")], record
+                      "start Docker Desktop and run 'docker info'" if is_macos
+                      else "start the Docker service and run 'docker info'")], record
     ncpu, mem = data.get("NCPU", 0), data.get("MemTotal", 0)
     record["docker"] = {
         "ncpu": ncpu, "mem_gib": round(mem / 2**30, 2), "server_version": data.get("ServerVersion"),
         "operating_system": data.get("OperatingSystem"), "kernel": data.get("KernelVersion"),
         "architecture": data.get("Architecture"),
     }
-    vmm = vm_manager(host)
-    record["vm_manager"] = vmm
+    where = "vCPUs" if is_macos else "logical CPUs"
     checks.append(Check("docker", "ok", f"server {data.get('ServerVersion')}, {data.get('OperatingSystem')}, "
-                        f"kernel {data.get('KernelVersion')}, {ncpu} vCPUs, {mem / 2**30:.2f} GiB"))
-    checks.append(Check("vm manager", "ok" if vmm != "unknown" else "warn", vmm,
-                        "" if vmm != "unknown" else "pass --vm-process with the name of the VM process"))
+                        f"kernel {data.get('KernelVersion')}, {ncpu} {where}, {mem / 2**30:.2f} GiB"))
+    if is_macos:
+        vmm = vm_manager(host)
+        record["vm_manager"] = vmm
+        checks.append(Check("vm manager", "ok" if vmm != "unknown" else "warn", vmm,
+                            "" if vmm != "unknown" else "pass --vm-process with the name of the VM process"))
+    else:
+        record["vm_manager"] = "none"
     arch = str(data.get("Architecture", ""))
-    if arch not in ("aarch64", "arm64"):
-        checks.append(Check("vm architecture", "fail", f"the Docker VM is {arch}, not arm64",
-                            "use Docker Desktop on Apple silicon without emulation"))
-    if ncpu < 8:
-        checks.append(Check("vcpus", "fail", f"the VM has {ncpu} vCPUs and the harness needs at least 8",
-                            "set the CPU limit of Docker Desktop to 10 (or 8 for the fallback)"))
+    try:
+        platform = platform_for_arch(arch)
+        record["platform"] = platform.to_json()
+        if is_macos and platform is not ARM64:
+            checks.append(Check("engine architecture", "fail", f"the Docker VM is {arch}, not arm64",
+                                "use Docker Desktop on Apple silicon without emulation"))
+        else:
+            checks.append(Check("engine architecture", "ok", f"{arch} ({platform.oci})"))
+    except HarnessError as err:
+        platform = ARM64  # the image checks still run, against the old default
+        checks.append(Check("engine architecture", "fail", f"the engine is {arch or 'unknown'}, not amd64 or arm64",
+                            err.hint))
+    if smoke:
+        checks.append(Check("smoke", "warn", "smoke run: not a headline run, and the numbers are not comparable "
+                            "with any other run"))
+    need = SMOKE_MIN_VCPUS if smoke else MIN_VCPUS
+    if ncpu < need:
+        if is_macos:
+            hint = "set the CPU limit of Docker Desktop to 10 (or 8 for the fallback)"
+        elif smoke:
+            hint = f"use a host with at least {SMOKE_MIN_VCPUS} logical CPUs"
+        else:
+            hint = "use a host with at least 8 logical CPUs, or pass --smoke for a test run"
+        checks.append(Check("vcpus", "fail",
+                            f"the {'VM' if is_macos else 'host'} has {ncpu} {where} and the "
+                            f"{'smoke ' if smoke else ''}harness needs at least {need}", hint))
+    elif ncpu < MIN_VCPUS and smoke:
+        checks.append(Check("vcpus", "warn", f"the host has {ncpu} {where}. The smoke layout shares physical cores"))
     elif ncpu < 10:
-        checks.append(Check("vcpus", "warn", f"the VM has {ncpu} vCPUs. This is the 8 vCPU fallback"))
+        checks.append(Check("vcpus", "warn", f"the {'VM' if is_macos else 'host'} has {ncpu} {where}. "
+                            "This is the 8 vCPU fallback" if is_macos else
+                            f"the host has {ncpu} {where}. This is the 8 CPU fallback"))
 
     if is_macos:
         def run(*argv):
@@ -609,28 +1030,30 @@ def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=F
                             "running" if awake else "not running",
                             "start 'caffeinate -dimsu' in another terminal for the whole session"))
     else:
-        checks.append(Check("host", "warn", "the host is not macOS, so the host state checks are skipped"))
+        linux_checks, host_record = linux_host_checks(host, ncpu, host_fail)
+        record["host"] = host_record
+        checks.extend(linux_checks)
 
-    checks.append(image_check(docker, pg_image, "postgres"))
+    checks.append(image_check(docker, pg_image, "postgres", platform))
     if app_image:
-        checks.append(image_check(docker, app_image, "app"))
+        checks.append(image_check(docker, app_image, "app", platform))
         if app_binary:
-            checks.append(binary_check(app_binary, "app"))
+            checks.append(binary_check(app_binary, "app", platform))
         else:
             checks.append(Check("binary app", "warn", "no --app-binary given, so the ELF check is skipped"))
 
-    checks.append(memory_peak_check(docker, pg_image))
+    checks.append(memory_peak_check(docker, pg_image, "the VM" if is_macos else "the host"))
     return checks, record
 
 
-def memory_peak_check(docker, pg_image):
-    """Checks that the kernel of the VM has memory.peak. The fallback is a 100 ms sampler."""
+def memory_peak_check(docker, pg_image, kernel="the VM"):
+    """Checks that the kernel of the Docker engine (the VM on macOS) has memory.peak. The fallback is a 100 ms sampler."""
     script = f'test -e {CGROUP_MOUNT}$(cut -d: -f3 /proc/self/cgroup)/memory.peak && echo yes || echo no'
     out = docker("run", "--rm", "--pull=never", "--cgroupns=host", "-v", "/sys/fs/cgroup:" + CGROUP_MOUNT + ":ro",
                  "--entrypoint", "sh", pg_image, "-c", script, check=False)
     if out.stdout.strip() == "yes":
-        return Check("memory.peak", "ok", "the kernel of the VM has memory.peak")
-    return Check("memory.peak", "warn", "the kernel of the VM has no memory.peak. "
+        return Check("memory.peak", "ok", f"the kernel of {kernel} has memory.peak")
+    return Check("memory.peak", "warn", f"the kernel of {kernel} has no memory.peak. "
                  "The monitor uses its 100 ms sampler for the peak (mem_max_sampled)")
 
 
@@ -645,9 +1068,11 @@ class Topology:
     """Starts, checks, and stops the containers of T1 and T2."""
 
     def __init__(self, docker, host=None, work=None, repo=REPO, pg_image=None, sleep=time.sleep,
-                 out=print):
+                 out=print, platform=None, os_name=None):
         self.docker = docker
         self.host = host or Cmd()
+        self._platform = platform
+        self._os_name = os_name
         self.work = Path(work or default_work())
         self.repo = Path(repo)
         self._pg_image = pg_image
@@ -661,8 +1086,27 @@ class Topology:
         return self._pg_image
 
     @property
+    def platform(self):
+        """The Platform of the engine. It reads 'docker info' once."""
+        if self._platform is None:
+            self._platform = engine_platform(self.docker)
+        return self._platform
+
+    @property
+    def os_name(self):
+        """'darwin' or 'linux', from 'uname -s' on the host. It reads once."""
+        if self._os_name is None:
+            self._os_name = host_os(self.host)
+        return self._os_name
+
+    @property
     def bindir(self):
         return self.work / "bin"
+
+    @property
+    def datadir(self):
+        """The data directory of the runner. fwbench-lg mounts it read-only at DATA_MOUNT."""
+        return self.work / "data"
 
     @property
     def layout_file(self):
@@ -720,21 +1164,26 @@ class Topology:
 
     # tools
 
-    def build_tools(self, force=False):
-        """Builds the static linux/arm64 programs calib, monitor, and loadgen into work/bin."""
+    def build_tools(self, force=False, jobs=None):
+        """Builds the static programs calib, monitor, and loadgen for the engine platform into work/bin.
+
+        With `jobs`, the build runs at most that many compile jobs (GOFLAGS -p). A binary of
+        another ELF machine (a work directory from another host) is built again, not reused.
+        """
+        platform = self.platform
         self.bindir.mkdir(parents=True, exist_ok=True)
-        env = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64", "GOTOOLCHAIN": "local",
-               "GOFLAGS": "-mod=readonly"}
+        env = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": platform.goarch, "GOTOOLCHAIN": "local",
+               "GOFLAGS": "-mod=readonly" + (f" -p={int(jobs)}" if jobs else "")}
         for name, package in (("calib", "./scripts/perf/fw/calib"),
                               ("monitor", "./scripts/perf/fw/harness/monitor"),
                               ("loadgen", "./scripts/perf/loadgen")):
             target = self.bindir / name
-            if target.exists() and not force:
+            if target.exists() and not force and elf_machine(target) == platform.elf_machine:
                 continue
             self.host("go", "build", "-trimpath", "-ldflags", "-s -w", "-o", str(target), package,
                       env=env, cwd=self.repo, timeout=600)
         for name in ("calib", "monitor", "loadgen"):
-            check = binary_check(self.bindir / name, name)
+            check = binary_check(self.bindir / name, name, platform)
             if check.status != "ok":
                 raise HarnessError(f"the {name} binary is wrong", check.detail, check.hint)
 
@@ -758,8 +1207,12 @@ class Topology:
             result[vcpu] = statistics.median(ms)
         return result
 
-    def session_calibration(self, runs=5, busy_check=True):
+    def session_calibration(self, runs=5, busy_check=True, tolerance=CALIB_TOLERANCE, smoke=False, cores=1):
         """Calibrates all vCPUs and writes the layout file. Returns the Layout.
+
+        With `smoke` the roles come from assign_smoke_roles for T`cores` and the tolerance is
+        SMOKE_TOLERANCE. On a Linux host the layout records the thread siblings and the role pairs
+        that share a physical core, and the call prints a warning for each pair.
 
         A calibration on a busy machine gives wrong roles, so it refuses to start when another
         container runs (ADR 0042, section 5, rule 1). `up` checks this before and sets `busy_check` to False.
@@ -767,16 +1220,32 @@ class Topology:
         if busy_check:
             self.refuse_if_busy()
         ncpu = self.vm_cpus()
+        if smoke:
+            tolerance = SMOKE_TOLERANCE
+            need = SMOKE_T2_MIN_VCPUS if cores == 2 else SMOKE_MIN_VCPUS
+            if ncpu < need:  # refuse before the slow calibration
+                assign_smoke_roles({v: 1.0 for v in range(ncpu)}, [], cores)
         self.out(f"calibration: {ncpu} vCPUs, {runs} runs each, one vCPU at a time")
         try:
             ms = self.calibrate(ncpu, runs)
         except BaseException:
             self.down()  # a stopped calibration leaves no fwbench- container
             raise
-        layout = assign_roles(ms)
+        linux = self.os_name == "linux"
+        siblings = read_siblings(self.host, ncpu) if linux else []
+        if smoke:
+            layout = assign_smoke_roles(ms, siblings, cores, tolerance)
+        else:
+            layout = assign_roles(ms, tolerance=tolerance, os_name=self.os_name)
+            if linux:
+                annotate_layout(layout, siblings)
         self.work.mkdir(parents=True, exist_ok=True)
-        self.layout_file.write_text(json.dumps({"vcpus": ncpu, "runs": runs, "layout": layout.to_json()}, indent=1))
+        self.layout_file.write_text(json.dumps({"vcpus": ncpu, "runs": runs, "smoke": smoke,
+                                                "layout": layout.to_json()}, indent=1))
         self.print_layout(layout)
+        for first, second in layout.shared:
+            self.out(f"warning: the roles {first} and {second} share a physical core (thread siblings)"
+                     + ("" if smoke else ". A headline run needs roles on whole physical cores"))
         return layout
 
     def vm_cpus(self):
@@ -788,8 +1257,9 @@ class Topology:
                                "run 'topology.py calib' first")
         return Layout.from_json(json.loads(self.layout_file.read_text())["layout"])
 
-    def load_session_layout(self):
-        """Loads the layout of an earlier calibration. It must match the vCPUs of the Docker VM now."""
+    def load_session_layout(self, smoke=False):
+        """Loads the layout of an earlier calibration. It must match the vCPUs of the Docker VM now
+        and the smoke state."""
         stored = json.loads(self.layout_file.read_text()).get("vcpus") if self.layout_file.exists() else None
         now = self.vm_cpus()
         if stored is not None and stored != now:
@@ -798,7 +1268,15 @@ class Topology:
                 f"{self.layout_file} was made for {stored} vCPUs and the VM has {now} vCPUs now",
                 "run 'topology.py up' without --reuse-layout to calibrate again",
             )
-        return self.load_layout()
+        layout = self.load_layout()
+        if layout.smoke != smoke:
+            raise HarnessError(
+                "the stored calibration does not match the smoke state",
+                f"{self.layout_file} is {'a smoke' if layout.smoke else 'a normal'} calibration and this session is "
+                f"{'a smoke' if smoke else 'a normal'} session",
+                "run 'topology.py up' without --reuse-layout to calibrate again",
+            )
+        return layout
 
     def print_layout(self, layout):
         for vcpu in sorted(layout.ms):
@@ -807,17 +1285,18 @@ class Topology:
             self.out(f"  vCPU {vcpu}: {layout.ms[vcpu]:8.1f} ms  {role}")
         pool = {v: layout.ms[v] for v in layout.app + layout.pg + layout.lg}
         self.out(f"  median of the candidates {layout.median_ms:.1f} ms, spread of the pool vCPUs "
-                 f"{spread_percent(pool):.1f} percent")
+                 f"{spread_percent(pool):.1f} percent" + (" (smoke layout)" if layout.smoke else ""))
 
-    def window_calibration(self, layout=None, runs=3):
+    def window_calibration(self, layout=None, runs=3, tolerance=None):
         """Calibrates the pool vCPUs. Use it before and after a window. Returns (offenders, times).
 
-        The caller rejects the window when the offender list is not empty.
+        The caller rejects the window when the offender list is not empty. The tolerance is
+        the one of the layout (5 percent, or 15 percent for a smoke layout) unless the caller sets it.
         """
         layout = layout or self.load_layout()
         pool = layout.app + layout.pg + layout.lg
         now = self.calibrate(0, runs, cpus=pool)
-        return calibration_offenders(layout.ms, now, pool), now
+        return calibration_offenders(layout.ms, now, pool, layout.tolerance if tolerance is None else tolerance), now
 
     # up
 
@@ -829,8 +1308,10 @@ class Topology:
                     "-c", "sync; echo 3 > /proc/sys/vm/drop_caches")
 
     def up(self, cores, allow=(), app_image=None, app_env=(), app_cmd=(), app_binary=None, repeat=0,
-           relaxed=False, reuse_layout=False):
+           relaxed=False, reuse_layout=False, smoke=False):
         """Starts T1 (cores 1) or T2 (cores 2). Returns the session dict.
+
+        With `smoke` the session is a smoke session (implies relaxed, smoke roles, 15 percent tolerance).
 
         The call calibrates all vCPUs at the start (ADR 0042, section 6, item 1). With `reuse_layout`
         it loads the layout of the last calibration instead. It stops when the vCPU count differs.
@@ -839,8 +1320,9 @@ class Topology:
         if cores not in (1, 2):
             raise HarnessError("unknown topology", f"cores is {cores}", "use t1 or t2")
         self.refuse_if_busy(allow)
+        relaxed = relaxed or smoke
         checks, record = preflight(self.docker, self.host, self.pg_image, app_image, app_binary,
-                                   relaxed, is_macos=_is_macos())
+                                   relaxed, is_macos=self.os_name == "darwin", smoke=smoke)
         for check in checks:
             self.out(check.line())
         failed = [c for c in checks if c.status == "fail"]
@@ -850,20 +1332,22 @@ class Topology:
         try:
             self.build_tools()
             if reuse_layout and self.layout_file.exists():
-                layout = self.load_session_layout()
+                layout = self.load_session_layout(smoke)
             else:
-                layout = self.session_calibration(busy_check=False)
-            app_cpus = [layout.app[repeat % 2]] if cores == 1 else list(layout.app[:2])
+                layout = self.session_calibration(busy_check=False, smoke=smoke, cores=cores)
+            if cores == 2 and len(layout.app) < 2:
+                raise HarnessError("the stored layout has one app vCPU", "it was made for T1 (--cores 1)",
+                                   "run 'topology.py up t2' without --reuse-layout to calibrate again")
+            app_cpus = [layout.app[repeat % len(layout.app)]] if cores == 1 else list(layout.app[:2])
             self.drop_caches()
-            self.docker("network", "create", NET)
-            self._start_pg(layout)
-            self._start_helpers(layout)
+            self.start_base(layout)
             if app_image:
                 self._start_app(app_cpus, cores, app_image, app_env, app_cmd)
             session = {"cores": cores, "app_cpus": app_cpus, "pg_cpus": layout.pg, "lg_cpus": layout.lg,
                        "system_cpus": layout.system, "allowed_containers": list(allow), "preflight": record,
                        "app_image": app_image, "postgres_image": self.pg_image,
-                       "pg_settings": dict(PG_SETTINGS), "relaxed": relaxed}
+                       "pg_settings": dict(PG_SETTINGS), "relaxed": relaxed, "smoke": smoke,
+                       "platform": self.platform.to_json(), "host_os": self.os_name}
             self.session_file.write_text(json.dumps(session, indent=1))
         except BaseException:
             self.down()
@@ -871,6 +1355,19 @@ class Topology:
         self.out(f"up: T{cores}, app vCPUs {cpuset_str(app_cpus)}, PostgreSQL {cpuset_str(layout.pg)}, "
                  f"load generator {cpuset_str(layout.lg)}, system {cpuset_str(layout.system)}")
         return session
+
+    def start_base(self, layout):
+        """Creates the network and starts PostgreSQL, the monitor, the probe, and the load generator.
+
+        A failure or an interrupt at any step removes every fwbench- container and the network.
+        """
+        try:
+            self.docker("network", "create", NET)
+            self._start_pg(layout)
+            self._start_helpers(layout)
+        except BaseException:
+            self.down()
+            raise
 
     def _start_pg(self, layout):
         settings = []
@@ -900,27 +1397,72 @@ class Topology:
         self.docker(*argv)
         # The probe and the load generator wait with 'sleep'. The runner calls their tools with
         # 'docker exec' outside a window. The tools run inside the cpuset of the container.
-        for name, cpus, memory in ((PROBE, system, "128m"), (LG, cpuset_str(layout.lg), "1g")):
-            self.docker("run", "-d", "--pull=never", "--name", name, f"--cpuset-cpus={cpus}",
-                        f"--memory={memory}", "--network", NET, "-v", f"{self.bindir}:{BIN_MOUNT}:ro",
-                        "--entrypoint", "sleep", self.pg_image, "infinity")
+        self._start_waiter(PROBE, system, "128m")
+        self._start_lg(layout)
 
-    def _start_app(self, cpus, cores, image, env, cmd):
-        argv = ["run", "-d", "--pull=never", "--name", APP, "--network", NET, f"--cpuset-cpus={cpuset_str(cpus)}",
-                "--memory=2g", "--memory-swap=2g"]
-        for item in env:
+    def _start_waiter(self, name, cpus, memory, extra=()):
+        self.docker("run", "-d", "--pull=never", "--name", name, f"--cpuset-cpus={cpus}",
+                    f"--memory={memory}", "--network", NET, "-v", f"{self.bindir}:{BIN_MOUNT}:ro", *extra,
+                    "--entrypoint", "sleep", self.pg_image, "infinity")
+
+    def _start_lg(self, layout):
+        # Only the load generator mounts the data directory (the cookie and expect files).
+        self.datadir.mkdir(parents=True, exist_ok=True)
+        self._start_waiter(LG, cpuset_str(layout.lg), "1g", extra=["-v", f"{self.datadir}:{DATA_MOUNT}:ro"])
+
+    def restart_lg(self, layout):
+        """Removes and starts fwbench-lg again. A killed exec can leave the load generator running."""
+        self.docker("rm", "-f", LG, check=False)
+        self._start_lg(layout)
+
+    def start_app(self, cpus, image, env, cmd, memory="2g", name=APP):
+        """Starts the app container on `cpus`. Returns the container id.
+
+        `env` is a dict or a list of KEY=VALUE items. `memory` sets --memory and --memory-swap.
+        """
+        argv = ["run", "-d", "--pull=never", "--name", name, "--network", NET, f"--cpuset-cpus={cpuset_str(cpus)}",
+                f"--memory={memory}", f"--memory-swap={memory}"]
+        items = [f"{k}={v}" for k, v in env.items()] if isinstance(env, dict) else list(env)
+        for item in items:
             argv += ["-e", item]
-        self.docker(*argv, image, *cmd)
+        cid = self.docker(*argv, image, *cmd).stdout.strip()
         self.sleep(1)
-        state = self.docker("inspect", "--format", "{{.State.Running}}", APP, check=False).stdout.strip()
+        state = self.docker("inspect", "--format", "{{.State.Running}}", name, check=False).stdout.strip()
         if state != "true":
-            logs = self.docker("logs", "--tail", "10", APP, check=False)
+            logs = self.docker("logs", "--tail", "10", name, check=False)
             raise HarnessError(
                 "the app container does not run",
-                f"{APP} is not in the running state after the start. Last log lines: "
+                f"{name} is not in the running state after the start. Last log lines: "
                 + (" | ".join((logs.stdout + logs.stderr).strip().splitlines()[-5:]) or "none"),
-                f"read 'docker logs {APP}' and check the image, the command, and the environment",
+                f"read 'docker logs {name}' and check the image, the command, and the environment",
             )
+        return cid
+
+    def stop_app(self, name=APP, tail=50):
+        """Removes the app container. Returns its last `tail` log lines."""
+        logs = self.docker("logs", "--tail", str(tail), name, check=False)
+        self.docker("rm", "-f", name, check=False)
+        return (logs.stdout + logs.stderr).splitlines()[-tail:]
+
+    def _start_app(self, cpus, cores, image, env, cmd):
+        return self.start_app(cpus, image, env, cmd)
+
+    def run_loadgen(self, args, timeout=3600):
+        """Runs the load generator in fwbench-lg. Returns (exit code, the JSON result).
+
+        The load generator writes its JSON also when the run failed (exit 1). A run without
+        JSON raises HarnessError.
+        """
+        out = self.docker("exec", LG, f"{BIN_MOUNT}/loadgen", *args, timeout=timeout, check=False)
+        tail = (out.stderr or "").strip().splitlines()[-1:] or ["no message"]
+        try:
+            data = json.loads(out.stdout) if out.stdout.strip() else None
+        except json.JSONDecodeError:
+            data = None
+        if not isinstance(data, dict):
+            raise HarnessError(f"the load generator gave no result (exit {out.returncode})", tail[0],
+                               "check that 'topology.py up' ran, read the message, and run the command again")
+        return out.returncode, data
 
     def load_session(self):
         if not self.session_file.exists():
@@ -975,35 +1517,23 @@ class Topology:
             say("ok" if seen == expect else "fail", f"app container cpuset.cpus.effective {seen or 'unknown'} (expected {expect})")
 
         # 2. the burn in a container with the same cpuset
-        burn_args = ["-mode", "burn", "-threads", str(BURN_THREADS), "-d", f"{burn_seconds}s"]
-        argv = self.tool_argv("calib", burn_args, expect, BURN, memory="2g",
-                              extra=["-d", "--memory-swap=2g", "--network", "none"])
-        try:
-            burn_id = self.docker(*argv).stdout.strip()
-            self.docker("wait", BURN, timeout=burn_seconds + 60)
-            result = json.loads(self.docker("logs", BURN).stdout.strip().splitlines()[-1])
-            self.sleep(1.5)  # the monitor needs one more sample after the burn
-            samples = self.monitor_samples()
-        finally:
-            self.docker("rm", "-f", BURN, check=False)  # no burner stays on the app vCPUs
-
+        burn = self.burn_check(cpus, burn_seconds)
         n = len(cpus)
-        say("ok" if result["nproc"] == n else "fail", f"nproc {result['nproc']} (expected {n})")
-        say("ok" if result["cpuset"] == expect else "fail",
-            f"cpuset.cpus.effective {result['cpuset']} (expected {expect})")
-        used = result["cores_used"]
+        say("ok" if burn["nproc"] == n else "fail", f"nproc {burn['nproc']} (expected {n})")
+        say("ok" if burn["cpuset"] == expect else "fail",
+            f"cpuset.cpus.effective {burn['cpuset']} (expected {expect})")
+        used = burn["cores_used"]
         say("ok" if 0.95 * n <= used <= 1.05 * n else "fail",
             f"{BURN_THREADS} thread burn used {used:.2f} cores of {n} ({used / n * 100:.0f} percent)")
 
         # 3. the non-app share on the app vCPUs (the burn is the app)
-        inner = [s for s in inner_samples(samples, result["start_ns"], result["end_ns"]) if burn_id in s["cg"]]
-        if len(inner) >= 2:
-            share = non_app_share(inner[0], inner[-1], cpus, burn_id)
+        if burn["non_app_share"] is not None:
+            share = burn["non_app_share"]
             say("ok" if share < NON_APP_LIMIT else "fail",
                 f"non-app share of busy time on vCPUs {expect}: {share * 100:.1f} percent (limit {NON_APP_LIMIT * 100:.0f}), "
-                f"irq and softirq ticks {irq_ticks(inner[0], inner[-1], cpus)} of {busy_ticks(inner[0], inner[-1], cpus)}")
+                f"irq and softirq ticks {burn['irq_ticks']} of {burn['busy_ticks']}")
         else:
-            say("fail", f"the monitor has {len(inner)} samples inside the burn (needs 2)")
+            say("fail", f"the monitor has {burn['inner']} samples inside the burn (needs 2)")
 
         # 4. the calibration spread of the pool vCPUs now against the session start
         offenders, now = self.window_calibration(layout, calib_runs)
@@ -1011,8 +1541,38 @@ class Topology:
         worst = max((abs(now[v] - layout.ms[v]) / layout.ms[v] * 100 for v in pool if v in now), default=0.0)
         say("fail" if offenders else "ok",
             f"calibration of the pool vCPUs: spread {spread_percent({v: now[v] for v in now}):.1f} percent, largest change "
-            f"from the session start {worst:.1f} percent (limit {CALIB_TOLERANCE * 100:.0f})")
+            f"from the session start {worst:.1f} percent (limit {layout.tolerance * 100:.0f})")
         return ok, lines
+
+
+    def burn_check(self, cpus, seconds=6):
+        """Runs the 4-thread burn on `cpus` and reads the monitor. Returns the facts as a dict.
+
+        The keys are nproc, cpuset, cores_used, non_app_share, irq_ticks, busy_ticks, and inner
+        (the count of monitor samples inside the burn). non_app_share, irq_ticks, and busy_ticks
+        are None when the monitor has fewer than 2 samples inside the burn.
+        """
+        expect = cpuset_str(cpus)
+        burn_args = ["-mode", "burn", "-threads", str(BURN_THREADS), "-d", f"{seconds}s"]
+        argv = self.tool_argv("calib", burn_args, expect, BURN, memory="2g",
+                              extra=["-d", "--memory-swap=2g", "--network", "none"])
+        self.docker("rm", "-f", BURN, check=False)
+        try:
+            burn_id = self.docker(*argv).stdout.strip()
+            self.docker("wait", BURN, timeout=seconds + 60)
+            result = json.loads(self.docker("logs", BURN).stdout.strip().splitlines()[-1])
+            self.sleep(1.5)  # the monitor needs one more sample after the burn
+            samples = self.monitor_samples()
+        finally:
+            self.docker("rm", "-f", BURN, check=False)  # no burner stays on the app vCPUs
+        inner = [s for s in inner_samples(samples, result["start_ns"], result["end_ns"]) if burn_id in s["cg"]]
+        facts = {"nproc": result["nproc"], "cpuset": result["cpuset"], "cores_used": result["cores_used"],
+                 "non_app_share": None, "irq_ticks": None, "busy_ticks": None, "inner": len(inner)}
+        if len(inner) >= 2:
+            facts["non_app_share"] = non_app_share(inner[0], inner[-1], cpus, burn_id)
+            facts["irq_ticks"] = irq_ticks(inner[0], inner[-1], cpus)
+            facts["busy_ticks"] = busy_ticks(inner[0], inner[-1], cpus)
+        return facts
 
 
 def _is_macos():

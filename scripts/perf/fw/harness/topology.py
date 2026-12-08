@@ -9,7 +9,7 @@ Commands:
   up t1|t2     start the topology (one core or two cores)
   verify       check the CPU limits of the running topology
   down         remove the fwbench- containers and the fwbench-net network
-  noise        print the host CPU outside the Docker VM each second
+  noise        print the host CPU outside the Docker VM (macOS) or the fwbench containers (Linux) each second
   gate         wait until the host is quiet
   lg -- ARGS   run the load generator in its container
 
@@ -19,7 +19,6 @@ The library is fwlib.py. The tests are test_harness.py.
 import argparse
 import importlib.util
 import json
-import platform
 import sys
 from pathlib import Path
 
@@ -41,22 +40,31 @@ def _load(name):
 fw = _load("fwlib")
 
 
+SMOKE_HELP = ("smoke run on a small host (at least 4 logical CPUs, 6 for T2): smoke roles, 15 percent calibration "
+              "tolerance, relaxed host checks. Never a headline run")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="topology.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--work", help="work directory (default: fwbench in the temporary directory)")
     parser.add_argument("--vm-process", default=fw.DEFAULT_VM_PROCESS,
-                        help="regular expression of the top command name of the Docker VM (not host noise)")
+                        help="regular expression of the top command name of the Docker VM (not host noise). "
+                             "Linux hosts ignore it")
     sub = parser.add_subparsers(dest="command", required=True)
 
     pre = sub.add_parser("preflight", help="check Docker, the images, and the host state")
     pre.add_argument("--relaxed", action="store_true", help="a failed host state check is a warning (no headline run)")
+    pre.add_argument("--smoke", action="store_true", help=SMOKE_HELP)
     pre.add_argument("--app-image")
     pre.add_argument("--app-binary", help="main binary of the app on the host (ELF machine check)")
 
     cal = sub.add_parser("calib", help="calibrate all vCPUs and write the vCPU roles")
     cal.add_argument("--runs", type=int, default=5)
+    cal.add_argument("--smoke", action="store_true", help=SMOKE_HELP)
+    cal.add_argument("--cores", type=int, choices=[1, 2], default=1,
+                     help="with --smoke: the topology that the roles are for (T1 or T2)")
 
     up = sub.add_parser("up", help="start T1 or T2")
     up.add_argument("topology", choices=["t1", "t2"])
@@ -64,6 +72,7 @@ def build_parser():
                     help="a running container that does not share the measured vCPUs (repeatable). "
                          "A headline run does not use it")
     up.add_argument("--relaxed", action="store_true", help="a failed host state check is a warning (no headline run)")
+    up.add_argument("--smoke", action="store_true", help=SMOKE_HELP)
     up.add_argument("--reuse-layout", action="store_true",
                     help="load the layout of the last calibration (only for the same VM vCPU count). "
                          "A headline run calibrates in each session")
@@ -104,9 +113,9 @@ def parse_args(parser, argv=None):
     return args
 
 
-def host_cpu_sampler(args, host):
-    ncpu = int(host("sysctl", "-n", "hw.ncpu").stdout.strip())
-    return lambda: fw.sample_host_cpu(host, ncpu, args.vm_process)
+def host_cpu_sampler(args, host, docker=None, os_name=None):
+    os_name = os_name or fw.host_os(host)
+    return fw.host_cpu_sampler(host, os_name, docker=docker, vm_pattern=args.vm_process)
 
 
 def run(args, docker=None, host=None):
@@ -115,7 +124,7 @@ def run(args, docker=None, host=None):
     topo = fw.Topology(docker, host, work=args.work)
     if args.command == "preflight":
         checks, record = fw.preflight(docker, host, topo.pg_image, args.app_image, args.app_binary,
-                                      args.relaxed, platform.system() == "Darwin")
+                                      args.relaxed, topo.os_name == "darwin", args.smoke)
         for check in checks:
             print(check.line())
         topo.work.mkdir(parents=True, exist_ok=True)
@@ -123,13 +132,13 @@ def run(args, docker=None, host=None):
         return 1 if any(c.status == "fail" for c in checks) else 0
     if args.command == "calib":
         topo.build_tools()
-        topo.session_calibration(args.runs)
+        topo.session_calibration(args.runs, smoke=args.smoke, cores=args.cores)
         return 0
     if args.command == "up":
         cmd = [a for a in args.app_cmd if a != "--"]
         topo.up(1 if args.topology == "t1" else 2, allow=args.allow_container, app_image=args.app_image,
                 app_env=args.app_env, app_cmd=cmd, app_binary=args.app_binary, repeat=args.repeat,
-                relaxed=args.relaxed, reuse_layout=args.reuse_layout)
+                relaxed=args.relaxed, reuse_layout=args.reuse_layout, smoke=args.smoke)
         return 0
     if args.command == "verify":
         ok, lines = topo.verify(args.burn_seconds)
@@ -143,31 +152,29 @@ def run(args, docker=None, host=None):
         topo.down()
         return 0
     if args.command == "noise":
-        sample = host_cpu_sampler(args, host)
+        sample = host_cpu_sampler(args, host, docker, topo.os_name)
+        outside = "the benchmark containers" if topo.os_name == "linux" else "the Docker VM"
         values = []
         for _ in range(args.seconds):
             values.append(sample())
-            print(f"host CPU outside the Docker VM: {values[-1]:.1f} percent", flush=True)
+            print(f"host CPU outside {outside}: {values[-1]:.1f} percent", flush=True)
         bad = fw.noise_violation(values)
         print("noise rule:", "FAIL (above 10 percent for 3 samples in a row)" if bad else "ok")
         return 1 if bad else 0
     if args.command == "gate":
-        waited = fw.load_gate(host_cpu_sampler(args, host), timeout=args.timeout, log=print)
+        waited = fw.load_gate(host_cpu_sampler(args, host, docker, topo.os_name), timeout=args.timeout, log=print,
+                              os_name=topo.os_name)
         print(f"load gate open after {waited:.0f} s")
         return 0
     if args.command == "lg":
         rest = [a for a in args.args if a != "--"]
         # The load generator writes its JSON result also when the run failed (exit 1). Keep the JSON.
-        out = docker("exec", fw.LG, f"{fw.BIN_MOUNT}/loadgen", *rest, timeout=3600, check=False)
-        sys.stdout.write(out.stdout)
-        if out.returncode != 0:
-            tail = (out.stderr or "").strip().splitlines()[-1:] or ["no message"]
-            if not out.stdout.strip():
-                raise fw.HarnessError(f"the load generator gave no result (exit {out.returncode})", tail[0],
-                                      "check that 'topology.py up' ran, read the message, and run the command again")
-            print(f"topology.py: the load generator failed with exit {out.returncode}: {tail[0]}. "
+        code, data = topo.run_loadgen(rest, timeout=3600)
+        sys.stdout.write(json.dumps(data) + "\n")
+        if code != 0:
+            print(f"topology.py: the load generator failed with exit {code}. "
                   "Try: read the errors and the overload flag in the JSON result", file=sys.stderr)
-        return out.returncode
+        return code
     return 2
 
 

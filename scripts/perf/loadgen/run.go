@@ -132,6 +132,9 @@ func Run(ctx context.Context, cfg Config) Result {
 
 // withDefaults fills the fields that a Config built in code can leave empty.
 func (cfg Config) withDefaults() Config {
+	if cfg.Method == "" {
+		cfg.Method = http.MethodGet
+	}
 	if len(cfg.Cookies) == 0 && cfg.Cookie != "" {
 		cfg.Cookies = []string{cfg.Cookie}
 	}
@@ -158,6 +161,9 @@ func execute(ctx context.Context, cfg Config, factory senderFactory, stats *conn
 		} else {
 			runClosed(wctx, factory, cfg, nil, nil)
 		}
+		// The open loop returns when its last scheduled request ends, which can be before the
+		// warm-up time ends. Wait for the full warm-up, so that the measured window follows it.
+		<-wctx.Done()
 		cancel()
 	}
 
@@ -381,7 +387,7 @@ dispatch:
 // summarize merges the worker states into one Result.
 func summarize(cfg Config, rec *recorder, op openOutcome, elapsed time.Duration, before, after connSnapshot) Result {
 	open := cfg.Rate > 0
-	res := Result{URL: cfg.URL, Concurrency: cfg.Concurrency, Status: map[string]int{},
+	res := Result{URL: cfg.URL, Method: cfg.Method, BodyBytes: len(cfg.Body), Concurrency: cfg.Concurrency, Status: map[string]int{},
 		DurationS: round(elapsed.Seconds(), 3), WarmupS: cfg.Warmup.Seconds(), GOMAXPROCS: runtime.GOMAXPROCS(0),
 		Mode: "closed", Cookies: len(cfg.Cookies)}
 	var closeResp int64
