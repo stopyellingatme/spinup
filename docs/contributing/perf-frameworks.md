@@ -19,14 +19,16 @@ $ python3 -I scripts/perf/fw/harness/topology.py down
 
 ## How it works
 
-Docker Desktop runs all containers in one Linux VM with 10 vCPUs.
+The Docker host runs all containers. On macOS, Docker Desktop runs them in one Linux VM with 10 vCPUs.
+On a native Linux host, the host kernel runs them and there is no VM (see "Linux host").
+The vCPU count is the `NCPU` value of `docker info`.
 The harness does not use `--cpus`. It gives each role its own vCPUs with `--cpuset-cpus`.
 No container publishes a port. PostgreSQL, the app, the load generator, and the probe use the network `fwbench-net`.
 The monitor and the burn container have no network. The calibration containers use the default network and open no port.
 All names start with `fwbench-`.
 
 The harness has no image to download.
-It builds three static linux/arm64 programs and mounts them in the PostgreSQL image with `--entrypoint`.
+It builds three static programs for the engine architecture (linux/arm64 or linux/amd64) and mounts them in the PostgreSQL image with `--entrypoint`.
 The programs are `calib` (`scripts/perf/fw/calib`), `monitor` (`scripts/perf/fw/harness/monitor`), and the load generator (`scripts/perf/loadgen`).
 A run never pulls an image. Every `docker run` has `--pull=never`.
 
@@ -44,6 +46,8 @@ The harness creates the extension `pg_stat_statements` in the databases `postgre
 Each new database has the extension.
 
 ## Prepare the machine
+
+This section is for macOS. For a Linux host, read "Linux host" below.
 
 These steps are manual. The harness checks only some of them.
 Do them once for each session. A headline run needs all of them.
@@ -72,9 +76,9 @@ The harness writes the names in `session.json`, so a report can label the run.
 
 1. It refuses to start when another container runs. It prints the names, and it names `spinup-orch-pg` when that container runs.
 2. It runs the preflight and stops on a failed check.
-3. It builds `calib`, `monitor`, and `loadgen` for linux/arm64 in the work directory.
+3. It builds `calib`, `monitor`, and `loadgen` in the work directory. The `GOARCH` value comes from the engine architecture. The harness rebuilds a binary of the wrong ELF machine type.
 4. It calibrates all vCPUs and assigns the roles. The calibration refuses to run when another container runs.
-5. It drops the page cache of the VM from a privileged helper on the system vCPUs.
+5. It drops the page cache of the Docker host from a privileged helper on the system vCPUs. On Linux this is the page cache of the host.
 6. It creates the network, starts PostgreSQL, the monitor, the probe, and the load generator, and starts the app when you give `--app-image`.
 
 If a step fails, the command removes the containers that it started.
@@ -91,21 +95,25 @@ up: T2, app vCPUs 1-2, PostgreSQL 3-5, load generator 6-8, system 0,9
 |---|---|
 | `t1`, `t2` | One core or two cores for the app |
 | `--app-image IMAGE` | Start the app container. Without it, only the infrastructure starts |
-| `--app-binary PATH` | The main binary on the host. The preflight checks that its ELF machine type is AArch64 |
+| `--app-binary PATH` | The main binary on the host. The preflight checks that its ELF machine type matches the engine architecture (AArch64 or x86-64) |
 | `--app-env KEY=VALUE` | An environment variable of the app (repeatable). The harness never guesses `GOMAXPROCS` or worker counts |
 | `--repeat N` | For T1, the app vCPU alternates between the two app vCPUs for each repeat |
 | `--allow-container NAME` | Keep a known container (repeatable). `verify` fails a session that uses it, unless `--relaxed` is set |
+| `--smoke` | A test run on a small host. Needs at least 4 vCPUs. See "Smoke mode". Never a headline run |
 | `--relaxed` | A failed host state check (power, Low Power Mode, caffeinate, thermal) is a warning. Not for a headline run |
 | `--reuse-layout` | Load the layout of the last calibration, only for the same VM vCPU count. Without it, `up` calibrates in each session |
 | `--work DIR` | The work directory (before the command). The default is `fwbench` in the temporary directory |
 
 The work directory holds `bin/` (the static programs), `layout.json` (the calibration and the roles), `session.json`, and `preflight.json`.
-The directory must be one that Docker Desktop shares with the VM. The default is below `/private`, which it shares.
+On macOS, the directory must be one that Docker Desktop shares with the VM. The default is below `/private`, which it shares.
+On Linux, do not use a `tmpfs` directory. Some Debian hosts mount `/tmp` as `tmpfs`.
 
 ## Calibrate the vCPUs
 
 The M1 Max has 8 performance cores and 2 efficiency cores, and macOS has no affinity API.
 So the 10 vCPUs do not have the same speed.
+On a Linux host, the harness also reads `topology/thread_siblings_list` in sysfs to find vCPUs that share a physical core (SMT).
+The loop timing does not find them. If the sysfs files are missing, each vCPU counts as its own group and the harness reports no pair.
 `calib` runs a fixed integer loop of about 1 second in one container for each vCPU.
 It runs the loop 5 times for each vCPU and keeps the median.
 
@@ -122,7 +130,7 @@ The rules are these:
 
 - vCPU 0 and the slowest other vCPU form the system role. The monitor and the probe run there.
 - A vCPU that is more than 5 percent slower than the median of all vCPUs does not enter a pool.
-- If more than 2 vCPUs fail, the command stops. It prints the fallback: Docker Desktop with 8 vCPUs.
+- If more than 2 vCPUs fail, the command stops. On macOS it prints the fallback: Docker Desktop with 8 vCPUs. On Linux it tells you to use a host with at least 8 logical CPUs, or to pass `--smoke`.
 - The pools take the remaining vCPUs in index order. The app gets 2 vCPUs. PostgreSQL gets 3 vCPUs and the load generator gets 3 vCPUs. A failed vCPU reduces the load generator first. PostgreSQL keeps at least 2 vCPUs.
 
 Before and after each window, the runner calls `Topology.window_calibration()`.
@@ -153,9 +161,9 @@ Run `verify` when the app is idle, because the burn uses the app vCPUs.
 
 ## The monitor
 
-The monitor container reads the cgroup files of all containers and the CPU counters of the VM.
+The monitor container reads the cgroup files of all containers and the CPU counters of the Docker host (the VM on macOS).
 It prints one JSON line each second with `docker logs` as the transport.
-The time of each line is the clock of the VM, the same clock as the load generator.
+The time of each line is the clock of the Docker host kernel, the same clock as the load generator.
 A line has `cpu.stat`, `memory.current`, `memory.peak`, `memory.stat` (anon, shmem, file), and `cpuset.cpus.effective` for each container.
 It also has the counters of each vCPU from `/proc/stat`, with irq and softirq.
 
@@ -164,7 +172,7 @@ This is the maximum of a sampler that reads `memory.current` every 100 ms.
 The preflight tells which case you have.
 
 The runner reads the lines after the window with `docker logs`.
-The load generator writes `start_ns` and `end_ns` in its JSON result. They are the Unix time in nanoseconds of the measured window, on the clock of the VM.
+The load generator writes `start_ns` and `end_ns` in its JSON result. They are the Unix time in nanoseconds of the measured window, on the clock of the Docker host kernel.
 The window starts after the warm-up, so the runner never counts the lines of the warm-up.
 The runner selects the lines inside this window.
 The functions `inner_samples`, `non_app_share`, and `cgroup_cores` in `fwlib.py` do this.
@@ -176,7 +184,10 @@ Run it in the probe container: `docker exec fwbench-probe /fwbin/monitor probe -
 ## Check the host
 
 The preflight records `docker info` (CPUs, memory, server version), the VM manager, the macOS version, the power source, Low Power Mode, the thermal state, and `caffeinate`.
-It checks that each image is linux/arm64 (`docker image inspect`) and that the main binary of the app is an ELF file for AArch64.
+It checks that each image has the engine architecture (`docker image inspect`) and that the main binary of the app is an ELF file for the same architecture.
+The check "engine architecture" passes for amd64 and arm64.
+On macOS it still fails for any value other than arm64.
+On Linux, the preflight records other values instead of the VM and macOS values (see "Linux host").
 It checks that the kernel has `memory.peak`.
 
 <!-- doctest: skip -->
@@ -188,7 +199,7 @@ $ python3 -I scripts/perf/fw/harness/topology.py preflight
 [ok  ] memory.peak: the kernel of the VM has memory.peak
 ```
 
-The host noise sampler measures the host CPU outside the Docker VM.
+The host noise sampler measures the host CPU outside the Docker VM. This text is for macOS. On Linux, see "Linux host".
 It runs `top -l 2 -s 1`, reads the second sample (one second of each process), and adds the CPU of all processes.
 It leaves out the VM process (`com.apple.Virtualization.VirtualMachine`, set by `--vm-process`), `top`, and the harness itself.
 The sum is divided by the number of host cores. The result is a percentage of the whole host.
@@ -204,6 +215,54 @@ load gate: host CPU 14.2 percent (limit 10)
 load gate open after 31 s
 $ python3 -I scripts/perf/fw/harness/topology.py noise --seconds 10
 ```
+
+## Linux host
+
+The runner works on a native Linux host with Docker Engine. The host can be amd64 or arm64.
+There is no VM. The host kernel is the measured kernel, and the `--cpuset-cpus` numbers are real CPU numbers.
+The runner never calls `sudo`. It prints the `sudo` command in a `Try:` line when you must run one.
+
+Requirements:
+
+- Docker Engine, and your user is in the `docker` group.
+- Go 1.27.2 on `PATH`. The harness builds its programs with `GOARCH` set to the engine architecture.
+- python3 3.13 or newer.
+- cgroup v2. The systemd driver and the cgroupfs driver both work.
+- The images, pulled once with network access: PostgreSQL (the image of `stackversions.yaml`), Nginx, and the tools image (`fwbench.py tools-image`). A run never pulls an image.
+- At least 8 logical CPUs for a headline run. Use `--smoke` for fewer (see "Smoke mode").
+
+Prepare the host:
+
+1. Set the governor `performance` on every CPU: `sudo cpupower frequency-set -g performance`. The preflight check "cpu governor" fails for any other value. If the host has no `cpufreq` directory, the check says "no cpufreq" and passes.
+2. Connect AC power on a laptop. The check "power" fails on battery. A host with no battery passes with "no battery".
+3. Check SMT. The preflight records `/sys/devices/system/cpu/smt/active` and the thread siblings. It warns when SMT is on. A headline run needs roles on whole physical cores.
+4. Stop all containers that are not part of the study.
+5. Stop timers and other jobs that use the CPU during a session. Use `systemctl list-timers` to find them.
+
+The preflight records the kernel, the CPU model, SMT, the siblings, the governors, the power source, and the highest thermal zone in degrees Celsius.
+It does not check the temperature.
+
+The noise sampler reads `/proc/stat` twice, 1 second apart.
+It subtracts the CPU time (`usage_usec` of `cpu.stat`) of the running `fwbench-` containers.
+So the load of the benchmark does not count as noise.
+The `--vm-process` option has no effect on Linux.
+The clock rule is the same as on macOS. Every time stamp comes from the clock of the host kernel, the same clock as the load generator.
+
+### Smoke mode
+
+Pass `--smoke` to `fwbench.py run` and to the commands `preflight`, `calib`, and `up`.
+The runner never chooses smoke mode by itself.
+
+- The host needs at least 4 vCPUs for T1 and at least 6 for T2. If it has fewer, the session refuses to start and the `Try:` line names `--cores 1`.
+- The system role has vCPU 0. The app has 1 vCPU (T1) or 2 vCPUs (T2). PostgreSQL and the load generator share the rest. Each has at least 1 vCPU.
+- A vCPU that is more than 15 percent slower than the median does not enter a pool. The tolerance is 15 percent, not 5 percent. The layout records it.
+- Smoke mode implies `--relaxed` and the quick profile.
+- On an SMT host, some roles share a physical core. The runner prints one warning for each pair, and `layout.json` lists the pairs.
+- The result file has `"smoke": true`. The Markdown report starts with the line `SMOKE RUN: not a headline run. These numbers are not comparable with any other run.`
+- `fwbench.py baseline` refuses a smoke result. `fwbench.py check` prints the smoke state.
+
+A smoke run checks the pipeline. It does not measure a framework.
+Do not publish a smoke number. Do not compare a smoke number with a number from a Mac.
 
 ## Run the load generator
 
@@ -322,8 +381,10 @@ $ go test ./scripts/perf/fw/...
 | `the topology does not start: other containers run` | A container that is not ours runs | Stop the container, or use `--allow-container` for a test run |
 | `the topology is already up` | `fwbench-` containers exist | Run `down` |
 | `image postgres` fails: not in the local image store | The harness never pulls | Run `docker pull` for the image of `stackversions.yaml` before the session |
-| `N vCPUs differ by more than 5 percent` | The vCPUs have different speeds | Close other applications and run `calib` again, or use Docker Desktop with 8 vCPUs |
-| `the load gate did not open` | The host stays busy | Find the process with `top -o cpu` and close it |
+| `N vCPUs differ by more than 5 percent` | The vCPUs have different speeds | Close other applications and run `calib` again. On macOS, use Docker Desktop with 8 vCPUs. On Linux, use a host with at least 8 logical CPUs, or pass `--smoke` |
+| `cpu governor` fails (Linux) | The governor is not `performance` | Run `sudo cpupower frequency-set -g performance` |
+| `image ... platform` or `binary ... ELF` fails | The image or binary has another architecture than the engine | Run `docker pull --platform <oci>`, or build with `GOARCH=<goarch>` |
+| `the load gate did not open` | The host stays busy | Find the process with `top -o cpu` (macOS) or `top -o %CPU` (Linux) and close it |
 | `calibration of the pool vCPUs` fails in `verify` | Another process used the host | Wait for a quiet host and run `verify` again |
 
 ## See also

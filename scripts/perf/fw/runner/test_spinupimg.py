@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import lib
+from fw.harness import fwlib
 from fw.runner import fakes, spinupimg
 
 REPO = Path(__file__).resolve().parents[4]
@@ -77,6 +78,14 @@ class KeyAndEnvTest(unittest.TestCase):
         key = spinupimg.cache_key(REPO, lambda *a: dirty[a[0]])
         self.assertRegex(key, r"^0123456789ab-dirty-[0-9a-f]{8}$")
 
+    def test_the_key_has_the_goarch(self):
+        clean = {"rev-parse": "0123456789abcdef\n", "diff": ""}
+        self.assertEqual(spinupimg.cache_key(REPO, lambda *a: clean[a[0]], "amd64"), "0123456789ab-amd64")
+
+    def test_build_env_for_the_platform(self):
+        self.assertEqual(spinupimg.build_env_for(fwlib.AMD64), {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "amd64"})
+        self.assertEqual(spinupimg.build_env_for(fwlib.ARM64)["GOARCH"], "arm64")
+
     def test_build_env_and_dockerfile(self):
         env = spinupimg.build_env(REPO, jobs=2)
         self.assertEqual(env["GOFLAGS"], "-p=2")
@@ -127,7 +136,7 @@ class CacheOffTest(unittest.TestCase):
 
         b._image = image
         off = b.build(cacheoff=True)["spinup_cacheoff"]
-        self.assertEqual(off["tag"], "fwbench-spinup-cacheoff:0123456789ab")
+        self.assertEqual(off["tag"], "fwbench-spinup-cacheoff:0123456789ab-arm64")
         self.assertTrue(off["proof"]["passed"])
         self.assertTrue(off["proof"]["binary_differs"])
         self.assertEqual(Path(seen["overlay"]).name, "overlay-build.json")
@@ -182,6 +191,55 @@ class CacheMissTest(unittest.TestCase):
             self.assertEqual(rec["tag"], "fwbench-spinup:0123456789ab")
             self.assertTrue((b.dir / "done").exists())
             self.assertEqual(json.loads((b.dir / "spinup.json").read_text())["id"], "sha256:1")
+
+
+class PlatformBuildTest(unittest.TestCase):
+    """D1: the build follows the engine architecture, and a binary of another machine is refused."""
+
+    def make(self, tmp, arch, platform=None):
+        st = fakes.new_state(arch=arch)
+        run = FakeRun()
+
+        def go(argv, cwd=None, env=None, capture=False, check=True, timeout=None):
+            if argv[:2] == ["go", "build"] and "-o" in argv:
+                Path(argv[argv.index("-o") + 1]).parent.mkdir(parents=True, exist_ok=True)
+                Path(argv[argv.index("-o") + 1]).write_bytes(fakes.state_elf(st, (env or {}).get("GOARCH")))
+            return run(argv, cwd, env, capture, check, timeout)
+
+        docker = fakes.FakeDocker(st)
+        b = spinupimg.Builder(Path(tmp) / "repo", Path(tmp) / "work", docker, run=go, out=lambda *_: None,
+                              platform=platform)
+        b.key = "0123456789ab-" + fwlib.platform_for_arch(arch).goarch
+        return b, run, st
+
+    def test_an_amd64_engine_builds_an_amd64_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            b, run, st = self.make(tmp, "x86_64")
+            (b.dir / "gen" / "app" / "api").mkdir(parents=True)
+            rec = b._image({"GOFLAGS": "-p=2"}, b.dir / "img", "fwbench-spinup:k", overlay=None)
+            builds = [c for c in run.calls if c[0][:2] == ["go", "build"]]
+            self.assertEqual(builds[0][2]["GOARCH"], "amd64")
+            self.assertEqual(rec["goarch"], "amd64")
+            docker_build = [c for c in st["calls"] if c[:1] == ["build"]][0]
+            self.assertIn("linux/amd64", docker_build)
+
+    def test_a_wrong_binary_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            b, run, _ = self.make(tmp, "x86_64", platform=fwlib.AMD64)
+            img = b.dir / "img"
+            img.mkdir(parents=True)
+            orig = b.run
+
+            def wrong(argv, cwd=None, env=None, **kw):
+                rc = orig(argv, cwd, env, **kw)
+                (img / "api").write_bytes(fakes.ELF_AARCH64)
+                return rc
+
+            b.run = wrong
+            with self.assertRaises(spinupimg.ImageError) as ctx:
+                b._binary({"GOFLAGS": "-p=2"}, img, None)
+            self.assertEqual(ctx.exception.check, "binary")
+            self.assertIn("GOARCH=amd64", str(ctx.exception))
 
 
 if __name__ == "__main__":

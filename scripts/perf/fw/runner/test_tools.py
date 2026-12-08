@@ -4,9 +4,26 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from fw.harness import fwlib
 from fw.runner import fakes, tools
 
 DIGEST = "sha256:" + "c" * 64
+
+
+class PlatformTest(unittest.TestCase):
+    def test_build_argv_names_the_platform_only_when_given(self):
+        self.assertNotIn("--platform", tools.build_argv("python:x@" + DIGEST, "/tmp"))
+        argv = tools.build_argv("python:x@" + DIGEST, "/tmp", fwlib.AMD64)
+        self.assertEqual(argv[1:3], ["--platform", "linux/amd64"])
+
+    def test_the_image_must_match_the_engine(self):
+        st = fakes.new_state(arch="x86_64")
+        st["images"][tools.IMAGE] = {"id": "sha256:" + "b" * 64, "labels": {tools.LABEL: "python:new@" + DIGEST},
+                                     "size": 1, "platform": "linux/arm64"}
+        checks, _ = tools.check_image(fakes.FakeDocker(st), "python:new@" + DIGEST, fwlib.AMD64)
+        self.assertEqual(checks[0].status, "fail")
+        self.assertIn("linux/arm64", checks[0].detail)
+        self.assertIn("tools-image --force", checks[0].hint)
 
 
 class ToolsTest(unittest.TestCase):

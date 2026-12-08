@@ -1,7 +1,7 @@
 """The spinup images of the framework benchmark (design section 3.3).
 
 The build makes the CLI, generates the scenario app (the app suite of perf.py), builds the static
-linux/arm64 binary, and puts it in a scratch image fwbench-spinup:<key>. The cache-off variant
+linux binary of the engine architecture (amd64 or arm64), and puts it in a scratch image fwbench-spinup:<key>. The cache-off variant
 (ADR 0042 section 17 rows 2) builds the same app with a go build overlay that sets
 sessionCacheMaxBytes to 0. Two go test runs prove that the overlay reaches the kit. No kit file
 changes.
@@ -26,7 +26,12 @@ CODEC_LINE = re.compile(r"^\tsessionCacheMaxBytes   = 1024$", re.M)
 CODEC_PATCHED = "\tsessionCacheMaxBytes   = 0"
 TEST_NAME = "zz_fwbench_cacheoff_test.go"
 DOCKERFILE = 'FROM scratch\nCOPY api /api\nENTRYPOINT ["/api"]\n'
-BUILD_ENV = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64"}
+BUILD_ENV = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64"}  # the default GOARCH; a Builder uses its platform
+
+
+def build_env_for(platform):
+    """BUILD_ENV with the GOARCH of the engine platform."""
+    return {**BUILD_ENV, "GOARCH": platform.goarch}
 
 CACHEOFF_TEST = '''package auth
 
@@ -80,13 +85,15 @@ def git(repo, *args):
     return out
 
 
-def cache_key(repo, git_out=None):
-    """HEAD[:12], plus -dirty-<sha256 of 'git diff HEAD'>[:8] for a dirty tree."""
+def cache_key(repo, git_out=None, goarch=None):
+    """HEAD[:12], plus -dirty-<sha256 of 'git diff HEAD'>[:8] for a dirty tree, plus -<goarch> when given."""
     git_out = git_out or (lambda *a: git(repo, *a))
     key = git_out("rev-parse", "HEAD").strip()[:12]
     diff = git_out("diff", "HEAD")
     if diff:
         key += "-dirty-" + hashlib.sha256(diff.encode()).hexdigest()[:8]
+    if goarch:
+        key += "-" + goarch
     return key
 
 
@@ -137,7 +144,8 @@ def sha256_file(path):
 class Builder:
     """Builds the spinup images. `run` is lib.run or a fake with the same signature."""
 
-    def __init__(self, repo, work, docker, jobs=2, run=None, out=print, gen_app=None, resources=None):
+    def __init__(self, repo, work, docker, jobs=2, run=None, out=print, gen_app=None, resources=None,
+                 platform=None):
         self.repo = Path(repo)
         self.work = Path(work)
         self.docker = docker
@@ -146,7 +154,14 @@ class Builder:
         self.out = out
         self.gen_app = gen_app or lib.gen_app
         self.resources = resources
+        self.platform = platform  # None: read the engine platform at the first build
         self.key = None
+
+    def engine(self):
+        """The platform of the engine (one docker info call). Every build step uses it."""
+        if self.platform is None:
+            self.platform = fwlib.engine_platform(self.docker)
+        return self.platform
 
     @property
     def dir(self):
@@ -168,7 +183,7 @@ class Builder:
 
     def build(self, cacheoff=False):
         """Builds the images when the cache misses. Returns {"spinup": rec, "spinup_cacheoff": rec or absent}."""
-        self.key = cache_key(self.repo, self._git)
+        self.key = cache_key(self.repo, self._git, self.engine().goarch)
         env = build_env(self.repo, self.jobs)
         out = {"spinup": self._cacheon(env)}
         if cacheoff:
@@ -234,25 +249,25 @@ class Builder:
         if overlay:
             argv += ["-overlay", str(overlay)]
         argv += ["-o", str(img / "api"), "./cmd/api"]
-        self.run(argv, cwd=self.dir / "gen" / "app" / "api", env={**env, **BUILD_ENV}, timeout=1800)
-        check = fwlib.binary_check(img / "api", "spinup")
+        self.run(argv, cwd=self.dir / "gen" / "app" / "api", env={**env, **build_env_for(self.engine())}, timeout=1800)
+        check = fwlib.binary_check(img / "api", "spinup", self.engine())
         if check.status != "ok":
             raise ImageError("binary", "the spinup binary is wrong", check.detail, check.hint)
         return img / "api"
 
     def _image(self, env, img, tag, overlay, labels=()):
         binary = self._binary(env, img, overlay)
-        argv = ["build", "-q", "--label", f"fwbench.source={self.key}"]
+        argv = ["build", "-q", "--platform", self.engine().oci, "--label", f"fwbench.source={self.key}"]
         for label in labels:
             argv += ["--label", label]
         self.docker(*argv, "-t", tag, "-f", "-", str(img), input=DOCKERFILE, timeout=600)
-        check = fwlib.image_check(self.docker, tag, "spinup")
+        check = fwlib.image_check(self.docker, tag, "spinup", self.engine())
         if check.status != "ok":
             raise ImageError("image", f"the image {tag} is wrong", check.detail, check.hint)
         iid, size = self._image_id(tag)
         _, gov, _ = self.run(["go", "version"], env=env, capture=True, timeout=60)
         return {"tag": tag, "id": iid, "size_bytes": size, "binary": str(binary), "binary_sha256": sha256_file(binary),
-                "go": gov.strip(), "key": self.key}
+                "go": gov.strip(), "key": self.key, "goarch": self.engine().goarch}
 
     def proof(self, env, control, full):
         """Runs the two go test runs of the proof. Returns the proof record."""

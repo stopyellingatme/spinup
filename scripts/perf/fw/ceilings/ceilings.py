@@ -10,7 +10,7 @@ Run it with the isolated flag:
     nice -n 19 python3 -I -B scripts/perf/fw/ceilings/ceilings.py --out ceilings.json
 
 What it does, for T1 (one app vCPU) and T2 (two app vCPUs):
-  1. It builds the plain Go peer (static/main.go) as a static linux/arm64 binary in a FROM scratch
+  1. It builds the plain Go peer (static/main.go) as a static Linux binary (the engine architecture) in a FROM scratch
      image. It builds the Nginx peer from a pinned image with nginx.conf and two body files.
   2. For each peer and each workload it starts the topology with the peer in the app slot. W1 is
      GET /w1 (a body of at most 64 bytes). W2 is GET /w2 (a body of 16,400 bytes).
@@ -73,7 +73,7 @@ USERS = 100
 NOTES_PER_USER = 100
 
 # The pinned Nginx image of the peer. The tag and the digest must match. The program pulls the
-# image once when it is not in the local store (a linux/arm64 image only).
+# image once when it is not in the local store (an image of the engine platform only).
 NGINX_REF = "nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3"
 
 LAG_LIMIT_MS = 1.0  # the dispatch lag p99 of a step with low jitter stays under this value
@@ -342,8 +342,9 @@ class Measure:
     """Runs the measures on a topology. `topo` is an fwlib.Topology. A test passes a fake."""
 
     def __init__(self, topo, params, allow=(), relaxed=False, verify=True, log=print, sleep=time.sleep,
-                 nginx_ref=NGINX_REF, gate=None, allow_prefix=()):
+                 nginx_ref=NGINX_REF, gate=None, allow_prefix=(), smoke=False):
         self.topo, self.p, self.allow, self.relaxed = topo, params, list(allow), relaxed
+        self.smoke = smoke
         self.allow_prefix = list(allow_prefix)  # development runs: other lanes start containers at any time
         self.verify, self.log, self.sleep, self.nginx_ref = verify, log, sleep, nginx_ref
         self.gate = gate  # a function that waits for a quiet host, or None
@@ -361,15 +362,15 @@ class Measure:
     # images
 
     def build_static(self):
-        """Builds the Go peer as a static linux/arm64 binary and puts it in a FROM scratch image."""
+        """Builds the Go peer as a static Linux binary of the engine architecture and puts it in a FROM scratch image."""
         ctx = self.work / "ctx-static"
         ctx.mkdir(parents=True, exist_ok=True)
         binary = ctx / "static"
-        env = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64", "GOTOOLCHAIN": "local",
+        env = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": self.topo.platform.goarch, "GOTOOLCHAIN": "local",
                "GOFLAGS": "-mod=readonly"}
         self.host("go", "build", "-trimpath", "-ldflags", "-s -w", "-o", str(binary),
                   "./scripts/perf/fw/ceilings/static", env=env, cwd=self.topo.repo, timeout=600)
-        check = fw.binary_check(binary, "static")
+        check = fw.binary_check(binary, "static", self.topo.platform)
         if check.status != "ok":
             raise CeilingError("the static server binary is wrong", check.detail, check.hint)
         digest = sha256_of(binary)
@@ -389,11 +390,11 @@ class Measure:
         found = self.docker("image", "inspect", by_digest, "--format", "{{.Os}}/{{.Architecture}}", check=False)
         if found.returncode != 0:
             self.log(f"the image {self.nginx_ref} is not in the local store. Pull it once.")
-            self.docker("pull", "--platform", "linux/arm64", self.nginx_ref, timeout=900)
+            self.docker("pull", "--platform", self.topo.platform.oci, self.nginx_ref, timeout=900)
             pulled = True
             found = self.docker("image", "inspect", by_digest, "--format", "{{.Os}}/{{.Architecture}}")
-        if found.stdout.strip() != "linux/arm64":
-            raise CeilingError("the Nginx image is not linux/arm64", found.stdout.strip(),
+        if found.stdout.strip() != self.topo.platform.oci:
+            raise CeilingError(f"the Nginx image is not {self.topo.platform.oci}", found.stdout.strip(),
                                "remove it with 'docker rmi' and run the program again")
         return {"ref": self.nginx_ref, "digest": digest, "pulled_by_this_run": pulled}
 
@@ -445,7 +446,7 @@ class Measure:
         spec = self.peer_spec(peer, cores)
         session = self.topo.up(cores, allow=allow, app_image=spec["image"], app_env=spec["env"],
                                app_cmd=spec["cmd"], app_binary=spec["binary"], relaxed=self.relaxed,
-                               reuse_layout=self.layout_ready)
+                               reuse_layout=self.layout_ready, smoke=self.smoke)
         # up() returned, so it created the containers. up() removes them itself when it fails.
         self.owned = sorted(self.topo.bench_containers())
         self.layout_ready = True
@@ -706,6 +707,9 @@ def build_parser():
                              "(for a development run on a shared machine). The result is preliminary")
     parser.add_argument("--relaxed", action="store_true",
                         help="a failed host state check is a warning. The result is preliminary")
+    parser.add_argument("--smoke", action="store_true",
+                        help="a test run on a host with 4 or more vCPUs (Linux). Implies --relaxed. "
+                             "The result is preliminary and is not a headline run")
     parser.add_argument("--quick", action="store_true",
                         help="1 repeat of 5 s, for a test of the program. The result is preliminary")
     parser.add_argument("--cores", default="1,2", help="the core counts to measure (default 1,2)")
@@ -716,7 +720,7 @@ def build_parser():
     parser.add_argument("--no-verify", action="store_true", help="skip the CPU limit check of the topology")
     parser.add_argument("--gate", action="store_true", help="wait for a quiet host before each window")
     parser.add_argument("--vm-process", default=fw.DEFAULT_VM_PROCESS,
-                        help="regular expression of the top command name of the Docker VM")
+                        help="regular expression of the top command name of the Docker VM (macOS only: Linux ignores it)")
     return parser
 
 
@@ -786,6 +790,9 @@ def measure_all(args, topo, host):
     """Runs the measures under the work lock. Returns (the ceiling data, preliminary)."""
     cores_list = [int(c) for c in parse_list(args.cores, ["1", "2"], "cores")]
     peers = parse_list(args.peers, ["go", "nginx"], "peers")
+    if args.smoke:
+        # The first start calibrates the roles for the largest core count. A smaller count reuses them.
+        cores_list = sorted(cores_list, reverse=True)
     params = Params.quick() if args.quick else Params()
     if args.repeats:
         params.repeats = args.repeats
@@ -795,16 +802,16 @@ def measure_all(args, topo, host):
         params.lag_limit_ms = args.lag_limit_ms
     gate = None
     if args.gate:
-        ncpu = int(host("sysctl", "-n", "hw.ncpu").stdout.strip())
-        sample = lambda: fw.sample_host_cpu(host, ncpu, args.vm_process)  # noqa: E731
+        sample = fw.host_cpu_sampler(host, topo.os_name, docker=topo.docker, vm_pattern=args.vm_process)
         gate = lambda: fw.load_gate(sample, log=print)  # noqa: E731
-    measure = Measure(topo, params, allow=args.allow_container, relaxed=args.relaxed,
-                      verify=not args.no_verify, gate=gate, allow_prefix=args.allow_prefix)
+    measure = Measure(topo, params, allow=args.allow_container, relaxed=args.relaxed or args.smoke,
+                      verify=not args.no_verify, smoke=args.smoke,
+                      gate=gate, allow_prefix=args.allow_prefix)
     try:
         results, pgbench = measure.run(cores_list, peers)
     finally:
         measure.release()
-    preliminary = bool(args.allow_container or args.allow_prefix or args.relaxed or args.quick or args.no_verify)
+    preliminary = bool(args.allow_container or args.allow_prefix or args.relaxed or args.smoke or args.quick or args.no_verify)
     data = build_ceilings(
         git_commit(host, topo.repo),
         datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

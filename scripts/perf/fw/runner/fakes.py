@@ -34,6 +34,7 @@ NCPU = 10
 GIB = 2**30
 MIB = 2**20
 ELF_AARCH64 = b"\x7fELF\x02\x01\x01" + bytes(11) + (183).to_bytes(2, "little") + bytes(44)
+ELF_AMD64 = b"\x7fELF\x02\x01\x01" + bytes(11) + (62).to_bytes(2, "little") + bytes(44)
 VM_LINE = "  2 com.apple.Virtualization.VirtualMachine 400.0"
 IDLE_CORES = 0.005  # the CPU of a container outside a load interval
 LOAD_CORES = {"app": 0.97, "pg": 0.4, "lg": 0.5}  # cores of each role in a load interval (app: of each app vCPU)
@@ -48,6 +49,21 @@ def new_state(**kw):
     state["images"]["postgres"] = {"id": "sha256:" + "1" * 64, "labels": {}, "size": 400 * MIB}
     state.update(kw)
     return state
+
+
+def state_arch(state):
+    """The engine architecture of a fake state: 'aarch64' (default) or 'x86_64'."""
+    return state.get("arch", "aarch64")
+
+
+def state_elf(state, goarch=None):
+    """The ELF stub for the GOARCH of a build, or for the engine architecture of the state."""
+    arch = goarch or ("amd64" if state_arch(state) in ("x86_64", "amd64") else "arm64")
+    return ELF_AMD64 if arch == "amd64" else ELF_AARCH64
+
+
+def state_platform(state):
+    return "linux/amd64" if state_arch(state) in ("x86_64", "amd64") else "linux/arm64"
 
 
 def docker_time(ns):
@@ -241,10 +257,14 @@ class FakeDocker:
         if fmt == "{{.NCPU}}":
             return 0, f"{NCPU}\n", ""
         return 0, json.dumps({"NCPU": NCPU, "MemTotal": 16 * GIB, "ServerVersion": "29.0.0",
-                              "OperatingSystem": "Docker Desktop", "KernelVersion": "6.12.0", "Architecture": "aarch64"}), ""
+                              "OperatingSystem": "Docker Desktop", "KernelVersion": "6.12.0",
+                              "Architecture": state_arch(self.state)}), ""
 
     def do_ps(self, rest, _input):
         all_ = "-a" in rest
+        if "{{.ID}}" in _flag_value(rest, "--format", ""):  # full ids of the running fwbench- containers
+            ids = [c["id"] for n, c in self.state["containers"].items() if c["running"] and n.startswith(fwlib.PREFIX)]
+            return 0, "".join(i + "\n" for i in ids), ""
         names = [n for n, c in self.state["containers"].items() if all_ or c["running"]]
         if all_ and self.state["hide_once"]:
             hidden = set(self.state["hide_once"])
@@ -283,7 +303,7 @@ class FakeDocker:
             return 1, "", f"Error: No such image: {ref}"
         fmt = _flag_value(rest, "--format", "")
         if fmt.startswith("{{.Os}}"):
-            return 0, f"{img.get('platform', 'linux/arm64')} {img['id']}\n", ""
+            return 0, f"{img.get('platform', state_platform(self.state))} {img['id']}\n", ""
         if fmt.startswith("{{index .Config.Labels"):
             key = re.search(r'"([^"]+)"', fmt).group(1)
             return 0, img["labels"].get(key, "") + "\n", ""
@@ -326,7 +346,7 @@ class FakeDocker:
         src, dest = rest[-2], rest[-1]
         if ":" not in src or src.split(":", 1)[0] not in self.state["containers"]:
             return 1, "", "No such container"
-        Path(dest).write_bytes(ELF_AARCH64)
+        Path(dest).write_bytes(state_elf(self.state))
         if self.state.get("cp_xattr_error"):  # docker cp on macOS with a file capability on the binary
             return 1, "", "platform and architecture is not supported"
         if self.state.get("cp_error"):
@@ -681,13 +701,65 @@ class FakeHost:
     def __call__(self, *args, check=True, timeout=120, input=None, env=None, cwd=None):
         args = [str(a) for a in args]
         self.calls.append(args)
-        rc, out, err = self.handle(args, cwd)
+        rc, out, err = self.handle(args, cwd, env)
         if check and rc != 0:
             raise HarnessError(f"{' '.join(args[:2])} failed with exit {rc}", err or "no output", "fix the cause")
         return Result(rc, out, err)
 
-    def handle(self, args, cwd):
+    def _proc_stat(self):
+        """A synthetic /proc/stat that follows the clock. The busy share comes from state noise or host_busy."""
+        st = self.state
+        ncpu = st.get("host_ncpu", 4)
+        now = self.clock.time()
+        last = st.get("_stat")  # [time, busy ticks, total ticks]
+        if last is None:
+            last = [now, 0.0, 0.0]
+        dt = now - last[0]
+        if dt >= 0.5:
+            noise = st.get("noise") or []
+            share = (noise.pop(0) if noise else st.get("host_busy", 1.0)) / 100.0
+            last = [now, last[1] + share * dt * ncpu * 100, last[2] + dt * ncpu * 100]
+        st["_stat"] = last
+        busy, total = int(last[1]), int(last[2])
+        return f"cpu  {busy} 0 0 {total - busy} 0 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\n"
+
+    def _cat(self, path):
+        files = self.state.get("files", {})
+        if path in files:
+            return 0, files[path], ""
+        if path == "/proc/stat":
+            return 0, self._proc_stat(), ""
+        m = re.fullmatch(r"/sys/fs/cgroup/(?:system\.slice/docker-|docker/)([0-9a-f]+)(?:\.scope)?/cpu\.stat", path)
+        if m:
+            for c in self.state["containers"].values():
+                if c["id"] == m.group(1) and c["running"]:
+                    usec = int(self.clock.time_ns() / 1000 * IDLE_CORES)
+                    return 0, f"usage_usec {usec}\nuser_usec {usec}\nsystem_usec 0\n", ""
+        return 1, "", f"cat: {path}: No such file or directory"
+
+    def _ls(self, path):
+        prefix = path.rstrip("/") + "/"
+        names = sorted({k[len(prefix):].split("/", 1)[0] for k in self.state.get("files", {}) if k.startswith(prefix)})
+        if not names:
+            return 1, "", f"ls: cannot access '{path}': No such file or directory"
+        return 0, "".join(n + "\n" for n in names), ""
+
+    def handle(self, args, cwd, env=None):
         cmd = args[0]
+        if cmd == "uname":
+            if "-r" in args:
+                return 0, self.state.get("host_kernel", "6.12.0") + "\n", ""
+            return 0, self.state.get("host_os", "Darwin") + "\n", ""
+        if cmd == "nproc":
+            return 0, f"{self.state.get('host_ncpu', 4)}\n", ""
+        if cmd == "getconf":
+            return 0, f"{self.state.get('host_ncpu', 4)}\n", ""
+        if cmd == "sysctl" and args[1:] == ["-n", "hw.ncpu"]:
+            return 0, f"{self.state.get('host_ncpu', os.cpu_count())}\n", ""
+        if cmd == "cat" and len(args) == 2:
+            return self._cat(args[1])
+        if cmd == "ls" and len(args) == 2:
+            return self._ls(args[1])
         if cmd == "top":
             self.clock.sleep(1.0)
             noise = self.state.get("noise") or []
@@ -697,7 +769,7 @@ class FakeHost:
         if cmd == "go" and "build" in args:
             target = args[args.index("-o") + 1]
             Path(target).parent.mkdir(parents=True, exist_ok=True)
-            Path(target).write_bytes(ELF_AARCH64)
+            Path(target).write_bytes(state_elf(self.state, (env or {}).get("GOARCH")))
             return 0, "", ""
         if cmd == "pmset":
             if "batt" in args:

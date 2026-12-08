@@ -48,6 +48,7 @@ class Args:
     jobs: int = 2
     lg_max_rate: int = LG_MAX_RATE
     vm_process: str = fwlib.DEFAULT_VM_PROCESS
+    smoke: bool = False
     argv: list = dataclasses.field(default_factory=list)
 
 
@@ -88,13 +89,13 @@ class Session:
         self.docker, self.host, self.clock, self.out = docker, host, clock, out
         self.repo = Path(repo)
         self.work = Path(args.work or fwlib.default_work())
-        self.topo = fwlib.Topology(docker, host, self.work, self.repo, sleep=clock.sleep, out=out)
+        self.topo = fwlib.Topology(docker, host, self.work, self.repo, sleep=clock.sleep, out=out,
+                                   os_name=None if is_macos is None else ("darwin" if is_macos else "linux"))
         self.pg = pgops.PgOps(docker)
         self.builder = builder
         self.noise_factory = noise_factory
-        self.is_macos = fwlib._is_macos() if is_macos is None else is_macos
         self.guard = guard
-        p = rules.params(args.quick)
+        p = rules.params(args.quick, args.smoke)
         over = {}
         if args.repeats:
             over["repeats"] = args.repeats
@@ -107,6 +108,11 @@ class Session:
         self.descs = {}
         self.proto = None
         self.out_path = Path(args.out)
+
+    @property
+    def is_macos(self):
+        """True when the benchmark host is macOS (D2). The host Cmd answers, so FWBENCH_HOST counts."""
+        return self.topo.os_name == "darwin"
 
     # writing
 
@@ -154,6 +160,7 @@ class Session:
                 raise HarnessError(f"cannot read the --reference-expect file {ref}", str(err),
                                    "pass the expect file of a reference session, for example the reference-expect.txt "
                                    "of its work directory") from None
+        self.check_smoke_cores()
         errors = dsc.check_set(descs, a.reference_expect)
         if errors:
             raise HarnessError("the descriptors of the session do not fit together", "; ".join(errors),
@@ -169,6 +176,7 @@ class Session:
             notes.append("no ceilings file (issue #83): the ceiling part of `limited by load generator or PostgreSQL` is not applied")
         meta = {"started": lib.now_iso(), "finished": None, "status": "running", "stop_reason": None,
                 "quick": self.p.quick, "relaxed": bool(self.p.relaxed), "layout_relaxed": False,
+                "smoke": self.p.smoke, "host_os": self.topo.os_name, "platform": self.topo.platform.to_json(),
                 "args": a.argv, "repo": repo, "machine": lib.machine_info(), "preflight": {},
                 "work": {"path": str(self.work)}, "toolchain": {}, "binaries": {}, "images": {}, "pg_settings": {},
                 "layout": None, "calibration": {}, "params": json.loads(json.dumps(dataclasses.asdict(self.p))),
@@ -182,13 +190,25 @@ class Session:
         self.book = rules.RetryBook(self.p.max_reruns)
         self.write()
 
+    def check_smoke_cores(self):
+        """A smoke run with --cores 2 needs at least 6 vCPUs. The check runs before any build."""
+        if not (self.p.smoke and 2 in self.a.cores):
+            return
+        ncpu = fwlib.host_ncpu(self.host, self.topo.os_name)
+        if ncpu < fwlib.SMOKE_T2_MIN_VCPUS:
+            raise HarnessError("a smoke run cannot use T2 (--cores 2) on this host",
+                               f"the host has {ncpu} logical CPUs, and a smoke run with T2 needs at least "
+                               f"{fwlib.SMOKE_T2_MIN_VCPUS}",
+                               "run the smoke session with --cores 1")
+
     # S2
 
     def build(self):
         meta = self.res["meta"]
         builds = {d["image"].get("build") for d in self.descs.values()}
         if builds & set(dsc.BUILDS):
-            b = self.builder or spinupimg.Builder(self.repo, self.work, self.docker, jobs=self.a.jobs, out=self.out)
+            b = self.builder or spinupimg.Builder(self.repo, self.work, self.docker, jobs=self.a.jobs, out=self.out,
+                                                  platform=self.topo.platform)
             recs = b.build(cacheoff="spinup-cacheoff" in builds)
             for d in self.descs.values():
                 build = d["image"].get("build")
@@ -226,7 +246,7 @@ class Session:
     def preflight(self):
         meta = self.res["meta"]
         pin = tools.pin(self.repo / "internal/stackversions/stackversions.yaml")
-        tchecks, trec = tools.check_image(self.docker, pin)
+        tchecks, trec = tools.check_image(self.docker, pin, self.topo.platform)
         meta["images"]["tools"] = {"id": trec["id"], "base": trec["base"]}
         meta["toolchain"]["psql_tools"] = trec["psql_tools"]
         # Issue #111: a failed check of one app refuses only that framework. A failed host check
@@ -244,7 +264,7 @@ class Session:
                     refused[d["id"]] = [fwlib.Check("binary app", "fail", f"{err.what}: {err.why}", err.hint)]
                     continue
             c, record = fwlib.preflight(self.docker, self.host, self.topo.pg_image, d["_image"], binary,
-                                        self.p.relaxed, is_macos=self.is_macos)
+                                        self.p.relaxed, is_macos=self.is_macos, smoke=self.p.smoke)
             own = [x for x in c if x.name in APP_CHECKS]
             for x in own:
                 self.out(f"{d['id']}: {x.line()}")
@@ -321,7 +341,8 @@ class Session:
             self.guard.armed = True
         try:
             layout = self.topo.session_calibration(self.p.calib_session_runs, busy_check=False,
-                                                   tolerance=self.p.roles_tolerance)
+                                                   tolerance=self.p.roles_tolerance, smoke=self.p.smoke,
+                                                   cores=max(self.a.cores))
         except HarnessError as err:
             if self.p.roles_retry_tolerance is None:
                 raise
@@ -331,6 +352,7 @@ class Session:
             meta["layout_relaxed"] = True
         self.layout = layout
         meta["layout"] = layout.to_json()
+        meta["tolerance"] = layout.tolerance
         meta["calibration"] = {"runs": self.p.calib_session_runs, "start": {str(k): v for k, v in layout.ms.items()},
                                "middle": None, "end": None, "end_offenders": None, "drift_flag": None}
         self.write()
@@ -346,7 +368,7 @@ class Session:
         self.proto = protocol.Protocol(self.docker, self.host, self.topo, self.pg, self.tools, self.clock, self.p,
                                        self.layout, self.res, self.book, out=self.out, allow=self.a.allow,
                                        noise_factory=self.noise_factory, ceilings=self.ceilings, write=self.write,
-                                       vm_re=self.a.vm_process, guard=self.guard)
+                                       vm_re=self.a.vm_process, guard=self.guard, os_name=self.topo.os_name)
         self.proto.stopped |= self.stopped()
         self.proto.pg_started = self.pg.started_at()
         meta["pg_started_at"] = self.proto.pg_started

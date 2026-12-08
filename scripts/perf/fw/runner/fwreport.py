@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 import lib
 from report import fmt, md_cell
+from fw.harness.fwlib import SMOKE_BANNER
 from . import result as results
 
 HEADLINE = "| Framework | Data path | 1 core req/s | 2 core req/s | Scaling | App CPU/request us (1c / 2c) | Sustainable rate, p99 < 100 ms (1c / 2c) | p99 at rate A ms (1c / 2c) | p99 at rate B ms (1c / 2c) | Idle / warm memory MiB (1c / 2c) | Start time ms (1c / 2c) | Statements/request | Writes/request (WAL bytes) | Repeats | Label |"
@@ -216,7 +217,7 @@ def build(result: dict):
     meta = result.get("meta", {})
     machine, repo = meta.get("machine", {}), meta.get("repo", {})
     docker = meta.get("preflight", {}).get("docker", {})
-    out = ["# Framework benchmark result", "", f"- Commit: {md_cell(repo.get('sha', 'no data'))}",
+    out = ([SMOKE_BANNER, ""] if meta.get("smoke") else []) + ["# Framework benchmark result", "", f"- Commit: {md_cell(repo.get('sha', 'no data'))}",
            f"- Machine: {md_cell(machine.get('cpu', 'no data'))}, {md_cell(machine.get('os', 'no data'))}.",
            f"- Started: {md_cell(meta.get('started', 'no data'))}. Finished: {md_cell(meta.get('finished') or 'not finished')}.",
            f"- Docker: {md_cell(_json(docker))}.", f"- Layout: {md_cell(_json(meta.get('layout', {})))}.",
@@ -226,7 +227,8 @@ def build(result: dict):
            "- Mode: " + ("quick" if meta.get("quick") else "full") + ". Host checks: "
            + ("relaxed" if meta.get("relaxed") or meta.get("preflight", {}).get("relaxed") or meta.get("layout_relaxed") else "strict") + "."]
     out.extend("- " + md_cell(note) for note in meta.get("label_notes", []))
-    out.extend(["", "This result covers one laptop, one VM, and one workload family. Placement and clock speed can affect scaling.",
+    scope = ("one Linux host, no VM" if meta.get("host_os") == "linux" else "one laptop, one VM")
+    out.extend(["", f"This result covers {scope}, and one workload family. Placement and clock speed can affect scaling.",
                 "This result measures cost on this setup. It cannot rank frameworks in general.", ""])
     rate_rows = [[fw_id, core, workload, _json(frozen)] for fw_id, fw in _frameworks(result)
                  for core, c in sorted(fw.get("cores", {}).items(), key=lambda x: int(x[0]))

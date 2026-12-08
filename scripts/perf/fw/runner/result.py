@@ -358,6 +358,9 @@ def baseline_paths(repo, cpu):
 def write_baseline(result_path, repo=None):
     res = load(result_path)
     refused = rules.refusals(res)
+    if res.get("meta", {}).get("smoke"):
+        raise lib.Failure("baseline write failed because the result is a smoke run, and a smoke run is not a headline run",
+                          "run a full session with strict checks, without --smoke")
     if refused:
         raise lib.Failure("baseline write failed because " + ", ".join(refused), "run a full clean session with strict checks")
     from . import fwreport

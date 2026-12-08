@@ -596,3 +596,31 @@ The report states these limits:
 | #82 | `harness` | `scripts/perf/fw/harness/`, `scripts/perf/fw/calib/`, and the page under `docs/contributing` |
 | #85 | `dataset` | `scripts/perf/fw/dataset/` |
 | #83, #86 to #103 | later steps | Defined by their issues. The approval of this ADR lets them start. |
+
+## Amendment A: native Linux hosts (Proposed)
+
+Status: Proposed. The owner must accept this amendment.
+Until the owner accepts it, section 5 rule 5 and every other rule for arm64 stay in force. They apply to every headline run.
+
+### A.1 Context
+
+The runner (issue #86) needs a second host for development checks. This host is a small Debian 13 amd64 machine with 4 hardware threads (2 cores, SMT on). It runs Docker Engine with no VM.
+The sections above name Docker Desktop on an Apple M1 Max and linux/arm64 only.
+
+### A.2 Proposed rules
+
+1. Every image and every binary has the architecture of the Docker engine (amd64 or arm64). The preflight reads it from `docker info`. A session stops when one image or binary has another architecture.
+2. A native Linux host with Docker Engine can run the runner. The host kernel is the measured kernel.
+3. A smoke run is never a headline run. It uses `--smoke`, at least 4 vCPUs, and a calibration tolerance of 15 percent. Its result file and report say `smoke`. The baseline command refuses it. Nobody compares its numbers with another run.
+4. A headline run on Linux needs the governor `performance` and roles on whole physical cores. The preflight checks the governor.
+5. A result file never mixes rows of two architectures in one table.
+
+### A.3 What this amendment does not change
+
+- The Mac headline profile (Apple M1 Max, Docker Desktop, 10 vCPUs) keeps all rules of this ADR.
+- The workloads, the fairness rules, and the metrics stay the same.
+- The 5 percent calibration tolerance stays the rule for a headline run.
+
+### A.4 Open question
+
+A headline run on Linux needs a host with at least 8 logical CPUs and a layout on whole physical cores. The owner decides the reference host for such a run in a later amendment.

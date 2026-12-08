@@ -4,6 +4,28 @@ import unittest
 from . import rules
 
 
+class SmokeRulesTest(unittest.TestCase):
+    def test_the_smoke_profile_is_quick_plus_smoke(self):
+        p, q = rules.params(True, smoke=True), rules.params(True)
+        self.assertTrue(p.smoke and p.relaxed and p.quick)
+        self.assertIsNone(p.roles_retry_tolerance)
+        self.assertEqual({**vars_of(p), "smoke": False, "roles_retry_tolerance": q.roles_retry_tolerance},
+                         vars_of(q))
+        self.assertFalse(rules.params(True).smoke)
+        self.assertFalse(rules.params(False).smoke)
+
+    def test_a_smoke_result_is_refused_for_a_baseline(self):
+        res = {"meta": {"smoke": True, "status": "complete", "repo": {"sha": "a"}, "machine": {"cpu": "x"}}}
+        self.assertIn("smoke run", rules.refusals(res))
+        res["meta"]["smoke"] = False
+        self.assertNotIn("smoke run", rules.refusals(res))
+
+
+def vars_of(p):
+    import dataclasses
+    return dataclasses.asdict(p)
+
+
 class RulesTest(unittest.TestCase):
     def test_rates_and_windows(self):
         p = rules.params(False)

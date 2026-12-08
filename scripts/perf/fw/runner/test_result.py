@@ -157,6 +157,17 @@ class ResultTest(unittest.TestCase):
             self.assertTrue(paths[1].is_file())
             self.assertNotIn("secret-host", paths[0].read_text())
 
+    def test_a_smoke_result_cannot_be_a_baseline(self):
+        res = make_result()
+        res["meta"]["smoke"] = True
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "input.json"
+            result.write_atomic(path, res)
+            with self.assertRaises(lib.Failure) as ctx:
+                result.write_baseline(path, tmp)
+            self.assertIn("smoke", str(ctx.exception))
+            self.assertFalse((Path(tmp) / "perf").exists())
+
     def test_fixtures(self):
         for name in ("result_quick.json", "result_full.json"):
             self.assertEqual(result.validate(result.load(DATA / name)), [])

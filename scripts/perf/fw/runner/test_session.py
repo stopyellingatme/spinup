@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from fw.harness import fwlib
 from fw.harness.fwlib import HarnessError
 from fw.runner import fakes, fwreport, guard, order, result, rules, session, tools
 
@@ -14,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 APPS = HERE / "testdata" / "b"
 
 
-def make(tmp, quick=True, cores=(1, 2), noise=None, state=None, skip=(), params=None):
+def make(tmp, quick=True, cores=(1, 2), noise=None, state=None, skip=(), params=None, smoke=False, mac=True):
     st = fakes.new_state(**(state or {}))
     st["images"]["fwbench-fakeapp:test"] = {"id": "sha256:" + "a" * 64, "labels": {}, "size": 30 * 2**20}
     st["images"][tools.IMAGE] = {"id": "sha256:" + "b" * 64, "labels": {tools.LABEL: tools.pin()}, "size": 200 * 2**20}
@@ -22,9 +23,9 @@ def make(tmp, quick=True, cores=(1, 2), noise=None, state=None, skip=(), params=
     docker = fakes.FakeDocker(st, clock, stop_exc=guard.Stop)
     host = fakes.FakeHost(st, clock)
     args = session.Args(quick=quick, frameworks=["fakeapp"], apps_dir=str(APPS), cores=list(cores),
-                        out=str(Path(tmp) / "out.json"), work=str(Path(tmp) / "work"), relaxed=quick, skip=list(skip))
+                        out=str(Path(tmp) / "out.json"), work=str(Path(tmp) / "work"), relaxed=quick, skip=list(skip), smoke=smoke)
     factory = noise or (lambda sample: fakes.StubNoise())
-    s = session.Session(args, docker, host, clock, out=lambda *_: None, noise_factory=factory, is_macos=True)
+    s = session.Session(args, docker, host, clock, out=lambda *_: None, noise_factory=factory, is_macos=mac)
     if params:
         s.p = dataclasses.replace(s.p, **params)
     return s, st
@@ -146,6 +147,60 @@ class QuickSessionTest(unittest.TestCase):
         rc, _ = run_guarded(s)
         self.assertEqual(rc, 0)
         self.assertEqual(s.res["w3"]["status"], "not run")
+
+
+LINUX = {"arch": "x86_64", "host_os": "Linux", "host_kernel": "6.12.0"}
+
+
+class LinuxSmokeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_a_darwin_session_records_the_platform(self):
+        s, _ = make(self.tmp.name, cores=(1,))
+        rc, _ = run_guarded(s)
+        self.assertEqual(rc, 0, s.res["events"])
+        meta = s.res["meta"]
+        self.assertEqual((meta["host_os"], meta["smoke"]), ("darwin", False))
+        self.assertEqual(meta["platform"]["goarch"], "arm64")
+        self.assertEqual(meta["tolerance"], 0.05)
+
+    def test_a_smoke_session_on_an_amd64_linux_host(self):
+        s, st = make(self.tmp.name, cores=(1,), smoke=True, mac=False, state={**LINUX, "host_ncpu": 4})
+        self.assertTrue(s.p.smoke and s.p.relaxed and s.p.quick)
+        self.assertIsNone(s.p.roles_retry_tolerance)
+        rc, _ = run_guarded(s)
+        self.assertEqual(rc, 0, s.res["events"] if s.res else rc)
+        res = json.loads(Path(s.out_path).read_text())
+        self.assertEqual(result.validate(res), [])
+        meta = res["meta"]
+        self.assertTrue(meta["smoke"])
+        self.assertEqual((meta["host_os"], meta["platform"]["goarch"]), ("linux", "amd64"))
+        self.assertEqual(meta["tolerance"], fwlib.SMOKE_TOLERANCE)
+        self.assertTrue(meta["layout"]["smoke"])
+        self.assertTrue(meta["preflight"]["smoke"])
+        self.assertTrue(fwreport.build(res).startswith(fwlib.SMOKE_BANNER))
+        self.assertIn("smoke run", rules.refusals(res))
+        self.assertEqual(st["containers"], {})
+
+    def test_a_normal_report_has_no_banner(self):
+        s, _ = make(self.tmp.name, cores=(1,))
+        run_guarded(s)
+        self.assertNotIn("SMOKE RUN", fwreport.build(s.res))
+
+    def test_smoke_refuses_cores_2_on_a_small_host_before_the_build(self):
+        s, st = make(self.tmp.name, cores=(1, 2), smoke=True, mac=False, state={**LINUX, "host_ncpu": 4})
+        rc, _ = run_guarded(s)
+        self.assertIsInstance(rc, HarnessError)
+        self.assertIn("--cores 2", str(rc))
+        self.assertIn("Try: run the smoke session with --cores 1", str(rc))
+        self.assertFalse([c for c in st["calls"] if c[:1] == ["build"]])
+
+    def test_smoke_allows_cores_2_on_six_cpus(self):
+        s, _ = make(self.tmp.name, cores=(1, 2), smoke=True, mac=False, state={**LINUX, "host_ncpu": 6})
+        s.init()  # the check runs in init
+        self.assertEqual(s.res["meta"]["host_os"], "linux")
 
 
 class BusyTest(unittest.TestCase):
