@@ -110,3 +110,95 @@ class ReportBoundaryTest(unittest.TestCase):
         text = fwreport.build(res)
         self.assertIn("not verified, not for publication", text)
         self.assertIn("no data", text)
+
+
+def add_nights(res, statuses=("complete", "complete"), anchor_rps=None):
+    """Turns a one-night result into a result over several nights, with one anchor repeat for each night."""
+    res["meta"]["nights"] = [
+        {"n": i + 1, "started": f"2026-12-0{i + 1}T22:00:00Z", "ended": f"2026-12-0{i + 2}T07:00:00Z", "status": status,
+         "reason": None, "deadline": "2026-12-09T07:00:00+00:00", "units": 5 + i, "setup_s": 600.0,
+         "paused_containers": ["other-app"] if i else [], "harness_sha": "abc", "dirty": False,
+         "calibration": None if i == 0 else {"max_diff_pct": 1.2, "offenders": [], "attempts": 1}}
+        for i, status in enumerate(statuses)]
+    res["meta"]["anchors"] = {"ids": ["spinup"], "windows": ["w1_sat", "w2_sat"]}
+    core = res["frameworks"]["spinup"]["cores"]["1"]
+    core["anchors"] = [{"phase": "anchors", "index": 2 * i, "night": i + 1, "image": "spinup:local", "env": {},
+                        "windows": [{"mode": "closed", "status": "kept", "workload": "W2", "checks": {},
+                                     "facts": {"rps": rps, "app_us_per_req": 90.0}}]}
+                       for i, rps in enumerate(anchor_rps or [1000, 1020][:len(statuses)])]
+    for i, rep in enumerate(core["repeats"]):
+        rep["night"] = i % len(statuses) + 1
+    return res
+
+
+class MultiNightReportTest(unittest.TestCase):
+    def test_a_one_night_result_has_none_of_the_new_text(self):
+        text = fwreport.build(make_result(True))
+        for part in ("## Nights", "Anchors between nights", "PARTIAL RESULT", "| Night |", "repeats by night", "spans"):
+            self.assertNotIn(part, text)
+        self.assertIn("Difference between sessions: one session in this result (issue #102)", text)
+
+    def test_the_nights_table_lists_each_night(self):
+        text = fwreport.build(add_nights(make_result(True)))
+        self.assertIn("## Nights", text)
+        self.assertIn("| Night | Started | Ended | Status | Units | Deadline | Calibration against night 1 | Setup minutes | Paused containers | Reason |", text)
+        self.assertRegex(text, r"\| 1 \| 2026-12-01T22:00:00Z \| 2026-12-02T07:00:00Z \| complete \| 5 \| .* \| start of session \| 10\.0 \| none \| none \|")
+        self.assertRegex(text, r"\| 2 \| .* \| complete \| 6 \| .* \| largest difference 1\.20 percent, attempts 1 \| 10\.0 \| 1 container \| none \|")
+        self.assertIn("this result spans 2 nights", text)
+        self.assertIn("one session over 2 nights", text)
+        self.assertNotIn("other-app", text)
+
+    def test_a_public_result_holds_the_count_of_paused_containers_only(self):
+        res = add_nights(make_result(True))
+        clean = result.public(res, "/repo", "/home/x", "host")
+        self.assertEqual([n["paused_containers"] for n in clean["meta"]["nights"]], [0, 1])
+        self.assertNotIn("other-app", json.dumps(clean))
+        self.assertEqual(res["meta"]["nights"][1]["paused_containers"], ["other-app"])  # the local result keeps the names
+        text = fwreport.build(clean)
+        self.assertNotIn("other-app", text)
+        self.assertRegex(text, r"10\.0 \| 1 container \| none \|")
+
+    def test_the_anchor_section_shows_the_difference_to_night_1(self):
+        text = fwreport.build(add_nights(make_result(True)))
+        self.assertIn("## Anchors between nights", text)
+        self.assertRegex(text, r"\| spinup c1 W2 \| 1 \| 1,000 \| 90\.0 \| 0\.00 \| n/a \| no \|")
+        self.assertRegex(text, r"\| spinup c1 W2 \| 2 \| 1,020 \| 90\.0 \| 2\.00 \| n/a \| no \|")
+        self.assertIn("They correct no other row.", text)
+
+    def test_an_anchor_above_the_tolerance_is_flagged(self):
+        text = fwreport.build(add_nights(make_result(True), anchor_rps=[1000, 900]))
+        self.assertRegex(text, r"\| spinup c1 W2 \| 2 \| 900 \| 90\.0 \| -10\.0 \| n/a \| yes \|")
+
+    def test_a_night_with_no_anchor_value_shows_no_data(self):
+        res = add_nights(make_result(True), anchor_rps=[1000])
+        text = fwreport.build(res)
+        self.assertRegex(text, r"\| spinup c1 W2 \| 2 \| no data \| no data \| no data \| no data \| no data \|")
+
+    def test_a_refused_night_has_no_anchor_row(self):
+        res = add_nights(make_result(True), statuses=("complete", "refused"), anchor_rps=[1000])
+        text = fwreport.build(res)
+        self.assertNotRegex(text, r"\| spinup c1 W2 \| 2 \|")
+        self.assertIn("| refused |", text)
+
+    def test_the_repeat_table_has_a_night_column_and_the_count_by_night(self):
+        text = fwreport.build(add_nights(make_result()))
+        self.assertIn("| Cores | Phase | Index | Night | Image | Environment |", text)
+        self.assertRegex(text, r"\| 1 \| anchors \| 0 \| 1 \| spinup:local \|")
+        self.assertRegex(text, r"- cores 1: repeats by night: 1:\d+ 2:\d+")
+
+    def test_a_paused_result_has_the_partial_banner_first(self):
+        res = add_nights(make_result(True), statuses=("paused",), anchor_rps=[1000])
+        res["meta"]["status"] = "paused"
+        text = fwreport.build(res)
+        first = text.splitlines()[0]
+        self.assertRegex(first, r"^PARTIAL RESULT: \d+ of \d+ units, not for publication$")
+        self.assertIn("## Nights", text)
+        self.assertIn("Status: paused.", text)
+
+    def test_the_report_is_stable(self):
+        res = add_nights(make_result(True))
+        self.assertEqual(fwreport.build(res), fwreport.build(json.loads(json.dumps(res, sort_keys=True))))
+
+    def test_the_text_holds_no_banned_claim(self):
+        text = fwreport.build(add_nights(make_result(True)))
+        self.assertIsNone(re.search(r"(?i)\b(best|fastest|winner overall)\b", text))

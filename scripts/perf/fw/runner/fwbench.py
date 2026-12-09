@@ -7,15 +7,18 @@ Run it from the repository root:
   python3 -I -B scripts/perf/fw/runner/fwbench.py plan --frameworks spinup,spinup_cacheoff --seed 105622ff
 
 Exit codes: 0 complete, 1 error or stop, 2 usage, 3 complete with a stopped framework,
-128 + the signal number after a signal.
+4 paused at the deadline (a multi-night session, ADR 0042 Amendment B), 128 + the signal number after a signal.
 """
 
 import argparse
+import datetime
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -29,6 +32,9 @@ from fw.runner.fakes import RealClock  # noqa: E402
 
 REPO = fwlib.REPO
 SKIPS = ("sustainable", "starts", "winner", "w3")
+# The options that a resume can set again. Every other option is the option of night 1.
+RESUME_FLAGS = ("--resume", "--deadline", "--work", "--apps-dir", "--jobs", "--vm-process", "--allow-container",
+                "--pause-container")
 
 
 def ids(text):
@@ -82,6 +88,18 @@ def parser():
     r.add_argument("--lg-max-rate", type=int, default=session.LG_MAX_RATE)
     r.add_argument("--vm-process", default=fwlib.DEFAULT_VM_PROCESS,
                    help="the name of the VM process for the host noise sampler (macOS only: Linux ignores it)")
+    r.add_argument("--deadline", metavar="TEXT",
+                   help="end the night before this time: HH:MM (the next local time), an ISO time such as "
+                        "2026-12-09T07:30, or +9h or +30m from now. The session pauses and exits with code 4")
+    r.add_argument("--resume", metavar="FILE",
+                   help="continue the session of a partial result file (status paused, interrupted, or running). "
+                        "Only --deadline, --work, --apps-dir, --jobs, --vm-process, --allow-container, "
+                        "and --pause-container can go with it")
+    r.add_argument("--anchors", type=ids, default=[],
+                   help="frameworks that run one closed-window repeat on every night, to show the night effect "
+                        "(for example spinup,django). Set it on night 1")
+    r.add_argument("--pause-container", action="append", default=[], metavar="NAME",
+                   help="stop this container for the session and start it again at the end. It can repeat")
     s = sub.add_parser("sweep", help="the tuning sweep of ADR 0042 section 16")
     s.add_argument("--framework", required=True)
     s.add_argument("--apps-dir")
@@ -116,6 +134,77 @@ def parser():
     return ap
 
 
+def deadline_epoch(text, now_s):
+    """The epoch seconds of a --deadline text. Forms: HH:MM, an ISO time, +9h, +30m.
+
+    HH:MM is the next local time that is strictly after now. An ISO time without an offset is local.
+    """
+    hint = "Try: --deadline 07:30"
+    text = (text or "").strip()
+    rel = re.fullmatch(r"\+(\d+(?:\.\d+)?)([hm])", text)
+    if rel:
+        return now_s + float(rel.group(1)) * (3600 if rel.group(2) == "h" else 60)
+    clock = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+    try:
+        if clock:
+            hh, mm = int(clock.group(1)), int(clock.group(2))
+            now = datetime.datetime.fromtimestamp(now_s)
+            when = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if when.timestamp() <= now_s:
+                when = (when + datetime.timedelta(days=1)).replace(hour=hh, minute=mm)
+            return when.timestamp()
+        if text:
+            return datetime.datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        pass
+    raise HarnessError(f"the deadline {text!r} is not a time", "the forms are HH:MM, an ISO time such as 2026-12-09T07:30, +9h, and +30m",
+                       hint[len("Try: "):])
+
+
+def run_flags(argv):
+    """The long options of a run command line, with an abbreviation resolved to the full name."""
+    known = sorted({o for act in parser()._subparsers._group_actions[0].choices["run"]._actions
+                    for o in act.option_strings if o.startswith("--")})
+    out = []
+    for tok in argv:
+        if not tok.startswith("--"):
+            continue
+        name = tok.split("=", 1)[0]
+        hits = [o for o in known if o == name] or [o for o in known if o.startswith(name)]
+        out.append(hits[0] if len(hits) == 1 else name)
+    return out
+
+
+def merge_resume(a, argv):
+    """Night 2 and later: the flags of night 1 (meta.args) plus the few flags that a resume can set.
+
+    Returns (namespace, partial result). The namespace has out set to the partial file.
+    """
+    for flag in run_flags(argv):
+        if flag not in RESUME_FLAGS:
+            raise HarnessError(f"the flag {flag} cannot change on resume", "the session uses the flags of night 1",
+                               f"remove {flag}")
+    res = result.load(a.resume)  # a bad file gives a lib.Failure with a Try line
+    meta = res.get("meta", {})
+    try:
+        first = parser().parse_args(meta.get("args") or [])
+    except SystemExit:  # argparse printed its own usage error
+        first = None
+    if res.get("kind") != "session" or first is None or first.cmd != "run":
+        raise HarnessError("the file has no record of the flags of night 1", f"its kind is {res.get('kind')}",
+                           "pass the partial result file of a session from this runner version")
+    given = set(run_flags(argv))
+    for dest, flag in (("work", "--work"), ("apps_dir", "--apps-dir"), ("jobs", "--jobs"), ("vm_process", "--vm-process"),
+                       ("allow_container", "--allow-container")):
+        if flag in given:
+            setattr(first, dest, getattr(a, dest))
+    first.work = first.work or (meta.get("work") or {}).get("path")
+    first.pause_container = a.pause_container
+    first.out = a.resume
+    first.resume, first.deadline = a.resume, a.deadline
+    return first
+
+
 def host_cmd():
     return fwlib.Cmd(shlex.split(os.environ.get("FWBENCH_HOST", "")))
 
@@ -137,13 +226,17 @@ def start_caffeinate():
 
 
 def cmd_run(a, argv):
+    deadline = deadline_epoch(a.deadline, time.time()) if a.deadline else None
+    if a.resume:
+        a = merge_resume(a, argv)
     frameworks = a.frameworks or (["spinup"] if a.quick else ["spinup", "spinup_cacheoff"])
     out = Path(a.out) if a.out else REPO / "perf" / "results" / "frameworks" / f"{lib.stamp()}.json"
     args = session.Args(quick=a.quick, frameworks=frameworks, apps_dir=a.apps_dir, cores=a.cores, repeats=a.repeats,
                         rate_repeats=a.rate_repeats, rate_a=a.rate_a, ceilings=a.ceilings,
                         reference_expect=a.reference_expect, out=str(out.resolve()), work=a.work,
                         relaxed=a.relaxed or a.quick or a.smoke, allow=a.allow_container, skip=a.skip, jobs=a.jobs,
-                        lg_max_rate=a.lg_max_rate, vm_process=a.vm_process, smoke=a.smoke, argv=argv)
+                        lg_max_rate=a.lg_max_rate, vm_process=a.vm_process, smoke=a.smoke, argv=argv,
+                        deadline=deadline, resume=a.resume, anchors=a.anchors, pause_containers=a.pause_container)
     docker, host = fwlib.Docker(), host_cmd()
     s = session.Session(args, docker, host, RealClock())
     rc = 1
@@ -156,8 +249,16 @@ def cmd_run(a, argv):
         print(f"error: fwbench containers stayed after the session: {', '.join(left) or 'see above'}\n"
               "Try: run 'fwbench.py down'", file=sys.stderr)
         return 1
+    if s.restart_failed:
+        print(f"error: these containers did not start again: {', '.join(s.restart_failed)}\n"
+              f"Try: run 'docker start {' '.join(s.restart_failed)}'", file=sys.stderr)
+        return 1
     print(f"result: {out}")
     print(f"report: {out.with_suffix('.md')}")
+    if rc == 4:
+        print(f"paused: {s.res['meta'].get('stop_reason')}")
+        later = "use a later --deadline. " if s.night_units == 0 else ""
+        print(f"Try: {later}python3 -I -B scripts/perf/fw/runner/fwbench.py run --resume {out} --deadline HH:MM")
     return rc
 
 
@@ -189,7 +290,14 @@ def cmd_check(a):
         return 1
     meta = res["meta"]
     fws = ", ".join(f"{k} {v['status']}" for k, v in sorted(res["frameworks"].items()))
-    print(f"ok: {res['kind']} result, status {meta['status']}, frameworks: {fws}, w3: {res['w3'].get('status')}")
+    nights = meta.get("nights") or []
+    left = ""
+    if meta["status"] == "paused" and nights:
+        done, total = result.progress(res)
+        left = f", night {len(nights)}, {total - done} units left"
+    print(f"ok: {res['kind']} result, status {meta['status']}{left}, frameworks: {fws}, w3: {res['w3'].get('status')}")
+    if nights:
+        print(f"nights: {len(nights)}")
     smoke = bool(meta.get("smoke"))
     print("smoke: yes. " + fwlib.SMOKE_BANNER if smoke else "smoke: no")
     return 0

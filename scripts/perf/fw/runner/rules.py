@@ -262,6 +262,68 @@ class RetryBook:
         import copy
         return {"limit": self.limit, "entries": copy.deepcopy(list(self.entries.values()))}
 
+    @classmethod
+    def from_json(cls, data: dict | None, limit: int | None = None):
+        """Reads a book that to_json wrote. A resumed session keeps the reruns of the earlier nights."""
+        import copy
+        data = data or {}
+        book = cls(limit if limit is not None else data.get("limit", 3))
+        for entry in data.get("entries", []):
+            book.entries[tuple(entry["key"])] = copy.deepcopy(entry)
+        return book
+
+
+ANCHOR_TOLERANCE = .05  # the difference of an anchor to night 1 that refuses a baseline (Amendment B)
+
+
+def anchor_drift(night_values: dict, spread: float | None, tolerance: float = ANCHOR_TOLERANCE):
+    """Compares the anchor values of each night with night 1.
+
+    night_values maps a night number to {"rps": number, "app_us": number or None}. spread is the
+    repeat spread (maximum minus minimum) of the headline row in req/s, or None when the row has
+    fewer than two repeats (ADR 15.6). tolerance is a fraction. Returns one dict for each night,
+    sorted by night. diff_pct is None when night 1 has no value. A flag is None when it cannot be
+    decided, and it is a bool otherwise.
+    """
+    base = (night_values.get(1) or {}).get("rps")
+    rows = []
+    for night in sorted(night_values):
+        value = night_values[night]
+        rps = value.get("rps")
+        diff = (rps - base) / base * 100 if base and rps is not None else None
+        spread_flag = None if diff is None or spread is None else abs(rps - base) > spread
+        rows.append({"night": night, "rps": rps, "app_us": value.get("app_us"), "diff_pct": diff,
+                     "flag_spread": spread_flag,
+                     "flag_tolerance": None if diff is None else abs(diff) > tolerance * 100})
+    return rows
+
+
+def night_of(rep: dict):
+    """The night of a repeat record. An anchor index is 2 * (night - 1), so night = index // 2 + 1."""
+    if isinstance(rep.get("night"), int):
+        return rep["night"]
+    return rep.get("index", 0) // 2 + 1
+
+
+def anchor_table(result: dict):
+    """The anchor comparison of a result: [(framework, cores, workload, [anchor_drift row])]."""
+    tolerance = (result.get("meta", {}).get("params") or {}).get("roles_tolerance", ANCHOR_TOLERANCE)
+    out = []
+    for fw_id, fw in sorted(result.get("frameworks", {}).items()):
+        for core_id, core in sorted((fw.get("cores") or {}).items()):
+            values = {}
+            for rep in core.get("anchors") or []:
+                for w in rep.get("windows", []):
+                    facts = w.get("facts") or {}
+                    if w.get("mode") == "closed" and w.get("status") == "kept" and facts.get("rps"):
+                        values.setdefault(w["workload"], {})[night_of(rep)] = {"rps": facts["rps"],
+                                                                                  "app_us": facts.get("app_us_per_req")}
+            for workload, nights in sorted(values.items()):
+                sat = ((core.get("summary") or {}).get(workload) or {}).get("saturation") or {}
+                spread = sat["max"] - sat["min"] if sat.get("n", 0) >= 2 else None
+                out.append((fw_id, core_id, workload, anchor_drift(nights, spread, tolerance)))
+    return out
+
 
 def _records(value):
     if isinstance(value, dict):
@@ -298,4 +360,34 @@ def refusals(result: dict):
              (failed_gate, "a load gate failed"), (noisy, "a window failed a noise check"),
              (not meta.get("repo", {}).get("sha") or not meta.get("machine", {}).get("cpu"), "no commit or no CPU name"),
              (proof_missing, "cache-off proof missing")]
-    return [text for failed, text in tests if failed]
+    return [text for failed, text in tests if failed] + _night_refusals(result)
+
+
+def _night_refusals(result: dict):
+    """The refusals of a session over several nights (Amendment B). A one night result has none."""
+    meta = result.get("meta", {})
+    nights = meta.get("nights") or []
+    out = []
+    if any(n.get("dirty") for n in nights):
+        out.append("a night ran on a dirty tree")
+    if len({n.get("harness_sha") for n in nights if n.get("harness_sha")}) > 1:
+        out.append("the harness commit changed between nights")
+    limit = 100 * (meta.get("tolerance") or ANCHOR_TOLERANCE)
+    for n in nights[1:]:
+        cal = n.get("calibration")
+        if not cal:
+            out.append(f"night {n.get('n')} has no calibration against night 1")
+        elif cal.get("offenders") or (cal.get("max_diff_pct") or 0) > limit:
+            out.append(f"night {n.get('n')} did not pass the calibration against night 1")
+    for key, what in (("seed_digests", "the dataset digest"), ("expect_sha256", "the expect hash")):
+        for fw_id in sorted({f for n in nights for f in (n.get(key) or {})}):
+            if len({(n.get(key) or {}).get(fw_id) for n in nights if (n.get(key) or {}).get(fw_id)}) > 1:
+                out.append(f"{what} of {fw_id} differs between nights")
+    for fw_id, cores, workload, rows in anchor_table(result):
+        for row in rows:
+            if row["flag_tolerance"] and row["night"] != 1:
+                out.append(f"anchor drift between nights: {fw_id} c{cores} {workload} night {row['night']} "
+                           f"differs by {abs(row['diff_pct']):.1f} percent")
+    if len(nights) > 1 and not (meta.get("anchors") or {}).get("ids"):
+        out.append("a session over several nights needs anchors")
+    return out

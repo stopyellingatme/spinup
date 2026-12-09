@@ -363,6 +363,110 @@ The other commands:
 
 The exit code is 0 for a complete session and 3 when one framework stopped. It is 1 for an error, a stopped session, or a container left after the cleanup. After a signal, the exit code is 128 plus the signal number.
 
+## Multi-night sessions
+
+A full session needs 30 to 60 hours. One night gives 8 to 10 hours. A multi-night session is one session in several windows of time.
+The result file is the only checkpoint. Each night resumes the same plan, the same seed, and the same frozen rates.
+ADR 0042 Amendment B defines the rules. The owner must accept it. Until then, a multi-night result is not a headline result.
+
+### Night 1
+
+Start night 1 as a normal run. Add `--deadline` and `--anchors`. The runner never starts a unit that cannot end before the deadline.
+Name the anchor frameworks in `--anchors`. Each id must be in `--frameworks`. You cannot change `--anchors` on a later night.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py run --apps-dir ../spinup-framework-bench \
+    --frameworks spinup,spinup_cacheoff,django --anchors spinup,django \
+    --deadline 07:30 --pause-container other-app --out /tmp/session.json
+paused: 41 units ran tonight, and 52 of 118 units of the plan are done (deadline ...).
+Try: python3 -I -B scripts/perf/fw/runner/fwbench.py run --resume /tmp/session.json --deadline HH:MM
+```
+
+### Later nights
+
+Resume with the partial file and a new deadline. The runner reads the other flags from the file of night 1.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py run --resume /tmp/session.json --deadline 07:30 \
+    --pause-container other-app
+```
+
+A resume accepts only these flags: `--deadline`, `--work`, `--apps-dir`, `--jobs`, `--vm-process`, `--allow-container`, and `--pause-container`.
+Any other flag stops the command with a `Try:` line. Each night does these steps in order:
+
+1. The runner checks that the machine, the harness commit, the images, and the profile have not changed.
+2. The runner calibrates the pool vCPUs against night 1. It retries for at most 10 minutes. After that, it refuses the night.
+3. The runner starts the topology, seeds the dataset, and runs the conformance check.
+4. The runner runs the anchors.
+5. The runner runs the units of the plan that have no record.
+
+### The deadline
+
+`--deadline` takes one of these forms.
+
+| Form | Meaning |
+|---|---|
+| `07:30` | The next local time that is after now |
+| `2026-12-09T07:30` | An ISO time. A time without an offset is local time |
+| `+9h` or `+30m` | A time from now |
+
+The runner stops with an error when fewer than 30 minutes remain before the deadline. A unit starts only if its estimate plus 5 minutes ends before the deadline.
+The estimate is 1.25 times the longest time that the runner saw for the same kind of unit. Before the first observation, it is a fixed upper bound.
+If a unit takes longer than its estimate, the runner does not stop it. The next check pauses the session.
+
+### Anchors
+
+The anchors are the frameworks that you name in `--anchors`. Each night, each anchor framework runs one closed-window repeat for each core count.
+The runner keeps the anchors apart from the headline rows. The report shows them in the section "Anchors between nights".
+They show a night effect for the anchor frameworks only. They correct no other row.
+
+### Pause other containers
+
+`--pause-container NAME` repeats. Before the preflight, the runner runs `docker stop NAME` for each named container that runs.
+At the end of the run, the runner runs `docker start NAME` for each container that it stopped. This happens after a pause, an error, a stop, and a signal.
+If a named container does not exist, the command fails with a `Try:` line. If a container does not start again, the exit code is 1, and the message names the container.
+The night record in the result file lists the names.
+
+### Status of a session
+
+| Status | Meaning | Can it resume? |
+|---|---|---|
+| `paused` | The next unit did not fit before the deadline. The exit code is 4. | Yes |
+| `interrupted` | A signal or a crash ended the session | Yes |
+| `running` | The runner did not end cleanly. A resume closes the open night as `interrupted`. | Yes |
+| `stopped` | A rule stopped the session (ADR 0042 15.4) | No |
+| `complete` | Every unit has a record | No |
+
+A night can also have the status `refused`. The runner refuses a night when the calibration fails, when a check of the machine fails, or when a framework that was ok fails its setup.
+A refused night changes no data. You can resume the session again.
+
+`check` shows the number of nights and the units that are left for a paused result.
+
+<!-- doctest: skip -->
+```console
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py check /tmp/session.json
+ok: session result, status paused, night 2, 14 units left, frameworks: django ok, spinup ok, spinup_cacheoff ok, w3: not run
+nights: 2
+smoke: no
+```
+
+A report of a paused file starts with `PARTIAL RESULT`. Do not publish it.
+The baseline command refuses a multi-night result when a night has a difference of more than 5 percent in an anchor, a dirty tree, a changed harness commit, or a calibration that failed.
+It also refuses a multi-night result without anchors.
+
+### Nightly checklist
+
+Do these steps before each night.
+
+- [ ] Connect the power adapter.
+- [ ] Turn Low Power Mode off.
+- [ ] Use the same fan setting and the same thermal setting every night.
+- [ ] Stop other heavy work on the machine.
+- [ ] Pause other containers with `--pause-container`.
+- [ ] Keep Docker Desktop running. Do not restart it during a night.
+
 ## Tests
 
 The unit tests use a fake docker command. They need no Docker.

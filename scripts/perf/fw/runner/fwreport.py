@@ -6,6 +6,7 @@ import lib
 from report import fmt, md_cell
 from fw.harness.fwlib import SMOKE_BANNER
 from . import result as results
+from . import rules
 
 HEADLINE = "| Framework | Data path | 1 core req/s | 2 core req/s | Scaling | App CPU/request us (1c / 2c) | Sustainable rate, p99 < 100 ms (1c / 2c) | p99 at rate A ms (1c / 2c) | p99 at rate B ms (1c / 2c) | Idle / warm memory MiB (1c / 2c) | Start time ms (1c / 2c) | Statements/request | Writes/request (WAL bytes) | Repeats | Label |"
 LIMITS = (
@@ -213,23 +214,98 @@ def _headline(out, data, workload):
                     + " / ".join(_number(s.get("non_app_share")) for s in shares) + ".", ""])
 
 
+def _paused(value):
+    """The Paused containers cell. A public result holds a count, and a local result holds the names."""
+    if isinstance(value, list):
+        value = len(value)
+    return "none" if not value else f"{value} container" + ("" if value == 1 else "s")
+
+
+def _nights(out, result):
+    """The Nights table (Amendment B). It prints for a session over several nights or a paused one."""
+    nights = result.get("meta", {}).get("nights") or []
+    if len(nights) < 2 and not any(n.get("status") == "paused" for n in nights):
+        return
+    rows = []
+    for n in nights:
+        cal = n.get("calibration")
+        cal_text = ("start of session" if cal is None else
+                    f"largest difference {_number(cal.get('max_diff_pct'))} percent, attempts {cal.get('attempts', 'no data')}")
+        rows.append([str(n.get("n", "no data")), n.get("started") or "no data", n.get("ended") or "not ended",
+                     n.get("status", "no data"), str(n.get("units", 0)), n.get("deadline") or "none", cal_text,
+                     _number(round(n["setup_s"] / 60, 1)) if n.get("setup_s") is not None else "no data",
+                     _paused(n.get("paused_containers")), n.get("reason") or "none"])
+    out.extend(["## Nights", ""])
+    _table(out, ["Night", "Started", "Ended", "Status", "Units", "Deadline", "Calibration against night 1",
+                 "Setup minutes", "Paused containers", "Reason"], rows)
+
+
+def _flag(value):
+    return "n/a" if value is None else "yes" if value else "no"
+
+
+def _anchors(out, result):
+    """The anchors between nights. They show a night effect and correct no row."""
+    table = rules.anchor_table(result)
+    if not table:
+        return
+    nights = [n["n"] for n in result.get("meta", {}).get("nights") or [] if n.get("status") != "refused"]
+    rows = []
+    for fw_id, core, workload, found in table:
+        by_night = {r["night"]: r for r in found}
+        for night in sorted(set(nights) | set(by_night)):
+            r = by_night.get(night)
+            if r is None:
+                rows.append([f"{fw_id} c{core} {workload}", str(night)] + ["no data"] * 5)
+                continue
+            rows.append([f"{fw_id} c{core} {workload}", str(night), _number(r["rps"]), _number(r["app_us"]),
+                         _number(round(r["diff_pct"], 2)) if r["diff_pct"] is not None else "no data",
+                         _flag(r["flag_spread"]), _flag(r["flag_tolerance"])])
+    out.extend(["## Anchors between nights", ""])
+    _table(out, ["Row", "Night", "req/s", "App CPU/request us", "Difference to night 1 percent",
+                 "Above the repeat spread", "Above 5 percent"], rows)
+    out.extend(["The anchors show a night effect for the anchor frameworks only. They correct no other row.",
+                "The spread flag is n/a when the headline row has fewer than 2 repeats.", ""])
+
+
+def _repeats_by_night(core):
+    """'repeats by night: 1:3 2:2' when the repeats of a core came from more than one night."""
+    counts = {}
+    for key in ("rate_repeats", "repeats"):
+        for rep in core.get(key, []):
+            night = rep.get("night", "-")
+            counts[night] = counts.get(night, 0) + 1
+    if len(counts) < 2:
+        return None
+    return "repeats by night: " + " ".join(f"{n}:{c}" for n, c in sorted(counts.items(), key=lambda x: str(x[0])))
+
+
 def build(result: dict):
     meta = result.get("meta", {})
     machine, repo = meta.get("machine", {}), meta.get("repo", {})
     docker = meta.get("preflight", {}).get("docker", {})
-    out = ([SMOKE_BANNER, ""] if meta.get("smoke") else []) + ["# Framework benchmark result", "", f"- Commit: {md_cell(repo.get('sha', 'no data'))}",
+    night_count = len(meta.get("nights") or [])
+    partial = ([f"PARTIAL RESULT: {'%d of %d' % results.progress(result)} units, not for publication", ""]
+               if meta.get("status") == "paused" else [])
+    out = partial + ([SMOKE_BANNER, ""] if meta.get("smoke") else []) + ["# Framework benchmark result", "", f"- Commit: {md_cell(repo.get('sha', 'no data'))}",
            f"- Machine: {md_cell(machine.get('cpu', 'no data'))}, {md_cell(machine.get('os', 'no data'))}.",
            f"- Started: {md_cell(meta.get('started', 'no data'))}. Finished: {md_cell(meta.get('finished') or 'not finished')}.",
            f"- Docker: {md_cell(_json(docker))}.", f"- Layout: {md_cell(_json(meta.get('layout', {})))}.",
            f"- Calibration: {md_cell(_json(meta.get('calibration', {})))}.",
            f"- Order seed: {md_cell(meta.get('order', {}).get('seed', result.get('plan', {}).get('seed', 'no data')))}.",
-           f"- Frozen rates: {md_cell(_json(meta.get('rates', {})))}.",
+           f"- Frozen rates: {md_cell(_json({k: v for k, v in meta.get('rates', {}).items() if k != 'frozen'}))}.",
            "- Mode: " + ("quick" if meta.get("quick") else "full") + ". Host checks: "
            + ("relaxed" if meta.get("relaxed") or meta.get("preflight", {}).get("relaxed") or meta.get("layout_relaxed") else "strict") + "."]
     out.extend("- " + md_cell(note) for note in meta.get("label_notes", []))
+    if night_count > 1:
+        out.append(f"- this result spans {night_count} nights")
+        frozen = (meta.get("rates") or {}).get("frozen") or {}
+        if frozen.get("rate_nights"):
+            out.append("- rates frozen from rate repeats of nights " + ", ".join(str(n) for n in frozen["rate_nights"]))
     scope = ("one Linux host, no VM" if meta.get("host_os") == "linux" else "one laptop, one VM")
     out.extend(["", f"This result covers {scope}, and one workload family. Placement and clock speed can affect scaling.",
                 "This result measures cost on this setup. It cannot rank frameworks in general.", ""])
+    _nights(out, result)
     rate_rows = [[fw_id, core, workload, _json(frozen)] for fw_id, fw in _frameworks(result)
                  for core, c in sorted(fw.get("cores", {}).items(), key=lambda x: int(x[0]))
                  for workload, frozen in sorted(c.get("frozen", {}).items())]
@@ -318,14 +394,25 @@ def build(result: dict):
             out.append(f"- {title}: {md_cell(_json(value))}.")
         out.extend(["- Verified: " + ("yes" if desc.get("verified") else "not verified, not for publication") + ".",
                     "- Review links: " + md_cell(_json(desc["review_links"])) if desc.get("review_links") else "- Review links: pending (issue #100)", ""])
-        _table(out, ["Cores", "Phase", "Index", "Image", "Environment"],
-               [[core, phase, str(rep.get("index", "no data")), rep.get("image", "no data"), _json(rep.get("env", {}))]
-                for core, c in sorted(fw.get("cores", {}).items(), key=lambda x: int(x[0]))
-                for phase in ("rate_repeats", "repeats") for rep in c.get(phase, [])])
+        cores = sorted(fw.get("cores", {}).items(), key=lambda x: int(x[0]))
+        if night_count > 1:  # the Night column and the count by night show up only for several nights
+            _table(out, ["Cores", "Phase", "Index", "Night", "Image", "Environment"],
+                   [[core, phase, str(rep.get("index", "no data")), str(rep.get("night", "-")), rep.get("image", "no data"),
+                     _json(rep.get("env", {}))] for core, c in cores
+                    for phase in ("rate_repeats", "repeats", "anchors") for rep in c.get(phase, [])])
+            out.extend(f"- cores {core}: {line}" for core, c in cores if (line := _repeats_by_night(c)))
+            out.append("")
+        else:
+            _table(out, ["Cores", "Phase", "Index", "Image", "Environment"],
+                   [[core, phase, str(rep.get("index", "no data")), rep.get("image", "no data"), _json(rep.get("env", {}))]
+                    for core, c in cores for phase in ("rate_repeats", "repeats", "anchors") for rep in c.get(phase, [])])
     out.extend(["## Limits", ""])
     out.extend(f"{i}. {text}" for i, text in enumerate(LIMITS, 1))
+    _anchors(out, result)
+    sessions = ("one session over %d nights (see Nights and Anchors between nights)." % night_count if night_count > 1
+                else "one session in this result (issue #102)")
     out.extend(["", "## Run status", "", "Status: " + md_cell(meta.get("status", "no data")) + ".",
-                "Difference between sessions: one session in this result (issue #102)",
+                "Difference between sessions: " + sessions,
                 "Placement spread is the absolute difference between the medians for A and B.",
                 "The placement flag compares this difference with the largest range inside either group.", ""])
     metrics, placements, marked, errors = [], [], [], []
@@ -349,7 +436,7 @@ def build(result: dict):
                 placements.append([prefix, _number(placement.get("spread")) if placement.get("spread") is not None else "not run (both placements required)",
                                    _number(placement.get("repeat_spread")) if placement.get("repeat_spread") is not None else "not run (both placements required)",
                                    str(placement.get("flag")) if placement.get("flag") is not None else "n/a (both placements required)"])
-            for phase in ("rate_repeats", "repeats"):
+            for phase in ("rate_repeats", "repeats", "anchors"):
                 for rep in c.get(phase, []):
                     for w in rep.get("windows", []):
                         failed_checks = [key for key, passed in sorted(w.get("checks", {}).items()) if passed is False]

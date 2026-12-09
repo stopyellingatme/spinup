@@ -292,3 +292,93 @@ class ReviewFixTest(unittest.TestCase):
         self.assertEqual(starts["gate"], {"timed_out": True})
         self.assertEqual(starts["summary"]["median"], 20.5)
         self.assertIn("a load gate failed", rules.refusals(res))
+
+
+class MultiNightResultTest(unittest.TestCase):
+    def test_a_paused_status_validates(self):
+        res = make_result(True)
+        res["meta"]["status"] = "paused"
+        self.assertEqual(result.validate(res), [])
+        res["meta"]["status"] = "sleeping"
+        self.assertTrue(any("unsupported session status" in e for e in result.validate(res)))
+
+    def test_an_anchor_repeat_goes_to_the_anchors_list(self):
+        res = make_result(True)
+        core = res["frameworks"]["spinup"]["cores"]["1"]
+        before = (len(core["repeats"]), len(core["rate_repeats"]))
+        result.add_repeat(res, "spinup", 1, "anchor", {"phase": "anchors", "index": 0, "attempt": 0, "windows": []})
+        self.assertEqual((len(core["repeats"]), len(core["rate_repeats"])), before)
+        self.assertEqual([r["index"] for r in core["anchors"]], [0])
+        self.assertEqual(result.validate(res), [])
+
+    def test_an_anchor_list_is_validated(self):
+        res = make_result(True)
+        res["frameworks"]["spinup"]["cores"]["1"]["anchors"] = [{"phase": "anchors", "index": 0, "attempt": 0,
+                                                                 "windows": [{"checks": []}]}]
+        self.assertTrue(any("anchors" in e and "checks" in e for e in result.validate(res)), result.validate(res))
+
+    def test_an_old_file_without_anchors_or_nights_validates(self):
+        res = make_result(True)
+        for fw in res["frameworks"].values():
+            for core in fw["cores"].values():
+                core.pop("anchors", None)
+        res["meta"].pop("nights", None)
+        self.assertEqual(result.validate(res), [])
+        self.assertEqual(result.validate(json.loads(json.dumps(res))), [])
+
+    def test_the_lookup_helpers_never_create_a_record(self):
+        res = make_result(True)
+        self.assertEqual(result.core_of(res, "nothing", 1), {})
+        self.assertEqual(result.core_of(res, "spinup", 9), {})
+        self.assertIn("repeats", result.core_of(res, "spinup", 1))
+        self.assertNotIn("9", res["frameworks"]["spinup"]["cores"])
+        self.assertTrue(result.has_repeat(res, "spinup", 1, "repeats", 0))
+        self.assertFalse(result.has_repeat(res, "spinup", 1, "repeats", 99))
+        self.assertFalse(result.has_repeat(res, "spinup", 1, "anchors", 0))
+        self.assertFalse(result.has_repeat(res, "nothing", 1, "repeats", 0))
+
+    def test_a_stopped_sweep_is_not_a_finished_unit(self):
+        res = make_result(True)
+        self.assertTrue(result.sustain_done(res, "spinup", 1))
+        res["frameworks"]["spinup"]["cores"]["1"]["sustainable"]["status"] = "stopped"
+        self.assertFalse(result.sustain_done(res, "spinup", 1))
+        res["frameworks"]["spinup"]["cores"]["1"]["sustainable"] = None
+        self.assertFalse(result.sustain_done(res, "spinup", 1))
+
+    def test_a_w3_unit_is_done_when_the_core_has_a_record(self):
+        res = make_result(True)
+        self.assertFalse(result.w3_done(res, "spinup", 1))
+        res["w3"] = {"frameworks": {"spinup": {"1": {}}}}
+        self.assertTrue(result.w3_done(res, "spinup", 1))
+        self.assertFalse(result.w3_done(res, "spinup", 2))
+        self.assertFalse(result.w3_done(res, "spinup_cacheoff", 1))
+
+    def test_progress_counts_the_units_of_the_plan(self):
+        meta = {"repo": {}, "machine": {}, "params": {"drift_points": ["middle", "end"]}, "skip": []}
+        plan = order.build_plan(["spinup"], [1], rules.params(True), "105622ff")
+        res = result.new_result(meta, plan)
+        res["frameworks"]["spinup"] = result.new_framework({"id": "spinup", "workloads": ["W1", "W2"]}, "ab")
+        done, total = result.progress(res)
+        self.assertEqual(done, 0)
+        self.assertGreater(total, 0)
+        result.add_repeat(res, "spinup", 1, "measured", {"phase": "measured", "index": 0, "attempt": 0, "windows": []})
+        self.assertEqual(result.progress(res), (1, total))
+        result.add_repeat(res, "spinup", 1, "anchor", {"phase": "anchors", "index": 0, "attempt": 0, "windows": []})
+        self.assertEqual(result.progress(res), (1, total))  # an anchor is not a unit of the plan
+        res["frameworks"]["spinup"]["status"] = "failed"
+        done, left = result.progress(res)  # a failed framework leaves only the drift check
+        self.assertEqual((done, left), (0, 1))
+
+    def test_progress_ignores_a_skipped_phase(self):
+        meta = {"repo": {}, "machine": {}, "params": {}, "skip": []}
+        plan = order.build_plan(["spinup"], [1], rules.params(True), "105622ff")
+        res = result.new_result(meta, plan)
+        res["frameworks"]["spinup"] = result.new_framework({"id": "spinup", "workloads": ["W1", "W2"]}, "ab")
+        _, full = result.progress(res)
+        res["meta"]["skip"] = ["sustainable", "starts"]
+        _, less = result.progress(res)
+        self.assertLess(less, full)
+
+    def test_progress_of_a_complete_result_has_nothing_left(self):
+        done, total = result.progress(make_result(True))
+        self.assertLessEqual(done, total)

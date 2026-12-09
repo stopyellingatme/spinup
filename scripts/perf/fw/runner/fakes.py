@@ -278,6 +278,29 @@ class FakeDocker:
             self.state["containers"].pop(name, None)
         return 0, "", ""
 
+    def do_container(self, rest, input):
+        """docker container inspect|stop|start ...: the same as the short form."""
+        return self.handle(rest, input)
+
+    def do_stop(self, rest, _input):
+        """docker stop NAME: a stopped container stays in the state. Only 'running' changes."""
+        names = [a for a in rest if not a.startswith("-")]
+        missing = [n for n in names if self._c(n) is None]
+        if missing:
+            return 1, "", f"Error response from daemon: No such container: {missing[0]}"
+        for name in names:
+            self.state["containers"][name]["running"] = False
+        return 0, "".join(n + "\n" for n in names), ""
+
+    def do_start(self, rest, _input):
+        names = [a for a in rest if not a.startswith("-")]
+        missing = [n for n in names if self._c(n) is None]
+        if missing:
+            return 1, "", f"Error response from daemon: No such container: {missing[0]}"
+        for name in names:
+            self.state["containers"][name]["running"] = True
+        return 0, "".join(n + "\n" for n in names), ""
+
     def do_network(self, rest, _input):
         sub = rest[0]
         nets = self.state["networks"]
