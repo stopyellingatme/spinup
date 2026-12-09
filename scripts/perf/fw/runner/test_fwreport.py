@@ -104,6 +104,19 @@ class ReportBoundaryTest(unittest.TestCase):
         self.assertIn("The steps were fixed at 600, 912 req/s (--step-rates)", text)
         self.assertIn("no headline winner", text)
 
+    def test_the_fixed_steps_of_a_sweep_give_the_note_when_the_meta_has_no_step_rates(self):
+        res = make_result(True)
+        res["kind"] = "sweep"
+        self.assertIsNone(res["meta"].get("step_rates"))
+        step = {"pct": 45.6, "rate": 912, "fixed": True, "p99_ms": 12.0, "passed": True}
+        res["sweeps"] = {"spinup": {"1": {"points": [{"id": "small", "connections": 4, "knobs": {}, "saturation": 2000,
+                                                      "steps": [step], "score": 912, "status": "run"}],
+                                          "winner": "small", "time_box_s_used": 60, "fixed_steps": [600, 912]},
+                                  "2": {"points": [], "winner": "small", "time_box_s_used": 60}}}
+        text = fwreport.build(res).split("## Tuning sweeps")[1].split("## Spinup cache rows")[0]
+        self.assertIn("The steps were fixed at 600, 912 req/s (--step-rates)", text)
+        self.assertEqual(text.count("no headline winner"), 1)
+
     def test_f20_a_sweep_that_did_not_run_makes_no_latency_claim(self):
         cases = {"failed (container start)": "failed (container start)",
                  "not run (no W2 saturation)": "not run (no W2 saturation)",

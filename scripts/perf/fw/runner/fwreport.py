@@ -351,7 +351,7 @@ def build(result: dict):
                      _number(point.get("saturation")), _steps(point.get("steps", [])), _number(point.get("score")),
                      point.get("status", "no data")] for i, point in enumerate(sweep.get("points", []))])
             winner = md_cell(sweep.get("winner") if sweep.get("winner") is not None else "pending (pilot #99)")
-            fixed = (result.get("meta") or {}).get("step_rates")
+            fixed = sweep.get("fixed_steps") or (result.get("meta") or {}).get("step_rates")
             note = (f" The steps were fixed at {', '.join(str(r) for r in fixed)} req/s (--step-rates). "
                     "This is a pilot result and not a score under the ADR 0042 section 16 rule. It gives no headline winner.") if fixed else ""
             out.extend([f"Winner: {winner}.{note}",
