@@ -1012,9 +1012,11 @@ def preflight(docker, host, pg_image, app_image=None, app_binary=None, relaxed=F
         checks.append(Check("power", "ok" if "AC Power" in batt else host_fail,
                             "power adapter connected" if "AC Power" in batt else "the Mac runs on battery",
                             "connect the power adapter"))
-        low = re.search(r"lowpowermode\s+(\d)", run("pmset", "-g"))
-        low_on = bool(low and low.group(1) == "1")
+        # Older macOS prints 'lowpowermode' (0 or 1). Current macOS prints 'powermode' (0 automatic, 1 low power, 2 high power).
+        modes = {key: int(value) for key, value in re.findall(r"^\s*(lowpowermode|powermode)\s+(\d+)", run("pmset", "-g"), re.M)}
+        low_on = 1 in modes.values()
         record["low_power_mode"] = low_on
+        record["power_mode"] = modes or None  # the raw value of each key that pmset printed
         checks.append(Check("low power mode", host_fail if low_on else "ok",
                             "on" if low_on else "off", "turn Low Power Mode off in System Settings, Battery"))
         therm = run("pmset", "-g", "therm")

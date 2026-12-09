@@ -1,5 +1,6 @@
 """Tests of the fwbench.py command line: smoke flag, check, baseline, caffeinate."""
 
+import argparse
 import contextlib
 import io
 import json
@@ -48,6 +49,21 @@ class FwbenchTest(unittest.TestCase):
         rc, out, _ = run_main("check", self.write(False))
         self.assertIn("smoke: no", out)
 
+    def test_check_passes_for_a_result_with_and_without_step_rates(self):
+        path = Path(self.write(False))
+        res = json.loads(path.read_text())
+        res["meta"].pop("step_rates", None)  # an old result
+        result.write_atomic(path, res)
+        self.assertEqual(run_main("check", str(path))[0], 0)
+        res["meta"]["step_rates"] = [600, 912]
+        result.write_atomic(path, res)
+        self.assertEqual(run_main("check", str(path))[0], 0)
+        res["meta"]["step_rates"] = [912, 600]
+        result.write_atomic(path, res)
+        rc, out, _ = run_main("check", str(path))
+        self.assertEqual(rc, 1)
+        self.assertIn("$.meta.step_rates", out)
+
     def test_baseline_refuses_a_smoke_result(self):
         rc, out, err = run_main("baseline", self.write(True))
         self.assertEqual(rc, 1)
@@ -93,6 +109,36 @@ class DeadlineEpochTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(fwbench.HarnessError) as ctx:
                 fwbench.deadline_epoch(text, self.now)
             self.assertIn("Try: --deadline 07:30", str(ctx.exception))
+
+
+class StepRatesFlagTest(unittest.TestCase):
+    def parse(self, *rest):
+        return fwbench.parser().parse_args(["sweep", "--framework", "spinup", *rest])
+
+    def test_the_default_is_none_and_a_list_is_a_tuple(self):
+        self.assertIsNone(self.parse().step_rates)
+        self.assertEqual(self.parse("--step-rates", "600,912,1200").step_rates, (600, 912, 1200))
+        self.assertEqual(self.parse("--step-rates", "912").step_rates, (912,))
+        self.assertEqual(len(self.parse("--step-rates", ",".join(str(i) for i in range(1, 13))).step_rates), 12)
+
+    def test_a_bad_list_gives_what_why_and_a_try_line(self):
+        cases = {"": "empty", "a,b": "whole numbers", "0,5": "not positive", "-5": "not positive",
+                 "912,912": "strictly ascending", "1200,912": "strictly ascending", "9.5": "whole numbers",
+                 ",".join(str(i) for i in range(1, 14)): "limit is 12"}
+        for text, why in cases.items():
+            with self.subTest(text=text), self.assertRaises(argparse.ArgumentTypeError) as ctx:
+                fwbench.step_rates(text)
+            self.assertIn(why, str(ctx.exception))
+            self.assertIn("Try:", str(ctx.exception))
+
+    def test_a_bad_list_exits_with_the_message(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            self.parse("--step-rates", "5,3")
+        self.assertIn("Try: --step-rates", err.getvalue())
+
+    def test_run_does_not_take_the_option(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            fwbench.parser().parse_args(["run", "--step-rates", "912"])
 
 
 class RunFlagsTest(unittest.TestCase):

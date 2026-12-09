@@ -67,7 +67,7 @@ def finish(proc, timeout):
 class Protocol:
     def __init__(self, docker, host, topo, pg, tools, clock, p, layout, res, book, out=print, allow=(),
                  noise_factory=None, ceilings=None, write=None, ncpu=None, vm_re=fwlib.DEFAULT_VM_PROCESS, guard=None,
-                 os_name=None):
+                 os_name=None, step_rates=None):
         self.docker, self.host, self.topo, self.pg, self.tools = docker, host, topo, pg, tools
         self.clock, self.p, self.layout, self.res, self.book = clock, p, layout, res, book
         self.out = out
@@ -85,6 +85,7 @@ class Protocol:
         self.stopped = set()  # frameworks that stopped (no more rounds)
         self.expect_ref = None  # the reference expect file in /fwdata, or None
         self.last_load_s = None  # the end of the last warm-up, for stats_settle (F14)
+        self.step_rates = tuple(step_rates) if step_rates else None  # sweep --step-rates: fixed rates for the sustain steps
         self.night = 1  # the night of a multi-night session. Each repeat record names it (Amendment B)
 
     # small helpers
@@ -639,12 +640,12 @@ class Protocol:
         rec_out.update(restore=ready["restore"], cooldown=ready["cooldown"], warmup=ready["warmup"])
         cpus, c = ready["cpus"], ready["container"]
         steps = rec_out["steps"]
-        plan = rules.sweep_steps(own_w2, self.p)
+        plan = rules.fixed_steps(self.step_rates, own_w2) if self.step_rates else rules.sweep_steps(own_w2, self.p)
         try:
             for i, step in enumerate(plan):
-                w = {"name": f"sustain_{step['pct']}", "workload": "W2", "mode": "open", "rate_name": None,
+                w = {"name": f"sustain_{rules.step_label(step)}", "workload": "W2", "mode": "open", "rate_name": None,
                      "target_rate": step["rate"], "capped": False, "length_s": self.p.sweep_window_s}
-                key = (d["id"], cores, phase, step["pct"])
+                key = (d["id"], cores, phase, rules.step_label(step))
                 dropped, attempt = [], 0
                 while True:
                     rec = self.window(d, cores, cpus, w, c["id"], ready["cookie"], ready["expect"], attempt, ready["writes"])
@@ -774,9 +775,12 @@ class Protocol:
 
 def step_record(step, rec, passed, dropped):
     lg = rec.get("lg") or {}
-    return {"pct": step["pct"], "rate": step["rate"], "p99_ms": lg.get("latency_ms", {}).get("p99"),
-            "errors": lg.get("errors"), "overload": lg.get("overload"), "passed": passed,
-            "failure": rec["failure"], "action": rec.get("action"), "window": rec, "dropped": dropped}
+    out = {"pct": step["pct"], "rate": step["rate"], "p99_ms": lg.get("latency_ms", {}).get("p99"),
+           "errors": lg.get("errors"), "overload": lg.get("overload"), "passed": passed,
+           "failure": rec["failure"], "action": rec.get("action"), "window": rec, "dropped": dropped}
+    if step.get("fixed"):
+        out["fixed"] = True
+    return out
 
 
 def w3_repeat(index, rec, ok_status, length_s):

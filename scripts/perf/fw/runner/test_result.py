@@ -326,6 +326,16 @@ class MultiNightResultTest(unittest.TestCase):
         self.assertEqual(result.validate(res), [])
         self.assertEqual(result.validate(json.loads(json.dumps(res))), [])
 
+    def test_step_rates_in_the_meta(self):
+        res = make_result(True)
+        self.assertEqual(result.validate(res), [])  # an old result has no key
+        for good in (None, [912], [600, 912, 1200], list(range(1, 13))):
+            res["meta"]["step_rates"] = good
+            self.assertEqual(result.validate(res), [], good)
+        for bad in ([], [912, 912], [912, 600], [0, 5], [-1], ["912"], [True], 912, list(range(1, 14)), [1.5]):
+            res["meta"]["step_rates"] = bad
+            self.assertTrue(any("$.meta.step_rates" in e for e in result.validate(res)), bad)
+
     def test_the_lookup_helpers_never_create_a_record(self):
         res = make_result(True)
         self.assertEqual(result.core_of(res, "nothing", 1), {})

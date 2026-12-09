@@ -136,7 +136,11 @@ def _steps(steps):
     """A short text of the sustainable steps: the percentage, the rate, the p99, and the result."""
     if not steps:
         return "none"
-    return ", ".join(f"{s.get('pct')}%: {_number(s.get('rate'))} req/s, p99 {_number(s.get('p99_ms'))} ms, "
+    def head(s):
+        if s.get("fixed"):
+            return f"fixed {_number(s.get('rate'))} req/s ({s.get('pct')}% of saturation)"
+        return f"{s.get('pct')}%: {_number(s.get('rate'))} req/s"
+    return ", ".join(f"{head(s)}, p99 {_number(s.get('p99_ms'))} ms, "
                      + ("pass" if s.get("passed") else "fail") + (" (marked)" if s.get("failure") else "")
                      for s in steps)
 
@@ -346,7 +350,11 @@ def build(result: dict):
                    [[point.get("id", str(i)), _number(point.get("connections")), _json(point.get("knobs", {})),
                      _number(point.get("saturation")), _steps(point.get("steps", [])), _number(point.get("score")),
                      point.get("status", "no data")] for i, point in enumerate(sweep.get("points", []))])
-            out.extend([f"Winner: {md_cell(sweep.get('winner') if sweep.get('winner') is not None else 'pending (pilot #99)')}.",
+            winner = md_cell(sweep.get("winner") if sweep.get("winner") is not None else "pending (pilot #99)")
+            fixed = sweep.get("fixed_steps") or (result.get("meta") or {}).get("step_rates")
+            note = (f" The steps were fixed at {', '.join(str(r) for r in fixed)} req/s (--step-rates). "
+                    "This is a pilot result and not a score under the ADR 0042 section 16 rule. It gives no headline winner.") if fixed else ""
+            out.extend([f"Winner: {winner}.{note}",
                         f"Time box used: {_number(sweep.get('time_box_s_used'))} s.", ""])
     out.extend(["## Spinup cache rows", "", "The seed has 100 users, so the cache hit rate is 100 percent by design.",
                 "The decode cache is a kit feature. Each request still reads the database session.",
