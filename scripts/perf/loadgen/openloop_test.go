@@ -43,17 +43,21 @@ func histOf(t *testing.T, j HistJSON) *Histogram {
 	return h
 }
 
-// TestOpenLoopCorrectsStall proves the correction. The stub stops for 1 second after every
+// TestOpenLoopCorrectsStall proves the correction. The stub stops for 2 seconds after every
 // 1,000 requests. One worker sends the requests, so the uncorrected service time shows only
 // the 1 stalled request in 1,000. The requests that are due during the stall wait, and the
 // corrected latency shows their wait. The rate of 200 req/s leaves the one worker a lot of spare
 // time, also on a slow CI runner with the race detector, so the backlog after a stall drains fast
 // and the corrected tail stays near the stall time.
+//
+// The stall is 2 times capHold. The overload flag needs the pool at its cap for capHold, and the
+// dispatcher sees the cap some milliseconds after the stall starts. A stall of exactly capHold
+// made the flag depend on the timing of the runner (issue #124).
 func TestOpenLoopCorrectsStall(t *testing.T) {
 	if testing.Short() {
-		t.Skip("the stall test runs 10 seconds")
+		t.Skip("the stall test runs 12 seconds")
 	}
-	srv := startTestServer(t, &stallHandler{every: 1000, stall: time.Second})
+	srv := startTestServer(t, &stallHandler{every: 1000, stall: 2 * capHold})
 	defer srv.Close()
 
 	res := Run(context.Background(), Config{URL: srv.URL, Rate: 200, Duration: 10 * time.Second,
@@ -65,10 +69,10 @@ func TestOpenLoopCorrectsStall(t *testing.T) {
 	uncorrected := float64(histOf(t, res.ServiceHistogram).Quantile(0.999)) / 1e6
 	t.Logf("samples %d, corrected p99.9 %.1f ms, uncorrected p99.9 %.1f ms, achieved %.0f req/s",
 		res.Samples, corrected, uncorrected, res.AchievedRate)
-	if corrected < 800 || corrected > 1500 {
-		t.Errorf("the corrected p99.9 is %.1f ms, want near 1000 ms", corrected)
+	if corrected < 1600 || corrected > 3000 {
+		t.Errorf("the corrected p99.9 is %.1f ms, want near 2000 ms", corrected)
 	}
-	// The limit is half of the lowest corrected value. It keeps the two
+	// The limit is a quarter of the lowest corrected value. It keeps the two
 	// measures apart, and it lets a slow CI runner with the race detector pass
 	// (the macOS runner gave 175 ms once).
 	if uncorrected > 400 {
