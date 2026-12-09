@@ -43,7 +43,8 @@ def _core(res, fw_id, cores):
 
 
 def add_repeat(res, fw_id, cores, phase, rep):
-    _core(res, fw_id, cores)["rate_repeats" if phase == "rate" else "repeats"].append(copy.deepcopy(rep))
+    key = {"rate": "rate_repeats", "anchor": "anchors"}.get(phase, "repeats")
+    _core(res, fw_id, cores).setdefault(key, []).append(copy.deepcopy(rep))
 
 
 def add_dropped(res, fw_id, cores, attempt):
@@ -193,7 +194,7 @@ def validate(res):
     meta = res.get("meta")
     if isinstance(meta, dict):
         fields(meta, "$.meta", {"status": str, "repo": dict, "machine": dict})
-        if meta.get("status") not in ("running", "complete", "stopped", "interrupted"):
+        if meta.get("status") not in ("running", "complete", "stopped", "interrupted", "paused"):
             error("$.meta.status", "unsupported session status")
     plan = res.get("plan")
     if isinstance(plan, dict):
@@ -225,7 +226,9 @@ def validate(res):
                 error(cp, "expected a string core count of 1 or 2")
             if not fields(core, cp, {"frozen": dict, "rate_repeats": list, "repeats": list, "dropped": list, "summary": dict, "sustainable": (dict, type(None)), "starts": (dict, type(None))}):
                 continue
-            for phase in ("rate_repeats", "repeats"):
+            for phase in ("rate_repeats", "repeats", "anchors"):
+                if phase == "anchors" and phase not in core:  # an older result has no anchors
+                    continue
                 if not isinstance(core.get(phase), list):
                     continue
                 for i, rep in enumerate(core[phase]):
@@ -261,6 +264,72 @@ def validate(res):
                 finite(child, f"{path}[{i}]")
     finite(res, "$")
     return errors
+
+
+def core_of(res, fw_id, cores):
+    """The core record of a framework, or {} when it has none. It never creates a record."""
+    return (res.get("frameworks", {}).get(fw_id) or {}).get("cores", {}).get(str(cores)) or {}
+
+
+def has_repeat(res, fw_id, cores, key, index):
+    """True when the core record has a repeat with this index in key (rate_repeats, repeats, anchors)."""
+    return any(rep.get("index") == index for rep in core_of(res, fw_id, cores).get(key, []))
+
+
+def sustain_done(res, fw_id, cores):
+    """A stopped sweep is saved with its steps, but it is not a finished unit."""
+    sweep = core_of(res, fw_id, cores).get("sustainable")
+    return sweep is not None and sweep.get("status") != "stopped"
+
+
+def w3_done(res, fw_id, cores):
+    return str(cores) in ((res.get("w3") or {}).get("frameworks") or {}).get(fw_id, {})
+
+
+def progress(res):
+    """Returns (done, total): the units of the plan for the frameworks that are still ok.
+
+    A unit is one repeat, one sustainable sweep, one start series, one W3 run, or one drift check.
+    The anchors are not units of the plan. Each night adds its own.
+    """
+    meta = res.get("meta", {})
+    skip = set(meta.get("skip") or [])
+    drift_points = (meta.get("params") or {}).get("drift_points") or []
+    phases = {phase["name"]: phase["rounds"] for phase in res.get("plan", {}).get("phases", [])}
+    done = total = 0
+
+    def count(is_done):
+        nonlocal done, total
+        total += 1
+        done += bool(is_done)
+
+    def live(fw_id):
+        return (res.get("frameworks", {}).get(fw_id) or {}).get("status") == "ok"
+
+    def workloads(fw_id):
+        return res["frameworks"][fw_id].get("descriptor", {}).get("body", {}).get("workloads", ["W1", "W2", "W3"])
+
+    for name, key in (("rate", "rate_repeats"), ("measured", "repeats")):
+        for r, rnd in enumerate(phases.get(name, [])):
+            for fw_id, cores in rnd:
+                if live(fw_id):
+                    count(has_repeat(res, fw_id, cores, key, r))
+    for rnd in phases.get("sustainable", []):
+        for fw_id, cores in rnd:
+            if live(fw_id) and "sustainable" not in skip and "W2" in workloads(fw_id):
+                count(sustain_done(res, fw_id, cores))
+    for rnd in phases.get("starts", []):
+        for fw_id, cores in rnd:
+            if live(fw_id) and "starts" not in skip:
+                count(core_of(res, fw_id, cores).get("starts") is not None)
+            if live(fw_id) and "w3" not in skip and "W3" in workloads(fw_id) and meta.get("w3_supported"):
+                count(w3_done(res, fw_id, cores))
+    calibration = meta.get("calibration") or {}
+    if "middle" in drift_points and len(phases.get("measured", [])) > 1:
+        count(calibration.get("middle") is not None)
+    if "end" in drift_points:
+        count(calibration.get("end") is not None)
+    return done, total
 
 
 def load(path):
@@ -307,6 +376,10 @@ def public(res, repo_path, home, hostname):
                 trim(child)
     trim(clean)
     meta = clean.get("meta") or {}
+    # The names of paused containers can name a private project. The public result keeps the count.
+    for night in meta.get("nights") or []:
+        if isinstance(night.get("paused_containers"), list):
+            night["paused_containers"] = len(night["paused_containers"])
     work = (meta.get("work") or {}).get("path")
     out = perf._public_result(clean, str(repo_path or ""), str(home or ""), hostname or "")
     # F19: the work directory and the temporary directory are outside the repository and the home

@@ -54,6 +54,9 @@ class Guard:
         # refuse_if_busy, and the user runs 'down').
         self.armed = armed
         self.owned = []  # one-shot containers of this session before the guard is armed
+        # Functions that run after the topology is gone, on every exit path (--pause-container starts
+        # the paused containers again here). A hook must not raise. The guard prints the error if it does.
+        self.hooks = []
         self.exit_code = None
         self._fd = None
         self._done = False
@@ -147,6 +150,12 @@ class Guard:
             self.out("cleanup: these fwbench containers stayed: " + ", ".join(left)
                      + "\nTry: run 'fwbench.py down'")
             self.exit_code = 1
+        for hook in self.hooks:  # d2. the containers that the session paused run again
+            try:
+                hook()
+            except Exception as err:  # noqa: BLE001 - the result and the lock must still go
+                self.out(f"cleanup: a cleanup hook failed: {err}")
+                self.exit_code = 1
         if status and self.write_result is not None:  # e.
             try:
                 self.write_result(status, error)

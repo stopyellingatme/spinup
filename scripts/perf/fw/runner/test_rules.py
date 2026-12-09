@@ -191,3 +191,160 @@ class BoundaryRulesTest(unittest.TestCase):
             if w["mode"] == "open":
                 self.assertLessEqual(w["target_rate"], 60000)
                 self.assertTrue(w["capped"])
+
+
+class RetryBookJsonTest(unittest.TestCase):
+    def test_a_book_survives_a_round_trip(self):
+        book = rules.RetryBook(2)
+        book.on_failure(("fakeapp", 1, "measured", 0), {"class": "window", "check": "gate"}, True)
+        book.on_failure(("fakeapp", 1, "measured", 0), {"class": "noise", "check": "noise"}, True)
+        again = rules.RetryBook.from_json(book.to_json())
+        self.assertEqual(again.limit, 2)
+        self.assertEqual(again.to_json(), book.to_json())
+        self.assertEqual(again.entries[("fakeapp", 1, "measured", 0)]["reruns"], 2)
+
+    def test_a_resumed_book_keeps_the_reruns_that_were_spent(self):
+        book = rules.RetryBook(1)
+        key = ("fakeapp", 1, "measured", 0)
+        self.assertEqual(book.on_failure(key, {"class": "noise", "check": "noise"}, True), "rerun_repeat")
+        again = rules.RetryBook.from_json(book.to_json())
+        self.assertEqual(again.on_failure(key, {"class": "noise", "check": "noise"}, True), "stop_session")
+
+    def test_no_data_gives_an_empty_book(self):
+        for data in (None, {}):
+            book = rules.RetryBook.from_json(data)
+            self.assertEqual((book.limit, book.entries), (3, {}))
+        self.assertEqual(rules.RetryBook.from_json(None, 5).limit, 5)
+        self.assertEqual(rules.RetryBook.from_json({"limit": 2}, 4).limit, 4)
+
+
+class AnchorDriftTest(unittest.TestCase):
+    def test_a_small_change_passes(self):
+        rows = rules.anchor_drift({1: {"rps": 1000, "app_us": 900}, 2: {"rps": 1020, "app_us": 880}}, 50)
+        self.assertEqual([r["night"] for r in rows], [1, 2])
+        self.assertEqual(rows[0]["diff_pct"], 0)
+        self.assertAlmostEqual(rows[1]["diff_pct"], 2.0)
+        self.assertEqual((rows[1]["flag_spread"], rows[1]["flag_tolerance"]), (False, False))
+        self.assertEqual(rows[1]["app_us"], 880)
+
+    def test_a_change_above_the_spread_and_the_tolerance_flags_both(self):
+        rows = rules.anchor_drift({1: {"rps": 1000}, 2: {"rps": 900}}, 20)
+        self.assertEqual((rows[1]["flag_spread"], rows[1]["flag_tolerance"]), (True, True))
+        self.assertAlmostEqual(rows[1]["diff_pct"], -10.0)
+
+    def test_the_two_flags_are_separate(self):
+        rows = rules.anchor_drift({1: {"rps": 1000}, 2: {"rps": 1040}}, 10)
+        self.assertEqual((rows[1]["flag_spread"], rows[1]["flag_tolerance"]), (True, False))
+        rows = rules.anchor_drift({1: {"rps": 1000}, 2: {"rps": 1040}}, 10, tolerance=.03)
+        self.assertTrue(rows[1]["flag_tolerance"])
+
+    def test_the_tolerance_is_a_fraction_of_night_1(self):
+        self.assertFalse(rules.anchor_drift({1: {"rps": 1000}, 2: {"rps": 1049}}, None)[1]["flag_tolerance"])
+        self.assertTrue(rules.anchor_drift({1: {"rps": 1000}, 2: {"rps": 1051}}, None)[1]["flag_tolerance"])
+
+    def test_no_spread_leaves_that_flag_open(self):
+        rows = rules.anchor_drift({1: {"rps": 1000}, 2: {"rps": 1100}}, None)
+        self.assertIsNone(rows[1]["flag_spread"])
+        self.assertTrue(rows[1]["flag_tolerance"])
+
+    def test_no_night_1_value_leaves_every_flag_open(self):
+        rows = rules.anchor_drift({2: {"rps": 1100}, 3: {"rps": 1000}}, 10)
+        for row in rows:
+            self.assertEqual((row["diff_pct"], row["flag_spread"], row["flag_tolerance"]), (None, None, None))
+
+
+def anchor_window(rps, workload="W2", status="kept", mode="closed"):
+    return {"mode": mode, "status": status, "workload": workload, "facts": {"rps": rps, "app_us_per_req": 100}}
+
+
+def night_result(rps_by_night, spread=(1000, 1010), nights=2, **overrides):
+    """A small multi-night result: one framework, one core count, one anchor repeat for each night."""
+    anchors = [{"phase": "anchors", "index": 2 * (n - 1), "windows": [anchor_window(rps)]}
+               for n, rps in sorted(rps_by_night.items())]
+    saturation = {"n": 2, "min": spread[0], "max": spread[1]} if spread else {"n": 1}
+    recs = [{"n": n, "status": "complete", "harness_sha": "abc", "dirty": False,
+             "calibration": None if n == 1 else {"max_diff_pct": 1.0, "offenders": []}} for n in range(1, nights + 1)]
+    res = {"meta": {"status": "complete", "repo": {"sha": "abc", "dirty": False}, "machine": {"cpu": "test"},
+                    "nights": recs, "anchors": {"ids": ["fakeapp"]}, "tolerance": .03},
+           "frameworks": {"fakeapp": {"cores": {"1": {"anchors": anchors, "summary": {"W2": {"saturation": saturation}}}}}}}
+    for key, value in overrides.items():
+        res["meta"][key] = value
+    return res
+
+
+class NightRefusalTest(unittest.TestCase):
+    def texts(self, res):
+        return rules.refusals(res)
+
+    def test_a_clean_two_night_result_has_no_refusal(self):
+        self.assertEqual(self.texts(night_result({1: 1000, 2: 1010})), [])
+
+    def test_a_one_night_result_has_no_new_refusal(self):
+        clean = {"meta": {"status": "complete", "repo": {"sha": "abc", "dirty": False}, "machine": {"cpu": "test"}}, "frameworks": {}}
+        self.assertEqual(rules.refusals(clean), [])
+        one = night_result({1: 1000}, nights=1)
+        one["meta"].pop("anchors")
+        self.assertEqual(rules.refusals(one), [])
+        one["meta"]["nights"] = []
+        self.assertEqual(rules.refusals(one), [])
+
+    def test_a_night_on_a_dirty_tree_is_refused(self):
+        res = night_result({1: 1000, 2: 1010})
+        res["meta"]["nights"][1]["dirty"] = True
+        self.assertIn("a night ran on a dirty tree", self.texts(res))
+
+    def test_a_changed_harness_commit_is_refused(self):
+        res = night_result({1: 1000, 2: 1010})
+        res["meta"]["nights"][1]["harness_sha"] = "def"
+        self.assertIn("the harness commit changed between nights", self.texts(res))
+
+    def test_a_missing_calibration_is_refused(self):
+        res = night_result({1: 1000, 2: 1010})
+        res["meta"]["nights"][1]["calibration"] = None
+        self.assertIn("night 2 has no calibration against night 1", self.texts(res))
+
+    def test_a_failed_calibration_is_refused(self):
+        res = night_result({1: 1000, 2: 1010})
+        res["meta"]["nights"][1]["calibration"] = {"max_diff_pct": 4.0, "offenders": []}
+        self.assertTrue(any("did not pass the calibration against night 1" in t for t in self.texts(res)))
+        res["meta"]["nights"][1]["calibration"] = {"max_diff_pct": 1.0, "offenders": [3]}
+        self.assertTrue(any("did not pass the calibration against night 1" in t for t in self.texts(res)))
+        res["meta"]["nights"][1]["calibration"] = {"max_diff_pct": 2.9, "offenders": []}
+        self.assertFalse(any("calibration" in t for t in self.texts(res)))
+
+    def test_a_changed_dataset_digest_or_expect_hash_is_refused(self):
+        for key, text in (("seed_digests", "the dataset digest of fakeapp differs between nights"),
+                          ("expect_sha256", "the expect hash of fakeapp differs between nights")):
+            res = night_result({1: 1000, 2: 1010})
+            res["meta"]["nights"][0][key] = {"fakeapp": "aa"}
+            res["meta"]["nights"][1][key] = {"fakeapp": "aa"}
+            self.assertNotIn(text, self.texts(res))
+            res["meta"]["nights"][1][key] = {"fakeapp": "bb"}
+            self.assertIn(text, self.texts(res))
+
+    def test_anchor_drift_above_the_tolerance_is_refused(self):
+        res = night_result({1: 1000, 2: 920})
+        texts = self.texts(res)
+        self.assertIn("anchor drift between nights: fakeapp c1 W2 night 2 differs by 8.0 percent", texts)
+        self.assertEqual(self.texts(night_result({1: 1000, 2: 1040})), [])
+
+    def test_a_dropped_anchor_window_is_not_compared(self):
+        res = night_result({1: 1000, 2: 500})
+        res["frameworks"]["fakeapp"]["cores"]["1"]["anchors"][1]["windows"][0]["status"] = "dropped"
+        self.assertEqual(self.texts(res), [])
+
+    def test_several_nights_without_anchors_are_refused(self):
+        res = night_result({1: 1000, 2: 1010})
+        res["meta"]["anchors"] = {"ids": []}
+        self.assertIn("a session over several nights needs anchors", self.texts(res))
+
+    def test_night_of_reads_the_field_or_the_index(self):
+        self.assertEqual(rules.night_of({"night": 3, "index": 0}), 3)
+        self.assertEqual([rules.night_of({"index": i}) for i in (0, 1, 2, 3, 4)], [1, 1, 2, 2, 3])
+
+    def test_the_anchor_table_uses_the_saturation_spread(self):
+        table = rules.anchor_table(night_result({1: 1000, 2: 1030}, spread=(1000, 1010)))
+        self.assertEqual([(f, c, w) for f, c, w, _ in table], [("fakeapp", "1", "W2")])
+        self.assertTrue(table[0][3][1]["flag_spread"])
+        table = rules.anchor_table(night_result({1: 1000, 2: 1030}, spread=None))
+        self.assertIsNone(table[0][3][1]["flag_spread"])

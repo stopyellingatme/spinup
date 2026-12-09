@@ -85,6 +85,7 @@ class Protocol:
         self.stopped = set()  # frameworks that stopped (no more rounds)
         self.expect_ref = None  # the reference expect file in /fwdata, or None
         self.last_load_s = None  # the end of the last warm-up, for stats_settle (F14)
+        self.night = 1  # the night of a multi-night session. Each repeat record names it (Amendment B)
 
     # small helpers
 
@@ -419,7 +420,7 @@ class Protocol:
         """One container start with its windows. Returns "ok", "rerun_repeat", "stop_framework", or "stopped"."""
         fid, p = d["id"], self.p
         key = (fid, cores, phase, index)
-        rep = {"phase": phase, "index": index, "attempt": attempt, "app_cpus": [], "placement": None, "env": {},
+        rep = {"phase": phase, "index": index, "attempt": attempt, "night": self.night, "app_cpus": [], "placement": None, "env": {},
                "image": self.image(d), "container": {}, "memory": {}, "conformance": {}, "cooldown": {}, "warmup": {},
                "windows": [], "log_tail": [], "labels": [], "restore": {}}
         if point is not None:

@@ -624,3 +624,43 @@ The sections above name Docker Desktop on an Apple M1 Max and linux/arm64 only.
 ### A.4 Open question
 
 A headline run on Linux needs a host with at least 8 logical CPUs and a layout on whole physical cores. The owner decides the reference host for such a run in a later amendment.
+
+## Amendment B: multi-night sessions (Accepted)
+
+Status: Accepted on 2026-12-09. The owner accepted this amendment.
+A headline run can be one continuous session or one multi-night session that obeys these rules.
+
+### B.1 Context
+
+A full session needs 30 to 60 hours. One night is 8 to 10 hours on the M1 Max laptop.
+Section 10 item 1 stays. A multi-night session is one session in several windows of time. It is not several sessions.
+
+### B.2 Rules
+
+1. Night 1 makes the plan, the seed (15.5), the layout (6), the images, the dataset, rate A, and the frozen rates. They never change after night 1.
+2. The session calibration (6.1) runs on night 1 only. The runner compares every window of every night with it at 5 percent (6.7). The cool-down keeps 3 percent (6.8).
+3. A night does not measure until the pool vCPUs are within 5 percent of night 1. The runner retries for at most 10 minutes (6.8). After that, it refuses the night. The session stays resumable.
+4. A resume must run on the same machine. It refuses a change of the harness commit, the descriptors, the image ids, the tool binaries, the plan digest, the profile, the CPU name, the OS, the vCPU count, the dataset digest, or the expect hash. A restart of Docker Desktop is allowed.
+5. A unit is one repeat, one sustainable sweep, one start series, one W3 run, one anchor repeat, or one drift check. A unit never spans a pause. The runner starts a killed unit again from its start. The retry book keeps the re-run count.
+6. The runner starts a unit only if its estimate plus a reserve ends before the deadline. The estimate is 1.25 times the longest observed time of the same kind. Before the first observation, it is a static bound. The runner never kills a unit.
+7. A session with status `paused`, `interrupted`, or `running` can resume. A session with status `stopped` (a rule stop, 15.4) or `complete` cannot resume. A resume does not give back a re-run. A resume does not freeze a rate again.
+8. The middle drift check runs once, in the night that reaches its round. The end drift check runs on the last night.
+9. Each night, the anchor frameworks run one closed-window repeat (W1 and W2 saturation) for each core count. The order is seeded and the placement is A. The runner stores the anchors apart. They never enter a headline row. Section 15.6 (a second session on another day) stays until the owner removes it.
+10. The report flags a night that differs from night 1 by more than the repeat spread. The baseline command refuses a result in these cases: a difference of more than 5 percent, a night on a dirty tree or on another commit, a night without a clean calibration, a dataset change, or no anchors.
+11. This amendment adds no row label (15.7). The report shows the nights, the night of each repeat, and the anchors. A paused file starts with `PARTIAL RESULT`.
+12. The option `--pause-container NAME` stops a named container at the start of a night. The runner starts it again on every exit path. The night record lists the names. The public result keeps only the count.
+
+### B.3 What this amendment does not change
+
+- The workloads, the fairness rules, and the metrics stay the same.
+- The order by round and the 5 repeats stay the same.
+- The refusals of section 21 stay in force.
+- Amendment A stays as it is (Proposed).
+
+### B.4 Open questions
+
+The owner decides these questions later. Until then, the rules of B.2 apply as they are.
+
+1. Do the anchors replace the second session of 15.6?
+2. May a pause fall inside a round, or only at the end of a round? A pause at the end of a round costs up to about 3 hours each night.
+3. May the owner change `--allow-container` between nights?
