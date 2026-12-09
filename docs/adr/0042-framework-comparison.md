@@ -625,17 +625,17 @@ The sections above name Docker Desktop on an Apple M1 Max and linux/arm64 only.
 
 A headline run on Linux needs a host with at least 8 logical CPUs and a layout on whole physical cores. The owner decides the reference host for such a run in a later amendment.
 
-## Amendment B: multi-night sessions (Proposed)
+## Amendment B: multi-night sessions (Accepted)
 
-Status: Proposed. The owner must accept this amendment.
-Until the owner accepts it, every headline run is one continuous session. A multi-night result is not a headline result.
+Status: Accepted on 2026-12-09. The owner accepted this amendment.
+A headline run can be one continuous session or one multi-night session that obeys these rules.
 
 ### B.1 Context
 
 A full session needs 30 to 60 hours. One night is 8 to 10 hours on the M1 Max laptop.
 Section 10 item 1 stays. A multi-night session is one session in several windows of time. It is not several sessions.
 
-### B.2 Proposed rules
+### B.2 Rules
 
 1. Night 1 makes the plan, the seed (15.5), the layout (6), the images, the dataset, rate A, and the frozen rates. They never change after night 1.
 2. The session calibration (6.1) runs on night 1 only. The runner compares every window of every night with it at 5 percent (6.7). The cool-down keeps 3 percent (6.8).
@@ -658,6 +658,8 @@ Section 10 item 1 stays. A multi-night session is one session in several windows
 - Amendment A stays as it is (Proposed).
 
 ### B.4 Open questions
+
+The owner decides these questions later. Until then, the rules of B.2 apply as they are.
 
 1. Do the anchors replace the second session of 15.6?
 2. May a pause fall inside a round, or only at the end of a round? A pause at the end of a round costs up to about 3 hours each night.

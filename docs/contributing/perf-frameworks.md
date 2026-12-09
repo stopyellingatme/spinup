@@ -367,7 +367,7 @@ The exit code is 0 for a complete session and 3 when one framework stopped. It i
 
 A full session needs 30 to 60 hours. One night gives 8 to 10 hours. A multi-night session is one session in several windows of time.
 The result file is the only checkpoint. Each night resumes the same plan, the same seed, and the same frozen rates.
-ADR 0042 Amendment B defines the rules. The owner must accept it. Until then, a multi-night result is not a headline result.
+ADR 0042 Amendment B defines the rules. The owner accepted it on 2026-12-09.
 
 ### Night 1
 
