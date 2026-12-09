@@ -121,6 +121,22 @@ def sweep_steps(own_w2: float, p: Params):
     return [{"pct": pct, "rate": math.floor(pct / 100 * own_w2)} for pct in p.sweep_pcts]
 
 
+MAX_STEP_RATES = 12
+
+
+def fixed_steps(rates, own_w2: float):
+    """The plan of sweep --step-rates: fixed rates in ascending order.
+
+    The pct field is the share of the own W2 saturation, for information only.
+    """
+    return [{"pct": round(rate / own_w2 * 100, 1), "rate": rate, "fixed": True} for rate in rates]
+
+
+def step_label(step: dict):
+    """The window name part and the RetryBook key part of a step. A fixed step cannot collide with a pct step."""
+    return f"r{step['rate']}" if step.get("fixed") else step["pct"]
+
+
 def step_passes(lg: dict | None):
     return bool(lg is not None and lg.get("latency_ms", {}).get("p99", math.inf) < 100
                 and lg.get("errors") == 0 and not lg.get("overload", True))
@@ -133,8 +149,12 @@ def sustainable(steps: list[dict]):
             stopped = step["pct"]
             break
         last = step
-    return {"rate": last.get("rate"), "pct": last.get("pct"), "stopped_at_pct": stopped,
-            "all_passed": bool(steps) and stopped is None, "note": "one run"}
+    out = {"rate": last.get("rate"), "pct": last.get("pct"), "stopped_at_pct": stopped,
+           "all_passed": bool(steps) and stopped is None, "note": "one run"}
+    if any(step.get("fixed") for step in steps):
+        out["fixed"] = True
+        out["stopped_at_rate"] = next((step["rate"] for step in steps if not step.get("passed", False)), None)
+    return out
 
 
 def sweep_winner(points: list[dict]):

@@ -196,6 +196,11 @@ def validate(res):
         fields(meta, "$.meta", {"status": str, "repo": dict, "machine": dict})
         if meta.get("status") not in ("running", "complete", "stopped", "interrupted", "paused"):
             error("$.meta.status", "unsupported session status")
+        rates = meta.get("step_rates")  # null or absent: the default sustainable plan (old results have no key)
+        if rates is not None and (not isinstance(rates, list) or not rates or len(rates) > 12
+                                  or any(isinstance(x, bool) or not isinstance(x, int) or x <= 0 for x in rates)
+                                  or any(b <= a for a, b in zip(rates, rates[1:]))):
+            error("$.meta.step_rates", "expected null or 1 to 12 positive integers in ascending order")
     plan = res.get("plan")
     if isinstance(plan, dict):
         fields(plan, "$.plan", {"seed": str, "phases": list})

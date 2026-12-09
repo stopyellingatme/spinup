@@ -53,6 +53,18 @@ class RulesTest(unittest.TestCase):
         self.assertIsNone(rules.ceiling_for(None, "W2", 2))
         self.assertIsNone(rules.ceiling_for({"W2": {}}, "W2", 2))
 
+    def test_fixed_steps(self):
+        steps = rules.fixed_steps((912, 1200), 2000)
+        self.assertEqual([(s["rate"], s["pct"], s["fixed"]) for s in steps], [(912, 45.6, True), (1200, 60.0, True)])
+        self.assertEqual(rules.fixed_steps((1,), 3)[0]["pct"], 33.3)
+        done = [dict(s, passed=True) for s in steps]
+        self.assertEqual(rules.sustainable(done), {"rate": 1200, "pct": 60.0, "stopped_at_pct": None, "all_passed": True,
+                                                   "note": "one run", "fixed": True, "stopped_at_rate": None})
+        done[1]["passed"] = False
+        got = rules.sustainable(done)
+        self.assertEqual((got["rate"], got["stopped_at_rate"], got["fixed"]), (912, 1200, True))
+        self.assertNotIn("fixed", rules.sustainable([{"pct": 10, "rate": 100, "passed": True}]))
+
     def test_sweep(self):
         self.assertEqual([s["pct"] for s in rules.sweep_steps(1000, rules.params(False))], list(range(10, 121, 10)))
         steps = [{"pct": 10, "rate": 100, "passed": True}, {"pct": 20, "rate": 200, "passed": False}, {"pct": 30, "rate": 300, "passed": True}]

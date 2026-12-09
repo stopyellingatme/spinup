@@ -53,7 +53,7 @@ These steps are manual. The harness checks only some of them.
 Do them once for each session. A headline run needs all of them.
 
 1. Connect the power adapter. The preflight fails on battery power.
-2. Turn Low Power Mode off. Use System Settings, Battery. The preflight reads `pmset -g`.
+2. Turn Low Power Mode off. Use System Settings, Battery. The preflight reads `pmset -g`. It accepts the key `powermode` (value 1 is Low Power Mode) and the older key `lowpowermode`.
 3. Start `caffeinate -dimsu` in a separate terminal. Keep it open for the whole session. The preflight looks for the process.
 4. Turn Spotlight indexing off for the build directory and the data directory. Use System Settings, Siri and Spotlight, or `sudo mdutil -i off <volume>`.
 5. Turn Time Machine off for the session.
@@ -341,6 +341,21 @@ The other commands:
 | `down` | Removes every `fwbench-` container and the network `fwbench-net`. |
 
 `sweep` takes `--reference-expect <file>` as `run` does. Use it for a framework that is not the reference. The score of a sweep point is its sustainable rate (ADR 0042 section 16.4). Each point gets one W2 saturation window, then the sustainable steps with the knobs of the point.
+
+`sweep` also takes `--step-rates R1,R2,...`. With this option, every point uses these fixed rates for its sustainable steps. Without it, the steps are percentages of the own saturation of the point.
+
+- Pass 1 to 12 positive whole numbers in requests for each second. The numbers must be in strictly ascending order.
+- The runner runs the steps in order. It stops the point at the first step that fails, as it does without the option.
+- Each point still runs its W2 saturation window first. Each step records the share of that saturation in `pct`, rounded to 1 decimal. A step with a fixed rate has `fixed` set to true.
+- A fixed step has the window name `sustain_r<rate>` and the retry key part `r<rate>`. It cannot collide with a percentage step.
+- The result records the option in `meta.step_rates`. The value is `null` when the option is not used. Old results have no such key, and `check` accepts them.
+- `run` does not take this option.
+
+A fixed-rate step is a pilot tool. It is not part of the score rule of ADR 0042 section 16. A sweep with `--step-rates` gives no headline winner, and the report says so on the winner line.
+
+```
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py sweep --framework <id> --step-rates 600,912,1200
+```
 
 ### How the runner handles a failure
 

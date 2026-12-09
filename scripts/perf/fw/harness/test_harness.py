@@ -71,8 +71,9 @@ def loop_reply(ms=GOOD_MS):
 
 
 class FakeHost:
-    def __init__(self, battery=False, caffeinate=True, low_power=0, speed=100):
+    def __init__(self, battery=False, caffeinate=True, low_power=0, speed=100, power_key="lowpowermode"):
         self.battery, self.caffeinate, self.low_power, self.speed = battery, caffeinate, low_power, speed
+        self.power_key = power_key
         self.calls = []
 
     def __call__(self, *args, check=True, timeout=120, input=None, env=None, cwd=None):
@@ -85,7 +86,7 @@ class FakeHost:
         if text == "pmset -g batt":
             return Result(0, "Now drawing from '%s'\n" % ("Battery Power" if self.battery else "AC Power"))
         if text == "pmset -g":
-            return Result(0, f" lowpowermode         {self.low_power}\n")
+            return Result(0, f" {self.power_key:<21} {self.low_power}\n")
         if text == "pmset -g therm":
             return Result(0, f"CPU_Speed_Limit = {self.speed}\n")
         if text.startswith("pgrep"):
@@ -390,6 +391,28 @@ class PreflightTest(unittest.TestCase):
         checks, _ = self.run_preflight(FakeHost(battery=True, caffeinate=False, low_power=1, speed=80))
         for name in ("power", "low power mode", "thermal state", "caffeinate"):
             self.assertEqual(self.status(checks, name), "fail", name)
+
+    def test_low_power_mode_reads_both_pmset_keys(self):
+        for key in ("lowpowermode", "powermode"):
+            for value, status, flag in ((0, "ok", False), (1, "fail", True), (2, "ok", False)):
+                with self.subTest(key=key, value=value):
+                    checks, record = self.run_preflight(FakeHost(low_power=value, power_key=key))
+                    self.assertEqual(self.status(checks, "low power mode"), status)
+                    self.assertIs(record["low_power_mode"], flag)
+                    self.assertEqual(record["power_mode"], {key: value})
+
+    def test_low_power_mode_is_off_when_pmset_prints_no_key(self):
+        host = FakeHost()
+        host.low_power = None
+        host.power_key = "sleep"
+        checks, record = self.run_preflight(host)
+        self.assertEqual(self.status(checks, "low power mode"), "ok")
+        self.assertIsNone(record["power_mode"])
+
+    def test_a_powermode_line_is_not_read_as_a_substring(self):
+        host = FakeHost(power_key="displaypowermode", low_power=1)
+        checks, record = self.run_preflight(host)
+        self.assertEqual(self.status(checks, "low power mode"), "ok")
 
     def test_relaxed_makes_host_state_failures_warnings(self):
         checks, record = self.run_preflight(FakeHost(battery=True, caffeinate=False), relaxed=True)

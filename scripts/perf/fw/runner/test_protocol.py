@@ -9,7 +9,7 @@ from unittest import mock
 
 from fw.harness import fwlib
 from fw.harness.fwlib import HarnessError
-from fw.runner import guard, protocol, rules
+from fw.runner import guard, protocol, result, rules
 from fw.runner import window as window_mod
 from fw.runner.test_session import APPS, make, run_guarded
 
@@ -415,6 +415,63 @@ class ReviewFixTest(unittest.TestCase):
         self.assertEqual(fws["fakeseed"]["status"], "setup_failed")
         self.assertIn("seed source fakeapp", fws["fakeseed"]["failure"]["detail"])
         self.assertEqual(st["containers"], {})
+
+    def sweep_with(self, step_rates, passes=None, strict=False):
+        """Runs a one-point sweep on fakes. passes is a list of step results (True or False) in step order."""
+        point = {"id": "p1", "connections": 8, "knobs": {"POOL": "10"}}
+        root = apps_dir(self, lambda apps: edit(apps / "fakeapp" / "fwbench.json", sweep={"1": [point], "2": []}))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        s, st = make(tmp.name, cores=(1,), skip=FAST)
+        s.a.apps_dir, s.a.step_rates = str(root), step_rates
+        g = guard.Guard(s.topo, s.work / "runner.lock", write_result=s.write_final, out=lambda *_: None, sleep=lambda _s: None)
+        try:
+            with g:
+                s.guard = g
+                if passes is None:
+                    rc = s.sweep()
+                else:
+                    results = iter(passes)
+                    with mock.patch.object(rules, "step_passes", side_effect=lambda lg: next(results)):
+                        rc = s.sweep()
+        finally:
+            g.restore_signals()
+        self.assertEqual(rc, 0)
+        return s, s.res["sweeps"]["fakeapp"]["1"]["points"][0]
+
+    def test_step_rates_replace_the_pct_steps_of_every_point(self):
+        s, pt = self.sweep_with((100, 200, 300))
+        self.assertEqual([x["rate"] for x in pt["steps"]], [100, 200, 300])
+        self.assertEqual([x["pct"] for x in pt["steps"]], [2.0, 4.0, 6.0])  # of the own saturation, for information
+        self.assertTrue(all(x["fixed"] for x in pt["steps"]))
+        self.assertEqual([x["window"]["name"] for x in pt["steps"]], ["sustain_r100", "sustain_r200", "sustain_r300"])
+        self.assertEqual([x["window"]["target_rate"] for x in pt["steps"]], [100, 200, 300])
+        self.assertEqual(pt["score"], 300)
+        self.assertTrue(pt["sustainable"]["fixed"])
+        self.assertEqual(s.res["meta"]["step_rates"], [100, 200, 300])
+        self.assertEqual(s.res["sweeps"]["fakeapp"]["1"]["fixed_steps"], [100, 200, 300])
+        self.assertEqual(result.validate(s.res), [])
+
+    def test_a_fixed_step_stops_the_point_at_the_first_failure(self):
+        s, pt = self.sweep_with((100, 200, 300, 400), passes=[True, False, True, True])
+        self.assertEqual([x["rate"] for x in pt["steps"]], [100, 200])
+        self.assertEqual([x["passed"] for x in pt["steps"]], [True, False])
+        self.assertEqual(pt["score"], 100)
+        self.assertEqual(pt["sustainable"]["stopped_at_rate"], 200)
+
+    def test_a_fixed_step_has_a_retry_key_that_cannot_collide_with_a_pct_step(self):
+        self.assertEqual(rules.step_label({"pct": 40, "rate": 40, "fixed": True}), "r40")
+        self.assertEqual(rules.step_label({"pct": 40, "rate": 2000}), 40)
+        self.assertNotEqual(rules.step_label({"pct": 40, "rate": 40, "fixed": True}), rules.step_label({"pct": 40, "rate": 2000}))
+
+    def test_without_step_rates_the_plan_and_the_meta_are_unchanged(self):
+        s, pt = self.sweep_with(None)
+        self.assertEqual([x["pct"] for x in pt["steps"]], [40, 80, 120])
+        self.assertTrue(all("fixed" not in x for x in pt["steps"]))
+        self.assertNotIn("fixed", pt["sustainable"])
+        self.assertEqual([x["window"]["name"] for x in pt["steps"]], ["sustain_40", "sustain_80", "sustain_120"])
+        self.assertIsNone(s.res["meta"]["step_rates"])
+        self.assertNotIn("fixed_steps", s.res["sweeps"]["fakeapp"]["1"])
 
     def test_f7_f13_the_score_of_a_sweep_point_is_its_sustainable_rate(self):
         point = {"id": "p1", "connections": 8, "knobs": {"POOL": "10"}}

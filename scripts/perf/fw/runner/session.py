@@ -79,6 +79,7 @@ class Args:
     resume: str = None  # the partial result file of an earlier night
     anchors: list = dataclasses.field(default_factory=list)  # frameworks that run on every night
     pause_containers: list = dataclasses.field(default_factory=list)  # containers to stop for the session
+    step_rates: tuple = None  # sweep only: fixed rates for the sustain steps, ascending
 
 
 def sha256_file(path):
@@ -244,7 +245,8 @@ class Session:
                 "rates": {"A": self.rate_a, "A_source": a.rate_a and Path(a.rate_a).name, "A_suggestion": {}},
                 "ceilings": self.ceilings, "label_notes": notes, "allowed_containers": list(a.allow),
                 "skip": sorted(a.skip), "w3_supported": None,
-                "anchors": {"ids": list(a.anchors), "windows": ["w1_sat", "w2_sat"]}}
+                "anchors": {"ids": list(a.anchors), "windows": ["w1_sat", "w2_sat"]},
+                "step_rates": list(a.step_rates) if a.step_rates else None}
         meta["nights"] = [self.new_night(1, repo)]
         self.res = result.new_result(meta, plan)
         self.res["meta"]["order"] = {"seed": seed, "digest": order.plan_digest(plan)}
@@ -731,7 +733,8 @@ class Session:
         self.proto = protocol.Protocol(self.docker, self.host, self.topo, self.pg, self.tools, self.clock, self.p,
                                        self.layout, self.res, self.book, out=self.out, allow=self.a.allow,
                                        noise_factory=self.noise_factory, ceilings=self.ceilings, write=self.write,
-                                       vm_re=self.a.vm_process, guard=self.guard, os_name=self.topo.os_name)
+                                       vm_re=self.a.vm_process, guard=self.guard, os_name=self.topo.os_name,
+                                       step_rates=self.a.step_rates)
         self.proto.stopped |= self.stopped()
         self.proto.pg_started = self.pg.started_at()
         meta["pg_started_at"] = self.proto.pg_started
@@ -1097,6 +1100,8 @@ class Session:
                 self.res["sweeps"].setdefault(fid, {})[str(cores)] = {
                     "points": points, "winner": points[best]["id"] if best is not None else None,
                     "time_box_s_used": round(self.clock.time() - t0, 1)}
+                if self.a.step_rates:
+                    self.res["sweeps"][fid][str(cores)]["fixed_steps"] = list(self.a.step_rates)
                 self.write()
         self.res["retry_book"] = self.book.to_json()
         self.res["meta"]["status"], self.res["meta"]["finished"] = "complete", lib.now_iso()

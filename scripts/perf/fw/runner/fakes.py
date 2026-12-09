@@ -799,7 +799,7 @@ class FakeHost:
                 return 0, "Now drawing from 'AC Power'\n", ""
             if "therm" in args:
                 return 0, "CPU_Speed_Limit = 100\n", ""
-            return 0, " lowpowermode 0\n", ""
+            return 0, " powermode            0\n", ""
         if cmd == "sw_vers":
             return 0, "26.4\n", ""
         if cmd == "pgrep":

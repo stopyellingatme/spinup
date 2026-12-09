@@ -54,6 +54,25 @@ def cores(text):
     return out
 
 
+def step_rates(text):
+    """The rates of sweep --step-rates: 1 to 12 positive integers in strictly ascending order."""
+    hint = "Try: --step-rates 600,912,1200"
+    try:
+        out = [int(x) for x in text.split(",") if x.strip()]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a list of whole numbers. {hint}") from None
+    if not out:
+        raise argparse.ArgumentTypeError(f"the list of step rates is empty. {hint}")
+    if any(x <= 0 for x in out):
+        raise argparse.ArgumentTypeError(f"{text!r} has a rate that is not positive. A rate is in requests for each second. {hint}")
+    if any(b <= a for a, b in zip(out, out[1:])):
+        raise argparse.ArgumentTypeError(f"{text!r} is not in strictly ascending order. The sweep stops at the first failed step. {hint}")
+    if len(out) > rules.MAX_STEP_RATES:
+        raise argparse.ArgumentTypeError(f"{text!r} has {len(out)} rates and the limit is {rules.MAX_STEP_RATES}. "
+                                         "Each step takes one window. Try: pass at most 12 rates, for example --step-rates 600,912,1200")
+    return tuple(out)
+
+
 def skips(text):
     out = ids(text)
     bad = [x for x in out if x not in SKIPS]
@@ -110,6 +129,9 @@ def parser():
     s.add_argument("--work")
     s.add_argument("--allow-container", action="append", default=[])
     s.add_argument("--jobs", type=int, default=2)
+    s.add_argument("--step-rates", type=step_rates, metavar="R1,R2,...",
+                   help="use these fixed rates (requests for each second, ascending) for the sustainable steps of "
+                        "every point. This is a pilot tool: the sweep gives no headline winner")
     p = sub.add_parser("report", help="print the Markdown report of a result")
     p.add_argument("file")
     p.add_argument("--md")
@@ -266,7 +288,7 @@ def cmd_sweep(a, argv):
     out = Path(a.out) if a.out else REPO / "perf" / "results" / "frameworks" / f"sweep-{lib.stamp()}.json"
     args = session.Args(quick=a.quick, frameworks=[a.framework], apps_dir=a.apps_dir, cores=a.cores,
                         out=str(out.resolve()), work=a.work, relaxed=a.quick, allow=a.allow_container, jobs=a.jobs,
-                        argv=argv, reference_expect=a.reference_expect)
+                        argv=argv, reference_expect=a.reference_expect, step_rates=a.step_rates)
     docker, host = fwlib.Docker(), host_cmd()
     s = session.Session(args, docker, host, RealClock())
     with guardmod.Guard(s.topo, s.work / "runner.lock", write_result=s.write_final) as g:
