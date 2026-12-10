@@ -541,6 +541,7 @@ Reason: a test uses the methods. In dev the fixed answer is enough to walk throu
 | A14 | With no programmed numbers, the input tokens are the bytes of the request texts divided by 4, rounded up, and the output tokens are the bytes of the answer text divided by 4, rounded up. | none | assumed. Reason: the fake has no tokenizer. A test that needs exact numbers programs them. |
 | A15 | The fake ignores each header that it does not know, for example an idempotency header. | none | assumed. Reason: the pages that were read name no idempotency header for this call. |
 | A16 | `Push` and `Requests` are methods of the fake, `Reply.Cut` and `Reply.Hold` are controls of a test, and the fixed answer of 9.1 is its default. | none | control. Reason: a test needs a programmed answer, a lost answer, a call that stays open, and the request. Dev needs an answer with no setup. They are no HTTP routes. |
+| A17 | A text block with a nonempty `citations` array in a user message answers 400. An empty array, `null`, and citations in an assistant message pass. | `https://platform.claude.com/docs/en/api/migration-2026-10-21` | verified. Review REV-M7c1 finding 3 added this entry. |
 
 9.5 Not verified, and so open in the design:
 
