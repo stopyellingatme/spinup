@@ -91,6 +91,29 @@ Each session has one active tenant. A sign-in picks it in this order:
 If the membership ends, the session ends at its next request.
 `GET /api/session` returns the fields `tenant_id` and `operator` in `user`.
 
+### Switch the active tenant
+
+`POST /api/session/tenant` changes the active tenant of the session. `Auth.Routes` always registers this route.
+The body names the tenant:
+
+```json
+{"tenant_id": 12}
+```
+
+The user must be a member of the tenant. The kit renews the session token, as a sign-in does, and the old token stops working at once.
+The new cookie holds the new token. The answer has the body of `GET /api/session`, with the new `tenant_id` and the role in the new tenant.
+
+| Request | Answer |
+| --- | --- |
+| No user is signed in | 401 |
+| The request has an API key | 403. A key stays in the tenant of the key. |
+| The body is not `application/json` | 415 |
+| The body is not valid JSON, has an unknown field, or has no positive `tenant_id` | 422 |
+| The user is not a member of the tenant | 404 `You are not a member of this tenant. Try: ask an admin of the tenant for an invitation.` |
+| The user is a member | 200 |
+
+The route has no rate limit. The answer is 404 for a tenant that does not exist and for a tenant of other users, so a caller cannot find the IDs of other tenants.
+
 Read the active tenant with `auth.TenantFrom`. Do not read it from a request body or a query parameter:
 
 ```go
@@ -105,7 +128,7 @@ rows, err := queries.ListTodos(ctx, tenantID)
 ### The operator mark
 
 An operator runs the app. The operator mark is the column `users.operator`. The mark is not a role, and `RequireRole` ignores it.
-No route and no migration sets the mark. Only the operator command of the app binary sets it.
+No route and no migration sets the mark. Only the operator command of the app binary sets it, with `user set-operator`. See [Operators](roles.md#operators).
 Each route under `/api/admin/` needs the mark:
 
 ```go
@@ -280,16 +303,22 @@ $ grep -E 'WithEvents|WithActorContext' todo/api/cmd/api/main.go
 | --- | --- | --- |
 | `register` | A new account, through the register route or the first OIDC sign-in | The insert fails |
 | `user_create` | `user create` of the operator command | The insert fails |
-| `role_change` | `user set-role` and `user backfill` | The change fails |
+| `role_change` | `user set-role` without `--tenant`, and `user backfill` | The change fails |
+| `member_added` | `user add-member` | The change fails |
+| `member_role_changed` | `user set-role --tenant` | The change fails |
+| `member_removed` | `user remove-member` | The change fails |
+| `operator_set`, `operator_cleared` | `user set-operator` and `user set-operator --off` | The change fails |
 | `password_reset` | A new password through a reset token | The change fails |
 | `password_rehash` | A new hash of the same password, with new parameters | The change fails |
 | `sign_in` | A successful sign-in, with the method `password` or `oidc` | The kit logs the error, and the user signs in |
 | `sign_out` | A sign-out | The kit logs the error, and the user signs out |
 | `lockout` | The start of a lockout of an existing account | The kit logs the error |
+| `tenant_switched` | A switch of the active tenant through `POST /api/session/tenant` | The kit logs the error, and the switch stays |
 
-- The first five events are row changes of `users`. In `audit list`, they show as `create` and `update`.
-- `sign_in`, `sign_out`, and `lockout` show as the actions `auth.sign_in`, `auth.sign_out`, and `auth.lockout` on the table `users`.
-- The actor of `register` is the new account, with the reason `register`. The actor of `user_create` and `role_change` is `operator:<login>`. Add `--reason` to record why.
+- `register`, `user_create`, `role_change`, `password_reset`, and `password_rehash` are row changes of `users`. In `audit list`, they show as `create` and `update`.
+- The member events and the operator events bind the actor to the row changes of their transaction.
+- `sign_in`, `sign_out`, `lockout`, and `tenant_switched` show as the actions `auth.sign_in`, `auth.sign_out`, `auth.lockout`, and `auth.tenant_switched` on the table `users`.
+- The actor of `register` is the new account, with the reason `register`. The actor of the events of the `user` command is `operator:<login>`. Add `--reason` to record why.
 - A failed sign-in for an email that has no account writes nothing. A `lockout` event is written once for each lockout.
 - The trigger never stores `password_hash`. The event shows `changed (value hidden)`.
 

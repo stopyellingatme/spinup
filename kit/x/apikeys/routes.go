@@ -21,7 +21,8 @@ type planJSON struct {
 
 func planView(name string, p Plan) planJSON { return planJSON{name, p.PerMinute, p.PerDay} }
 
-// Routes registers the session-only key and admin routes.
+// Routes registers the session-only key routes and the admin routes. Each route
+// under /api/admin/ needs an operator (auth.Auth.RequireOperator).
 func (s *Store) Routes(a *auth.Auth) func(*http.ServeMux) {
 	return func(m *http.ServeMux) {
 		register := func(pattern string, guard func(http.Handler) http.Handler, h http.HandlerFunc) {
@@ -36,7 +37,7 @@ func (s *Store) Routes(a *auth.Auth) func(*http.ServeMux) {
 			u, _ := auth.UserFrom(r.Context())
 			s.revokeRoute(w, r, u.ID)
 		})
-		admin := a.RequireRole(a.Roles().Admin)
+		admin := a.RequireOperator
 		register("GET /api/admin/apikeys", admin, s.getAccounts)
 		register("PUT /api/admin/apikeys/users/{email}/plan", admin, s.setPlanRoute)
 		register("DELETE /api/admin/apikeys/keys/{id}", admin, func(w http.ResponseWriter, r *http.Request) { s.revokeRoute(w, r, 0) })

@@ -131,9 +131,19 @@ func fieldsOf(t *testing.T, w *httptest.ResponseRecorder) string {
 	return strings.Join(names, ",")
 }
 
+// operator gives the operator mark to the account with email.
+func (f *routeFixture) operator(email string) {
+	f.t.Helper()
+	if _, err := f.pool.Exec(f.t.Context(), `UPDATE users SET operator = true WHERE email = $1`, email); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func TestRoutesGuards(t *testing.T) {
 	f := newRouteFixture(t, testConfig())
 	user := f.register("guard@example.com", "")
+	// The admin role does not open the admin routes: they need the operator mark (ADR 0043 section 4.8).
+	manager := f.register("manager@example.com", "manager")
 	for _, tc := range []struct {
 		method, path, body string
 	}{
@@ -147,6 +157,11 @@ func TestRoutesGuards(t *testing.T) {
 		expect(t, f.do(call{method: tc.method, path: tc.path, body: tc.body}), 401)
 		if strings.HasPrefix(tc.path, "/api/admin/") {
 			expect(t, f.do(call{method: tc.method, path: tc.path, body: tc.body, cookie: user}), 403)
+			w := f.do(call{method: tc.method, path: tc.path, body: tc.body, cookie: manager})
+			expect(t, w, 403)
+			if !strings.Contains(w.Body.String(), "operator") {
+				t.Errorf("%s %s as a manager: %s, want the operator detail", tc.method, tc.path, w.Body)
+			}
 		}
 	}
 }
@@ -253,7 +268,8 @@ func TestRoutesAdmin(t *testing.T) {
 	cfg := testConfig()
 	cfg.Plans["pro"] = Plan{PerMinute: 600, PerDay: 100000}
 	f := newRouteFixture(t, cfg)
-	admin := f.register("boss@example.com", "manager")
+	admin := f.register("boss@example.com", "staff")
+	f.operator("boss@example.com")
 	user := f.register("member@example.com", "")
 	w := f.do(call{method: "POST", path: "/api/me/keys", body: `{"name":"member key","scope":"read"}`, cookie: user})
 	expect(t, w, 201)
@@ -308,6 +324,16 @@ func TestRoutesAdmin(t *testing.T) {
 	expect(t, f.do(call{method: "DELETE", path: "/api/admin/apikeys/keys/" + keyID, cookie: admin}), 404)
 	if keys := decode(t, f.do(call{method: "GET", path: "/api/me/keys", cookie: user}))["keys"].([]any); len(keys) != 0 {
 		t.Errorf("keys after the admin revoke = %v", keys)
+	}
+	// A key of an operator does not open the admin routes.
+	w = f.do(call{method: "POST", path: "/api/me/keys", body: `{"name":"boss key","scope":"write"}`, cookie: admin})
+	expect(t, w, 201)
+	bossKey := decode(t, w)["token"].(string)
+	for _, c := range []call{{method: "GET", path: "/api/admin/apikeys"}, {method: "DELETE", path: "/api/admin/apikeys/keys/" + keyID}} {
+		c.bearer = bossKey
+		if w := f.do(c); w.Code != 403 {
+			t.Errorf("%s %s with the key of an operator: %d %s", c.method, c.path, w.Code, w.Body)
+		}
 	}
 }
 

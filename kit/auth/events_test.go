@@ -268,6 +268,26 @@ func TestUserCommandOperator(t *testing.T) {
 	if calls[2].User.Email != "cook@example.com" || calls[2].User.Role != "staff" || calls[2].User.ID == 0 {
 		t.Errorf("role_change user = %+v, want the account before the change", calls[2].User)
 	}
+	// The member and operator actions give their events with the operator.
+	team := f.newTeam(t, "team")
+	run([]string{"set-operator", "--email", "boss@example.com", "--reason", "on call"}, "")
+	run([]string{"add-member", "--email", "boss@example.com", "--tenant", itoa(team), "--role", "manager"}, "")
+	run([]string{"add-member", "--email", "cook@example.com", "--tenant", itoa(team), "--role", "staff"}, "")
+	run([]string{"set-role", "--email", "cook@example.com", "--tenant", itoa(team), "--role", "manager", "--reason", "TICKET-8"}, "")
+	run([]string{"remove-member", "--email", "cook@example.com", "--tenant", itoa(team), "--reason", "left"}, "")
+	run([]string{"set-operator", "--email", "boss@example.com", "--off"}, "")
+	calls = rec.take()
+	if names(calls) != "operator_set,member_added,member_added,member_role_changed,member_removed,operator_cleared" {
+		t.Fatalf("calls = %s", names(calls))
+	}
+	for i, want := range []string{"on call", "", "", "TICKET-8", "left", ""} {
+		if calls[i].Actor != "operator:kim" || calls[i].Reason != want || !calls[i].inTx || calls[i].User.TenantID == 0 {
+			t.Errorf("call %d = %+v, want the actor operator:kim, the reason %q, and a tenant", i, calls[i], want)
+		}
+		if i > 0 && i < 5 && calls[i].User.TenantID != team {
+			t.Errorf("call %d tenant = %d, want %d", i, calls[i].User.TenantID, team)
+		}
+	}
 	// Without the command, CreateUser gives no operator.
 	if _, err := f.auth.CreateUser(t.Context(), "code@example.com", goodPassword, "staff"); err != nil {
 		t.Fatal(err)

@@ -13,11 +13,12 @@ import (
 	"github.com/stopyellingatme/spinup/kit/httpx"
 )
 
-// Routes registers the public and role-guarded flag routes. The routes need both middlewares.
+// Routes registers the public flag route and the admin routes. Each route under
+// /api/admin/ needs an operator (auth.Auth.RequireOperator). The routes need both middlewares.
 func (s *Store) Routes(a *auth.Auth) func(*http.ServeMux) {
 	return func(mux *http.ServeMux) {
 		roles := a.Roles()
-		guard := a.RequireRole(roles.Admin)
+		guard := a.RequireOperator
 		mux.HandleFunc("GET /api/flags", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			declared := s.flags.Declared()

@@ -6,9 +6,9 @@ nav_order: 4
 
 # Roles
 
-Each user has one role, such as `manager` or `staff`.
+A role is a property of a membership. Each member of a tenant has one role in that tenant, such as `manager` or `staff`.
 You declare the roles in `spinup.toml`, and then you limit routes and pages to some roles.
-The `auth` module must be on. See [Accounts and sign-in](../auth.md).
+The `auth` module must be on. See [Accounts and sign-in](../auth.md) and [Tenants](auth-security.md#tenants).
 
 ```toml
 [auth]
@@ -36,8 +36,8 @@ Run it again after each change to `[auth]`.
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `roles` | The list of role names. It has 1 to 16 unique names. | `["manager", "staff"]` |
-| `admin_role` | The role of the first account in `first-user` mode. The kit also keeps at least one account with this role. | `manager` |
-| `default_role` | The role of a self-service account and of an OIDC account. | `staff` |
+| `admin_role` | The role of each new account in its personal tenant. The kit keeps at least one member with this role in each tenant that has members. | `manager` |
+| `default_role` | The role of an invitation that names no role. An empty role outside a personal tenant also reads as this role. | `staff` |
 
 Rules for a role name:
 
@@ -82,7 +82,8 @@ See [spinup g roles](../site/commands/generate-roles.md) for the command.
 ## Limit an API route to a role
 
 Use `RequireRole` with the constants from the `roles` package.
-It answers 401 without a user and 403 when the role of the user is not in the list.
+It reads the role of the user in the active tenant of the session.
+It answers 401 without a user and 403 when that role is not in the list.
 
 ```go
 mux.Handle("DELETE /api/todos/{id}", authn.RequireRole(roles.Manager)(deleteTodo))
@@ -163,30 +164,92 @@ The navigation does not hide items by role. The Go guard enforces access. `requi
 
 ## Give a user a role
 
-The operator command `user` creates accounts and changes roles. It is the only way to change a role.
+The operator command `user` creates accounts and changes memberships. It is the only way to change a role.
 Run it from `api/`, or in the `api` container of a deployed app.
+
+| Action | What it does |
+| --- | --- |
+| `user create --email E --role R --password-stdin` | Creates an account and its personal tenant. `R` is the role in the personal tenant. |
+| `user set-role --email E --role R [--tenant ID]` | Changes the role of a membership. With no `--tenant`, the account must have one membership. |
+| `user add-member --email E --tenant ID --role R` | Adds the account to a tenant with a role. |
+| `user remove-member --email E --tenant ID` | Removes the account from a tenant. An account cannot leave its personal tenant. |
+| `user set-operator --email E [--off]` | Sets or clears the operator mark. See [Operators](#operators). |
+| `user list` | Prints one line for each membership. |
+| `user backfill` | Writes the resolved role into each empty role. |
+
+Each action that changes a row accepts `--reason TEXT`. With the audit module, the event records the reason.
+The kit refuses a change that leaves a tenant with members and no member with `admin_role`.
+
+This example makes two accounts. Then it adds `lin` to the personal tenant of `sam`, changes the role, and removes the membership again.
+The name of a personal tenant is the email of its account, so `awk` finds the tenant ID in the output of `user list`.
+
+<!-- doctest: requires-env DATABASE_URL -->
+```console
+$ spinup db migrate up
+...
+$ cd api
+$ printf 'docs password 1\n' | go run ./cmd/api user create --email lin@example.com --role manager --password-stdin
+created lin@example.com	manager
+$ printf 'docs password 1\n' | go run ./cmd/api user create --email sam@example.com --role manager --password-stdin
+created sam@example.com	manager
+$ go run ./cmd/api user list | awk -F '\t' '$1 == "sam@example.com" && $4 == "sam@example.com" { print $3 }' > sam.tenant
+$ go run ./cmd/api user add-member --email lin@example.com --tenant "$(cat sam.tenant)" --role staff
+...
+$ go run ./cmd/api user set-role --email lin@example.com --tenant "$(cat sam.tenant)" --role manager --reason 'runs the team'
+updated lin@example.com	manager
+$ go run ./cmd/api user remove-member --email lin@example.com --tenant "$(cat sam.tenant)"
+...
+$ go run ./cmd/api user remove-member --email sam@example.com --tenant "$(cat sam.tenant)"
+user remove-member: the account cannot leave its personal tenant.
+Try: remove the account from another tenant, or keep this membership.
+exit status 1
+[exit 1]
+```
+
+`user list` prints five columns, separated by tabs: the email, the operator mark (`operator` or `-`), the tenant ID, the tenant name, and the role.
+An account with no membership prints `-`, `-`, and `(none)` in the last three columns.
 
 <!-- doctest: skip -->
 ```console
-$ go run ./cmd/api user set-role --email bob@example.com --role staff
-updated bob@example.com	staff
+$ go run ./cmd/api user list
+lin@example.com	operator	1	lin@example.com	manager
+lin@example.com	operator	2	sam@example.com	staff
+sam@example.com	-	2	sam@example.com	manager
 ```
 
-The cookie holds only a session token, and the session stores only the user ID. The API reads the role from the database on each request.
+The cookie holds only a session token. The session stores the user ID and the active tenant, and the API reads the role of the membership from the database on each request.
 A role change applies to the next request, and the user does not sign in again.
-The command also has `user list` and `user backfill`. See [the user command](../reference/app-commands.md#user) for all actions and for the run on a server.
+When a membership ends, each session of the account in that tenant ends at its next request.
+See [the user command](../reference/app-commands.md#user) for the run on a server.
 
 {: .warning }
-Before you rename or remove a role, run `user set-role` for each account that holds it. `user list` marks these accounts as `(undeclared)`. If you add the name back later, the old rows get power again, maybe with a new meaning.
+Before you rename or remove a role, run `user set-role` for each membership that holds it. `user list` marks these roles as `(undeclared)`. If you add the name back later, the old rows get power again, maybe with a new meaning.
+
+## Operators
+
+An operator runs the app. The operator mark is a property of the account, not a role.
+The admin role is the highest role in a tenant. It does not open the routes under `/api/admin/`, such as the admin routes of the flags and API key modules.
+These routes need the operator mark. `RequireRole` ignores the mark, and an API key never acts as an operator.
+No route and no migration sets the mark. Only `user set-operator` sets it:
+
+<!-- doctest: requires-env DATABASE_URL -->
+```console
+$ go run ./cmd/api user set-operator --email lin@example.com --reason 'runs the app'
+operator on lin@example.com
+$ go run ./cmd/api user set-operator --email lin@example.com --off
+operator off lin@example.com
+```
+
+The mark applies to the next request. See [The operator mark](auth-security.md#the-operator-mark) for `RequireOperator` and its answers.
 
 ## Empty and undeclared roles
 
-Accounts from before the roles migration have an empty role.
-An empty role reads as `default_role`, and it never gives administrator rights.
-If `default_role` equals `admin_role`, an empty role matches no name.
-New accounts always store a named role.
+Memberships from before the tenants migration can have an empty role.
+In the personal tenant of the account, an empty role reads as `admin_role`. In another tenant, it reads as `default_role`.
+`user list` shows the resolved role with the mark `(default)`.
+New memberships always store a named role.
 
-Run `user backfill` once. It writes `default_role` into the empty rows, so a later change of `default_role` does not move old accounts.
+Run `user backfill` once. It writes the resolved role into the empty rows, so a later change of `default_role` does not move old memberships.
 A stored role that the app no longer declares keeps its text, and `HasRole` is false for every declared role.
 
 ## Add roles to an existing app
@@ -208,26 +271,26 @@ It does not change `spinup.toml`.
 
 5. Run `spinup doctor`. The check `roles-drift` warns while a line is missing.
 6. Run `spinup db migrate up` before you start the new binary. Without the role column, login fails with a 500. `spinup deploy` already migrates first.
-7. Give the first administrator the admin role. Then run `user backfill`:
+7. Give the first operator the operator mark. Then run `user backfill`:
 
 <!-- doctest: skip -->
 ```console
 $ cd api
-$ go run ./cmd/api user set-role --email ada@example.com --role manager
-updated ada@example.com	manager
+$ go run ./cmd/api user set-operator --email ada@example.com
+operator on ada@example.com
 $ go run ./cmd/api user backfill
 backfilled 12 accounts
 ```
 
-If `main.go` does not register the `user` command, use SQL for the first administrator. Replace `manager` with your `admin_role`:
+If `main.go` does not register the `user` command, use SQL for the first operator:
 
 ```sql
-UPDATE users SET role = 'manager' WHERE email = lower('ada@example.com');
+UPDATE users SET operator = true WHERE email = lower('ada@example.com');
 ```
 
 The migrator applies a pending migration with a lower version than the latest applied one.
 So `00005` applies in an app that already applied `00004` or higher.
-Until you run these steps, every existing account reads as `default_role`, and none is an administrator.
+Until you run these steps, no account is an operator.
 
 ## The roles-drift check
 
@@ -246,11 +309,13 @@ While the check warns, the app can run with a role set that differs from `spinup
 | `spinup g roles` fails with `admin_role "x" must be in roles` | The `[auth]` table breaks a rule. | Correct `spinup.toml` and run the command again. |
 | The API panics at startup in `RequireRole` | The call has no name, or a name that the app does not declare. | Use the constants from the `roles` package. |
 | The build fails after you remove a role | A handler still uses the constant of the role. | Fix each use. The compiler finds them for you. |
-| A user gets 403 on a page | The role of the user is not in the list. | Run `user set-role` for the account. |
+| A user gets 403 on a page | The role of the user in the active tenant is not in the list. | Run `user set-role` for the membership. |
+| A user with `admin_role` gets 403 on `/api/admin/` | The admin routes need the operator mark. | Run `user set-operator` for the account. |
 
 ## See also
 
 - [Accounts and sign-in](../auth.md) for the `user` command and registration modes
+- [Tenants and the operator mark](auth-security.md#tenants)
 - [Generate the role set](../commands/generate-roles.md) and the [flag reference](../site/commands/generate-roles.md)
 - [Sign-in security](auth-security.md)
 - [Audit trail](../audit.md) records `role_change` events
