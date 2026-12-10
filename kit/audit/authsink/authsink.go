@@ -101,9 +101,11 @@ func rowActor(ctx context.Context, e auth.Event) audit.Actor {
 	return audit.Actor{Kind: audit.KindSystem, Reason: reason, RequestID: httpx.RequestIDFrom(ctx)}
 }
 
-// recordEvent returns the explicit event of a sign-in, a sign-out, or a lockout.
+// recordEvent returns the explicit event of a sign-in, a sign-out, a lockout, a
+// tenant switch, or an invitation. The event has the tenant of e.User: the
+// active tenant of the session (ADR 0043 section 6.4).
 func recordEvent(ctx context.Context, e auth.Event) audit.Event {
-	ev := audit.Event{Action: actionPrefix + e.Name, Table: "users", RecordID: strconv.FormatInt(e.User.ID, 10)}
+	ev := audit.Event{Action: actionPrefix + e.Name, Table: "users", RecordID: strconv.FormatInt(e.User.ID, 10), TenantID: e.User.TenantID}
 	if e.Method != "" {
 		ev.Changes, _ = json.Marshal(map[string]string{"method": e.Method})
 	}

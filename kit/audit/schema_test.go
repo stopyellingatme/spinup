@@ -188,7 +188,8 @@ func wantNoAuditObjects(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
-// todoShape is the todo app: init, auth 00002, a todos resource, and the audit module.
+// todoShape is the todo app: init, auth 00002, a todos resource, and the audit module
+// (00006 and 00013).
 // 00007 attaches the todos triggers as spinup g audit does. 00008 is a data migration
 // that binds an actor on its first line (ADR 0025 decision 4.10). 00009 binds none.
 func todoShape(t *testing.T) fstest.MapFS {
@@ -213,6 +214,8 @@ INSERT INTO todos (user_id, title) VALUES (1, 'seed');
 DROP TABLE todos;
 `),
 		"00006_audit_events.sql": packFile(t, "audit", "00006_audit_events.sql"),
+		// The todo shape has no table tenants, so 00013 moves no old event.
+		"00013_audit_tenant.sql": packFile(t, "audit", "00013_audit_tenant.sql"),
 		"00007_audit_todos.sql": sqlFile(`-- +goose Up
 CREATE TRIGGER todos_audit AFTER INSERT OR UPDATE OR DELETE ON todos
     FOR EACH ROW EXECUTE FUNCTION audit_row_change('user_id', 'id', 'api_token');

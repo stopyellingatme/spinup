@@ -56,7 +56,7 @@ func schema(t *testing.T, withAudit bool) fstest.MapFS {
 	}
 	fsys["00001_init.sql"] = packFile(t, "api", "00001_init.sql")
 	if withAudit {
-		fsys["00013_notes.sql"] = &fstest.MapFile{Data: []byte(`-- +goose Up
+		fsys["00100_notes.sql"] = &fstest.MapFile{Data: []byte(`-- +goose Up
 CREATE TABLE notes (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id bigint NOT NULL REFERENCES users(id),
@@ -235,6 +235,15 @@ func TestAuthEvents(t *testing.T) {
 	if string(got[2].Changes) != `{"method": "password"}` {
 		t.Errorf("sign_in changes = %s", got[2].Changes)
 	}
+	// The user event has no tenant. The membership and the sign-in have the
+	// personal tenant of ana (ADR 0043 section 6.4).
+	var personal int64
+	if err := a.pool.QueryRow(ctx, `SELECT id FROM tenants WHERE personal_user_id = 1`).Scan(&personal); err != nil {
+		t.Fatal(err)
+	}
+	if got[0].TenantID != 0 || got[1].TenantID != personal || got[2].TenantID != personal {
+		t.Errorf("register tenants = %d %d %d, want 0 %d %d", got[0].TenantID, got[1].TenantID, got[2].TenantID, personal, personal)
+	}
 
 	// A handler with audit.InTx gets the signed-in actor from the middleware.
 	start := last(t, a.pool)
@@ -408,7 +417,7 @@ func TestSinkTenantEvents(t *testing.T) {
 			t.Fatalf("explicit event %s: %v", name, err)
 		}
 		got := eventsAfter(t, a.pool, start)
-		if len(got) != 1 || got[0].Action != "auth."+name || got[0].Table != "users" || got[0].RecordID != "1" {
+		if len(got) != 1 || got[0].Action != "auth."+name || got[0].Table != "users" || got[0].RecordID != "1" || got[0].TenantID != 2 {
 			t.Errorf("explicit event %s = %+v", name, got)
 		}
 	}

@@ -92,7 +92,8 @@ func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error 
 // Record writes an event that is not a row change, such as auth.sign_in. It
 // takes the actor from e.Actor, or from ActorFrom(ctx) when e.Actor.Kind is
 // empty, and passes it to audit_append. It reads no setting, so q can be a pool.
-// e.ID and e.OccurredAt are ignored: the database sets them.
+// e.ID and e.OccurredAt are ignored: the database sets them. A zero
+// e.TenantID writes an event with no tenant.
 func Record(ctx context.Context, q Execer, e Event) error {
 	if q == nil {
 		return errors.New("audit: Record needs a database pool or a transaction, but it got nil\nTry: pass the pool from db.Open")
@@ -109,20 +110,23 @@ func Record(ctx context.Context, q Execer, e Event) error {
 	if actor.Kind == "" {
 		actor, _ = ActorFrom(ctx)
 	}
-	var changes, owner, actorID any
+	var changes, owner, tenant, actorID any
 	if len(e.Changes) > 0 {
 		changes = string(e.Changes)
 	}
 	if e.OwnerID != 0 {
 		owner = e.OwnerID
 	}
+	if e.TenantID != 0 {
+		tenant = e.TenantID
+	}
 	if actor.ID != 0 {
 		actorID = actor.ID
 	}
 	_, err := q.Exec(ctx, `SELECT audit_append($1::text, $2::text, $3::text, $4::bigint, $5::jsonb, $6::text, $7::bigint,
-		$8::text, $9::text, $10::text, $11::text, $12::text)`,
+		$8::text, $9::text, $10::text, $11::text, $12::text, $13::bigint)`,
 		e.Action, e.Table, e.RecordID, owner, changes, actor.Kind, actorID,
-		actor.Email, actor.Role, actor.Source, actor.Reason, actor.RequestID)
+		actor.Email, actor.Role, actor.Source, actor.Reason, actor.RequestID, tenant)
 	return wrap("record the event "+e.Action, err, "check the event fields and the database connection, then retry")
 }
 
@@ -143,7 +147,7 @@ func List(ctx context.Context, q Querier, f Filter) ([]Event, error) {
 }
 
 // eventColumns are the columns that scanEvent reads, in order.
-const eventColumns = `id, occurred_at, action, table_name, record_id, owner_id, changes::text,
+const eventColumns = `id, occurred_at, action, table_name, record_id, owner_id, tenant_id, changes::text,
 	actor_kind, actor_id, actor_email, actor_role, source, reason, request_id`
 
 // list runs the query of f with limit, newest first. It does not check the
@@ -163,6 +167,9 @@ func list(ctx context.Context, q Querier, f Filter, limit int) ([]Event, error) 
 	}
 	if f.OwnerID != 0 {
 		add("owner_id = $%d", f.OwnerID)
+	}
+	if f.TenantID != 0 {
+		add("tenant_id = $%d", f.TenantID)
 	}
 	if f.ActorEmail != "" {
 		add("actor_email = $%d", f.ActorEmail)
@@ -199,10 +206,10 @@ func list(ctx context.Context, q Querier, f Filter, limit int) ([]Event, error) 
 // scanEvent reads one row of eventColumns.
 func scanEvent(row pgx.CollectableRow) (Event, error) {
 	var e Event
-	var owner, actorID *int64
+	var owner, tenant, actorID *int64
 	var email, role, reason, requestID *string
 	var changes string
-	err := row.Scan(&e.ID, &e.OccurredAt, &e.Action, &e.Table, &e.RecordID, &owner, &changes,
+	err := row.Scan(&e.ID, &e.OccurredAt, &e.Action, &e.Table, &e.RecordID, &owner, &tenant, &changes,
 		&e.Actor.Kind, &actorID, &email, &role, &e.Actor.Source, &reason, &requestID)
 	if err != nil {
 		return Event{}, err
@@ -210,6 +217,7 @@ func scanEvent(row pgx.CollectableRow) (Event, error) {
 	e.OccurredAt = e.OccurredAt.UTC()
 	e.Changes = json.RawMessage(changes)
 	e.OwnerID = deref(owner)
+	e.TenantID = deref(tenant)
 	e.Actor.ID = deref(actorID)
 	e.Actor.Email = deref(email)
 	e.Actor.Role = deref(role)
