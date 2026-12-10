@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,32 @@ var errExportTooLarge = errors.New("the compressed archive exceeds the limit")
 type exportLimit struct {
 	dst       io.Writer
 	size, max int64
+}
+
+// reconcileExports releases exports whose jobs cannot make another attempt.
+func (s *Service) reconcileExports(ctx context.Context, tenantID int64) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE public.tenant_exports e SET state='failed',error='failed',size=NULL,sha256=NULL,ready_at=NULL
+WHERE e.tenant_id=$1 AND e.state IN ('queued','running')
+AND NOT EXISTS (SELECT 1 FROM river_job j WHERE j.kind='tenants.export' AND j.args->>'tenant_id'=$1::text AND j.args->>'export_id'=e.id::text AND j.state NOT IN ('discarded','cancelled','completed'))
+AND pg_try_advisory_xact_lock(hashtextextended('tenants.export:' || e.id::text,0)) RETURNING e.id`, tenantID)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, err := tx.Exec(ctx, `DELETE FROM public.tenant_export_parts WHERE export_id=$1`, id); err != nil {
+				return err
+			}
+			if err := s.event(ctx, tx, tenantID, "tenant.export_failed", map[string]any{"export_id": id, "error": "failed"}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (w *exportLimit) Write(p []byte) (int, error) {
@@ -128,7 +155,10 @@ func (s *Service) exportTx(ctx context.Context, conn *pgxpool.Conn, fn func(pgx.
 }
 
 func (s *Service) buildExport(ctx context.Context, conn *pgxpool.Conn, tenantID, exportID int64, at time.Time) error {
-	f, err := os.CreateTemp("", "tenant-archive-*")
+	if err := s.pruneExportTemps(ctx); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp("", exportTempPattern())
 	if err != nil {
 		return err
 	}
@@ -167,16 +197,16 @@ func (s *Service) buildExport(ctx context.Context, conn *pgxpool.Conn, tenantID,
 }
 
 func (s *Service) writeExportFile(ctx context.Context, id int64, path, reason string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("tenants: cannot create the archive because the path exists or is not readable\nTry: use a new path in a writable directory")
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), exportTempPattern())
 	if err != nil {
 		return errors.New("tenants: cannot create the archive because the path exists or is not writable\nTry: use a new path in a writable directory")
 	}
-	complete := false
 	defer func() {
 		_ = f.Close()
-		if !complete {
-			_ = os.Remove(path)
-		}
+		_ = os.Remove(f.Name())
 	}()
 	if err := s.inTx(ctx, func(tx pgx.Tx) error {
 		return s.event(ctx, tx, id, "tenant.export_requested", map[string]any{"reason": reason})
@@ -194,6 +224,16 @@ func (s *Service) writeExportFile(ctx context.Context, id int64, path, reason st
 	if err := f.Close(); err != nil {
 		return errors.New("tenants: cannot close the archive because the file write failed\nTry: check the output destination")
 	}
+	// A hard link publishes the complete file atomically and refuses an existing path.
+	if err := os.Link(f.Name(), path); err != nil {
+		return errors.New("tenants: cannot publish the archive because the path exists or the directory does not support file links\nTry: use a new path in a writable directory that supports file links")
+	}
+	complete := false
+	defer func() {
+		if !complete {
+			_ = os.Remove(path)
+		}
+	}()
 	if err := s.inTx(ctx, func(tx pgx.Tx) error {
 		return s.event(ctx, tx, id, "tenant.export_ready", map[string]any{"reason": reason, "size": count.size, "sha256": fmt.Sprintf("%x", hash.Sum(nil))})
 	}); err != nil {

@@ -176,7 +176,19 @@ func TestExportTablePolicy(t *testing.T) {
 	if err := s.writeArchive(t.Context(), f.TenantA, clockStart, &buf); err != nil {
 		t.Fatal(err)
 	}
-	names, _ := unpack(t, buf.Bytes())
+	names, files := unpack(t, buf.Bytes())
+	var manifest exportManifest
+	if err := json.Unmarshal(files["manifest.json"], &manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range exported {
+		if !slices.Contains(names, "tables/"+table+".jsonl") {
+			t.Errorf("missing archive table: %s", table)
+		}
+		if !slices.ContainsFunc(manifest.Tables, func(item exportTable) bool { return item.Name == table }) {
+			t.Errorf("missing manifest table: %s", table)
+		}
+	}
 	for _, name := range names {
 		table := strings.TrimSuffix(strings.TrimPrefix(name, "tables/"), ".jsonl")
 		if excludedExportTable(table) {

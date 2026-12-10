@@ -7,18 +7,93 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
 var exportColumnPattern = regexp.MustCompile(`(?i)(password|passwd|secret|token|api_?key|hash|credential|digest|cipher|sealed|verifier)`)
+
+const exportTempPrefix = "tenant-export-"
+
+func exportTempPattern() string {
+	return fmt.Sprintf("%s%d-*", exportTempPrefix, os.Getpid())
+}
+
+// pruneExportTemps removes old copies only after their process has ended.
+func (s *Service) pruneExportTemps(ctx context.Context) error {
+	for {
+		n, err := s.pruneExportArtifacts(ctx, time.Time{}, 1000)
+		if err != nil || n < 1000 {
+			return err
+		}
+	}
+}
+
+// pruneExportArtifacts supplies bounded batches for retention.
+func (s *Service) pruneExportArtifacts(ctx context.Context, _ time.Time, limit int) (int, error) {
+	entries, err := os.ReadDir(os.TempDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	cut := s.now().Add(-(ExportArgs{}).Timeout())
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return count, err
+		}
+		if count >= limit {
+			break
+		}
+		owner, ok := strings.CutPrefix(entry.Name(), exportTempPrefix)
+		if !ok || (!entry.IsDir() && !entry.Type().IsRegular()) {
+			continue
+		}
+		owner, _, ok = strings.Cut(owner, "-")
+		pid, err := strconv.Atoi(owner)
+		if !ok || err != nil || pid <= 0 || pid == os.Getpid() {
+			continue
+		}
+		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return count, err
+		}
+		if !info.ModTime().Before(cut) {
+			continue
+		}
+		process, err := os.FindProcess(pid)
+		if err != nil {
+			continue
+		}
+		err = process.Signal(syscall.Signal(0))
+		_ = process.Release()
+		if !errors.Is(err, syscall.ESRCH) && !errors.Is(err, os.ErrProcessDone) {
+			// An active or inaccessible process can still need the data.
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(os.TempDir(), entry.Name())); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
 
 // ExcludeTable omits an app table from each export.
 func ExcludeTable(name string) Option {
@@ -81,6 +156,9 @@ func (s *Service) writeArchive(ctx context.Context, id int64, at time.Time, dst 
 }
 
 func (s *Service) writeArchiveWith(ctx context.Context, db exportBeginner, id int64, at time.Time, dst io.Writer) error {
+	if err := s.pruneExportTemps(ctx); err != nil {
+		return err
+	}
 	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return err
@@ -89,7 +167,7 @@ func (s *Service) writeArchiveWith(ctx context.Context, db exportBeginner, id in
 	if _, err := tx.Exec(ctx, `SET LOCAL TIME ZONE 'UTC'`); err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "tenant-export-*")
+	dir, err := os.MkdirTemp("", exportTempPattern())
 	if err != nil {
 		return err
 	}
