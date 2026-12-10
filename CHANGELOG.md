@@ -8,6 +8,21 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+Apps move to tenants (ADR 0043). Every app with the `auth` module keys its data on `tenant_id`. A user can be a member of many tenants, and each session has one active tenant.
+
+- Each existing user becomes the admin of a personal tenant. A resource with `--role <admin role>` is open to each user for the rows of the own tenant.
+- The pages under `/admin/` answer 403 until you name an operator with the app command `user set-operator`.
+- The deploy of this release needs a maintenance stop. The kit migrations 00012 to 00018 change the primary key of four kit tables and add `tenant_id` to each app table.
+- Before the upgrade, run `spinup g tenancy`, check the scope of each table in `spinup.resources.toml`, set `confirmed = true`, and commit the file. Then run `spinup upgrade`. The codemods `0009_tenancy` and `0010_tenancy_report` move the generated files and print one `Manual step:` line for each thing that they cannot do.
+- The upgrade writes the OpenAPI output, the sqlc output, and the TypeScript client again, before `go fix` and after the lock commit.
+- An app with edited resource files gets a build failure or a doctor failure in the upgrade worktree, never a query without a tenant.
+- The new doctor checks `tenant-filter` and `tenant-schema` fail on a query with no tenant predicate and on a tenant table with no tenant key. They fail closed: a statement form that the check cannot read is a finding. `spinup doctor --quick` and the checks before `spinup dev` do not run them.
+- The new module `teams` turns on the team pages, the invitations, and the tenant switcher (`spinup module add teams`). The member routes and the invitation routes are in each app with `auth`.
+- API keys, plans, quotas, feature flag rules, billing, live feeds, and the audit trail belong to the tenant. An API key request has no email. The app commands changed: `apikeys list|usage --tenant ID`, `apikeys plan PLAN --tenant ID`, `flags tenant KEY --tenant ID`, `flags set --operators`, and `user list` prints one line for each membership.
+- `billing.WithRoles` and `apikeys.SetPlanForUser` are gone. The membership role is the role, and no kit code reads `users.role`. `users.role` and five kit columns stay unused for one release.
+- The next app migration number moves by seven. Each tenant query has one more predicate, and each tenant table has one more index.
+- See [Move to tenants](docs/upgrade/tenancy.md).
+
 Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and bun is the only JavaScript tool. spinup needs no Node binary at run time, build time, dev time, test time, or in CI. This is a hard cut with no flag alias.
 
 - The flags `--frontend-mode` and `--package-manager` of `spinup new` and `spinup module add` are gone. A call that uses one fails with a `Try:` line that names `docs/upgrade/remove-node.md`.
