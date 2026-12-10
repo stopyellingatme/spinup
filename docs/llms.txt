@@ -28,7 +28,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 
 - [The web app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web.md): `spinup new` creates a SvelteKit 3 app in `web/`, unless you pass `--api-only`.
 - [Accounts and sign-in](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/auth.md): The `auth` module adds user accounts to your app.
-- [Roles](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/roles.md): Each user has one role, such as `manager` or `staff`.
+- [Roles](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/roles.md): A role is a property of a membership.
 - [Sign-in security](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/auth-security.md): The `auth` module is safe by default.
 - [Sign in with an identity provider](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/oidc.md): OpenID Connect (OIDC) lets users sign in with Google, Keycloak, or another provider.
 - [Mail](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/mail.md): The `mail` module sends email from your app.

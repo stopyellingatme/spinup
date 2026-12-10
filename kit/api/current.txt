@@ -132,6 +132,8 @@ kit/auth field Event.User User
 kit/auth field Limit.Burst int
 kit/auth field Limit.Every time.Duration
 kit/auth field Limit.Off bool
+kit/auth field Membership.Role string
+kit/auth field Membership.embed Tenant
 kit/auth field RateLimits.Clients int
 kit/auth field RateLimits.Login Limit
 kit/auth field RateLimits.OIDCCallback Limit
@@ -142,6 +144,9 @@ kit/auth field ResetData.URL string
 kit/auth field Roles.Admin string
 kit/auth field Roles.Default string
 kit/auth field Roles.Names []string
+kit/auth field Tenant.ID int64
+kit/auth field Tenant.Name string
+kit/auth field Tenant.Personal bool
 kit/auth field User.Email string
 kit/auth field User.ID int64
 kit/auth field User.Operator bool
@@ -181,17 +186,22 @@ kit/auth method Roles.Rank(string) int
 kit/auth method Roles.Valid(string) bool
 kit/auth method Roles.Validate() error
 kit/auth method User.HasRole(...string) bool
+kit/auth ptrmethod Auth.AddMember(context.Context, int64, string, string) error
 kit/auth ptrmethod Auth.BackfillRoles(context.Context) (int64, error)
 kit/auth ptrmethod Auth.Close(context.Context) error
 kit/auth ptrmethod Auth.CreateUser(context.Context, string, string, string) (User, error)
 kit/auth ptrmethod Auth.ListUsers(context.Context) ([]User, error)
+kit/auth ptrmethod Auth.Memberships(context.Context, int64) ([]Membership, error)
 kit/auth ptrmethod Auth.Middleware() httpx.Middleware
+kit/auth ptrmethod Auth.RemoveMember(context.Context, int64, string) error
 kit/auth ptrmethod Auth.RequireOperator(http.Handler) http.Handler
 kit/auth ptrmethod Auth.RequireRole(...string) func(http.Handler) http.Handler
 kit/auth ptrmethod Auth.RequireUser(http.Handler) http.Handler
 kit/auth ptrmethod Auth.ResetRoutes(*http.ServeMux, ...ResetOption) error
 kit/auth ptrmethod Auth.Roles() Roles
 kit/auth ptrmethod Auth.Routes(*http.ServeMux)
+kit/auth ptrmethod Auth.SetMemberRole(context.Context, int64, string, string) error
+kit/auth ptrmethod Auth.SetOperator(context.Context, string, bool) error
 kit/auth ptrmethod Auth.SetRole(context.Context, string, string) error
 kit/auth type Auth struct
 kit/auth type Bearer interface
@@ -199,16 +209,21 @@ kit/auth type Event struct
 kit/auth type EventSink func(ctx context.Context, q Execer, e Event) error
 kit/auth type Execer interface
 kit/auth type Limit struct
+kit/auth type Membership struct
 kit/auth type Option func(*options)
 kit/auth type RateLimits struct
 kit/auth type RegistrationMode string
 kit/auth type ResetData struct
 kit/auth type ResetOption func(*resetOptions)
 kit/auth type Roles struct
+kit/auth type Tenant struct
 kit/auth type User struct
+kit/auth var ErrAlreadyMember error
 kit/auth var ErrBearerInvalid = errors.New("auth: invalid bearer token")
 kit/auth var ErrLastAdmin error
 kit/auth var ErrManyMemberships error
+kit/auth var ErrNotMember error
+kit/auth var ErrPersonalMember error
 kit/auth var ErrUnknownRole error
 kit/auth var ErrUserNotFound error
 kit/auth/authtest field Fixture.AdminA auth.User
