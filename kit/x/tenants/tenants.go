@@ -59,6 +59,8 @@ type Service struct {
 	jobs           *jobs.Client
 	failures       metric.Int64Counter
 	exportFile     func(context.Context, int64, string, string) error
+	exportTables   map[string]bool
+	exportColumns  map[string][]string
 }
 
 // New creates a service that uses pool.
@@ -85,5 +87,6 @@ func New(pool *pgxpool.Pool, opts ...Option) (*Service, error) {
 	if err != nil {
 		return nil, errors.New("tenants: cannot create the failure counter\nTry: check the telemetry configuration")
 	}
+	s.exportFile = s.writeExportFile
 	return s, nil
 }

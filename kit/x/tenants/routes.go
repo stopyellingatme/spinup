@@ -16,6 +16,9 @@ import (
 // Routes registers the tenant routes. Mount them inside auth middleware.
 func (s *Service) Routes(a *auth.Auth) func(*http.ServeMux) {
 	return func(m *http.ServeMux) {
+		for _, route := range []string{"POST /api/tenant/exports", "GET /api/tenant/exports", "GET /api/tenant/exports/{id}/download"} {
+			m.Handle(route, sessionOnly(auth.RefuseInEntry(a.RequireRole(a.Roles().Admin)(http.HandlerFunc(s.exportRoute)))))
+		}
 		for _, method := range []string{http.MethodPost, http.MethodDelete} {
 			m.Handle(method+" /api/tenant/delete", sessionOnly(auth.RefuseInEntry(a.RequireRole(a.Roles().Admin)(http.HandlerFunc(s.deleteRoute)))))
 		}
@@ -28,7 +31,7 @@ func sessionOnly(h http.Handler) http.Handler {
 		_, key := apikeys.KeyFrom(r.Context())
 		scheme, _, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		if key || strings.EqualFold(scheme, "Bearer") {
-			problem(w, r, http.StatusForbidden, "An API key cannot manage tenant removal.\nTry: sign in with a browser session.")
+			problem(w, r, http.StatusForbidden, "An API key cannot manage tenant data.\nTry: sign in with a browser session.")
 			return
 		}
 		h.ServeHTTP(w, r)

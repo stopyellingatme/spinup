@@ -95,7 +95,6 @@ func (s *Service) runCommand(ctx context.Context, args []string, out io.Writer) 
 	case "replay-deletions":
 		return s.Replay(ctx, path, out)
 	case "export":
-		// M9c-7 supplies the archive implementation in this package.
 		if s.exportFile == nil {
 			return errors.New("tenants: cannot export because the archive writer is unavailable\nTry: install the tenant export implementation")
 		}
