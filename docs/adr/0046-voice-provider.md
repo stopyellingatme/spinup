@@ -1,6 +1,6 @@
 # ADR 0046: The voice provider interface, the first adapter, and fakes in dev
 
-Status: proposed (lane ARCH2, 2026-12-10). The owner accepts it before a lane builds from it.
+Status: proposed (lane ARCH2, 2026-12-10). Revised on 2026-12-10 after the review of the main loop (ten findings, all accepted). The lanes build from it, and the owner reviews it after.
 Date: 2026-12-10
 Extends: ADR 0044 (signed webhooks), ADR 0045 (the outbound HTTP client)
 Related: ADR 0032 section 5 (the fake `stripefake`, the pattern for each vendor fake)
@@ -72,8 +72,27 @@ type AgentSpec struct {
 	Voice string
 	// EventsURL is the address that gets the events of the agent. Required.
 	EventsURL string
-	// RetentionDays is the number of days that the vendor keeps the data of a call. Zero means the default of the vendor.
-	RetentionDays int
+	// Storage states what the vendor keeps of each call, and for how long. Required (2.7).
+	Storage Storage
+}
+
+// StorageMode states what a vendor keeps of a call.
+type StorageMode string
+
+const (
+	// StoreMetadata: the vendor keeps only the basic facts of a call. It keeps no transcript, no recording, and no log.
+	StoreMetadata StorageMode = "metadata"
+	// StoreContent: the vendor keeps the transcript, the recording, and the logs of a call.
+	StoreContent StorageMode = "content"
+)
+
+// Storage is the storage policy of an agent at the vendor.
+type Storage struct {
+	// Mode is required. The zero value is refused.
+	Mode StorageMode
+	// Days is the number of days after which the vendor deletes what it kept of a call. Required: 1 or more.
+	// Zero is refused. The field has no value that means "for ever".
+	Days int
 }
 
 // AgentRef names one agent at the vendor. The app stores it and passes it back.
@@ -136,7 +155,7 @@ var ErrNotConfigured = errors.New("voice: the adapter has no API key")
 
 2.3 `Greeting` is required. Reason: what a vendor does with no first sentence is not verified, and an app with a legal notice at the start of a call always sets one.
 
-2.4 `Call` has no field for the audio of a call. Reason: the first app keeps no audio. An app that never asks for a recording needs no rule to delete one.
+2.4 `Call` has no field for the audio of a call. Reason: the first app keeps no audio. The missing field does not stop the vendor: a vendor can record a call and keep the recording by its own default. The storage policy of 2.7 controls what the vendor keeps.
 
 2.5 `Call` has no cost field. Reason: which event holds the cost is not verified, and no user needs it yet. The raw payload stays in the event store for the retention time, so a later field can be read from stored events.
 
@@ -155,6 +174,10 @@ func Binding(p Provider, resolve ResolveAgent, handle HandleCall) webhooks.Bindi
 ```
 
 An event with another name gets the status `ignored` (ADR 0044 section 4.5). An event with no agent ID is unresolved.
+
+2.7 The storage policy. `AgentSpec.Storage` is required: a mode and a number of days. Each adapter sends the policy with each call that makes an agent and with each call that changes one. It refuses a value that its vendor cannot hold. Reason: a vendor has its own default, and a field that the adapter leaves out gets that default. The default of the first vendor is to keep each transcript, each recording, and each log, with no end (3.13).
+
+Zero days is an error. No value of the neutral interface means "for ever". An app that wants the longest time writes the largest number that its adapter accepts. Reason: a number that someone forgot must never become storage with no end for the calls of a third party.
 
 ### 3. The Retell adapter
 
@@ -202,18 +225,18 @@ Outside dev the adapter does not read `SPINUP_DEV_FAKES`. Reason: a fake must ne
 
 | Method of the interface | Vendor calls |
 |---|---|
-| `PutAgent`, zero ref | `POST /create-retell-llm` with `general_prompt` (the instructions) and `begin_message` (the greeting). Then `POST /create-agent` with `response_engine` (the type `retell-llm` and the `llm_id`), `voice_id`, `agent_name`, `webhook_url`, `webhook_events`, and `data_storage_retention_days` when the spec gives a value. |
+| `PutAgent`, zero ref | `POST /create-retell-llm` with `general_prompt` (the instructions) and `begin_message` (the greeting). Then `POST /create-agent` with `response_engine` (the type `retell-llm` and the `llm_id`), `voice_id`, `agent_name`, `webhook_url`, `webhook_events`, `data_storage_setting`, and `data_storage_retention_days` (3.13). |
 | `PutAgent`, ref with the part `llm` and no ID | `PATCH /update-retell-llm/{llm_id}`, then `POST /create-agent`. |
-| `PutAgent`, full ref | `PATCH /update-retell-llm/{llm_id}`, then `PATCH /update-agent/{agent_id}` with the same agent fields. |
+| `PutAgent`, full ref | `PATCH /update-retell-llm/{llm_id}`, then `PATCH /update-agent/{agent_id}` with the same agent fields, the two storage fields included. |
 | `BindNumber` | `PATCH /update-phone-number/{number}` with `inbound_agents` as one entry: the agent ID and the weight 1. |
 
 The ref holds `ID` (the `agent_id`) and `Parts["llm"]` (the `llm_id`).
 
 3.5 `webhook_events` is always the list `call_started`, `call_ended`, `call_analyzed`. Reason: the app then does not depend on the default list of the vendor.
 
-3.6 `RetentionDays` outside 0 and the range 1 to 730 is refused before a call. An empty voice with no `RETELL_VOICE_ID` is refused before a call. Each error ends with a `Try:` line.
+3.6 A spec with no storage mode, with a mode that is not one of the two names, or with `Storage.Days` outside 1 to 730 is refused before a call. An empty voice with no `RETELL_VOICE_ID` is refused before a call. Each error ends with a `Try:` line.
 
-3.7 A new try. The adapter repeats no call by itself. Reason: the vendor documents no idempotency value (not verified), so a repeat of a create call could make a second object. After a failure the caller stores the ref that came back and calls `PutAgent` again. A create call whose answer was lost can leave one object with no owner at the vendor. The docs page states this limit.
+3.7 A new try. The adapter repeats no call by itself. It sends no idempotency header, so the standard transport also sends no write a second time (ADR 0045 section 2.7). Reason: the vendor documents no idempotency value (not verified), so a repeat of a create call could make a second object. After a failure the caller stores the ref that came back and calls `PutAgent` again. A create call whose answer was lost can leave one object with no owner at the vendor. The docs page states this limit.
 
 3.8 A 404 answer of an update call or of the number call returns an error that wraps `voice.ErrNotFound`. The app then puts the agent with a zero ref. Reason: the fake in dev forgets its objects at each start (section 5), and a real agent can be deleted in the dashboard of the vendor.
 
@@ -239,6 +262,18 @@ The ref holds `ID` (the `agent_id`) and `Parts["llm"]` (the `llm_id`).
 | `Call.Transcript` | `call.transcript` |
 | `Call.Summary` | `call.call_analysis.call_summary` |
 
+3.13 The storage policy at this vendor. The adapter sends both fields with each `create-agent` call and with each `update-agent` call. It never leaves one out.
+
+| Neutral value | Field of the vendor |
+|---|---|
+| `StoreMetadata` | `data_storage_setting` is `basic_attributes_only` |
+| `StoreContent` | `data_storage_setting` is `everything` |
+| `Storage.Days` | `data_storage_retention_days`. The vendor accepts 1 to 730. |
+
+The defaults of the vendor, from the pages `api-references/create-agent` and `api-references/update-agent`, read on 2026-12-10: with no `data_storage_setting` the value `everything` applies, and the vendor stores the transcripts, the recordings, and the logs. With no `data_storage_retention_days` the vendor keeps the data for ever, with no automatic delete. The vendor has a third mode, `everything_except_pii`. The adapter does not send it.
+
+Not verified: if an event of an agent with `basic_attributes_only` still holds the transcript and the summary. The real-vendor smoke of the app must prove it before the app uses `StoreMetadata` and also reads a transcript from the events.
+
 ### 4. The environment variables
 
 | Name | Secret | Default | Meaning |
@@ -250,7 +285,7 @@ The ref holds `ID` (the `agent_id`) and `Parts["llm"]` (the `llm_id`).
 | `SPINUP_DEV_FAKES_ADDR` | no | none | The listen address of the process `fakes`. `spinup dev` sets it. |
 
 The key goes through `spinup secrets` on a VM and through `.env` in dev. Until a later ADR gives the deploy a way to pass a plain variable, a production value of `RETELL_VOICE_ID` goes into a file of the secrets directory.
-The number of days that the vendor keeps call data is a field of the spec. An app that wants a variable for it defines its own.
+The storage policy is a field of the spec (2.7). An app that wants a variable for it defines its own.
 
 ### 5. Fakes in dev
 
@@ -322,12 +357,16 @@ func (f *Fake) Transport() http.RoundTripper
 func (f *Fake) Requests() []Request
 // FailNext makes the next request on path answer with status.
 func (f *Fake) FailNext(path string, status int)
-// Agent returns the stored agent with its prompt, greeting, voice, events URL, event list, and retention days.
+// Agent returns the stored agent with its prompt, greeting, voice, events URL, event list, storage setting, and retention days.
+// A retention of 0 means that the vendor would keep the data for ever.
 func (f *Fake) Agent(id string) (Agent, bool)
 // AddNumber makes a phone number that BindNumber can use.
 func (f *Fake) AddNumber(number string)
 // Number returns the agent ID that the number is bound to.
 func (f *Fake) Number(number string) (agentID string, ok bool)
+// CheckStorage returns an error that names the first create or update call of an agent
+// with no data_storage_setting or no data_storage_retention_days. It returns nil when each call had both.
+func (f *Fake) CheckStorage() error
 // Publish marks the current version of an agent as published.
 func (f *Fake) Publish(agentID string) error
 // Call runs one synthetic call: it sends call_started, call_ended, and call_analyzed to the events URL of the agent.
@@ -352,25 +391,28 @@ type CallInput struct {
 
 6.3 The control routes, for dev. `POST /_fake/numbers` with `{"number": "..."}` calls `AddNumber`. `POST /_fake/calls` with the fields of `CallInput` calls `Call` and answers with the call ID. Reason: an owner with no vendor account can make a call appear in the app with one request.
 
-6.4 The provenance. The fake exports the list, and the test `TestProvenance` fails for an entry with no page, no date, or an unknown status, and for a route of the fake that no entry names.
+6.4 The provenance. The fake exports the list. The test `TestProvenance` fails for an entry with no date or with an unknown status, for a `verified` or `partly` entry with no page, for an `assumed` or `control` entry with no reason, and for a route of the fake that no entry names. The control routes of 6.3 are routes of the fake.
 
 ```go
 // Fact is one behavior of the fake and its source.
 type Fact struct {
 	ID       string // "F1"
 	Behavior string
+	// URL is the page. It can be empty for the status "assumed" and is empty for "control".
 	URL      string
-	Date     string // the day the page was read, for example 2026-12-10
-	Status   string // "verified", "partly", or "assumed"
+	// Reason says why the fake behaves so. Required for "assumed" and "control".
+	Reason   string
+	Date     string // the day the page was read or the choice was made, for example 2026-12-10
+	Status   string // "verified", "partly", "assumed", or "control"
 }
 
 // Provenance lists each behavior of the fake.
 var Provenance []Fact
 ```
 
-`verified` means that the page states the behavior. `partly` means that the page states a part, and the entry says which part is a guess. `assumed` means that no page states it, and the fake picks the simple behavior.
+`verified` means that the page states the behavior. `partly` means that the page states a part, and the entry says which part is a guess. `assumed` means that no page states it, and the fake picks the simple behavior. Such an entry can have no page, and it states its reason. `control` means a route of the fake itself, which the vendor does not have.
 
-6.5 The entries. Each page is under `https://docs.retellai.com/`, and each one was read on 2026-12-10.
+6.5 The entries. Each page is under `https://docs.retellai.com/`, and each one was read on 2026-12-10. That day is also the date of each entry with no page.
 
 | ID | Behavior of the fake | Page | Status |
 |---|---|---|---|
@@ -378,11 +420,11 @@ var Provenance []Fact
 | F2 | A call with no key or a wrong key answers 401. | `api-references/create-agent` | partly: the body of the answer is a guess |
 | F3 | `POST /create-retell-llm` accepts `general_prompt` and `begin_message`, and answers 201 with `llm_id`. | `api-references/create-retell-llm` | verified |
 | F4 | `PATCH /update-retell-llm/{llm_id}` answers 200. | `api-references/create-retell-llm` and the update page beside it | verified |
-| F5 | `POST /create-agent` needs `response_engine` and `voice_id`. It accepts `agent_name`, `webhook_url`, `webhook_events`, and `data_storage_retention_days` from 1 to 730. It answers 201 with `agent_id`, `version`, and `is_published`. | `api-references/create-agent` | verified |
-| F6 | A create call with a required field missing answers 400. | `api-references/create-agent` | assumed: the status is a guess |
-| F7 | `PATCH /update-agent/{agent_id}` answers 200 with the agent. | `api-references/update-agent` | verified |
+| F5 | `POST /create-agent` needs `response_engine` and `voice_id`. It accepts `agent_name`, `webhook_url`, `webhook_events`, `data_storage_setting` (`everything`, `everything_except_pii`, or `basic_attributes_only`), and `data_storage_retention_days` from 1 to 730. It answers 201 with `agent_id`, `version`, and `is_published`. | `api-references/create-agent` | verified |
+| F6 | A create call with a required field missing answers 400. | `api-references/create-agent` | assumed: the page does not state the status. Reason: 400 is the usual status for a missing field. |
+| F7 | `PATCH /update-agent/{agent_id}` accepts the agent fields of F5, the two storage fields included, and answers 200 with the agent. | `api-references/update-agent` | verified |
 | F8 | An update of a published version is refused. The fake answers 400. | `api-references/update-agent` | partly: the page states the rule, and the status is a guess |
-| F9 | An update call or a number call for an unknown ID answers 404. | none | assumed |
+| F9 | An update call or a number call for an unknown ID answers 404. | none | assumed. Reason: 404 is the usual status for an unknown ID, and the adapter maps it to `voice.ErrNotFound` (3.8). |
 | F10 | `PATCH /update-phone-number/{phone_number}` accepts `inbound_agents`, a list of entries with `agent_id` and `weight`. The weights must add up to 1. It answers 200. | `api-references/update-phone-number` | verified |
 | F11 | An event is a POST with a JSON body that has `event` and `call`. | `features/webhook` | verified |
 | F12 | The default events of an agent are `call_started`, `call_ended`, and `call_analyzed`. | `features/webhook` and `api-references/create-agent` | verified |
@@ -390,9 +432,13 @@ var Provenance []Fact
 | F14 | `call_started` holds no end time and no transcript. `call_ended` holds the transcript. `call_analyzed` also holds the summary. | `features/webhook` | partly: the page does not list the fields of each event |
 | F15 | The header `X-Retell-Signature` has the form `v=<milliseconds>,d=<hex>`: HMAC-SHA256 with the API key over the body followed by the timestamp. A receiver accepts a window of 5 minutes. | `features/secure-webhook` | verified |
 | F16 | The sender waits 10 seconds for an answer, and each 2xx status is a success. After a failure it sends the event again, up to 3 times. | `features/webhook` | verified. The wait between two tries is a guess: the fake does not wait. |
-| F17 | The base address of the API is `https://api.retellai.com`. | `api-references/create-agent` | partly: the lane reads the page again before it writes the constant |
+| F17 | The base address of the API is `https://api.retellai.com`. | `api-references/update-agent` | verified: the page names it the production server |
+| F18 | An agent call with no `data_storage_setting` stores `everything`. An agent call with no `data_storage_retention_days` stores no end of the retention. | `api-references/create-agent`, `api-references/update-agent` | verified |
+| F19 | A storage setting outside the three names, or a number of days outside 1 to 730, answers 400. | `api-references/create-agent` | partly: the page states the values, and the status is a guess |
+| F20 | `POST /_fake/numbers` makes a phone number. | none | control. Reason: an owner with no vendor account needs a number in dev. The vendor sells a number in its dashboard. |
+| F21 | `POST /_fake/calls` runs one synthetic call and sends its events. | none | control. Reason: an owner with no vendor account needs a call in dev. At the vendor a person makes the call. |
 
-6.6 Not verified, and so not in the fake: the signature of a function call during a call, the full field list of `call_analyzed`, the size of an event with a long transcript, an idempotency value for a create call, the behavior of an empty first sentence, the list of voice names, and which version of an agent takes an inbound call.
+6.6 Not verified, and so not in the fake: the signature of a function call during a call, the full field list of `call_analyzed`, the size of an event with a long transcript, an idempotency value for a create call, the behavior of an empty first sentence, the list of voice names, which version of an agent takes an inbound call, and if an event of an agent with `basic_attributes_only` holds the transcript and the summary (3.13).
 
 6.7 The body limit of the source is the limit of the webhooks module, 1 MiB by default. Reason: the size of an event with a long transcript is not verified. An owner raises `WEBHOOKS_MAX_BODY` when a real event is refused with 413. The access log shows that status.
 
@@ -402,12 +448,15 @@ var Provenance []Fact
 
 7.2 The flow test of the three packages together needs PostgreSQL. It builds a webhooks module with `voice.Binding`, lets the fake send the three events of one call, runs the jobs with `webhookstest.Run`, and checks that the handler saw each event once with the tenant of the agent. A second copy of each event changes nothing. An event with a wrong signature gets 400.
 
-7.3 The page new: `docs/build/voice.md` covers the interface, the adapter with its variables, the binding helper, a test with the fake, the limits of section 3, and the list of 6.6. The page new: `docs/build/vendor-fakes.md` covers the `_API_BASE` rule, the program `api/cmd/fakes/main.go`, the process `fakes` of `spinup dev`, and the control routes. `docs/commands/dev.md` names the new process.
+7.3 The page new: `docs/build/voice.md` covers the interface, the adapter with its variables, the binding helper, a test with the fake, the storage policy of 2.7 and 3.13 with the default of the vendor, the limits of section 3, and the list of 6.6. The page new: `docs/build/vendor-fakes.md` covers the `_API_BASE` rule, the program `api/cmd/fakes/main.go`, the process `fakes` of `spinup dev`, and the control routes. `docs/commands/dev.md` names the new process.
+
+7.4 The storage test. After `PutAgent` with a zero ref, and after `PutAgent` with a full ref, `Fake.Agent` holds the setting and the days of the spec, and `Fake.CheckStorage` returns nil. A spec with no mode, and a spec with zero days, fail before any call: `Fake.Requests` is empty. A raw agent call to the fake with no storage field stores `everything` and a retention of 0, and `CheckStorage` then returns an error.
 
 ## Not done, with the reason
 
 - No function that the agent calls during a call. Reason: its signature rule is not verified, and its first user comes in the next step. A route for it mounts with `app.WithPublicRoute` (ADR 0044 section 10.3).
 - No second adapter. Reason: no user needs one.
+- No storage mode that removes personal data from what the vendor keeps. Reason: the two modes cover the first app, and the detection of a vendor is not a promise that the neutral interface can make.
 - No pack (1.4).
 - No purchase and no import of a phone number. Reason: the owner does both in the dashboard of the vendor.
 - No state file for the fake (5.4).
@@ -415,6 +464,7 @@ var Provenance []Fact
 ## Consequences
 
 - An app talks to the voice vendor through five methods and one binding helper.
+- An app must state what the vendor keeps of a call and for how many days. No default exists, and the default of the vendor never applies.
 - `spinup dev` works with no vendor account. One request to the fake makes a call appear.
 - The fake states what it knows and what it guesses. A real-vendor smoke must prove each `partly` and `assumed` entry before a real user depends on it.
 - A new vendor fake joins the dev program with one line.

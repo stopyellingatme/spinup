@@ -1,6 +1,6 @@
 # ADR 0047: Tenant jobs, and navigation for custom pages
 
-Status: proposed (lane ARCH2, 2026-12-10). The owner accepts it before a lane builds from it.
+Status: proposed (lane ARCH2, 2026-12-10). Revised on 2026-12-10 after the review of the main loop (ten findings, all accepted). The lanes build from it, and the owner reviews it after.
 Date: 2026-12-10
 Extends: ADR 0043 (tenancy), ADR 0007 section 5 (jobs), ADR 0015 section 3 (navigation and home)
 Related: ADR 0044 (signed webhooks)
@@ -87,7 +87,8 @@ type TenantSource func(ctx context.Context, tx pgx.Tx) ([]int64, error)
 // AllTenants is the TenantSource of each row of the kit table tenants.
 func AllTenants(ctx context.Context, tx pgx.Tx) ([]int64, error)
 
-// FanOutTx inserts one job for each tenant of source, in tx. It returns the number of jobs.
+// FanOutTx inserts one job for each tenant of source, in tx. It returns the number of jobs that it inserted.
+// A job that UniqueByArgs skipped does not count.
 func (c *Client) FanOutTx(ctx context.Context, tx pgx.Tx, source TenantSource, args func(tenantID int64) TenantArgs, opts ...InsertOption) (int, error)
 
 // PeriodicTenants adds a schedule that fans out at each interval: one job of kind T for each tenant of source.
@@ -101,7 +102,9 @@ func PeriodicTenantsOnStart[T TenantArgs](w *Worker, every time.Duration, source
 
 3.1 `FanOutTx` reads the source and inserts each job in the transaction of the caller. All jobs exist after the commit, or none. Reason: a fan-out that stops in the middle would leave some tenants with no job, and a repeat would give the others two.
 
-3.2 The schedule uses one job kind of the kit, `jobs_tenant_fanout`, with the arguments `{"kind": "<kind of T>"}`. The schedule inserts that one job. The worker that runs it opens a transaction, calls `FanOutTx`, and commits. Reason: the read of the tenant list then runs as a job with a try count and an error in the job table, not inside the scheduler of the leader.
+3.2 The schedule uses one job kind of the kit, `jobs_tenant_fanout`, with the arguments `{"kind": "<kind of T>"}`. The schedule inserts that one job. The worker that runs it opens a transaction, calls `FanOutTx`, marks the fan-out job as completed in the same transaction with `river.JobCompleteTx`, and commits. Reason: the read of the tenant list then runs as a job with a try count and an error in the job table, not inside the scheduler of the leader.
+
+The completion is in the transaction of the inserts. Reason: with a commit first and the completion after it, a stop of the process between the two would leave the fan-out job in the state `running`. River would run it again, and each tenant would get a second job. With one transaction, the tenant jobs and the completion exist together or not at all. An error that the worker function returns after the commit changes nothing: River keeps the committed completion.
 
 3.3 Two schedules for one kind `T` are a programming error. The second call panics, as a kind that is registered twice does.
 
@@ -109,13 +112,18 @@ func PeriodicTenantsOnStart[T TenantArgs](w *Worker, every time.Duration, source
 
 3.5 An app that fans out to a part of its tenants writes its own source. In the sqlc files of the app that statement carries the annotation `-- spinup:tenant-scope resolver: <reason>` of ADR 0043 section 8.3. Reason: the statement lists tenants. It has no tenant predicate by design.
 
-3.6 The limits of `Periodic` hold. The schedule is in the memory of the leader, and each start begins a new interval. `PeriodicTenantsOnStart` fans out again at each start of the leader, so the function of the job must be safe to run twice, or the caller passes `UniqueByArgs()`. A schedule by the calendar is a later ADR.
+3.6 The limits of `Periodic` hold. The schedule is in the memory of the leader, and each start begins a new interval. `PeriodicTenantsOnStart` fans out again at each start of the leader, so the function of the job must be safe to run twice. A schedule by the calendar is a later ADR.
+
+3.7 `UniqueByArgs()` and a fan-out. Do not pass `UniqueByArgs()` when `args` returns the same value for a tenant at each interval. Reason: River also holds a completed job as a match, for 24 hours. With fixed arguments the option would stop the second start, and it would also stop each later interval inside those 24 hours. A caller that wants at most one job for each tenant and each period puts the period into the arguments, for example the date, and then passes `UniqueByArgs()`. The doc comments of `PeriodicTenants` and `FanOutTx` state this rule.
 
 ### 4. Stability, tests, and docs
 
 4.1 `kit/jobs` is a stable package. The unit adds the names of sections 1 to 3 and changes none. The main loop adds the lines to `kit/api/current.txt`.
 
-4.2 The tests need PostgreSQL. They use the fixture `TwoTenants` of ADR 0043 for the fan-out.
+4.2 The tests need PostgreSQL. They use the fixture `TwoTenants` of ADR 0043 for the fan-out. Two tests guard the rules that the review of 2026-12-10 added.
+
+- The completion. A test hook makes the worker function of the fan-out job return an error after its commit. The fan-out job has the state `completed`, it does not run again, and each tenant has one job.
+- Two intervals with `UniqueByArgs()`. With a period value in the arguments that differs between the two fan-outs, each tenant has two jobs. With the same arguments, the second fan-out inserts no job and returns 0.
 
 4.3 `docs/build/jobs.md` gets a section "Jobs for a tenant" with the arguments, `RegisterTenant`, and a schedule with `PeriodicTenants`.
 
@@ -214,6 +222,8 @@ Without `--nav` the output of the generator does not change.
 |---|---|
 | The job context holds only the audit actor | `kit/jobs/worker.go` (`jobContext`) |
 | `Periodic` inserts fixed arguments, and the schedule is in memory | `kit/jobs/worker.go` (`addPeriodic`) |
+| A job can complete in the transaction of its work, and a later error of the worker does not undo it | River 0.49.0, `job_complete_tx.go` (`JobCompleteTx`) |
+| `UniqueByArgs` also matches a completed job, which River keeps for 24 hours | `kit/jobs/jobs.go` (the doc comment of `UniqueByArgs`) |
 | `kit/jobs` imports `kit/audit` and `kit/db` only | `kit/jobs/worker.go`, `kit/jobs/migrate.go` |
 | The jobs pack does not require `auth` | `internal/templates/packs/jobs/pack.toml` |
 | Only a resource route gets an entry | `internal/gen/resource/nav.go` (`isResourceRoute`) |

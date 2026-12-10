@@ -1,6 +1,6 @@
 # ADR 0045: The outbound HTTP client
 
-Status: proposed (lane ARCH2, 2026-12-10). The owner accepts it before a lane builds from it.
+Status: proposed (lane ARCH2, 2026-12-10). Revised on 2026-12-10 after the review of the main loop (ten findings, all accepted). The lanes build from it, and the owner reviews it after.
 Date: 2026-12-10
 Related: ADR 0032 section 4 (the thin Stripe client, which does not change), ADR 0044 (signed webhooks), ADR 0046 (the voice provider, the first user)
 
@@ -19,7 +19,7 @@ The owner fixed this decision before this ADR: the shared client holds mechanics
 
 ### 1. Promise and limits
 
-1.1 The package is new: `kit/httpc/`. One call of `Do` sends one HTTP request, one time. No function of the package sends a request a second time unless the caller wrote the loop.
+1.1 The package is new: `kit/httpc/`. One call of `Do` calls `RoundTrip` of the transport of the client one time. No function of the package calls the transport a second time unless the caller wrote the loop. This is the promise of the package. What the transport does below that call is the rule of 2.7.
 
 1.2 The package knows no vendor. It has no retry policy, no idempotency header, no pagination, and no error format of a vendor. Each adapter decides which call can run again and what it sends so that a second try is safe.
 
@@ -70,7 +70,7 @@ type Response struct {
 	Body []byte
 }
 
-// Do sends req one time. It returns a Response for each HTTP status.
+// Do gives req to the transport one time (1.1, 2.7). It returns a Response for each HTTP status.
 // It returns an error only when no complete answer arrived.
 func (c *Client) Do(ctx context.Context, req Request) (*Response, error)
 
@@ -106,6 +106,21 @@ var ErrResponseTooLarge = errors.New("httpc: the response body is over the limit
 
 2.6 The package writes no log line. Reason: a log line near a request tends to hold a header or a body. The trace span holds the facts of the call.
 
+2.7 The standard transport. With no `Options.Transport` the client uses a clone of `http.DefaultTransport`. That transport of Go can send one request a second time by itself, after a failure on a connection that it used before. The package does not hide this, and it does not change it.
+
+| Request | What the standard transport can do after such a failure |
+|---|---|
+| No byte of the request left the process | It sends the request on a new connection. |
+| `GET`, `HEAD`, `OPTIONS`, or `TRACE` | It sends the request again. |
+| A header `Idempotency-Key` or `X-Idempotency-Key` | It sends the request again, with the same body and the same header. |
+| Each other request, for example a `POST` or a `PATCH` with no such header | It does not send the request again after a byte of it left the process. `Do` returns the error. |
+
+With HTTP/2 the transport also sends a request again when the server refused the stream before it worked the request.
+
+Reason: the first row is safe, because the server saw nothing. The second row is a read. The third row is the purpose of an idempotency value: the adapter told the vendor that a second copy is the same call. So a write goes out a second time only when the adapter marked it. The source of the rule is `net/http` (`shouldRetryRequest` in `transport.go`, `isReplayable` in `request.go`), read in Go 1.27.2.
+
+An adapter that sets an idempotency header accepts that the transport can send the call two times. An adapter with a write that must go out at most one time sets no such header. A transport of the caller in `Options.Transport` has its own rule, and the caller owns it.
+
 ### 3. Tracing
 
 3.1 `New` wraps the transport with `otelhttp.NewTransport`. Each call is a client span with the standard HTTP attributes. The span name is `<METHOD> <name>`, for example `POST retell`. Reason: a path can hold an ID, and a span name must have few values.
@@ -133,7 +148,7 @@ func APIBase(env, variable, value, real string) (string, error)
 
 4.2 The check of a base URL, in `APIBase` and in `New`. The value parses as a URL with a host. The scheme is `https`, or `http` for a loopback host (`localhost`, `127.0.0.0/8`, `::1`). It has no query and no user part. Reason: a credential never goes over plain HTTP to another machine.
 
-4.3 A value in production fails the start. Reason: a fake must never serve a real tenant. The generated deploy sets `SPINUP_ENV=production` for staging also, so staging talks to the real vendor or to nothing. An ADR of a vendor with its own test address states its own rule.
+4.3 A value in production fails the start. Reason: a fake must never serve a real tenant. The generated deploy sets `SPINUP_ENV=production` for staging also, so staging talks to the real vendor or to nothing. A staging host therefore needs real vendor credentials, or it runs with no vendor. The owner can change this rule later. An ADR of a vendor with its own test address states its own rule.
 
 4.4 A test with a fake uses a config with `Env: "dev"`, or it passes the transport of the fake in `Options.Transport` and keeps the real base URL.
 
@@ -165,7 +180,7 @@ func Retry(ctx context.Context, attempts int, b Backoff, fn func(ctx context.Con
 
 5.1 `Retry` is a loop that the adapter calls on purpose. `fn` decides each time. Reason: the decision needs the method, the status, and the rules of the vendor, and only the adapter knows them.
 
-5.2 The docs of the package state the rule for an adapter. A read (`GET`) can run again after a network error, a 429, or a 5xx. A write runs again only when the vendor documents that the repeat is safe, for example with an idempotency value that the adapter sends. With no such rule the adapter returns the error, and the caller decides. In a job the caller is the retry of the job, and the handler of the job must first read what exists at the vendor.
+5.2 The docs of the package state the rule for an adapter. A read (`GET`) can run again after a network error, a 429, or a 5xx. A write runs again only when the vendor documents that the repeat is safe, for example with an idempotency value that the adapter sends. A header with that value also lets the standard transport send the call again (2.7). With no such rule the adapter returns the error, and the caller decides. In a job the caller is the retry of the job, and the handler of the job must first read what exists at the vendor.
 
 5.3 An operation ID that an adapter sends as an idempotency value stays the same across the tries of one job. The adapter derives it from the job arguments, not from the clock and not from a random value.
 
@@ -173,7 +188,7 @@ func Retry(ctx context.Context, attempts int, b Backoff, fn func(ctx context.Con
 
 6.1 The package `httpc` is a stable package of the kit. Each name of sections 2, 4, and 5 goes into `kit/api/current.txt`. The main loop adds the lines.
 
-6.2 The tests of the package use a fake `http.RoundTripper`. They bind no socket.
+6.2 The tests of the package use a fake `http.RoundTripper`, apart from the tests of 2.7. Those use the real `http.Transport` with a dial function that returns one end of `net.Pipe`. The other end is a small server of the test that reads each request and counts it. It answers the first request, and it closes the connection after it read the second one. The tests prove the four rows of 2.7 for `Do`: a `POST` with a body and no idempotency header arrives one time and `Do` returns an error. The same `POST` with the header `Idempotency-Key` arrives two times. A `GET` arrives two times. No test binds a socket.
 
 6.3 The page new: `docs/build/http-clients.md` shows a small adapter: the options, one read with `Retry`, one write with no repeat, and a test with a fake transport.
 
@@ -191,7 +206,7 @@ The package reads no variable. Each adapter reads its own `<VENDOR>_API_BASE` an
 ## Consequences
 
 - A vendor adapter is a thin file: paths, bodies, and the retry decision. The mechanics are in one place.
-- A write that fails is visible to the caller at once. Nothing repeats it in the dark.
+- A write that fails is visible to the caller at once. The package repeats nothing, and the standard transport repeats a write only when the adapter marked it with an idempotency header (2.7).
 - A fake cannot be the target in production, by one rule in one function.
 
 ## Appendix A: Verification of the claims
@@ -201,6 +216,7 @@ The package reads no variable. Each adapter reads its own `<VENDOR>_API_BASE` an
 | The Stripe retry loop reads Stripe headers and codes | `kit/x/billing/stripe/client.go` |
 | A second client in the OIDC code | `kit/auth/oidc.go` |
 | `otelhttp` is a dependency of the kit | `kit/go.mod` |
+| The standard transport sends some requests again by itself | Go 1.27.2, `net/http/transport.go` (`shouldRetryRequest`), `net/http/request.go` (`isReplayable`) |
 | A generated client already uses `otelhttp` | `internal/gen/serviceclient/serviceclient.go` |
 | The environment default is `production`, and Compose sets it for each deploy | `kit/config/config.go`, `internal/templates/packs/deploy/files/deploy/compose.yml.tmpl` |
 
