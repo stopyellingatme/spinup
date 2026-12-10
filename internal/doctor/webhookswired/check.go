@@ -200,7 +200,9 @@ func publicRoute(file *ast.File) bool {
 }
 
 // findMount returns the first file that mounts the public path with Handle or HandleFunc. Inside
-// WithRoutes or a mux, both mounts pass the session and API key middleware.
+// WithRoutes or a mux, both mounts pass the session and API key middleware. The path is a string
+// literal, the Pattern of the kit package, or a constant expression of string literals and string
+// constants of the same package. A path that the check cannot resolve is not a mount.
 func findMount(files map[string]*ast.File) (string, bool) {
 	paths := make([]string, 0, len(files))
 	for path := range files {
@@ -209,9 +211,11 @@ func findMount(files map[string]*ast.File) (string, bool) {
 		}
 	}
 	slices.Sort(paths)
+	pkgConsts := packageConsts(files)
 	for _, path := range paths {
 		file := files[path]
 		hooks := importName(file, webhooksPkg, "webhooks")
+		consts := localConsts(file, pkgConsts[filepath.ToSlash(filepath.Dir(path))])
 		found := false
 		ast.Inspect(file, func(n ast.Node) bool {
 			c, ok := n.(*ast.CallExpr)
@@ -222,12 +226,10 @@ func findMount(files map[string]*ast.File) (string, bool) {
 			if !ok || (sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc") {
 				return !found
 			}
-			switch arg := c.Args[0].(type) {
-			case *ast.BasicLit:
-				value, _ := strconv.Unquote(arg.Value)
-				found = arg.Kind == token.STRING && strings.Contains(value, publicPath)
-			case *ast.SelectorExpr:
-				found = hooks != "" && selector(arg, hooks, "Pattern")
+			if hooks != "" && selector(c.Args[0], hooks, "Pattern") {
+				found = true
+			} else if value, ok := consts.eval(c.Args[0], 0); ok {
+				found = strings.Contains(value, publicPath)
 			}
 			return !found
 		})
@@ -236,6 +238,103 @@ func findMount(files map[string]*ast.File) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// constants maps the name of a constant to its expression.
+type constants map[string]ast.Expr
+
+// maxDepth limits the chain of constants that eval follows. It also stops a cycle.
+const maxDepth = 16
+
+// eval returns the value of a string expression of literals, constants in c, and the operator +.
+// It returns false for each other expression.
+func (c constants) eval(expr ast.Expr, depth int) (string, bool) {
+	if depth > maxDepth {
+		return "", false
+	}
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
+		}
+		value, err := strconv.Unquote(e.Value)
+		return value, err == nil
+	case *ast.ParenExpr:
+		return c.eval(e.X, depth+1)
+	case *ast.Ident:
+		value, ok := c[e.Name]
+		if !ok {
+			return "", false
+		}
+		return c.eval(value, depth+1)
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return "", false
+		}
+		left, ok := c.eval(e.X, depth+1)
+		if !ok {
+			return "", false
+		}
+		right, ok := c.eval(e.Y, depth+1)
+		return left + right, ok
+	}
+	return "", false
+}
+
+// addSpecs adds each constant of decl that has its own expression.
+func (c constants) addSpecs(decl *ast.GenDecl) {
+	if decl.Tok != token.CONST {
+		return
+	}
+	for _, spec := range decl.Specs {
+		value, ok := spec.(*ast.ValueSpec)
+		if !ok || len(value.Values) != len(value.Names) {
+			continue
+		}
+		for i, name := range value.Names {
+			c[name.Name] = value.Values[i]
+		}
+	}
+}
+
+// packageConsts returns the top-level constants of each directory. One directory is one package.
+func packageConsts(files map[string]*ast.File) map[string]constants {
+	out := map[string]constants{}
+	for path, file := range files {
+		dir := filepath.ToSlash(filepath.Dir(path))
+		if out[dir] == nil {
+			out[dir] = constants{}
+		}
+		for _, decl := range file.Decls {
+			if gen, ok := decl.(*ast.GenDecl); ok {
+				out[dir].addSpecs(gen)
+			}
+		}
+	}
+	return out
+}
+
+// localConsts returns the constants of pkg and the constants that the functions of file declare.
+func localConsts(file *ast.File, pkg constants) constants {
+	out := constants{}
+	for name, expr := range pkg {
+		out[name] = expr
+	}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if stmt, ok := n.(*ast.DeclStmt); ok {
+				if gen, ok := stmt.Decl.(*ast.GenDecl); ok {
+					out.addSpecs(gen)
+				}
+			}
+			return true
+		})
+	}
+	return out
 }
 
 // workCall reports whether file calls Work on a value of the module: a variable that holds the

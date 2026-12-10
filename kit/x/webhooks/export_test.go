@@ -31,3 +31,9 @@ func (m *Module) WorkWith(w *jobs.Worker, periodic func(time.Duration, jobs.Args
 func (m *Module) RunCommand(ctx context.Context, args []string, out io.Writer) error {
 	return m.runCommand(ctx, args, out)
 }
+
+// WithAfterRollback returns a context that makes a failed try call hook after
+// its rollback and before the statement that records the failure.
+func WithAfterRollback(ctx context.Context, hook func()) context.Context {
+	return context.WithValue(ctx, afterRollbackKey{}, hook)
+}

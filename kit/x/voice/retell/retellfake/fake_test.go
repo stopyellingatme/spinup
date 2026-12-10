@@ -63,8 +63,15 @@ func field(t *testing.T, w *httptest.ResponseRecorder, name string) string {
 	return s
 }
 
-// agent makes an LLM and an agent with both storage fields and returns the agent ID.
+// agent makes an LLM and an agent with both storage fields and the storage
+// setting everything, and returns the agent ID.
 func agent(t *testing.T, f *Fake, url string) string {
+	t.Helper()
+	return agentWith(t, f, url, "everything")
+}
+
+// agentWith makes an LLM and an agent with the storage setting and returns the agent ID.
+func agentWith(t *testing.T, f *Fake, url, setting string) string {
 	t.Helper()
 	w := api(t, f, "POST", "/create-retell-llm", `{"general_prompt":"Be brief.","begin_message":"Hello."}`)
 	if w.Code != 201 {
@@ -73,7 +80,7 @@ func agent(t *testing.T, f *Fake, url string) string {
 	llm := field(t, w, "llm_id")
 	w = api(t, f, "POST", "/create-agent", `{"response_engine":{"type":"retell-llm","llm_id":"`+llm+`"},"voice_id":"test-voice",
 "webhook_url":"`+url+`","webhook_events":["call_started","call_ended","call_analyzed"],
-"data_storage_setting":"basic_attributes_only","data_storage_retention_days":30}`)
+"data_storage_setting":"`+setting+`","data_storage_retention_days":30}`)
 	if w.Code != 201 {
 		t.Fatalf("create-agent = %d %s", w.Code, w.Body)
 	}
@@ -340,6 +347,32 @@ func TestCall(t *testing.T) {
 	}
 	if _, err := f.Call(t.Context(), CallInput{AgentID: "agent_unknown"}); err == nil {
 		t.Fatal("a call of an unknown agent = nil")
+	}
+}
+
+// TestCallRefusesMetadataOnly follows ADR 0046 section 6.6. The content of an
+// event of an agent with basic_attributes_only is not verified, so the fake
+// does not simulate it.
+func TestCallRefusesMetadataOnly(t *testing.T) {
+	t.Parallel()
+	l, url := serve(t, func(string, int) int { return 204 })
+	f := newFake()
+	id := agentWith(t, f, url, "basic_attributes_only")
+	_, err := f.Call(t.Context(), CallInput{AgentID: id, From: caller, To: number, Transcript: "Agent: Hello.", Summary: "Short."})
+	if err == nil {
+		t.Fatal("Call of a metadata-only agent = nil, want a refusal")
+	}
+	msg := err.Error()
+	lines := strings.Split(msg, "\n")
+	if !strings.Contains(msg, "basic_attributes_only") || !strings.Contains(msg, "not verified") ||
+		!strings.HasPrefix(lines[len(lines)-1], "Try: ") || !strings.Contains(lines[len(lines)-1], "everything") {
+		t.Fatalf("Call = %q, want a refusal that names the storage mode and ends with a Try: line that names everything", msg)
+	}
+	if w := do(t, f, "POST", "/_fake/calls", "", `{"agent_id":"`+id+`"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "basic_attributes_only") {
+		t.Fatalf("POST /_fake/calls = %d %s, want 400 with the refusal", w.Code, w.Body)
+	}
+	if len(l.got) != 0 {
+		t.Fatalf("the fake sent events for a metadata-only agent: %v", l.got)
 	}
 }
 

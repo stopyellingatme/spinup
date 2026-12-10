@@ -102,8 +102,11 @@ func (m *Module) process(ctx context.Context, id int64, attempt int) error {
 	ev := Event{ID: id, Attempt: attempt}
 	var tenant *int64
 	var status string
-	err = tx.QueryRow(ctx, `SELECT source, event_type, event_key, tenant_id, payload, status, received_at
-FROM webhook_events WHERE id = $1 FOR UPDATE`, id).Scan(&ev.Source, &ev.Type, &ev.Key, &tenant, &ev.Payload, &status, &ev.ReceivedAt)
+	// queued is the queued_at of the read. A replay sets a new value, so each
+	// update of the job requires this value. A stale failure then changes no row (7.3, 9.4).
+	var queued time.Time
+	err = tx.QueryRow(ctx, `SELECT source, event_type, event_key, tenant_id, payload, status, received_at, queued_at
+FROM webhook_events WHERE id = $1 FOR UPDATE`, id).Scan(&ev.Source, &ev.Type, &ev.Key, &tenant, &ev.Payload, &status, &ev.ReceivedAt, &queued)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The delete of its tenant removed the event.
 		return nil
@@ -139,28 +142,28 @@ FROM webhook_events WHERE id = $1 FOR UPDATE`, id).Scan(&ev.Source, &ev.Type, &e
 		resolved, err := callResolver(ctx, b.Resolver, tx, ev)
 		var pe *panicError
 		if errors.Is(err, ErrUnresolved) && !errors.As(err, &pe) {
-			return m.unresolved(ctx, tx, ev)
+			return m.unresolved(ctx, tx, ev, queued)
 		}
 		if err != nil {
-			return m.failTry(ctx, tx, ev, codeResolver, err)
+			return m.failTry(ctx, tx, ev, queued, codeResolver, err)
 		}
 		if resolved != 0 {
 			if _, err := tx.Exec(ctx, `UPDATE webhook_events SET tenant_id = $2 WHERE id = $1`, id, resolved); err != nil {
-				return m.failTry(ctx, tx, ev, codeResolver, err)
+				return m.failTry(ctx, tx, ev, queued, codeResolver, err)
 			}
 		}
 		ev.TenantID = resolved
 	}
 	if err := callHandler(ctx, h, tx, ev); err != nil {
-		return m.failTry(ctx, tx, ev, codeHandler, err)
+		return m.failTry(ctx, tx, ev, queued, codeHandler, err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE webhook_events SET status = 'done', processed_at = $2, attempts = attempts + 1,
-    last_error_code = '', last_error = '' WHERE id = $1`, id, m.now()); err != nil {
-		return m.failTry(ctx, tx, ev, codeHandler, err)
+    last_error_code = '', last_error = '' WHERE id = $1 AND queued_at = $3`, id, m.now(), queued); err != nil {
+		return m.failTry(ctx, tx, ev, queued, codeHandler, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		// A deferred constraint of a handler write fails at the commit.
-		return m.failTry(ctx, tx, ev, codeHandler, err)
+		return m.failTry(ctx, tx, ev, queued, codeHandler, err)
 	}
 	return nil
 }
@@ -201,10 +204,22 @@ func causeOf(err error) slog.Attr {
 	return causeAttr(err)
 }
 
+// afterRollbackKey is the context key of a test hook. A failed try calls the
+// hook after its rollback and before the statement that records the failure.
+type afterRollbackKey struct{}
+
+func afterRollback(ctx context.Context) {
+	if hook, ok := ctx.Value(afterRollbackKey{}).(func()); ok {
+		hook()
+	}
+}
+
 // failTry rolls the try back and records it in a second statement (7.3). With
-// no try left the status is failed.
-func (m *Module) failTry(ctx context.Context, tx pgx.Tx, ev Event, code string, err error) error {
+// no try left the status is failed. The statement requires the queued_at of the
+// read, so it does not change an event that a replay queued again in the gap.
+func (m *Module) failTry(ctx context.Context, tx pgx.Tx, ev Event, queued time.Time, code string, err error) error {
 	_ = tx.Rollback(context.WithoutCancel(ctx))
+	afterRollback(ctx)
 	code, text := classify(err, code)
 	last := ev.Attempt >= m.maxAttempts
 	m.logger.WarnContext(ctx, "webhooks: a try of an event failed", "event_id", ev.ID, "source", ev.Source, "type", ev.Type,
@@ -212,21 +227,24 @@ func (m *Module) failTry(ctx context.Context, tx pgx.Tx, ev Event, code string, 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secondStatement)
 	defer cancel()
 	if _, dbErr := m.pool.Exec(ctx, `UPDATE webhook_events SET attempts = attempts + 1, last_error_code = $2, last_error = $3,
-    status = CASE WHEN $4 THEN 'failed' ELSE status END WHERE id = $1 AND status = 'pending'`, ev.ID, code, text, last); dbErr != nil {
+    status = CASE WHEN $4 THEN 'failed' ELSE status END WHERE id = $1 AND status = 'pending' AND queued_at = $5`,
+		ev.ID, code, text, last, queued); dbErr != nil {
 		m.logger.ErrorContext(ctx, "webhooks: cannot record a failed try", "event_id", ev.ID, causeAttr(dbErr))
 	}
 	return &tryError{id: ev.ID, code: code}
 }
 
-// unresolved marks the event as unresolved and cancels the job (7.4).
-func (m *Module) unresolved(ctx context.Context, tx pgx.Tx, ev Event) error {
+// unresolved marks the event as unresolved and cancels the job (7.4). Like
+// failTry, it requires the queued_at of the read.
+func (m *Module) unresolved(ctx context.Context, tx pgx.Tx, ev Event, queued time.Time) error {
 	_ = tx.Rollback(context.WithoutCancel(ctx))
+	afterRollback(ctx)
 	m.logger.WarnContext(ctx, "webhooks: "+fixedTexts[codeUnresolved], "event_id", ev.ID, "source", ev.Source, "type", ev.Type,
 		"attempt", ev.Attempt, "code", codeUnresolved)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secondStatement)
 	defer cancel()
 	if _, err := m.pool.Exec(ctx, `UPDATE webhook_events SET status = 'unresolved', attempts = attempts + 1, last_error_code = $2,
-    last_error = $3 WHERE id = $1 AND status = 'pending'`, ev.ID, codeUnresolved, fixedTexts[codeUnresolved]); err != nil {
+    last_error = $3 WHERE id = $1 AND status = 'pending' AND queued_at = $4`, ev.ID, codeUnresolved, fixedTexts[codeUnresolved], queued); err != nil {
 		return m.dbError(ctx, ev.ID, "mark the event as unresolved", err)
 	}
 	return jobs.Cancel(&tryError{id: ev.ID, code: codeUnresolved})

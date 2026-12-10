@@ -72,7 +72,8 @@ var Provenance = []Fact{
 		URL: docs + "api-references/create-agent", Reason: "The page states the values. The status is a guess.", Date: read, Status: "partly"},
 	{ID: "F20", Behavior: "`POST /_fake/numbers` makes a phone number.",
 		Reason: "An owner with no vendor account needs a number in dev. The vendor sells a number in its dashboard.", Date: read, Status: "control"},
-	{ID: "F21", Behavior: "`POST /_fake/calls` runs one synthetic call and sends its events.",
+	{ID: "F21", Behavior: "`POST /_fake/calls` runs one synthetic call and sends its events. It refuses an agent with `basic_attributes_only`: " +
+		"if an event of such an agent holds the transcript and the summary is not verified, so it is not in the fake (ADR 0046 section 6.6).",
 		Reason: "An owner with no vendor account needs a call in dev. At the vendor a person makes the call.", Date: read, Status: "control"},
 }
 
