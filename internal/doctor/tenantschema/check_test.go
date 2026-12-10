@@ -242,3 +242,46 @@ func TestAppSpaceAndListEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewTableDeclarations(t *testing.T) {
+	for _, form := range []string{"CREATE UNLOGGED TABLE notes", "CREATE TABLE IF NOT EXISTS notes", "CREATE TABLE public.notes"} {
+		t.Run(form, func(t *testing.T) {
+			root := app(t, form+" (id bigint PRIMARY KEY);", "")
+			got := runCheck(context.Background(), &doctor.Context{Root: root})
+			if got.Status != doctor.Fail || !strings.Contains(got.Message, "notes has no entry") || !strings.Contains(got.Try, "spinup g tenancy") {
+				t.Fatalf("result = %+v", got)
+			}
+			put(t, root, "api/db/migrations/00013_notes.sql", strings.Replace(valid, "CREATE TABLE notes", form, 1))
+			put(t, root, "spinup.resources.toml", "schema = 1\n[[tables]]\nname = \"notes\"\nscope = \"tenant\"\n")
+			if got := runCheck(context.Background(), &doctor.Context{Root: root}); got.Status != doctor.OK {
+				t.Fatalf("valid schema: %+v", got)
+			}
+		})
+	}
+}
+
+func TestUnreadTableDeclarations(t *testing.T) {
+	for _, sql := range []string{"CREATE UNLOGGED TABLE notes AS SELECT 1 AS id;", "CREATE TABLE notes (LIKE projects INCLUDING ALL);", "CREATE GLOBAL TABLE notes (id bigint);", "CREATE TABLE notes PARTITION OF projects FOR VALUES IN (1);"} {
+		root := app(t, sql, "manual")
+		schema, err := Read(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(schema.Warnings) != 1 || !strings.Contains(schema.Warnings[0], "api/db/migrations/00013_notes.sql:2:") || !strings.Contains(schema.Warnings[0], "cannot read") {
+			t.Fatalf("schema = %+v", schema)
+		}
+		if got := runCheck(context.Background(), &doctor.Context{Root: root}); got.Status != doctor.Warn || got.Try == "" {
+			t.Fatalf("result = %+v", got)
+		}
+	}
+}
+
+func TestTemporaryTables(t *testing.T) {
+	for _, prefix := range []string{"CREATE TEMP TABLE", "CREATE TEMPORARY TABLE", "CREATE GLOBAL TEMP TABLE", "CREATE LOCAL TEMPORARY TABLE"} {
+		root := app(t, prefix+" notes (id bigint);", "")
+		schema, err := Read(root)
+		if err != nil || len(schema.Tables) != 0 || len(schema.Warnings) != 0 {
+			t.Fatalf("schema = %+v, error = %v", schema, err)
+		}
+	}
+}
