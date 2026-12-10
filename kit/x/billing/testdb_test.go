@@ -279,7 +279,7 @@ func (f *fixture) tenant(userID int64) int64 {
 // customer creates the Stripe customer of the tenant through the service.
 func (f *fixture) customer(tenantID int64) string {
 	f.t.Helper()
-	id, err := f.svc.ensureCustomer(f.t.Context(), tenantID, "billing@example.com")
+	id, err := f.svc.ensureCustomer(f.t.Context(), f.pool, tenantID, "billing@example.com")
 	if err != nil {
 		f.t.Fatal(err)
 	}

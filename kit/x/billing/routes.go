@@ -177,10 +177,22 @@ func withTry(p httpx.Problem) httpx.Problem {
 	return p
 }
 
+// querier is the database work of the Checkout route. A *pgxpool.Pool and the
+// *pgxpool.Conn that holds the advisory lock of the tenant satisfy it.
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
 // customerOf returns the Stripe customer of the tenant, or "".
 func (s *Service) customerOf(ctx context.Context, tenantID int64) (string, error) {
+	return customerIn(ctx, s.pool, tenantID)
+}
+
+// customerIn returns the Stripe customer of the tenant, or "", with db.
+func customerIn(ctx context.Context, db querier, tenantID int64) (string, error) {
 	var id string
-	err := s.pool.QueryRow(ctx, `SELECT customer_id FROM billing_customers WHERE tenant_id=$1`, tenantID).Scan(&id)
+	err := db.QueryRow(ctx, `SELECT customer_id FROM billing_customers WHERE tenant_id=$1`, tenantID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -190,14 +202,15 @@ func (s *Service) customerOf(ctx context.Context, tenantID int64) (string, error
 // ensureCustomer returns the Stripe customer of the tenant and creates it when
 // it is missing (ADR 0043 section 12.2). The customer gets the email of the
 // caller, the name of the tenant, and the metadata tenant_id. The idempotency
-// key customer:tenant:<tenant id> makes a race safe.
-func (s *Service) ensureCustomer(ctx context.Context, tenantID int64, email string) (string, error) {
-	id, err := s.customerOf(ctx, tenantID)
+// key customer:tenant:<tenant id> makes a race safe. All database work uses db,
+// so the Checkout route can pass the connection that holds its lock.
+func (s *Service) ensureCustomer(ctx context.Context, db querier, tenantID int64, email string) (string, error) {
+	id, err := customerIn(ctx, db, tenantID)
 	if err != nil || id != "" {
 		return id, err
 	}
 	var name string
-	if err := s.pool.QueryRow(ctx, `SELECT name FROM tenants WHERE id=$1`, tenantID).Scan(&name); err != nil {
+	if err := db.QueryRow(ctx, `SELECT name FROM tenants WHERE id=$1`, tenantID).Scan(&name); err != nil {
 		return "", err
 	}
 	tenant := strconv.FormatInt(tenantID, 10)
@@ -205,19 +218,23 @@ func (s *Service) ensureCustomer(ctx context.Context, tenantID int64, email stri
 	if err != nil {
 		return "", err
 	}
-	err = audit.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if err := audit.Bind(ctx, tx); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO billing_customers(tenant_id,customer_id) VALUES($1,$2) ON CONFLICT (tenant_id) DO NOTHING`, tenantID, c.ID)
 		return err
 	})
 	if err != nil {
 		return "", err
 	}
-	return s.customerOf(ctx, tenantID)
+	return customerIn(ctx, db, tenantID)
 }
 
-func (s *Service) hasLiveSubscription(ctx context.Context, tenantID int64) (bool, error) {
+// hasLiveSubscription reports whether the tenant has a live subscription, with db.
+func hasLiveSubscription(ctx context.Context, db querier, tenantID int64) (bool, error) {
 	var found bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_subscriptions WHERE tenant_id=$1 AND status = ANY($2::text[]))`, tenantID, liveStatuses).Scan(&found)
+	err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_subscriptions WHERE tenant_id=$1 AND status = ANY($2::text[]))`, tenantID, liveStatuses).Scan(&found)
 	return found, err
 }
 
@@ -238,7 +255,7 @@ func (s *Service) checkout(w http.ResponseWriter, r *http.Request, u auth.User) 
 			Errors: []httpx.FieldError{{Field: "price", Message: "Use a declared price lookup key."}}})
 		return
 	}
-	found, err := s.hasLiveSubscription(ctx, u.TenantID)
+	found, err := hasLiveSubscription(ctx, s.pool, u.TenantID)
 	if err != nil {
 		s.internal(w, r, "read the subscriptions", err)
 		return
@@ -387,8 +404,9 @@ func (s *Service) checkoutLocked(w http.ResponseWriter, r *http.Request, u auth.
 	}
 	defer s.unlockCheckout(ctx, conn, u.TenantID)
 
-	// Step 2: the guard of ADR 0032 again, under the lock.
-	found, err := s.hasLiveSubscription(ctx, u.TenantID)
+	// Step 2: the guard of ADR 0032 again, under the lock. From here, all
+	// database work uses conn, so the route needs no second pool connection.
+	found, err := hasLiveSubscription(ctx, conn, u.TenantID)
 	if err != nil {
 		s.internal(w, r, "read the subscriptions", err)
 		return
@@ -399,7 +417,7 @@ func (s *Service) checkoutLocked(w http.ResponseWriter, r *http.Request, u auth.
 	}
 
 	// Step 3: the form of the create request, the item rule of section 8.1, and the digest.
-	customer, err := s.ensureCustomer(ctx, u.TenantID, u.Email)
+	customer, err := s.ensureCustomer(ctx, conn, u.TenantID, u.Email)
 	if err != nil {
 		var se *stripe.Error
 		if errors.As(err, &se) {
