@@ -1,6 +1,7 @@
 package tenants
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stopyellingatme/spinup/kit/audit"
@@ -69,7 +71,7 @@ func (s *Service) writeAudit(ctx context.Context, q Querier, id int64, listPath 
 	hash := sha256.New()
 	gz := gzip.NewWriter(io.MultiWriter(tmp, hash))
 	defer gz.Close()
-	var last, count int64
+	writer := &auditAppender{dst: gz, tenantID: id}
 	old, err := os.Open(path)
 	if err == nil {
 		defer old.Close()
@@ -78,37 +80,21 @@ func (s *Service) writeAudit(ctx context.Context, q Querier, id int64, listPath 
 			return 0, "", err
 		}
 		defer reader.Close()
-		dec := json.NewDecoder(reader)
-		for {
-			var raw json.RawMessage
-			err := dec.Decode(&raw)
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				return 0, "", err
-			}
-			var event audit.Event
-			if err := json.Unmarshal(raw, &event); err != nil {
-				return 0, "", err
-			}
-			if event.TenantID != id || event.ID <= last {
-				return 0, "", errors.New("the audit file has an invalid event order or tenant")
-			}
-			if _, err := gz.Write(append(raw, '\n')); err != nil {
-				return 0, "", err
-			}
-			last = event.ID
-			count++
+		writer.old = json.NewDecoder(reader)
+		if err := writer.advance(); err != nil {
+			return 0, "", err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return 0, "", err
 	}
-	writer := &auditAppender{dst: gz, last: last}
 	if _, err := audit.ExportTenant(ctx, q, id, writer); err != nil {
 		return 0, "", err
 	}
-	count += writer.count
+	for writer.raw != nil {
+		if err := writer.copyOld(); err != nil {
+			return 0, "", err
+		}
+	}
 	if err := gz.Close(); err != nil {
 		return 0, "", err
 	}
@@ -124,12 +110,18 @@ func (s *Service) writeAudit(ctx context.Context, q Querier, id int64, listPath 
 	if err := syncDirectory(filepath.Dir(path)); err != nil {
 		return 0, "", err
 	}
-	return count, fmt.Sprintf("%x", hash.Sum(nil)), nil
+	return writer.count, fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
+// auditAppender merges the archive and database streams in ID order.
+// A restored sequence can reuse an ID. Only equal event content is a duplicate.
 type auditAppender struct {
-	dst         io.Writer
-	last, count int64
+	dst            io.Writer
+	old            *json.Decoder
+	raw            json.RawMessage
+	event          audit.Event
+	tenantID, last int64
+	count          int64
 }
 
 func (w *auditAppender) Write(raw []byte) (int, error) {
@@ -137,13 +129,63 @@ func (w *auditAppender) Write(raw []byte) (int, error) {
 	if err := json.Unmarshal(raw, &event); err != nil {
 		return 0, err
 	}
-	if event.ID <= w.last {
+	duplicate := false
+	for w.raw != nil && w.event.ID <= event.ID {
+		if w.event.ID == event.ID {
+			equal, err := equalAuditContent(w.raw, raw)
+			if err != nil {
+				return 0, err
+			}
+			duplicate = duplicate || equal
+		}
+		if err := w.copyOld(); err != nil {
+			return 0, err
+		}
+	}
+	if duplicate {
 		return len(raw), nil
 	}
 	n, err := w.dst.Write(raw)
 	if err == nil {
 		w.count++
-		w.last = event.ID
 	}
 	return n, err
+}
+
+func (w *auditAppender) advance() error {
+	w.raw = nil
+	if err := w.old.Decode(&w.raw); errors.Is(err, io.EOF) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(w.raw, &w.event); err != nil {
+		return err
+	}
+	if w.event.TenantID != w.tenantID || w.event.ID <= 0 || w.event.ID < w.last {
+		return errors.New("the audit file has an invalid event order or tenant")
+	}
+	w.last = w.event.ID
+	return nil
+}
+
+func (w *auditAppender) copyOld() error {
+	if _, err := w.dst.Write(append(w.raw, '\n')); err != nil {
+		return err
+	}
+	w.count++
+	return w.advance()
+}
+
+func equalAuditContent(a, b []byte) (bool, error) {
+	var values [2]any
+	for i, raw := range [][]byte{a, b} {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		// Preserve integer precision when comparing JSON numbers.
+		dec.UseNumber()
+		if err := dec.Decode(&values[i]); err != nil {
+			return false, err
+		}
+	}
+	return reflect.DeepEqual(values[0], values[1]), nil
 }

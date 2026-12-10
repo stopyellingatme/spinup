@@ -56,14 +56,32 @@ func (s *Service) appendDeletion(ctx context.Context, d deletion) error {
 		}
 		return errors.New("tenants: the delete list has no path\nTry: set TENANT_DELETE_LIST, or run spinup upgrade to get the deploy pack that sets it")
 	}
-	// The advisory lock of remove serializes retries for this tenant. A line is
-	// already durable when a previous try passed this step and later failed.
+	return s.withDeleteListLock(ctx, func() error { return s.appendDeletionLocked(d) })
+}
+
+// withDeleteListLock coordinates file access across workers and the replay command.
+func (s *Service) withDeleteListLock(ctx context.Context, fn func() error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return publicFailure("lock the delete list", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('tenants.delete_list',0))`); err != nil {
+		return publicFailure("lock the delete list", err)
+	}
+	if err := fn(); err != nil {
+		return err
+	}
+	return publicFailure("release the delete list lock", tx.Commit(ctx))
+}
+
+func (s *Service) appendDeletionLocked(d deletion) error {
 	f, err := os.OpenFile(s.deleteList, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0600)
 	if err != nil {
 		return errors.New("tenants: cannot open the delete list\nTry: check TENANT_DELETE_LIST and its directory permissions")
 	}
 	defer f.Close()
-	lines, err := readDeletions(f)
+	lines, err := recoverDeletions(f)
 	if err != nil {
 		return err
 	}
@@ -77,6 +95,37 @@ func (s *Service) appendDeletion(ctx context.Context, d deletion) error {
 		return errors.New("tenants: cannot append the delete list\nTry: check the disk space and file permissions")
 	}
 	return syncDeleteList(f, s.deleteList)
+}
+
+// recoverDeletions repairs only an unfinished final write. Complete lines remain unchanged.
+func recoverDeletions(f *os.File) ([]deletion, error) {
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		return nil, errors.New("tenants: cannot read the delete list because the file read failed\nTry: check the disk and file permissions")
+	}
+	lines, parseErr := readDeletions(bytes.NewReader(raw))
+	if len(raw) == 0 || raw[len(raw)-1] == '\n' {
+		return lines, parseErr
+	}
+	if parseErr == nil {
+		_, err = f.Write([]byte{'\n'})
+	} else {
+		end := bytes.LastIndexByte(raw, '\n') + 1
+		var partial any
+		err = json.NewDecoder(bytes.NewReader(raw[end:])).Decode(&partial)
+		if !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+			return nil, parseErr
+		}
+		lines, err = readDeletions(bytes.NewReader(raw[:end]))
+		if err != nil {
+			return nil, err
+		}
+		err = f.Truncate(int64(end))
+	}
+	if err != nil {
+		return nil, errors.New("tenants: cannot repair the delete list because the file write failed\nTry: check the disk space and file permissions")
+	}
+	return lines, nil
 }
 
 func syncDeleteList(f *os.File, path string) error {

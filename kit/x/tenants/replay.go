@@ -19,17 +19,25 @@ func (s *Service) Replay(ctx context.Context, path string, out io.Writer) error 
 	if out == nil {
 		out = io.Discard
 	}
-	file, err := os.Open(path)
+	var lines []deletion
+	err := s.withDeleteListLock(ctx, func() error {
+		file, err := os.Open(path)
+		if err != nil {
+			return errors.New("tenants: cannot open the replay file\nTry: check --file and its read permissions")
+		}
+		var readErr error
+		lines, readErr = readDeletions(file)
+		closeErr := file.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if closeErr != nil {
+			return errors.New("tenants: cannot close the replay file\nTry: check the file system before replaying")
+		}
+		return nil
+	})
 	if err != nil {
-		return errors.New("tenants: cannot open the replay file\nTry: check --file and its read permissions")
-	}
-	lines, readErr := readDeletions(file)
-	closeErr := file.Close()
-	if readErr != nil {
-		return readErr
-	}
-	if closeErr != nil {
-		return errors.New("tenants: cannot close the replay file\nTry: check the file system before replaying")
+		return err
 	}
 	// Keep the earliest record if a list contains a duplicate tenant.
 	byID := map[int64]deletion{}

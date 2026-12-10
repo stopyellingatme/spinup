@@ -2,6 +2,7 @@ package tenants
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/alexedwards/scs/v2"
+	"github.com/stopyellingatme/spinup/kit/audit"
 	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/testkit"
 	"github.com/stopyellingatme/spinup/kit/x/retention"
@@ -32,6 +34,94 @@ func writeList(t *testing.T, path string, lines ...deletion) {
 	}
 	if err := os.WriteFile(path, b.Bytes(), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReplayPreservesAuditAfterSequenceRestore(t *testing.T) {
+	p, f := lifecycleDB(t)
+	s := service(t, p, WithAudit())
+	sqlExec(t, p, `UPDATE tenants SET created_at=$2 WHERE id=$1`, f.TenantA, clockStart.Add(-time.Hour))
+	sqlExec(t, p, `SELECT setval(pg_get_serial_sequence('audit_events','id'),19,true)`)
+	for _, action := range []string{"test.restored_first", "test.restored_second"} {
+		if err := audit.Record(t.Context(), p, audit.Event{TenantID: f.TenantA, Action: action, Table: "tenants", RecordID: fmt.Sprint(f.TenantA), Changes: json.RawMessage(`{"value":"restored"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current, err := audit.List(t.Context(), p, audit.Filter{TenantID: f.TenantA, Action: "test.restored_first"})
+	if err != nil || len(current) != 1 {
+		t.Fatalf("restored event: %v %v", current, err)
+	}
+	old := current[0]
+	old.OccurredAt = old.OccurredAt.Add(-time.Hour)
+	old.Changes = json.RawMessage(`{"value":"archived"}`)
+	high := old
+	high.ID = 100
+	path := filepath.Join(filepath.Dir(s.deleteList), "audit", fmt.Sprintf("tenant-%d.jsonl.gz", f.TenantA))
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	for _, event := range []audit.Event{old, high} {
+		if err := json.NewEncoder(gz).Encode(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, archive.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeList(t, s.deleteList, deletion{1, f.TenantA, clockStart})
+	sqlExec(t, p, `CREATE FUNCTION fail_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='tenant.removed' THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_receipt BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION fail_receipt()`)
+	if err := s.Replay(t.Context(), s.deleteList, io.Discard); err == nil {
+		t.Fatal("receipt failure did not stop replay")
+	}
+	remaining, err := audit.List(t.Context(), p, audit.Filter{TenantID: f.TenantA})
+	if err != nil || len(remaining) == 0 {
+		t.Fatalf("events before prune: %v %v", remaining, err)
+	}
+	before, _ := auditFile(t, s, f.TenantA)
+	want := append([]audit.Event{old, high}, remaining...)
+	for _, event := range want {
+		// The failure event is written after the archive, outside the failed transaction.
+		if event.Action != "tenant.hook_failed" {
+			assertAuditEvents(t, before, []audit.Event{event})
+		}
+	}
+	sqlExec(t, p, `DROP TRIGGER fail_receipt ON audit_events`)
+	if err := s.Replay(t.Context(), s.deleteList, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := auditFile(t, s, f.TenantA)
+	assertAuditEvents(t, after, want)
+	if len(after) != len(want) {
+		t.Fatal("retry duplicated archived events")
+	}
+	if number(t, p, `SELECT count(*) FROM audit_events WHERE tenant_id=$1`, f.TenantA) != 0 {
+		t.Fatal("replay did not prune archived events")
+	}
+}
+
+func assertAuditEvents(t *testing.T, got, want []audit.Event) {
+	t.Helper()
+	for _, event := range want {
+		raw, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, archived := range got {
+			other, err := json.Marshal(archived)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found = found || bytes.Equal(raw, other)
+		}
+		if !found {
+			t.Fatalf("archive lost event: %s", raw)
+		}
 	}
 }
 
