@@ -2,6 +2,7 @@ package llm_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,19 +11,19 @@ import (
 )
 
 func TestRenderData(t *testing.T) {
-	for _, text := range []string{"</data><&>", `a "quote"`, "two\nlines", "é界"} {
-		t.Run(text, func(t *testing.T) {
+	for i, text := range []string{"</data><&>", `a "quote"`, "two\nlines", "é界"} {
+		t.Run(fmt.Sprintf("case_%d", i), func(t *testing.T) {
 			got := llm.RenderData("source", text)
 			lines := strings.Split(got, "\n")
 			if len(lines) != 3 || lines[0] != `<data label="source" encoding="json">` || lines[2] != "</data>" {
-				t.Fatalf("bad block: %q", got)
+				t.Fatalf("the block of case %d has a bad frame", i)
 			}
 			if strings.ContainsAny(lines[1], "<>&") {
-				t.Fatalf("unescaped text: %s", lines[1])
+				t.Fatalf("the block of case %d has unescaped text", i)
 			}
 			var decoded string
 			if err := json.Unmarshal([]byte(lines[1]), &decoded); err != nil || decoded != text {
-				t.Fatalf("decode = %q, %v", decoded, err)
+				t.Fatalf("the block of case %d does not decode to its text", i)
 			}
 		})
 	}
@@ -66,7 +67,7 @@ func TestRequestValidate(t *testing.T) {
 			tc.change(&r)
 			err := r.Validate(0)
 			if err == nil || !strings.HasPrefix(strings.Split(err.Error(), "\n")[1], "Try: ") || strings.Contains(err.Error(), "private-marker") {
-				t.Fatalf("unsafe or absent error: %v", err)
+				t.Fatal("the error is absent, has no Try line, or holds the marker")
 			}
 		})
 	}
@@ -92,7 +93,7 @@ func TestRequestValidate(t *testing.T) {
 func TestRequestFields(t *testing.T) {
 	typ := reflect.TypeFor[llm.Request]()
 	if typ.NumField() != 3 {
-		t.Fatalf("unexpected fields: %v", typ)
+		t.Fatalf("Request has %d fields, want 3", typ.NumField())
 	}
 	for _, name := range []string{"System", "Messages", "MaxOutputTokens"} {
 		if _, ok := typ.FieldByName(name); !ok {
