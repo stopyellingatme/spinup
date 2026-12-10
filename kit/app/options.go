@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/stopyellingatme/spinup/kit/config"
@@ -94,4 +96,57 @@ func WithAddr(addr string) Option { return func(a *App) { a.addr = addr } }
 // The reference mounts in development, or when config.Base.APIDocs is true.
 func WithAPIDocs(spec fs.FS) Option {
 	return func(a *App) { a.apiDocs = true; a.apiSpec = spec }
+}
+
+// DefaultPublicMaxBody is the body limit of a public route with no PublicMaxBody option: 1 MiB.
+const DefaultPublicMaxBody = 1 << 20
+
+// PublicOption changes one public route.
+type PublicOption func(*publicRoute)
+
+// PublicMaxBody sets the body limit of the route in bytes. A value below 1 panics.
+func PublicMaxBody(n int64) PublicOption {
+	return func(p *publicRoute) { p.maxBody = n }
+}
+
+// WithPublicRoute mounts handler on pattern outside the middleware of WithMiddleware.
+// Use it for a route that a vendor calls with a signature. The handler checks the signature itself.
+// The pattern needs a method and a path that starts with /api/. New panics for another
+// pattern, for a nil handler, and for a body limit below 1. The route keeps the default
+// middleware, the request deadline, and the trace span. It gets no session, no CSRF check,
+// and no API key check, so the handler must not use RequireUser, RequireRole, or
+// RequireOperator. A read past the body limit returns *http.MaxBytesError.
+func WithPublicRoute(pattern string, handler http.Handler, opts ...PublicOption) Option {
+	return func(a *App) {
+		route := &publicRoute{pattern: pattern, handler: handler, maxBody: DefaultPublicMaxBody}
+		for _, opt := range opts {
+			opt(route)
+		}
+		a.public = append(a.public, route)
+	}
+}
+
+// publicRoute is one route of WithPublicRoute.
+type publicRoute struct {
+	pattern string
+	handler http.Handler
+	maxBody int64
+}
+
+// check panics when the route is not valid. A wrong route is a programming error.
+func (p *publicRoute) check() {
+	method, path, found := strings.Cut(strings.TrimSpace(p.pattern), " ")
+	path = strings.TrimLeft(path, " \t")
+	if !found || method == "" || strings.Contains(method, "/") {
+		panic(fmt.Sprintf("app.WithPublicRoute: pattern %q has no method. Try: start the pattern with a method, for example \"POST /api/webhooks/{source}\"", p.pattern))
+	}
+	if !strings.HasPrefix(path, "/api/") {
+		panic(fmt.Sprintf("app.WithPublicRoute: pattern %q has a path outside /api/. Try: use a path that starts with /api/", p.pattern))
+	}
+	if p.handler == nil {
+		panic(fmt.Sprintf("app.WithPublicRoute: pattern %q has a nil handler. Try: give a handler to the route", p.pattern))
+	}
+	if p.maxBody < 1 {
+		panic(fmt.Sprintf("app.PublicMaxBody: limit %d of pattern %q is below 1. Try: give a limit of 1 byte or more", p.maxBody, p.pattern))
+	}
 }
