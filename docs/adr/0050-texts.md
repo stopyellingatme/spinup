@@ -297,7 +297,7 @@ var (
 
 4.4 `New` refuses a pool with fewer than two connections. The resolver and the handler commit on the pool while the event holds one connection. They take the second connection with the context of the event. When the pool has no free connection until that context ends, the try fails, and the webhook retry runs it again.
 
-4.5 Validation errors and command errors name the field, and never repeat the value or an argument.
+4.5 Validation errors and command errors name the field, and never repeat the value or an argument. This rule covers `New` and each of its options, `Env.Options`, and each check of an ID or a limit. An error can state the allowed range. Reason: an operator can put a number or a body in a variable by mistake, and the startup error goes to the log.
 
 ### 5. The send
 
@@ -608,6 +608,8 @@ An error of a call with no complete answer keeps the kind of the failure (dial o
 - `Verify` needs `Request.URL` (section 2) and the header `X-Twilio-Signature`. It decodes the body with `webhooks.DecodeForm`. It builds one text: the URL, then for each name of the form in byte order, the name and then its value, with nothing between them. The expected value is the standard base64 of the HMAC-SHA1 of that text with the auth token. The check compares in constant time. A missing header, an empty URL, and a body that does not decode all return `webhooks.ErrSignature`.
 - A reply with a name that is present more than one time fails with `webhooks.ErrSignature`. The vendor sends one value for each name of a reply. With two values, the signature text equals the text of one value that joins them, so another value order can change the keyword and keep the signature.
 - `Verify` checks the URL with and without the default port of its scheme (443 for https, 80 for http), as the validator of the vendor does. Both forms come only from `WEBHOOK_ORIGIN`.
+- A reply with a form name that does not match `^[A-Z][A-Za-z0-9]*$` fails with `webhooks.ErrSignature`. The text of a value can hold a name: the body `Start Doing it` has the same signature text as the body `Start ` with the name `Doing it` and an empty value, and the second form is the keyword START. Each name of a reply on the page `messaging/guides/webhook-request` of the vendor (read 2026-12-10) matches the pattern. The check does not refuse a name only because it is unknown. Reason: a lost STOP is worse than the risk of an unknown name.
+- The remaining limit: a split that gives a name of the correct form keeps the signature, for example the body `STARTBodySTOP` as the body `START` and the name `BodySTOP`. The check cannot see this split. The new name must sort after `Body` and before the next name of the reply. The key of the event stops a later copy, so the attack must change the first delivery in transit. TLS to the public route prevents this. The fix that ends the limit is the HMAC-SHA256 signature of the vendor, which covers the body as bytes. Section 10.6 lists it as open.
 - `Meta` returns the type `message` and the key of the value `MessageSid`. A body with no `MessageSid` is an error.
 - The signature holds no time. A copy of a request passes the check for ever. The row of the event store with its key stops it (ADR 0044 section 5.8), and after the removal of a tenant the key table of 7.5 stops it.
 
@@ -689,7 +691,7 @@ var Provenance []devfakes.Fact
 | T8 | A send from a number that the fake does not have answers 400. | none | assumed. Reason: the vendor sends only from a number of the account. The status and the code are a guess. |
 | T9 | A send to a person who stopped texts of the sender number answers 400 with the code 21610. | `api/errors/21610` | partly: the page states the code and its cause, and the status is a guess |
 | T10 | A reply with one of the stop words blocks the person for that sender number, and a reply with `START` or `UNSTOP` removes the block. The reply still goes to the inbound address. | `https://help.twilio.com/articles/223134027` | partly: read as a summary of the page. That the reply still reaches the webhook is a part of that summary. |
-| T11 | A reply is a `POST` with a form body: `MessageSid`, `AccountSid`, `From`, `To`, `Body`, `NumMedia`, and `NumSegments`. | `messaging/guides/webhook-request` | partly: the page states the form encoding and the fields. The method is a setting of the number at the vendor, and the fake always sends `POST`. |
+| T11 | A reply is a `POST` with a form body: `MessageSid`, `AccountSid`, `From`, `To`, `Body`, `NumMedia`, and `NumSegments`. | `messaging/guides/webhook-request` | partly: the page states the form encoding and the fields. The method is a setting of the number at the vendor, and the fake always sends `POST`. Each name of a reply on the page is a capital letter followed by letters and digits. The source refuses a reply with a name of another form (9.6). |
 | T12 | The reply has the header `X-Twilio-Signature`: the base64 of the HMAC-SHA1, with the auth token, of the full URL followed by each form name and value in the order of the names. | `usage/webhooks/webhooks-security` | partly: the page states the full URL, the parameters sorted by name and appended, HMAC-SHA1, and the auth token as the key. It does not state the join of a name and a value, the byte order, the base64 step, or the rule for a repeated name. The account can switch to HMAC-SHA256, and the adapter supports only the default (read 2026-12-10). |
 | T13 | The fake sends `OptOutType` only when the input names it. | `messaging/tutorials/advanced-opt-out` | verified: the field exists only with the opt-out service of the vendor |
 | T14 | `POST .../Messages/{Sid}.json` with an empty `Body` removes the body of the text and answers 200. For an unknown ID it answers 404. | `messaging/api/message-resource` | partly: the page states the call, and both statuses are a guess |
@@ -704,6 +706,7 @@ var Provenance []devfakes.Fact
 - The meaning of a 5xx answer of a send (9.4).
 - The text and the conditions of the answers that the vendor sends to a keyword by itself (6.6).
 - How the vendor signs a form with a name that is present more than one time (9.6). The pages do not say. This point no longer affects safety: the source refuses such a reply.
+- The HMAC-SHA256 signature of the vendor, which covers the body as bytes. It ends the remaining limit of 9.6. The pages that were read do not state its header and its text (not verified). The adapter supports only HMAC-SHA1.
 - What the vendor does with the answer 204 and an empty body of the webhooks module. The page on the request says that the vendor expects its markup language in the answer, and it states no rule for an empty answer. If the vendor needs another answer, ADR 0044 needs an addition for the answer of a source. The real-vendor smoke of the app must prove this first, before each other point.
 - How long the vendor keeps a text, and what an account needs for the two send parameters that keep a body or a number out of its log (8.4).
 - Whether a number that is also bound to a voice vendor by a phone trunk still sends and gets texts through this API. The plan of the first user depends on it.
@@ -780,7 +783,7 @@ One auth token signs each reply of the account. It is not for each tenant. The t
 - No Go file under `api/cmd/worker/` or `api/internal/` calls the method `Work` of the kit service. Then no text is pruned.
 - The file `api/internal/sms/sms.go` or the file `api/db/kit/00021_sms.sql` is missing.
 
-14.3 The check reads each Go file under the named directories (ADR 0044 section 13.4). It reads no variable and no secret.
+14.3 The check reads each Go file under the named directories (ADR 0044 section 13.4). It reads no variable and no secret. A value of the service is one of these: a variable that gets the result of `sms.New` in an assignment, a short declaration (`x, err := sms.New(...)`), or a `var` declaration (`var x, err = sms.New(...)`), or a variable, a parameter, or a field of the type `*sms.Service`. A call of the same method on another value does not count.
 
 ### 15. Tests and docs
 
