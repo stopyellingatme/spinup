@@ -118,7 +118,7 @@ exec curl -sS -b ada.jar -o checkout.json -w '%{http_code}' -H 'Content-Type: ap
 stdout '^200$'
 grep '"url":"https://checkout.stripe.fake/c/pay/cs_test_1"' checkout.json
 
-# Complete the Checkout. The fake sends two events, and the worker syncs the customer.
+# Complete the Checkout. The fake sends three events, and the worker syncs the customer.
 stripefake complete cs_test_1
 stdout '^sub_1$'
 exec sh $WORK/poll.sh ada.jar '"plan":"pro"'
@@ -144,11 +144,12 @@ grep 'exported' export-pro.json
 stripefake events
 stdout '^evt_1 checkout.session.completed cus_1$'
 stdout '^evt_2 customer.subscription.created cus_1$'
+stdout '^evt_3 invoice.paid cus_1$'
 stripefake resend evt_1
 exec psql $DATABASE_URL -tAc 'SELECT count(*) FROM billing_events'
-stdout '^2$'
+stdout '^3$'
 exec psql $DATABASE_URL -tAc 'SELECT count(*) FROM river_job WHERE kind = ''billing.sync_customer'''
-stdout '^2$'
+stdout '^3$'
 
 # A bad signature answers 400 and adds no row.
 exec curl -sS -o bad-signature.json -w '%{http_code}' -H 'Stripe-Signature: t=1,v1=00' -H 'Content-Type: application/json' -d '{"id":"evt_forged","type":"invoice.paid","data":{"object":{"customer":"cus_1"}}}' http://127.0.0.1:38468/api/billing/webhook
@@ -156,7 +157,7 @@ stdout '^400$'
 exec curl -sS -o no-signature.json -w '%{http_code}' -H 'Content-Type: application/json' -d '{"id":"evt_forged","type":"invoice.paid"}' http://127.0.0.1:38468/api/billing/webhook
 stdout '^400$'
 exec psql $DATABASE_URL -tAc 'SELECT count(*) FROM billing_events'
-stdout '^2$'
+stdout '^3$'
 
 # Three API key calls go to the meter. The first pass sends one event, a second pass sends none.
 exec $WORK/gate-api apikeys create ada@example.com --name meter --scope read
