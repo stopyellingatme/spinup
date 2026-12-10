@@ -57,3 +57,26 @@ func TestReadQualifiedTable(t *testing.T) {
 		})
 	}
 }
+
+func TestReadExclusionConstraint(t *testing.T) {
+	for _, exclude := range []string{
+		"CONSTRAINT notes_no_overlap EXCLUDE USING gist (tenant_id WITH =, span WITH &&)",
+		"EXCLUDE USING gist (tenant_id WITH =, span WITH &&)",
+	} {
+		t.Run(exclude, func(t *testing.T) {
+			root := t.TempDir()
+			put(t, root, filepath.Join("api/db/migrations", "2_notes.sql"), "CREATE TABLE notes (id bigint, tenant_id bigint NOT NULL, span tstzrange, UNIQUE (tenant_id, id), "+exclude+");")
+			schema, err := Read(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notes := schema.Tables["notes"]
+			if len(schema.Warnings) != 0 || notes == nil || !notes.tenantKey() {
+				t.Fatalf("schema = %+v", schema)
+			}
+			if _, ok := notes.Columns["exclude"]; ok || len(notes.Columns) != 3 {
+				t.Fatalf("columns = %+v", notes.Columns)
+			}
+		})
+	}
+}

@@ -195,7 +195,7 @@ func (t *Table) definition(words []string) bool {
 	}
 	column := ""
 	switch words[0] {
-	case "unique", "foreign", "primary", "check":
+	case "unique", "foreign", "primary", "check", "exclude":
 	default:
 		if keyName != "" {
 			return false

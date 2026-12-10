@@ -202,7 +202,8 @@ func TestCompositeChanges(t *testing.T) {
 	}{
 		{"replace", "ALTER TABLE notes DROP CONSTRAINT notes_parent_fkey; ALTER TABLE notes ADD CONSTRAINT notes_parent_fkey FOREIGN KEY (parent_id, tenant_id) REFERENCES notes (id, tenant_id);", doctor.OK},
 		{"wrong order", "ALTER TABLE notes DROP CONSTRAINT notes_parent_fkey; ALTER TABLE notes ADD CONSTRAINT notes_parent_fkey FOREIGN KEY (tenant_id, parent_id) REFERENCES notes (tenant_id, id);", doctor.Fail},
-		{"unknown add", "ALTER TABLE notes ADD CONSTRAINT notes_excl EXCLUDE USING gist (id WITH =);", doctor.Warn},
+		{"unknown add", "ALTER TABLE notes ADD CONSTRAINT notes_key2 UNIQUE USING INDEX notes_tenant_id_id_idx;", doctor.Warn},
+		{"exclusion add", "ALTER TABLE notes ADD CONSTRAINT notes_excl EXCLUDE USING gist (id WITH =);", doctor.OK},
 		{"drop nullable", "ALTER TABLE notes ALTER COLUMN tenant_id DROP NOT NULL;", doctor.Fail},
 		{"partial key", "DROP INDEX notes_tenant_id_id_idx; CREATE UNIQUE INDEX notes_key ON notes (tenant_id, id) WHERE id > 0;", doctor.Fail},
 	} {
