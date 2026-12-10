@@ -41,6 +41,11 @@ var adrTable = []struct{ id, page, status string }{
 	{"T27", docs + "phone-numbers/api/incomingphonenumber-resource", "partly"},
 	{"T28", "", "assumed"},
 	{"T29", "", "control"},
+	// ADR 0054 section 11.8.
+	{"T30", docs + "phone-numbers/api/incomingphonenumber-resource", "partly"},
+	{"T31", docs + "usage/twilios-response", "partly"},
+	{"T32", docs + "sip-trunking/api/phonenumber-resource", "partly"},
+	{"T33", "", "control"},
 }
 
 func TestProvenance(t *testing.T) {
@@ -70,6 +75,7 @@ func TestProvenance(t *testing.T) {
 		"POST /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers.json":                     "T21",
 		"GET /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers.json":                      "T23",
 		"DELETE /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers/{Sid}.json":             "T24",
+		"POST /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers/{Sid}.json":               "T30",
 	} {
 		found := false
 		for _, f := range Provenance {
@@ -84,8 +90,8 @@ func TestProvenance(t *testing.T) {
 			t.Errorf("no entry names the route %s", route)
 		}
 	}
-	if len(routeNames()) != 9 {
-		t.Errorf("the fake has %d routes, want 9", len(routeNames()))
+	if len(routeNames()) != 10 {
+		t.Errorf("the fake has %d routes, want 10", len(routeNames()))
 	}
 	// A route that no entry names fails the check.
 	if err := devfakes.CheckFacts(Provenance, append(routeNames(), "GET /2010-04-01/Accounts/{AccountSid}/Messages.json")); err == nil {

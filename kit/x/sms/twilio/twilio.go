@@ -12,6 +12,10 @@
 // production, or at the vendor in production (ADR 0054 section 5.2). The search,
 // the read, and the release try up to 3 times after a network error, a 429, or a 5xx.
 //
+// The adapter also implements sms.CallRouter (ADR 0054 section 11.4). RouteCalls
+// sends the calls of a bought number to the phone trunk of TWILIO_TRUNK_SID with
+// one update request and no retry. The purchase sends no trunk.
+//
 // The adapter sends no status callback address, so the vendor sends no delivery
 // state. The webhook source checks the signature of each reply over the public
 // address of the request (webhooks.Request.URL) and the form body.
@@ -77,6 +81,9 @@ type Env struct {
 	AuthToken  string `env:"TWILIO_AUTH_TOKEN"`
 	APIBase    string `env:"TWILIO_API_BASE"`
 	DevFakes   string `env:"SPINUP_DEV_FAKES"`
+	// TrunkSID is the ID of the phone trunk of the account (ADR 0054 section 11.4). Empty means no
+	// trunk: RouteCalls returns sms.ErrCallsNotConfigured. A value that is not 1 to 64 letters and digits fails New.
+	TrunkSID string `env:"TWILIO_TRUNK_SID"`
 }
 
 // Option configures the adapter.
@@ -104,12 +111,14 @@ func withNetwork(t http.RoundTripper) Option { return func(o *options) { o.netwo
 func withBackoff(b httpc.Backoff) Option { return func(o *options) { o.backoff = b } }
 
 // Provider is the Twilio adapter. It implements sms.Sender, sms.Receiver,
-// sms.NumberProvider, and sms.PurchaseGuard.
+// sms.NumberProvider, sms.PurchaseGuard, and sms.CallRouter.
 type Provider struct {
 	accountSID string
 	token      string
-	client     *httpc.Client
-	backoff    httpc.Backoff
+	// trunkSID is the value of TWILIO_TRUNK_SID. Empty means no trunk.
+	trunkSID string
+	client   *httpc.Client
+	backoff  httpc.Backoff
 	// buyRefusal is the value of the table of ADR 0054 section 5.2. New computes it
 	// one time. Nil means that a purchase is allowed.
 	buyRefusal error
@@ -120,6 +129,7 @@ var (
 	_ sms.Receiver       = (*Provider)(nil)
 	_ sms.NumberProvider = (*Provider)(nil)
 	_ sms.PurchaseGuard  = (*Provider)(nil)
+	_ sms.CallRouter     = (*Provider)(nil)
 )
 
 // New returns the adapter. It returns sms.ErrNotConfigured when no rule of
@@ -169,6 +179,10 @@ func New(cfg config.Base, env Env, opts ...Option) (*Provider, error) {
 	default:
 		return nil, fmt.Errorf("twilio: %w: TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are empty\nTry: set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN, or in dev start the fakes and set SPINUP_DEV_FAKES", sms.ErrNotConfigured)
 	}
+	// The check of the trunk ID is loose, because ADR 0054 section 11.4 did not verify its exact form.
+	if env.TrunkSID != "" && !sidPattern.MatchString(env.TrunkSID) {
+		return nil, errors.New("twilio: TWILIO_TRUNK_SID is not a trunk ID: it has more than 64 characters, or a character that is not a letter or a digit\nTry: copy the ID of the phone trunk from the console of the vendor, or remove TWILIO_TRUNK_SID when the app has no voice trunk")
+	}
 	if !sidPattern.MatchString(sid) {
 		return nil, errors.New("twilio: TWILIO_ACCOUNT_SID is not an account SID: it has a character that is not a letter or a digit\nTry: copy the account SID from the console of the vendor")
 	}
@@ -186,7 +200,7 @@ func New(cfg config.Base, env Env, opts ...Option) (*Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("twilio: %w", err)
 	}
-	return &Provider{accountSID: sid, token: token, client: client, backoff: o.backoff,
+	return &Provider{accountSID: sid, token: token, trunkSID: env.TrunkSID, client: client, backoff: o.backoff,
 		buyRefusal: purchaseRule(base, cfg.Env, o.transport != nil)}, nil
 }
 

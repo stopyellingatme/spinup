@@ -257,6 +257,8 @@ type Service struct {
 	maxNumbers int
 	// inbound is the address of UseInboundURL. It is nil until a call succeeds.
 	inbound atomic.Pointer[string]
+	// beforeRelease is the function of BeforeRelease (ADR 0054 section 11.6). It is nil until a call sets it.
+	beforeRelease atomic.Pointer[releaseHook]
 }
 
 // Option changes the service.

@@ -37,6 +37,8 @@ type numberEntry struct {
 	inbound string
 	// tag is the label of the purchase. It is empty for a number of AddNumber.
 	tag string
+	// trunk is the TrunkSid of the last update (T30). It is empty with no trunk.
+	trunk string
 }
 
 // OwnedNumber is one number of the account of the fake.
@@ -148,9 +150,13 @@ func (f *Fake) search(w http.ResponseWriter, r *http.Request, _ []byte) {
 }
 
 func numberJSON(accountSID, number string, e *numberEntry) map[string]any {
+	var trunk any
+	if e.trunk != "" {
+		trunk = e.trunk
+	}
 	return map[string]any{
 		"sid": e.sid, "account_sid": accountSID, "phone_number": number, "friendly_name": e.tag,
-		"sms_url": e.inbound, "sms_method": http.MethodPost, "api_version": "2010-04-01",
+		"sms_url": e.inbound, "sms_method": http.MethodPost, "api_version": "2010-04-01", "trunk_sid": trunk,
 		"capabilities": map[string]bool{"voice": true, "sms": true, "mms": true},
 	}
 }
@@ -210,6 +216,43 @@ func (f *Fake) release(w http.ResponseWriter, r *http.Request, _ []byte) {
 		if e.sid == sid {
 			delete(f.numbers, n)
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, codeNotFound, "The requested resource was not found")
+}
+
+// Trunk returns the trunk ID that the number has after an update with TrunkSid (T33).
+// ok is false for a number that the fake does not have, and for a number with no trunk.
+func (f *Fake) Trunk(number string) (trunkSID string, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, found := f.numbers[number]
+	if !found || e.trunk == "" {
+		return "", false
+	}
+	return e.trunk, true
+}
+
+// T30, T31, T32. The fake supports only the update of TrunkSid. A text to the number
+// still goes to its SmsUrl, and a send from it still works.
+func (f *Fake) update(w http.ResponseWriter, r *http.Request, body []byte) {
+	sid, ok := strings.CutSuffix(r.PathValue("file"), ".json")
+	if !ok || sid == "" {
+		writeError(w, http.StatusNotFound, codeNotFound, "the fake has no such route")
+		return
+	}
+	form, err := url.ParseQuery(string(body))
+	if err != nil || len(form) != 1 || len(form["TrunkSid"]) != 1 {
+		writeError(w, http.StatusBadRequest, 0, "the fake supports only the update of TrunkSid: a form with one TrunkSid value")
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for n, e := range f.numbers {
+		if e.sid == sid {
+			e.trunk = form.Get("TrunkSid")
+			writeJSON(w, http.StatusOK, numberJSON(f.o.AccountSID, n, e))
 			return
 		}
 	}

@@ -237,8 +237,96 @@ func TestBuyRequest(t *testing.T) {
 	if n := len(f.Requests()); n != 3 {
 		t.Fatalf("the fake got %d requests, want 3", n)
 	}
-	if twilio.SendTimeout != 30*time.Second {
-		t.Fatalf("the time limit of a purchase is %s, want 30s", twilio.SendTimeout)
+}
+
+// TestBuyDeadline checks the time limit of 30 seconds of a purchase (ADR 0054 section 7.3).
+// The caller context has no deadline, so the deadline of the request is the limit of the adapter.
+func TestBuyDeadline(t *testing.T) {
+	t.Parallel()
+	var (
+		left time.Duration
+		has  bool
+	)
+	rt := newScript(act(func(r *http.Request) (*http.Response, error) {
+		var d time.Time
+		d, has = r.Context().Deadline()
+		left = time.Until(d)
+		return newScript(reply(201, boughtBody())).RoundTrip(r)
+	}))
+	if _, err := scripted(t, rt).BuyNumber(context.Background(), numFree, hookURL, claimTag); err != nil {
+		t.Fatal(err)
+	}
+	if !has || left < 25*time.Second || left > 30*time.Second {
+		t.Fatalf("the purchase had the deadline %v with %s left, want about 30s", has, left)
+	}
+}
+
+// lostAnswer is a transport over the fake. The fake does each purchase, and then
+// the transport loses the answer: it waits for the end of the request context and
+// returns its error, or it returns a 500 in place of the answer of the fake. Each
+// other request gets the answer of the fake.
+type lostAnswer struct {
+	next http.RoundTripper
+	// status is the status in place of the answer. Zero means the time limit.
+	status int
+}
+
+func (l lostAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := l.next.RoundTrip(r)
+	if err != nil || r.Method != http.MethodPost || r.URL.Path != numbersPath {
+		return res, err
+	}
+	_, _ = io.Copy(io.Discard, res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		return nil, fmt.Errorf("the fake did not buy: HTTP status %d", res.StatusCode)
+	}
+	if l.status == 0 {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
+	return &http.Response{StatusCode: l.status, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(`{"message":"error","status":500}`)), Request: r}, nil
+}
+
+// TestBuyAnswerLost checks a purchase that the vendor did, with an answer that got
+// lost: one request, the number in the account with the tag and the address of the
+// purchase, and a BuyError with no Refused. A read then finds the number, so the
+// settle of ADR 0054 section 4.2 can make the order bought.
+func TestBuyAnswerLost(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		status int
+		code   string
+	}{
+		{"a time limit", 0, "timeout"},
+		{"a 500", http.StatusInternalServerError, "http_500"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := twiliofake.New(twiliofake.Options{AccountSID: testSID, AuthToken: testToken})
+			f.Offer(numFree)
+			p := scripted(t, lostAnswer{next: f.Transport(), status: c.status})
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			_, err := p.BuyNumber(ctx, numFree, hookURL, claimTag)
+			var be *sms.BuyError
+			if !errors.As(err, &be) || be.Refused || be.Code != c.code {
+				t.Fatalf("BuyNumber = %v, want a BuyError with no Refused and the code %s", err, c.code)
+			}
+			if reqs := f.Requests(); len(reqs) != 1 || reqs[0].Method != http.MethodPost || reqs[0].Path != numbersPath {
+				t.Fatalf("requests = %+v, want one POST %s", reqs, numbersPath)
+			}
+			owned := f.Owned()
+			if len(owned) != 1 || owned[0].Number != numFree || owned[0].Tag != claimTag || owned[0].InboundURL != hookURL {
+				t.Fatalf("Owned = %+v, want the number with the tag and the address of the purchase", owned)
+			}
+			found, err := p.FindNumber(t.Context(), numFree)
+			if err != nil || found.ProviderID != owned[0].SID || found.Tag != claimTag || found.InboundURL != hookURL {
+				t.Fatalf("FindNumber = %+v, %v, want the number of the purchase", found, err)
+			}
+		})
 	}
 }
 

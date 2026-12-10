@@ -234,17 +234,20 @@ var numberNames = []string{"NumberSearch", "AvailableNumber", "OwnedNumber", "Er
 	"CanBuy", "BuyError", "OrderStatus", "OrderStarted", "OrderBought", "OrderFailed", "OrderUnknown", "OrderReleasing", "OrderReleased",
 	"NumberOrder", "CallsRoutedAt", "WithNumbers", "UseInboundURL", "WithMaxNumbers", "SearchNumbers", "BuyNumber", "FindNumber",
 	"ReleaseNumber", "NumberOrders", "ReleaseTenantNumbers", "FailNumberOrder", "ErrOrderKeyReused", "ErrPurchaseRefused",
-	"ErrNumberHasOrder", "MaxNumbers"}
+	"ErrNumberHasOrder", "MaxNumbers",
+	// ADR 0054 sections 11.4 and 11.6.
+	"CallRouter", "RouteCalls", "ErrCallsNotConfigured", "BeforeRelease"}
 
-// TestPackageRule checks that the package sms imports no adapter package and
-// that no exported name and no file name holds a vendor word (ADR 0050 section 1.5).
+// TestPackageRule checks that the package sms imports no adapter package and no
+// voice package, and that no exported name and no file name holds a vendor word (ADR 0050 section 1.5).
 func TestPackageRule(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("list the files: %v", err)
 	}
-	adapter := regexp.MustCompile(`^"github.com/stopyellingatme/spinup/kit/x/sms/`)
+	// The package imports no adapter package and no voice package (ADR 0054 section 11.3).
+	adapter := regexp.MustCompile(`^"github.com/stopyellingatme/spinup/kit/x/(sms/|voice)`)
 	fset := token.NewFileSet()
 	seen := map[string]bool{}
 	for _, name := range files {
