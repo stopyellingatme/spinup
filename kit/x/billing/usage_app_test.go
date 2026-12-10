@@ -347,6 +347,10 @@ func TestUsageAfterALeftCheckout(t *testing.T) {
 // TestUsageBillableStatuses checks the live statuses of ADR 0032 for the billable rule.
 func TestUsageBillableStatuses(t *testing.T) {
 	f := newUsageFixture(t, fixtureOptions{})
+	// The expected values are written out, so a change of liveStatuses
+	// fails this test (ADR 0052 section 11.6).
+	billable := map[string]bool{"active": true, "trialing": true, "past_due": true,
+		"incomplete": false, "incomplete_expired": false, "canceled": false, "unpaid": false, "paused": false}
 	for i, status := range []string{"active", "trialing", "past_due", "incomplete", "incomplete_expired", "canceled", "unpaid", "paused"} {
 		tenant := f.tenant(f.user(fmt.Sprintf("status%d@example.com", i), "staff"))
 		if _, err := f.pool.Exec(t.Context(), `INSERT INTO billing_subscriptions(id, customer_id, status, tenant_id) VALUES($1, $2, $3, $4)`,
@@ -354,7 +358,7 @@ func TestUsageBillableStatuses(t *testing.T) {
 			t.Fatal(err)
 		}
 		res := f.record(f.use(tenant, 1, "work:1001"))
-		if want := live(status); res.Billable != want {
+		if want := billable[status]; res.Billable != want {
 			t.Errorf("status %s: Billable = %v, want %v", status, res.Billable, want)
 		}
 	}
