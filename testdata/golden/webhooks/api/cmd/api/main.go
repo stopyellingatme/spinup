@@ -90,7 +90,9 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	hooks, err := kitwebhooks.New(pool, appwebhooks.Bindings(), append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
+	// A module that adds a vendor source appends its binding to this list (ADR 0050 section 11.3).
+	hookBindings := appwebhooks.Bindings()
+	hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
 	if err != nil {
 		return err
 	}

@@ -100,7 +100,9 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger, cfg config.Base) (*jobs.
 	if err != nil {
 		return nil, err
 	}
-	hooks, err := kitwebhooks.New(pool, appwebhooks.Bindings(), append(hooksOptions, kitwebhooks.WithLogger(logger))...)
+	// A module that adds a vendor source appends its binding to this list (ADR 0050 section 11.3).
+	hookBindings := appwebhooks.Bindings()
+	hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithLogger(logger))...)
 	if err != nil {
 		return nil, err
 	}
