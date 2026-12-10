@@ -10,10 +10,13 @@ exists web/src/routes/notes/+page.svelte
 grep '// spinup:live-feed notes registerNotesFeed' api/internal/live/notes.go
 grep 'registerNotesFeed\(mux, h, d\)' api/internal/live/feeds_gen.go
 grep 'live.Publish\(ctx, tx,' api/internal/handlers/notes.go
+grep 'live.TenantKey\("notes", user.TenantID\)' api/internal/handlers/notes.go
+! grep 'OwnedKey' api/internal/handlers/notes.go
 grep 'liveRefresh\(.notes., \{ invalidate: RESOURCE_DEP \}\)' web/src/routes/notes/+page.svelte
 cd api
 exec go build ./...
 exec go vet ./...
+[env:DATABASE_URL] exec go test ./...
 cd ..
 exec spinup g resource Memo body:text
 exec spinup g live memo

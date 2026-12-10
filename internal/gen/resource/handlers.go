@@ -347,11 +347,19 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 		}
 	}
 
-	guard := func(operation string) {
+	// guard writes the checks at the start of an operation. Each write of a
+	// shared resource needs an operator, and a role guard limits only the
+	// reads of a shared resource (ADR 0043 section 5.7).
+	guard := func(operation string, write bool) {
 		if !rc.spec.Owned && !rc.spec.Shared && len(rc.spec.Roles) == 0 {
 			return
 		}
-		if rc.spec.Owned || len(rc.spec.Roles) > 0 {
+		operator := write && rc.spec.Shared
+		roles := rc.spec.Roles
+		if operator {
+			roles = nil
+		}
+		if rc.spec.Owned || len(roles) > 0 || operator {
 			g.p("user, ok := auth.UserFrom(ctx)")
 		} else {
 			g.p("_, ok := auth.UserFrom(ctx)")
@@ -366,9 +374,15 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 		}
 		g.p("return gen.%s401ApplicationProblemPlusJSONResponse{Type: \"about:blank\", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil", operation)
 		g.p("}")
-		if len(rc.spec.Roles) > 0 {
-			constants := make([]string, 0, len(rc.spec.Roles))
-			for _, role := range rc.spec.Roles {
+		if operator {
+			g.p("if !user.Operator {")
+			g.p("detail := %q", operatorDetail(rc.spec))
+			g.p("return gen.%s403ApplicationProblemPlusJSONResponse{Type: \"about:blank\", Status: http.StatusForbidden, Title: http.StatusText(http.StatusForbidden), Detail: &detail}, nil", operation)
+			g.p("}")
+		}
+		if len(roles) > 0 {
+			constants := make([]string, 0, len(roles))
+			for _, role := range roles {
 				constants = append(constants, "roles."+project.RoleConst(role))
 			}
 			g.p("if !user.HasRole(%s) {", strings.Join(constants, ", "))
@@ -380,7 +394,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 
 	g.p("// List%s returns one page of %s in id order, and the total count.", plural, pluralWords)
 	g.p("func (s *Server) List%s(ctx context.Context, req gen.List%sRequestObject) (gen.List%sResponseObject, error) {", plural, plural, plural)
-	guard("List" + plural)
+	guard("List"+plural, false)
 	g.p("limit, offset, err := page(req.Params.Limit, req.Params.Offset)")
 	g.p("if err != nil {")
 	g.p("return nil, err")
@@ -426,7 +440,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 
 	g.p("// Create%s inserts a %s.", singular, words)
 	g.p("func (s *Server) Create%s(ctx context.Context, req gen.Create%sRequestObject) (gen.Create%sResponseObject, error) {", singular, singular, singular)
-	guard("Create" + singular)
+	guard("Create"+singular, true)
 	g.p("params, err := %sParams(*req.Body)", rc.conv)
 	g.p("if err != nil {")
 	g.p("return nil, err")
@@ -463,7 +477,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 
 	g.p("// Get%s returns one %s.", singular, words)
 	g.p("func (s *Server) Get%s(ctx context.Context, req gen.Get%sRequestObject) (gen.Get%sResponseObject, error) {", singular, singular, singular)
-	guard("Get" + singular)
+	guard("Get"+singular, false)
 	if rc.spec.Owned {
 		g.p("row, err := s.Queries.Get%s(ctx, store.Get%sParams{ID: req.Id, TenantID: user.TenantID})", singular, singular)
 	} else {
@@ -478,7 +492,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 
 	g.p("// Update%s replaces every writable field of a %s.", singular, words)
 	g.p("func (s *Server) Update%s(ctx context.Context, req gen.Update%sRequestObject) (gen.Update%sResponseObject, error) {", singular, singular, singular)
-	guard("Update" + singular)
+	guard("Update"+singular, true)
 	g.p("params, err := %sParams(*req.Body)", rc.conv)
 	g.p("if err != nil {")
 	g.p("return nil, err")
@@ -525,7 +539,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 
 	g.p("// Delete%s deletes a %s.", singular, words)
 	g.p("func (s *Server) Delete%s(ctx context.Context, req gen.Delete%sRequestObject) (gen.Delete%sResponseObject, error) {", singular, singular, singular)
-	guard("Delete" + singular)
+	guard("Delete"+singular, true)
 	query := "s.Queries"
 	assign := ":="
 	if rc.spec.Audit.On || rc.spec.Live {
@@ -561,6 +575,12 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 	g.p("}")
 	rc.refError(g)
 	return g.bytes()
+}
+
+// operatorDetail is the problem detail of a write to a shared resource by a
+// user who is not an operator (ADR 0043 section 5.7).
+func operatorDetail(spec Spec) string {
+	return "Only an operator can change " + strings.ReplaceAll(spec.Name.PluralSnake(), "_", " ") + ". Try: ask an operator of this app."
 }
 
 // writeError writes the error check after a create or update query.
@@ -769,13 +789,14 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 		g.p("}")
 	}
 	if rc.spec.Shared {
+		// Only an operator changes a shared resource (ADR 0043 section 5.7).
 		switch {
 		case rc.spec.Audit.On:
-			g.p(`handler = authtest.AsUser(handler,auth.User{ID:userA,Email:"owner-a@example.com",Role:%q})`, rc.auditTestRole())
+			g.p(`handler = authtest.AsUser(handler,auth.User{ID:userA,Email:"owner-a@example.com",Role:%q,Operator:true})`, rc.auditTestRole())
 		case len(rc.spec.Roles) > 0:
-			g.p("handler = authtest.AsRole(handler, userA, roles.%s)", project.RoleConst(rc.spec.Roles[0]))
+			g.p("handler = authtest.AsUser(handler, auth.User{ID: userA, Role: roles.%s, Operator: true})", project.RoleConst(rc.spec.Roles[0]))
 		default:
-			g.p("handler = authtest.As(handler, userA)")
+			g.p("handler = authtest.AsOperator(handler, userA, 0)")
 		}
 	}
 	if len(parents) > 0 {
@@ -893,13 +914,16 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 	g.p("}")
 	if rc.spec.Live {
 		key := fmt.Sprintf("live.SharedKey(%q)", rc.spec.Name.PluralSnake())
+		otherKey := fmt.Sprintf("live.OwnedKey(%q, %s)", rc.spec.Name.PluralSnake(), rc.userID("userB"))
 		if rc.spec.Owned {
-			key = fmt.Sprintf("live.OwnedKey(%q, %s)", rc.spec.Name.PluralSnake(), rc.userID("userA"))
+			// The feed of a tenant resource has one key for each tenant.
+			key = fmt.Sprintf("live.TenantKey(%q, userA.TenantID)", rc.spec.Name.PluralSnake())
+			otherKey = fmt.Sprintf("live.TenantKey(%q, userB.TenantID)", rc.spec.Name.PluralSnake())
 		}
 		g.p("var published int64")
 		g.p("if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(%s)).Scan(&published); err != nil {t.Fatal(err)}", key)
 		g.p("if published != 3 {t.Fatalf(\"live patches = %%d, want 3\",published)}")
-		g.p("if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.OwnedKey(%q, %s))).Scan(&published); err != nil {t.Fatal(err)}", rc.spec.Name.PluralSnake(), rc.userID("userB"))
+		g.p("if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(%s)).Scan(&published); err != nil {t.Fatal(err)}", otherKey)
 		wantOther := 0
 		if refChecks { // The tenant reference checks create one row for user B.
 			wantOther = 1
@@ -985,19 +1009,11 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 	if rc.spec.Owned || rc.spec.Shared {
 		rc.authenticationTest(g, base)
 	}
+	if rc.spec.Shared {
+		rc.operatorTest(g, base, rc.validBody())
+	}
 	if len(rc.spec.Roles) > 0 {
-		var parts []string
-		for _, f := range rc.fields {
-			value := sample(f, false, "")
-			if f.Type.Ref != "" && !f.Nullable {
-				value = "1"
-			}
-			if value == "%d" {
-				value = "1"
-			}
-			parts = append(parts, fmt.Sprintf("%q: %s", f.col, value))
-		}
-		rc.roleTest(g, base, "{"+strings.Join(parts, ", ")+"}")
+		rc.roleTest(g, base, rc.validBody())
 	}
 	source, err := g.bytes()
 	if err != nil {
@@ -1124,6 +1140,54 @@ func (rc resourceCode) authenticationTest(g *goFile, base string) {
 	g.p("}")
 }
 
+// validBody returns a JSON body that passes the request checks. A reference
+// refers to the row 1.
+func (rc resourceCode) validBody() string {
+	var parts []string
+	for _, f := range rc.fields {
+		value := sample(f, false, "")
+		if f.Type.Ref != "" && !f.Nullable {
+			value = "1"
+		}
+		if value == "%d" {
+			value = "1"
+		}
+		parts = append(parts, fmt.Sprintf("%q: %s", f.col, value))
+	}
+	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+// operatorTest checks that a member with the admin role cannot change a
+// shared resource: each write needs an operator (ADR 0043 section 5.7).
+func (rc resourceCode) operatorTest(g *goFile, base, body string) {
+	g.p("")
+	g.p("func Test%sWritesNeedOperator(t *testing.T) {", rc.spec.Name.PluralPascal())
+	g.p("t.Parallel()")
+	g.p("// The operator check runs before a query, so the test needs no database.")
+	g.p("handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {")
+	g.p("routes.Register(mux, routes.Deps{})")
+	g.p("})).Handler()")
+	g.p("handler = authtest.AsMember(handler, 1, 1, roles.Set.Admin)")
+	g.p("tests := []struct { method, path, body string }{")
+	for _, route := range []struct{ method, suffix, body string }{
+		{"Post", "", body},
+		{"Put", "/1", body},
+		{"Delete", "/1", ""},
+	} {
+		g.p("{http.Method%s, %q, %q},", route.method, base+route.suffix, route.body)
+	}
+	g.p("}")
+	g.p("for _, tc := range tests {")
+	g.p("t.Run(tc.method+tc.path, func(t *testing.T) {")
+	g.p("t.Parallel()")
+	g.p("rec := testkit.Do(t, handler, tc.method, tc.path, strings.NewReader(tc.body))")
+	g.p("if rec.Code != http.StatusForbidden { t.Fatalf(\"status %%d, want 403: %%s\", rec.Code, rec.Body) }")
+	g.p("if problem := testkit.DecodeJSON[httpx.Problem](t, rec); problem.Detail != %q { t.Fatalf(\"problem = %%+v\", problem) }", operatorDetail(rc.spec))
+	g.p("})")
+	g.p("}")
+	g.p("}")
+}
+
 // roleTest checks every CRUD operation with a role outside the allowed set.
 func (rc resourceCode) roleTest(g *goFile, base, body string) {
 	g.p("")
@@ -1176,9 +1240,12 @@ func (rc resourceCode) signedIn(g *goFile) {
 		g.p("handler = authtest.AsMember(handler, 1, 1, roles.%s)", project.RoleConst(rc.spec.Roles[0]))
 	case rc.spec.Owned:
 		g.p("handler = authtest.AsUser(handler, auth.User{ID: 1, TenantID: 1})")
+	case rc.spec.Shared && len(rc.spec.Roles) > 0:
+		// An operator passes the write check of a shared resource.
+		g.p("handler = authtest.AsUser(handler, auth.User{ID: 1, Role: roles.%s, Operator: true})", project.RoleConst(rc.spec.Roles[0]))
+	case rc.spec.Shared:
+		g.p("handler = authtest.AsOperator(handler, 1, 0)")
 	case len(rc.spec.Roles) > 0:
 		g.p("handler = authtest.AsRole(handler, 1, roles.%s)", project.RoleConst(rc.spec.Roles[0]))
-	case rc.spec.Shared:
-		g.p("handler = authtest.As(handler, 1)")
 	}
 }

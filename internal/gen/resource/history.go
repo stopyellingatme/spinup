@@ -107,7 +107,17 @@ func historyPathsYAML(spec Spec) []byte {
 	w.line(2, "responses:")
 	w.response("200", "The events, newest first.", "application/json", "AuditEventList")
 	// Guards are also checked inside the strict method.
-	w.problems(words(n.Snake()), "400", "401", "403", "422")
+	codes := []string{"400", "401", "403", "422"}
+	switch {
+	case spec.Owned:
+		// A record of another tenant does not exist for the caller.
+		codes = []string{"400", "401", "403", "404", "422"}
+	case spec.Shared && len(spec.Audit.HistoryRoles) > 0:
+		w.forbidden = "The signed-in user is not an operator, or does not have a required role."
+	case spec.Shared:
+		w.forbidden = "Only an operator can read the history of " + words(n.PluralSnake()) + "."
+	}
+	w.problems(words(n.Snake()), codes...)
 	return []byte(w.b.String())
 }
 
@@ -117,12 +127,23 @@ func (rc resourceCode) historyGo() ([]byte, error) {
 	response := rc.spec.Name.Camel() + "HistoryResponse"
 	g.p("// %s returns the events visible to the signed-in user.", op)
 	g.p("func (s *Server) %s(ctx context.Context, req gen.%sRequestObject) (gen.%sResponseObject,error) {", op, op, op)
-	if rc.spec.Owned || len(rc.spec.Audit.HistoryRoles) > 0 {
+	if rc.spec.Owned || rc.spec.Shared || len(rc.spec.Audit.HistoryRoles) > 0 {
 		g.p("user, ok := auth.UserFrom(ctx)")
 	} else {
 		g.p("_, ok := auth.UserFrom(ctx)")
 	}
-	g.p("if !ok {return %s{status:http.StatusUnauthorized, body:httpx.Problem{Type:\"about:blank\",Title:http.StatusText(http.StatusUnauthorized),Status:http.StatusUnauthorized, Detail: \"A signed-in user is required. Try: sign in.\"}},nil}", response)
+	if rc.spec.Owned {
+		// The History of a tenant resource reads the events of the active
+		// tenant (ADR 0043 section 5.10).
+		g.p("if !ok || user.TenantID == 0 {return %s{status:http.StatusUnauthorized, body:httpx.Problem{Type:\"about:blank\",Title:http.StatusText(http.StatusUnauthorized),Status:http.StatusUnauthorized, Detail: \"A signed-in user with an active tenant is required. Try: sign in.\"}},nil}", response)
+	} else {
+		g.p("if !ok {return %s{status:http.StatusUnauthorized, body:httpx.Problem{Type:\"about:blank\",Title:http.StatusText(http.StatusUnauthorized),Status:http.StatusUnauthorized, Detail: \"A signed-in user is required. Try: sign in.\"}},nil}", response)
+	}
+	if rc.spec.Shared {
+		// The events of a shared table belong to no tenant, so only an
+		// operator reads them (ADR 0043 section 5.10).
+		g.p("if !user.Operator {return %s{status:http.StatusForbidden, body:httpx.Problem{Type:\"about:blank\",Title:http.StatusText(http.StatusForbidden),Status:http.StatusForbidden, Detail: %q}},nil}", response, "Only an operator can read the history of "+words(rc.spec.Name.PluralSnake())+". Try: ask an operator of this app.")
+	}
 	if len(rc.spec.Audit.HistoryRoles) > 0 {
 		var roles []string
 		for _, role := range rc.spec.Audit.HistoryRoles {
@@ -132,7 +153,7 @@ func (rc resourceCode) historyGo() ([]byte, error) {
 	}
 	g.p("filter := audit.Filter{Table:%q, RecordID:strconv.FormatInt(req.Id,10), Limit:audit.DefaultLimit}", rc.spec.Name.Table())
 	if rc.spec.Owned {
-		g.p("filter.OwnerID = user.ID")
+		g.p("filter.TenantID = user.TenantID")
 	}
 	g.p("if req.Params.Limit != nil { filter.Limit = int(*req.Params.Limit) }")
 	g.p("if req.Params.Offset != nil { filter.Offset = int(*req.Params.Offset) }")
@@ -145,6 +166,16 @@ func (rc resourceCode) historyGo() ([]byte, error) {
 	g.p("logx.FromContext(ctx).ErrorContext(ctx,\"read resource history\",\"request_id\",httpx.RequestIDFrom(ctx),\"error\",err)")
 	g.p("return %s{status:http.StatusInternalServerError,body:httpx.Problem{Type:\"about:blank\",Title:http.StatusText(http.StatusInternalServerError),Status:http.StatusInternalServerError,Detail:\"Cannot read history. Try: check the database schema and retry.\"}},nil", response)
 	g.p("}")
+	if rc.spec.Owned {
+		// A first page with no event is 404 when the record is not a row of
+		// the tenant, so the answer for another tenant is the answer for a
+		// record that does not exist. A deleted record keeps its History.
+		g.p("if len(events) == 0 && filter.Offset == 0 && filter.BeforeID == 0 {")
+		g.p("var exists bool")
+		g.p("if err := s.DB.QueryRow(ctx, %q, req.Id, user.TenantID).Scan(&exists); err != nil {return nil, err}", "SELECT EXISTS (SELECT 1 FROM "+rc.spec.Name.Table()+" WHERE id = $1 AND tenant_id = $2)")
+		g.p("if !exists {return %s{status:http.StatusNotFound,body:httpx.Problem{Type:\"about:blank\",Title:http.StatusText(http.StatusNotFound),Status:http.StatusNotFound,Detail:%q}},nil}", response, "The "+words(rc.spec.Name.Snake())+" does not exist. Try: check the id.")
+		g.p("}")
+	}
 	g.p("if events == nil {events = []audit.Event{}}")
 	// A JSON round trip keeps the public schema separate from the kit structs.
 	g.p("data,err := json.Marshal(events)")

@@ -100,6 +100,11 @@ exists api/internal/handlers/notes_tenant_test.go api/internal/handlers/entries_
 ! exists api/internal/handlers/bulletins_tenant_test.go
 grep 'testkit.SharedTables\("bulletins"\)' api/internal/handlers/tenant_schema_test.go
 grep 'authtest.AsMember\(handler, fixture.MemberA.ID, fixture.TenantA, "manager"\)' api/internal/handlers/memos_tenant_test.go
+# Only an operator writes a shared resource (ADR 0043 section 5.7).
+grep -count=3 'if !user.Operator \{' api/internal/handlers/bulletins.go
+grep -count=3 '^-- spinup:tenant-scope operator: shared table, written by operators only$' api/db/queries/bulletins.sql
+grep -count=3 'description: Only an operator can change bulletins\.' api/openapi/paths/bulletins.yaml
+grep 'func TestBulletinsWritesNeedOperator' api/internal/handlers/bulletins_test.go
 # A shared resource cannot refer to a tenant table.
 ! exec spinup g resource board title:string note:ref:note --shared --api-only
 stderr 'notes is a tenant table'
@@ -107,7 +112,7 @@ stderr 'Try: '
 cd api
 exec go build ./...
 exec go vet ./...
-exec go test -race ./internal/handlers -run 'RequiresUser|RejectsBadInput|RequiresFields|RejectsForbiddenRoles'
+exec go test -race ./internal/handlers -run 'RequiresUser|RejectsBadInput|RequiresFields|RejectsForbiddenRoles|WritesNeedOperator'
 [env:DATABASE_URL] exec go test ./...
 [env:DATABASE_URL] exec go test -count=1 -v -run 'TenantIsolation|TenantSchema' ./internal/handlers
 [env:DATABASE_URL] stdout '--- PASS: TestNoteTenantIsolation'

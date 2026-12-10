@@ -264,3 +264,74 @@ func TestAuditPages(t *testing.T) {
 		})
 	}
 }
+
+// TestTenantFilter checks the filter of the History that g audit writes
+// (ADR 0043 section 6). A table with tenant_id gets the tenant filter. A table
+// without it gets the operator check. The trigger keeps user_id as the owner.
+func TestTenantFilter(t *testing.T) {
+	t.Parallel()
+	const tenantNotes = "-- +goose Up\nCREATE TABLE notes (id bigint PRIMARY KEY, user_id bigint NOT NULL, title text, api_token text);\nALTER TABLE notes ADD COLUMN tenant_id bigint NOT NULL REFERENCES tenants(id);\nCREATE UNIQUE INDEX notes_tenant_id_id_idx ON notes (tenant_id, id);\n-- +goose Down\nDROP TABLE notes;\n"
+	const ownerless = "-- +goose Up\nCREATE TABLE notes (id bigint PRIMARY KEY, title text);\n-- +goose Down\nDROP TABLE notes;\n"
+	for _, tc := range []struct {
+		name, sql, owner string
+		want, reject     []string
+	}{
+		{
+			name:   "tenant table",
+			sql:    tenantNotes,
+			owner:  "audit_row_change('user_id', ",
+			want:   []string{"if !ok || user.TenantID == 0 {", "filter.TenantID = user.TenantID", "SELECT EXISTS (SELECT 1 FROM notes WHERE id = $1 AND tenant_id = $2)"},
+			reject: []string{"user.Operator", "filter.UserID"},
+		},
+		{
+			name:   "table without tenant_id",
+			owner:  "audit_row_change('user_id', ",
+			want:   []string{"if !user.Operator {", "Only an operator can read the history of notes."},
+			reject: []string{"TenantID", "filter.UserID"},
+		},
+		{
+			name:   "table without an owner",
+			sql:    ownerless,
+			owner:  "audit_row_change('', ",
+			want:   []string{"if !user.Operator {"},
+			reject: []string{"TenantID"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t)
+			if tc.sql != "" {
+				write(t, root, "api/db/migrations/00007_create_notes.sql", tc.sql)
+			}
+			out, err := run(t.Context(), gen.Input{Root: root, Args: []string{"notes"}, Flags: flags(t, "--api-only")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var history, migration string
+			for _, f := range out.Plan.Files {
+				switch {
+				case f.Path == "api/internal/handlers/notes_history.go":
+					history = string(f.Data)
+				case strings.HasPrefix(f.Path, "api/db/migrations/") && strings.HasSuffix(f.Path, "_audit_notes.sql"):
+					migration = string(f.Data)
+				}
+			}
+			if history == "" || migration == "" {
+				t.Fatalf("the plan lacks the history or the attach migration: %v", out.Plan.Paths())
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(history, want) {
+					t.Errorf("history lacks %q:\n%s", want, history)
+				}
+			}
+			for _, reject := range tc.reject {
+				if strings.Contains(history, reject) {
+					t.Errorf("history has %q:\n%s", reject, history)
+				}
+			}
+			if !strings.Contains(migration, tc.owner) {
+				t.Errorf("migration lacks %q:\n%s", tc.owner, migration)
+			}
+		})
+	}
+}

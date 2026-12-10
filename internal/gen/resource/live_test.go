@@ -88,7 +88,7 @@ func TestLiveResource(t *testing.T) {
 					t.Fatal(err)
 				}
 				next := strings.Join(retrofit.Next, "\n")
-				key := `live.OwnedKey("notes", user.ID)`
+				key := `live.TenantKey("notes", user.TenantID)`
 				if shared {
 					key = `live.SharedKey("notes")`
 				}
@@ -159,7 +159,7 @@ func TestLiveGenerator(t *testing.T) {
 		t.Fatalf("files: %v", result.Plan.Paths())
 	}
 	next := strings.Join(result.Next, "\n")
-	for _, want := range []string{"if the live module is new: spinup db migrate up", "db.InTx(ctx, s.DB", `live.OwnedKey("notes", user.ID)`, `live.Upsert(strconv.FormatInt(row.ID, 10), item)`, `live.Delete(strconv.FormatInt(req.Id, 10))`, "liveRefresh('notes', { invalidate: RESOURCE_DEP });"} {
+	for _, want := range []string{"if the live module is new: spinup db migrate up", "db.InTx(ctx, s.DB", `live.TenantKey("notes", user.TenantID)`, `live.Upsert(strconv.FormatInt(row.ID, 10), item)`, `live.Delete(strconv.FormatInt(req.Id, 10))`, "liveRefresh('notes', { invalidate: RESOURCE_DEP });"} {
 		if !strings.Contains(next, want) {
 			t.Errorf("Next lacks %s", want)
 		}
@@ -266,5 +266,45 @@ func TestPlanLiveDestroy(t *testing.T) {
 	// A project with no live registrations stays the same.
 	if same, err := PlanLiveDestroy(authApp(t), plan); err != nil || !slices.Equal(same.Paths(), plan.Paths()) {
 		t.Fatalf("a project with no feeds_gen.go: %v, %v", same.Paths(), err)
+	}
+}
+
+// TestTenantFeed checks the feed of a tenant resource against the golden
+// file that internal/gen/live also reads: the key of each tenant, and no feed
+// for a request with no active tenant (ADR 0043 section 11.1).
+func TestTenantFeed(t *testing.T) {
+	t.Parallel()
+	name, err := fields.ParseName("note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := feedSource("example.com/demo/api", Spec{Name: name, Owned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const golden = "testdata/live_feed.golden"
+	if os.Getenv("SPINUP_GOLDEN_UPDATE") == "1" {
+		if err := os.WriteFile(golden, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("feed differs from %s:\n%s", golden, got)
+	}
+	for _, text := range []string{"if !ok || user.TenantID == 0 {", "kitlive.TenantKey(notesFeed, user.TenantID)"} {
+		if !strings.Contains(string(got), text) {
+			t.Fatalf("feed lacks %q:\n%s", text, got)
+		}
+	}
+	shared, err := feedSource("example.com/demo/api", Spec{Name: name, Shared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(shared), "kitlive.SharedKey(notesFeed)") || strings.Contains(string(shared), "TenantKey") {
+		t.Fatalf("shared feed:\n%s", shared)
 	}
 }

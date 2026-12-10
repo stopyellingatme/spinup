@@ -2,9 +2,6 @@ package resource
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
 
 	"github.com/stopyellingatme/spinup/internal/gen/fields"
 )
@@ -68,71 +65,18 @@ func planTenantRefs(spec Spec) ([]tenantRef, error) {
 		if !ok {
 			continue
 		}
-		tenant, err := hasTenantKey(spec.Root, parent.Table(), def.Body)
-		if err != nil {
-			return nil, err
-		}
-		switch {
+		switch tenant := def.tenantKey(); {
 		case tenant && spec.Shared:
 			return nil, fmt.Errorf("cannot reference %s from the shared resource %s: %s is a tenant table, and a shared row cannot point to a row of one tenant\nTry: drop --shared, or remove the field %s", parent.Table(), table, parent.Table(), f.Column())
 		case tenant:
 			refs = append(refs, tenantRef{Column: f.Column(), Table: parent.Table()})
-		case spec.Owned:
-			owner, err := hasOwnerKey(spec.Root, parent.Table(), def.Body)
-			if err != nil {
-				return nil, err
-			}
-			if owner {
-				return nil, fmt.Errorf("cannot reference %s: the table has no tenant key (tenant_id, id).\nTry: run spinup upgrade, or add the column and the unique index in a migration", parent.Table())
-			}
+		case spec.Owned && (def.ownerKey() || def.hasColumn("tenant_id")):
+			// The parent is in the form before ADR 0043, or a later
+			// migration dropped its tenant key (section 5.4).
+			return nil, fmt.Errorf("cannot reference %s: the table has no tenant key (tenant_id, id).\nTry: run spinup upgrade, or add the column and the unique index in a migration", parent.Table())
 		}
 	}
 	return refs, nil
-}
-
-// uniqueTenantColumns matches the column list of the tenant key: exactly
-// (tenant_id, id), in this order.
-const uniqueTenantColumns = `\(\s*"?tenant_id"?\s*,\s*"?id"?\s*\)`
-
-// uniqueOwnerColumns matches the column list of a unique key on user_id and
-// id, in either order: the owner key of an older generator.
-const uniqueOwnerColumns = `\(\s*(?:"?user_id"?\s*,\s*"?id"?|"?id"?\s*,\s*"?user_id"?)\s*\)`
-
-// hasTenantKey reports whether table has the tenant key (tenant_id, id): a
-// UNIQUE clause in its CREATE TABLE body, or a unique index in the Up section
-// of any migration (ADR 0043 section 5.3).
-func hasTenantKey(root, table, body string) (bool, error) {
-	return hasUniqueKey(root, table, body, uniqueTenantColumns)
-}
-
-// hasOwnerKey reports whether table has a unique key on (user_id, id): the
-// key of an owned table of an older generator.
-func hasOwnerKey(root, table, body string) (bool, error) {
-	return hasUniqueKey(root, table, body, uniqueOwnerColumns)
-}
-
-// hasUniqueKey reports whether table has a unique key on the columns that
-// the pattern columns matches: a UNIQUE clause in body, or a unique index in
-// the Up section of any migration.
-func hasUniqueKey(root, table, body, columns string) (bool, error) {
-	if regexp.MustCompile(`(?i)\bUNIQUE\s*` + columns).MatchString(body) {
-		return true, nil
-	}
-	index := regexp.MustCompile(`(?is)\bCREATE\s+UNIQUE\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?:"?\w+"?\s+)?ON\s+(?:ONLY\s+)?(?:"?public"?\.)?"?` + regexp.QuoteMeta(table) + `"?\s*(?:USING\s+btree\s*)?` + columns)
-	paths, err := migrationPaths(root)
-	if err != nil {
-		return false, err
-	}
-	for _, path := range paths {
-		data, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil {
-			return false, fmt.Errorf("read %s: %w\nTry: check the file permissions", path, err)
-		}
-		if index.MatchString(upSection(string(data))) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // tenantRefFor returns the tenant reference of column, if any.

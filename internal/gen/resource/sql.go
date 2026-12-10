@@ -125,14 +125,23 @@ func queriesSQL(spec Spec) []byte {
 	fmt.Fprintf(&b, "SELECT count(*) FROM %s;\n\n", table)
 	fmt.Fprintf(&b, "-- name: Get%s :one\n", singular)
 	fmt.Fprintf(&b, "SELECT %s\nFROM %s\nWHERE id = $1;\n\n", all, table)
-	fmt.Fprintf(&b, "-- name: Create%s :one\n", singular)
+	// Each write of a shared table carries the operator annotation of the
+	// tenant-filter check (ADR 0043 sections 5.7 and 8.3).
+	annotation := ""
+	if spec.Shared {
+		annotation = sharedWriteAnnotation + "\n"
+	}
+	fmt.Fprintf(&b, "-- name: Create%s :one\n%s", singular, annotation)
 	fmt.Fprintf(&b, "INSERT INTO %s (%s)\nVALUES (%s)\nRETURNING %s;\n\n", table, strings.Join(writable, ", "), strings.Join(placeholders, ", "), all)
-	fmt.Fprintf(&b, "-- name: Update%s :one\n", singular)
+	fmt.Fprintf(&b, "-- name: Update%s :one\n%s", singular, annotation)
 	fmt.Fprintf(&b, "UPDATE %s\nSET %s, updated_at = now()\nWHERE id = $1\nRETURNING %s;\n\n", table, strings.Join(sets, ", "), all)
-	fmt.Fprintf(&b, "-- name: Delete%s :execrows\n", singular)
+	fmt.Fprintf(&b, "-- name: Delete%s :execrows\n%s", singular, annotation)
 	fmt.Fprintf(&b, "DELETE FROM %s\nWHERE id = $1;\n", table)
 	return []byte(b.String())
 }
+
+// sharedWriteAnnotation marks each write statement of a shared resource.
+const sharedWriteAnnotation = "-- spinup:tenant-scope operator: shared table, written by operators only"
 
 // queriesHeader writes the comment at the top of a query file.
 func queriesHeader(b *strings.Builder, table string) {
@@ -182,37 +191,21 @@ func migrationsDir(root string) string {
 	return filepath.Join(root, filepath.FromSlash(ops.MigrationsDir))
 }
 
-// tableDef is the CREATE TABLE statement of a table in a migration file.
+// tableDef is a table after each migration of an app (schema.go).
 type tableDef struct {
-	// File is the migration file name.
+	// File is the name of the migration file that creates the table.
 	File string
-	// Kit reports whether the statement belongs to the kit space.
+	// Kit reports whether that file belongs to the kit space.
 	Kit bool
-	// Body is the text between the parentheses of the statement.
+	// Body is the column and constraint definitions of the table, one
+	// for each line, in the form of the text between the parentheses of a
+	// CREATE TABLE statement. A definition that ALTER TABLE adds comes last.
 	Body string
-}
 
-// findTable returns the migration that creates table, or false when no
-// migration in root creates it. Only the Up section of each file counts.
-func findTable(root, table string) (tableDef, bool, error) {
-	paths, err := migrationPaths(root)
-	if err != nil {
-		return tableDef{}, false, err
-	}
-	create := regexp.MustCompile(`(?is)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?public"?\.)?"?` + regexp.QuoteMeta(table) + `"?\s*\(`)
-	for _, path := range paths {
-		data, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil {
-			return tableDef{}, false, fmt.Errorf("read %s: %w\nTry: check the file permissions", path, err)
-		}
-		up := upSection(string(data))
-		loc := create.FindStringIndex(up)
-		if loc == nil {
-			continue
-		}
-		return tableDef{File: filepath.Base(path), Kit: filepath.ToSlash(filepath.Dir(path)) == "api/db/kit", Body: parenBody(up[loc[1]:])}, true, nil
-	}
-	return tableDef{}, false, nil
+	defs         []string
+	keys         []uniqueKey
+	auditTrigger string
+	auditArgs    []string
 }
 
 // migrationPaths lists SQL files in kit order, then app order.
