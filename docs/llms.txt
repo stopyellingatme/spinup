@@ -52,6 +52,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Signed webhooks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/webhooks.md): A vendor sends an event to your app with a signed HTTP request.
 - [Voice agents](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/voice.md): A voice vendor answers a phone call, speaks with the caller, and reports each call to the app with signed events.
 - [Vendor fakes in dev](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/vendor-fakes.md): A vendor fake is an in-memory copy of the API of a vendor.
+- [Encryption at rest](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/encryption.md): Use `kit/crypt` to keep a small secret in a database column, such as an OAuth token of a tenant.
 
 ## Deploy
 

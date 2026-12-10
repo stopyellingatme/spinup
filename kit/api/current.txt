@@ -276,6 +276,47 @@ kit/config func LoadFrom(any, func(string) (string, bool), func(string) ([]byte,
 kit/config func LoadFromPrefix(any, string, func(string) (string, bool), func(string) ([]byte, error)) error
 kit/config method Base.Behavior(int) bool
 kit/config type Base struct
+kit/crypt field Columns.Owner string
+kit/crypt field Columns.Pool *pgxpool.Pool
+kit/crypt field Columns.Row string
+kit/crypt field Columns.Sealed []string
+kit/crypt field Columns.Table string
+kit/crypt field Columns.Tenant string
+kit/crypt field Context.Column string
+kit/crypt field Context.Row string
+kit/crypt field Context.Table string
+kit/crypt field Context.TenantID int64
+kit/crypt field Env.Keys string
+kit/crypt func Command(*Keyring, ...Rotator) func(ctx context.Context, args []string) error
+kit/crypt func KeyID(string) (string, error)
+kit/crypt func Load(config.Base, Env) (*Keyring, error)
+kit/crypt func Parse(string) (*Keyring, error)
+kit/crypt imethod Rotator.Count(context.Context) (map[string]int64, error)
+kit/crypt imethod Rotator.Name() string
+kit/crypt imethod Rotator.Rotate(context.Context, *Keyring) (int64, int64, error)
+kit/crypt method Columns.Count(context.Context) (map[string]int64, error)
+kit/crypt method Columns.Name() string
+kit/crypt method Columns.Rotate(context.Context, *Keyring) (int64, int64, error)
+kit/crypt method Env.GoString() string
+kit/crypt method Env.LogValue() slog.Value
+kit/crypt method Env.MarshalJSON() ([]byte, error)
+kit/crypt method Env.String() string
+kit/crypt ptrmethod Keyring.GoString() string
+kit/crypt ptrmethod Keyring.IDs() []string
+kit/crypt ptrmethod Keyring.LogValue() slog.Value
+kit/crypt ptrmethod Keyring.Open(Context, string) ([]byte, error)
+kit/crypt ptrmethod Keyring.Primary() string
+kit/crypt ptrmethod Keyring.Reseal(Context, string) (string, bool, error)
+kit/crypt ptrmethod Keyring.Seal(Context, []byte) (string, error)
+kit/crypt ptrmethod Keyring.String() string
+kit/crypt type Columns struct
+kit/crypt type Context struct
+kit/crypt type Env struct
+kit/crypt type Keyring struct
+kit/crypt type Rotator interface
+kit/crypt var ErrNoKeys = errors.New("crypt: no data key is set")
+kit/crypt var ErrOpen = errors.New("crypt: the value does not open")
+kit/crypt var ErrUnknownKey = errors.New("crypt: the key of the value is not in the keyring")
 kit/db const DefaultAppName = "spinup-app"
 kit/db const DefaultLockTimeout = 5 * time.Second
 kit/db const DefaultMaxConns = 20
