@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -100,27 +101,44 @@ func (c Columns) Count(ctx context.Context) (map[string]int64, error) {
 FROM ` + ident(c.Table) + ` WHERE ` + col + ` IS NOT NULL GROUP BY 1`
 		rows, err := c.Pool.Query(ctx, sql)
 		if err != nil {
-			return nil, c.dbError("count", err)
+			return nil, c.dbError("count", []string{name}, err)
 		}
 		for rows.Next() {
 			var id string
 			var n int64
 			if err := rows.Scan(&id, &n); err != nil {
 				rows.Close()
-				return nil, c.dbError("count", err)
+				return nil, c.dbError("count", []string{name}, err)
 			}
 			out[id] += n
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return nil, c.dbError("count", err)
+			return nil, c.dbError("count", []string{name}, err)
 		}
 	}
 	return out, nil
 }
 
-func (c Columns) dbError(action string, err error) error {
-	return fmt.Errorf("crypt: cannot %s the values of %s: %w.\nTry: check DATABASE_URL and that the table exists, then run the command again", action, c.Table, err)
+// dbError names the table, the columns, and the SQLSTATE of a database error. It never
+// holds the text of the database, because that text can hold a value of the row
+// (ADR 0048 section 9.1). It keeps no cause, apart from a context error.
+func (c Columns) dbError(action string, cols []string, err error) error {
+	noun := "column"
+	if len(cols) > 1 {
+		noun = "columns"
+	}
+	place := fmt.Sprintf("%s, %s %s", c.Table, noun, strings.Join(cols, ", "))
+	var pg *pgconn.PgError
+	switch {
+	case errors.As(err, &pg):
+		return fmt.Errorf("crypt: cannot %s the values of %s: the database answered with SQLSTATE %s.\nTry: check DATABASE_URL, the table, the columns, and the Row expression of the rotator, then run the command again", action, place, pg.Code)
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("crypt: cannot %s the values of %s: %w.\nTry: run the command again", action, place, context.Canceled)
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("crypt: cannot %s the values of %s: %w.\nTry: run the command again with more time", action, place, context.DeadlineExceeded)
+	}
+	return fmt.Errorf("crypt: cannot %s the values of %s: the database call failed (%T).\nTry: check DATABASE_URL and that the table exists, then run the command again", action, place, err)
 }
 
 // Rotate seals each value that does not use the primary key again, in batches of 100
@@ -143,23 +161,28 @@ func (c Columns) Rotate(ctx context.Context, k *Keyring) (changed, failed int64,
 	stale := make([]string, len(c.Sealed))
 	for i, name := range c.Sealed {
 		cols[i] = ident(name)
-		stale[i] = "(" + cols[i] + " IS NOT NULL AND NOT starts_with(" + cols[i] + ", $2))"
+		stale[i] = "(" + cols[i] + " IS NOT NULL AND NOT starts_with(" + cols[i] + ", $1))"
 	}
-	sql := `SELECT id, ` + tenant + `, (` + c.Row + `)::text, ` + strings.Join(cols, ", ") + `
-FROM ` + ident(c.Table) + ` WHERE id > $1 AND (` + strings.Join(stale, " OR ") + `)
+	// The first batch has no lower bound, so a row with the ID 0 or a negative ID rotates too.
+	query := func(bound string) string {
+		return `SELECT id, ` + tenant + `, (` + c.Row + `)::text, ` + strings.Join(cols, ", ") + `
+FROM ` + ident(c.Table) + ` WHERE ` + bound + `(` + strings.Join(stale, " OR ") + `)
 ORDER BY id LIMIT ` + fmt.Sprint(batchSize) + ` FOR UPDATE SKIP LOCKED`
-	var last int64
+	}
+	first, next := query(""), query("id > $2 AND ")
+	args := []any{prefix}
+	sql := first
 	for {
-		n, next, ch, fl, err := c.batch(ctx, k, sql, last, prefix)
+		n, last, ch, fl, err := c.batch(ctx, k, sql, args, prefix)
 		changed += ch
 		failed += fl
 		if err != nil {
-			return changed, failed, c.dbError("rotate", err)
+			return changed, failed, c.dbError("rotate", c.Sealed, err)
 		}
 		if n < batchSize {
 			return changed, failed, nil
 		}
-		last = next
+		sql, args = next, []any{prefix, last}
 	}
 }
 
@@ -172,13 +195,13 @@ type staleRow struct {
 
 // batch rotates one batch in one transaction. It returns the number of rows, the last row ID,
 // and the counts. A failed commit counts no change.
-func (c Columns) batch(ctx context.Context, k *Keyring, sql string, after int64, prefix string) (n int, last, changed, failed int64, err error) {
+func (c Columns) batch(ctx context.Context, k *Keyring, sql string, args []any, prefix string) (n int, last, changed, failed int64, err error) {
 	tx, err := c.Pool.Begin(ctx)
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	rows, err := tx.Query(ctx, sql, after, prefix)
+	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
@@ -201,7 +224,7 @@ func (c Columns) batch(ctx context.Context, k *Keyring, sql string, after int64,
 	}
 	for _, r := range list {
 		var sets []string
-		var args []any
+		var vals []any
 		for i, v := range r.values {
 			if v == nil || strings.HasPrefix(*v, prefix) {
 				continue
@@ -217,15 +240,15 @@ func (c Columns) batch(ctx context.Context, k *Keyring, sql string, after int64,
 				continue
 			}
 			if ch {
-				args = append(args, out)
-				sets = append(sets, fmt.Sprintf("%s = $%d", ident(c.Sealed[i]), len(args)))
+				vals = append(vals, out)
+				sets = append(sets, fmt.Sprintf("%s = $%d", ident(c.Sealed[i]), len(vals)))
 			}
 		}
 		if len(sets) == 0 {
 			continue
 		}
-		args = append(args, r.id)
-		if _, err := tx.Exec(ctx, `UPDATE `+ident(c.Table)+` SET `+strings.Join(sets, ", ")+fmt.Sprintf(` WHERE id = $%d`, len(args)), args...); err != nil {
+		vals = append(vals, r.id)
+		if _, err := tx.Exec(ctx, `UPDATE `+ident(c.Table)+` SET `+strings.Join(sets, ", ")+fmt.Sprintf(` WHERE id = $%d`, len(vals)), vals...); err != nil {
 			return 0, 0, 0, failed, err
 		}
 		changed += int64(len(sets))

@@ -142,8 +142,12 @@ func (k *Keyring) Seal(c Context, plaintext []byte) (string, error) {
 	return version + "." + s.primary + "." + data.EncodeToString(out), nil
 }
 
-// parse splits a sealed value. It returns ErrOpen for a value with another form.
+// parse splits a sealed value. It refuses a value with another form. The base64
+// decoder skips CR and LF, so parse refuses a value that holds one of them.
 func parse(sealed string) (id, body string, ok bool) {
+	if strings.ContainsAny(sealed, "\r\n") {
+		return "", "", false
+	}
 	v, rest, ok1 := strings.Cut(sealed, ".")
 	id, body, ok2 := strings.Cut(rest, ".")
 	if !ok1 || !ok2 || v != version || !idPattern.MatchString(id) || body == "" || strings.Contains(body, ".") {
@@ -239,6 +243,10 @@ func (k *Keyring) String() string {
 	}
 	return fmt.Sprintf("crypt.Keyring(primary=%s, keys=%d, ids=%s)", s.primary, len(s.ids), strings.Join(s.ids, ","))
 }
+
+// Format prints the text of String for each verb. It has a value receiver, so a
+// Keyring value and a pointer to it both use it. A nil pointer prints <nil>.
+func (k Keyring) Format(f fmt.State, verb rune) { formatText(f, verb, k.String()) }
 
 // GoString prints the same text as String.
 func (k *Keyring) GoString() string { return k.String() }

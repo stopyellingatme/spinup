@@ -317,3 +317,82 @@ var (
 	_ Rotator = Columns{}
 	_ Rotator = (*Columns)(nil)
 )
+
+// TestColumnsNonPositiveIDs proves that Count and Rotate read a row with the ID 0 or a negative ID.
+func TestColumnsNonPositiveIDs(t *testing.T) {
+	pool := testDB(t)
+	exec(t, pool, `CREATE TABLE settings (id bigint PRIMARY KEY, name text NOT NULL UNIQUE, secret text)`)
+	old := mustParse(t, "k1:"+testKey(1))
+	for _, id := range []int64{-5, 0, 7} {
+		name := fmt.Sprintf("row%d", id)
+		v, err := old.Seal(Context{Table: "settings", Column: "secret", Row: name}, []byte("value-"+name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(t, pool, `INSERT INTO settings (id, name, secret) VALUES ($1, $2, $3)`, id, name, v)
+	}
+	r := &Columns{Owner: "settings", Pool: pool, Table: "settings", Sealed: []string{"secret"}, Row: "name"}
+	counts, err := r.Count(t.Context())
+	if err != nil || !maps.Equal(counts, map[string]int64{"k1": 3}) {
+		t.Fatalf("Count = %v, %v, want k1: 3", counts, err)
+	}
+	both := mustParse(t, "k2:"+testKey(2)+",k1:"+testKey(1))
+	changed, failed, err := r.Rotate(t.Context(), both)
+	if err != nil || changed != 3 || failed != 0 {
+		t.Fatalf("Rotate = %d, %d, %v, want 3, 0", changed, failed, err)
+	}
+	counts, err = r.Count(t.Context())
+	if err != nil || !maps.Equal(counts, map[string]int64{"k2": 3}) {
+		t.Fatalf("Count after Rotate = %v, %v, want k2: 3", counts, err)
+	}
+	changed, failed, err = r.Rotate(t.Context(), both)
+	if err != nil || changed != 0 || failed != 0 {
+		t.Fatalf("second Rotate = %d, %d, %v, want 0, 0", changed, failed, err)
+	}
+}
+
+// TestColumnsDatabaseErrorHidesValue proves that an error of the database names the
+// table, the column, and the SQLSTATE, and holds no raw text of the database.
+func TestColumnsDatabaseErrorHidesValue(t *testing.T) {
+	pool := testDB(t)
+	const marker = "MARKER-ROW-VALUE-2718"
+	exec(t, pool, `CREATE TABLE settings (id bigserial PRIMARY KEY, ext text NOT NULL, secret text)`)
+	old := mustParse(t, "k1:"+testKey(1))
+	v, err := old.Seal(Context{Table: "settings", Column: "secret", Row: "1"}, []byte("value"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `INSERT INTO settings (ext, secret) VALUES ($1, $2)`, marker, v)
+	both := mustParse(t, "k2:"+testKey(2)+",k1:"+testKey(1))
+	// The Row expression fails to convert the marker value: PostgreSQL names the value in its message.
+	r := &Columns{Owner: "settings", Pool: pool, Table: "settings", Sealed: []string{"secret"}, Row: "ext::bigint"}
+	_, _, rotateErr := r.Rotate(t.Context(), both)
+	missing := &Columns{Owner: "gone", Pool: pool, Table: "gone", Sealed: []string{"secret"}, Row: "id::text"}
+	_, countErr := missing.Count(t.Context())
+	for name, c := range map[string]struct {
+		err   error
+		state string
+	}{"Rotate": {rotateErr, "22P02"}, "Count": {countErr, "42P01"}} {
+		if c.err == nil {
+			t.Fatalf("%s: no error", name)
+		}
+		hasTry(t, c.err)
+		text := c.err.Error()
+		for _, want := range []string{"SQLSTATE " + c.state, "column secret"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: error %q does not hold %q", name, text, want)
+			}
+		}
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x"} {
+			out := fmt.Sprintf(verb, c.err)
+			for _, f := range []string{marker, fmt.Sprintf("%x", marker), "invalid input syntax", "does not exist"} {
+				if strings.Contains(out, f) {
+					t.Errorf("%s: %s of the error holds %q:\n%s", name, verb, f, out)
+				}
+			}
+		}
+	}
+	if !strings.Contains(rotateErr.Error(), "settings") || !strings.Contains(countErr.Error(), "gone") {
+		t.Errorf("an error does not name its table: %q, %q", rotateErr, countErr)
+	}
+}

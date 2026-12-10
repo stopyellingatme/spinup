@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -174,11 +175,19 @@ func TestFormatErrors(t *testing.T) {
 		"empty":         "",
 		"short data":    "sc1.k1." + base64.RawURLEncoding.EncodeToString(make([]byte, 27)),
 		"padded data":   "sc1.k1." + parts[2] + "==",
+		"trailing LF":   sealed + "\n",
+		"trailing CRLF": sealed + "\r\n",
+		"leading LF":    "\n" + sealed,
+		"LF in data":    "sc1.k1." + parts[2][:10] + "\n" + parts[2][10:],
+		"CR in data":    "sc1.k1." + parts[2][:10] + "\r" + parts[2][10:],
 	} {
 		if _, err := k.Open(testContext(), value); !errors.Is(err, ErrOpen) {
 			t.Errorf("%s: Open = %v, want ErrOpen", name, err)
 		} else {
 			hasTry(t, err)
+		}
+		if _, _, err := k.Reseal(testContext(), value); !errors.Is(err, ErrOpen) {
+			t.Errorf("%s: Reseal = %v, want ErrOpen", name, err)
 		}
 	}
 	if _, err := KeyID("sc2.k1.abc"); !errors.Is(err, ErrOpen) {
@@ -254,4 +263,12 @@ func TestNilKeyring(t *testing.T) {
 	_ = k.String()
 	_ = k.GoString()
 	_ = k.LogValue()
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d"} {
+		if got := fmt.Sprintf(verb, k); got != "<nil>" {
+			t.Errorf("%s of a nil keyring = %q, want <nil>", verb, got)
+		}
+	}
+	if got := fmt.Sprint(Keyring{}); got != "crypt.Keyring(none)" {
+		t.Errorf("format of a zero Keyring = %q", got)
+	}
 }

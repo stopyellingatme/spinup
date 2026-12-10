@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -29,6 +30,12 @@ func TestMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	forbidden := []string{marker, row, sealed, markerKey, string(markerRaw), strings.Split(sealed, ".")[2], markerKey[:12], testKey(1)[:12]}
+	// The hex forms of the key text, of the key bytes, and of the marker, in lower and upper case.
+	for _, text := range []string{markerKey[:12], string(markerRaw[:12]), marker, testKey(1)[:12]} {
+		h := hex.EncodeToString([]byte(text))
+		forbidden = append(forbidden, h, strings.ToUpper(h))
+	}
+	forbidden = append(forbidden, base64.RawStdEncoding.EncodeToString(markerRaw)[:12], base64.URLEncoding.EncodeToString(markerRaw)[:12])
 
 	var outputs []string
 	add := func(name string, err error) {
@@ -90,8 +97,28 @@ func TestMarker(t *testing.T) {
 		Env  Env
 		Keys *Keyring
 	}
-	for _, v := range []any{k, *k, env, &env, wrapper{Env: env, Keys: k}, &wrapper{Env: env, Keys: k}} {
-		for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+	type embedEnv struct {
+		Env
+		N int
+	}
+	type embedKeys struct {
+		*Keyring
+		N int
+	}
+	type embedValue struct {
+		Keyring
+		N int
+	}
+	type deep struct {
+		W wrapper
+		E embedEnv
+	}
+	values := []any{k, *k, env, &env, wrapper{Env: env, Keys: k}, &wrapper{Env: env, Keys: k},
+		embedEnv{Env: env}, &embedEnv{Env: env}, embedKeys{Keyring: k}, embedValue{Keyring: *k},
+		deep{W: wrapper{Env: env, Keys: k}, E: embedEnv{Env: env}}, []Env{env}, map[string]Env{"a": env}}
+	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x", "%X", "%T", "% x", "%#x", "%o", "%b", "%e", "%c", "%U", "%t"}
+	for _, v := range values {
+		for _, verb := range verbs {
 			outputs = append(outputs, fmt.Sprintf(verb, v))
 		}
 		var text, js bytes.Buffer
