@@ -103,7 +103,7 @@ func TestAuditOffKeepsMain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pack.Files) != 5 {
+	if len(pack.Files) != 6 {
 		t.Fatalf("audit files = %v", pack.Files)
 	}
 }
