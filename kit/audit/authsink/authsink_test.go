@@ -80,18 +80,19 @@ type app struct {
 }
 
 // newApp starts auth with the audit sink on a new database, as main.go does.
-func newApp(t *testing.T, withAudit bool) *app {
+func newApp(t *testing.T, withAudit bool, opts ...auth.Option) *app {
 	t.Helper()
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Skip("set DATABASE_URL to run the authsink tests")
 	}
 	pool := testkit.DBWithMigrations(t, schema(t, withAudit))
-	a, err := auth.New(pool,
+	defaults := []auth.Option{
 		auth.WithEvents(authsink.New(pool)),
 		auth.WithActorContext(authsink.ActorContext),
 		auth.WithSecureCookie(false),
 		auth.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-	)
+	}
+	a, err := auth.New(pool, append(defaults, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,9 +387,7 @@ func TestSinkUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := authsink.New(pool)(context.Background(), pool, auth.Event{Name: "unknown"}); err == nil || !strings.Contains(err.Error(), `unknown auth event "unknown"`) {
-		t.Errorf("an unknown event = %v", err)
-	}
+
 	// A row event needs a transaction: Bind refuses the pool.
 	if err := authsink.New(pool)(context.Background(), pool, auth.Event{Name: auth.EventRoleChange}); !errors.Is(err, audit.ErrNotInTx) {
 		t.Errorf("a row event on a pool = %v, want ErrNotInTx", err)

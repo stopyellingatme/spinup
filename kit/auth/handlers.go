@@ -54,6 +54,7 @@ type userResponse struct {
 // client. Middleware applies the rate limit to register, login, the password
 // reset routes, and the OIDC callback (see [RateLimits]).
 func (a *Auth) Routes(mux *http.ServeMux) {
+	a.entryRoutes(mux)
 	a.oidcRoutes(mux)
 	mux.Handle("POST "+pathRegister, a.endpoint(a.register))
 	mux.Handle("POST "+pathLogin, a.endpoint(a.login))
@@ -225,8 +226,16 @@ func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
 	// Destroy deletes the session row and expires the cookie, also for a session
 	// that has no user.
 	user, signedIn := UserFrom(r.Context())
-	if err := a.sessions.Destroy(r.Context()); err != nil {
-		a.internalError(w, r, "destroy a session", err)
+	ctx := r.Context()
+	if _, ok := EntryFrom(ctx); ok {
+		ctx = context.WithValue(ctx, entryEndKey{}, true)
+	}
+	if err := a.sessions.Destroy(ctx); err != nil {
+		if _, ok := EntryFrom(ctx); ok {
+			a.entryUnavailable(w, r, err)
+		} else {
+			a.internalError(w, r, "destroy a session", err)
+		}
 		return
 	}
 	if signedIn {
@@ -248,6 +257,10 @@ func (a *Auth) session(w http.ResponseWriter, r *http.Request) {
 // (ADR 0043 section 4.10). It checks the membership, renews the session token
 // by the rule of startSession, and answers with the body of GET /api/session.
 func (a *Auth) switchTenant(w http.ResponseWriter, r *http.Request) {
+	if _, ok := EntryFrom(r.Context()); ok {
+		entryProblem(w, r, 409, "This session is in a tenant as an operator. Try: exit the tenant first.")
+		return
+	}
 	user, ok := UserFrom(r.Context())
 	if !ok {
 		unauthorized(w, r)

@@ -99,15 +99,15 @@ func (a *Auth) TeamRoutes(mux *http.ServeMux, opts ...TeamOption) error {
 		}
 	}
 	h := &teamHandler{auth: a, opts: o}
-	mux.Handle("PUT /api/tenant", a.endpoint(h.renameTenant))
+	mux.Handle("PUT /api/tenant", RefuseInEntry(a.endpoint(h.renameTenant)))
 	mux.Handle("GET /api/tenant/members", a.endpoint(h.listMembers))
-	mux.Handle("PUT /api/tenant/members/{user_id}", a.endpoint(h.setMemberRole))
-	mux.Handle("DELETE /api/tenant/members/{user_id}", a.endpoint(h.removeMember))
+	mux.Handle("PUT /api/tenant/members/{user_id}", RefuseInEntry(a.endpoint(h.setMemberRole)))
+	mux.Handle("DELETE /api/tenant/members/{user_id}", RefuseInEntry(a.endpoint(h.removeMember)))
 	mux.Handle("GET /api/tenant/invitations", a.endpoint(h.listInvitations))
-	mux.Handle("POST /api/tenant/invitations", a.endpoint(h.invite))
-	mux.Handle("DELETE /api/tenant/invitations/{id}", a.endpoint(h.deleteInvitation))
+	mux.Handle("POST /api/tenant/invitations", RefuseInEntry(a.endpoint(h.invite)))
+	mux.Handle("DELETE /api/tenant/invitations/{id}", RefuseInEntry(a.endpoint(h.deleteInvitation)))
 	mux.Handle("POST "+pathInviteLookup, a.endpoint(h.lookup))
-	mux.Handle("POST "+pathInviteAccept, a.endpoint(h.accept))
+	mux.Handle("POST "+pathInviteAccept, RefuseInEntry(a.endpoint(h.accept)))
 	return nil
 }
 
@@ -337,8 +337,17 @@ func unknownRole(w http.ResponseWriter, r *http.Request, roles Roles) {
 }
 
 // sessionResponse is the body of GET /api/session (ADR 0043 section 4.11).
+type sessionEntry struct {
+	ID         int64      `json:"id"`
+	TenantID   int64      `json:"tenant_id"`
+	TenantName string     `json:"tenant_name"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	WriteUntil *time.Time `json:"write_until"`
+}
+
 type sessionResponse struct {
-	User User `json:"user"`
+	Entry *sessionEntry `json:"entry"`
+	User  User          `json:"user"`
 	// Tenant is the active tenant, or null when the request has none.
 	Tenant *Tenant `json:"tenant"`
 	// Tenants lists the memberships of the user in the order of section 4.5.
@@ -371,6 +380,18 @@ func (a *Auth) sessionBody(ctx context.Context, user User) (sessionResponse, err
 		return sessionResponse{}, err
 	}
 	body.Tenants = list
+	if e, ok := EntryFrom(ctx); ok {
+		tenant := Tenant{ID: e.TenantID}
+		if err := a.pool.QueryRow(ctx, `SELECT name, coalesce(personal_user_id=$2,false) FROM tenants WHERE id=$1`, e.TenantID, user.ID).Scan(&tenant.Name, &tenant.Personal); err != nil {
+			return sessionResponse{}, schemaHint(err)
+		}
+		body.Tenant = &tenant
+		body.Entry = &sessionEntry{ID: e.ID, TenantID: e.TenantID, TenantName: tenant.Name, ExpiresAt: e.ExpiresAt}
+		if e.Write(a.now()) {
+			until := e.WriteUntil
+			body.Entry.WriteUntil = &until
+		}
+	}
 	for _, m := range list {
 		if m.ID == user.TenantID {
 			tenant := m.Tenant

@@ -32,13 +32,16 @@ type sessionStore struct {
 // sessionLookup is the result of FindCtx for one request. Middleware puts an
 // empty lookup into the request context, FindCtx fills it, and loadUser reads it.
 type sessionLookup struct {
-	done     bool  // FindCtx found a session row
-	userID   int64 // sessions.user_id, or 0 when the column is NULL
-	found    bool  // the users row of userID exists
-	member   bool  // the membership of the user in sessions.tenant_id exists
-	user     User  // ID, Email, TenantID, and Operator; Role is the stored membership role
-	personal bool  // the active tenant is the personal tenant of the user
-	version  int64 // users.auth_version
+	done          bool  // FindCtx found a session row
+	userID        int64 // sessions.user_id, or 0 when the column is NULL
+	found         bool  // the users row of userID exists
+	member        bool  // the membership or entry of the active tenant is valid
+	user          User  // ID, Email, TenantID, and Operator; Role is the stored membership role
+	personal      bool  // the active tenant is the personal tenant of the user
+	entry         Entry
+	writeReason   string
+	entryReadOnly bool
+	version       int64 // users.auth_version
 }
 
 // lookupFrom returns the lookup that Middleware put into ctx, or nil.
@@ -49,11 +52,15 @@ func lookupFrom(ctx context.Context) *sessionLookup {
 
 // findSessionSQL reads the session, its user, and the membership of the user in
 // the active tenant (ADR 0043 section 4.3). It skips a dead row of DeleteCtx.
-const findSessionSQL = `SELECT s.data, s.user_id, s.tenant_id, u.email, u.auth_version, u.operator, m.role, coalesce(t.personal_user_id = m.user_id, false)
+const findSessionSQL = `SELECT s.data, s.user_id, s.tenant_id, u.email, u.auth_version, u.operator,
+ m.role, coalesce(t.personal_user_id = m.user_id, false),
+ e.id, e.expires_at, e.write_until, coalesce(e.write_reason, ''), t.id
 FROM sessions AS s
 LEFT JOIN users AS u ON u.id = s.user_id
-LEFT JOIN memberships AS m ON m.tenant_id = s.tenant_id AND m.user_id = s.user_id
-LEFT JOIN tenants AS t ON t.id = m.tenant_id
+LEFT JOIN memberships AS m ON m.tenant_id = s.tenant_id AND m.user_id = s.user_id AND s.entry_id IS NULL
+LEFT JOIN tenants AS t ON t.id = s.tenant_id
+LEFT JOIN operator_entries AS e ON e.id = s.entry_id AND e.operator_id = s.user_id
+ AND e.tenant_id = s.tenant_id AND e.ended_at IS NULL AND current_timestamp < e.expires_at
 WHERE s.token = $1 AND current_timestamp < s.expiry AND octet_length(s.data) > 0`
 
 // FindCtx returns the data of the session with token. It also records the
@@ -64,8 +71,11 @@ func (s sessionStore) FindCtx(ctx context.Context, token string) ([]byte, bool, 
 	var email, role *string
 	var operator *bool
 	var personal bool
+	var entryID, liveTenant *int64
+	var expires, writeUntil *time.Time
+	var writeReason string
 	err := s.a.pool.QueryRow(ctx, findSessionSQL, token).
-		Scan(&data, &userID, &tenantID, &email, &version, &operator, &role, &personal)
+		Scan(&data, &userID, &tenantID, &email, &version, &operator, &role, &personal, &entryID, &expires, &writeUntil, &writeReason, &liveTenant)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -82,11 +92,22 @@ func (s sessionStore) FindCtx(ctx context.Context, token string) ([]byte, bool, 
 			l.user = User{ID: *userID, Email: *email, Operator: *operator}
 			l.version = *version
 		}
-		if l.found && role != nil && tenantID != nil {
+		if l.found && role != nil && tenantID != nil && liveTenant != nil {
 			l.member = true
 			l.user.TenantID = *tenantID
 			l.user.Role = *role
 			l.personal = personal
+		}
+		if l.found && entryID != nil && liveTenant != nil && *operator {
+			l.member = true
+			l.user.TenantID = *tenantID
+			l.user.Role = s.a.roles.Admin
+			l.user.Operator = false
+			l.entry = Entry{ID: *entryID, TenantID: *tenantID, OperatorID: *userID, ExpiresAt: *expires}
+			if writeUntil != nil {
+				l.entry.WriteUntil = *writeUntil
+			}
+			l.writeReason = writeReason
 		}
 	}
 	return data, true, nil
@@ -99,11 +120,15 @@ func (s sessionStore) FindCtx(ctx context.Context, token string) ([]byte, bool, 
 // It updates only a live row: a row that is expired, or a dead row of
 // DeleteCtx, stays as it is.
 func (s sessionStore) CommitCtx(ctx context.Context, token string, data []byte, expiry time.Time) error {
+	// A refused write must not refresh the idle expiry or make another query.
+	if l := lookupFrom(ctx); l != nil && l.entryReadOnly {
+		return nil
+	}
 	_, values, err := s.a.sessions.Codec.Decode(data)
 	if err != nil {
 		return err
 	}
-	var userID, tenantID *int64
+	var userID, tenantID, entryID *int64
 	if id, ok := values[sessionUserKey].(int64); ok {
 		userID = &id
 	}
@@ -111,10 +136,14 @@ func (s sessionStore) CommitCtx(ctx context.Context, token string, data []byte, 
 	if hasTenant {
 		tenantID = &id
 	}
-	_, err = s.a.pool.Exec(ctx, `INSERT INTO sessions (token, data, expiry, user_id, tenant_id) VALUES ($1, $2, $3, $4, $5)
+	if id, ok := values[sessionEntryKey].(int64); ok {
+		entryID = &id
+	}
+	_, err = s.a.pool.Exec(ctx, `INSERT INTO sessions (token, data, expiry, user_id, tenant_id, entry_id) VALUES ($1, $2, $3, $4, $5, $7)
 ON CONFLICT (token) DO UPDATE SET data = EXCLUDED.data, expiry = EXCLUDED.expiry, user_id = EXCLUDED.user_id,
+    entry_id = EXCLUDED.entry_id,
     tenant_id = CASE WHEN $6::boolean THEN EXCLUDED.tenant_id ELSE sessions.tenant_id END
-WHERE current_timestamp < sessions.expiry AND octet_length(sessions.data) > 0`, token, data, expiry, userID, tenantID, hasTenant)
+WHERE current_timestamp < sessions.expiry AND octet_length(sessions.data) > 0`, token, data, expiry, userID, tenantID, hasTenant, entryID)
 	return schemaHint(err)
 }
 
@@ -122,12 +151,28 @@ WHERE current_timestamp < sessions.expiry AND octet_length(sessions.data) > 0`, 
 // and no tenant. The dead row lives as long as the session could have lived, and
 // at least one hour, so it outlives each request that loaded the session.
 const deleteSessionSQL = `INSERT INTO sessions (token, data, expiry) VALUES ($1, '\x'::bytea, current_timestamp + interval '1 hour')
-ON CONFLICT (token) DO UPDATE SET data = EXCLUDED.data, user_id = NULL, tenant_id = NULL,
+ON CONFLICT (token) DO UPDATE SET data = EXCLUDED.data, user_id = NULL, tenant_id = NULL, entry_id = NULL,
     expiry = greatest(sessions.expiry, EXCLUDED.expiry)`
 
 // DeleteCtx ends the session with token. It keeps a dead row for the token, so a
 // later CommitCtx of the same token makes no session that FindCtx returns.
 func (s sessionStore) DeleteCtx(ctx context.Context, token string) error {
+	if end, _ := ctx.Value(entryEndKey{}).(bool); end {
+		user, _ := UserFrom(ctx)
+		entry, _ := EntryFrom(ctx)
+		err := s.a.inTx(ctx, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, deleteSessionSQL, token); err != nil {
+				return err
+			}
+			return s.a.endEntries(ctx, tx, user, entry.ID, "sign_out")
+		})
+		if err != nil {
+			// The token must end even when the event cannot be stored.
+			_, deadErr := s.a.pool.Exec(context.WithoutCancel(ctx), deleteSessionSQL, token)
+			return errors.Join(schemaHint(err), schemaHint(deadErr))
+		}
+		return nil
+	}
 	_, err := s.a.pool.Exec(ctx, deleteSessionSQL, token)
 	return schemaHint(err)
 }
@@ -152,7 +197,7 @@ func (s sessionStore) Delete(token string) error {
 // database without it.
 func schemaHint(err error) error {
 	if code := pgCode(err); code == "42703" || code == "42P01" { // undefined_column, undefined_table
-		return fmt.Errorf("auth: the database lacks a column of the auth migration 00007_users_auth_version.sql or a table or a column of 00012_tenants.sql: %w\nTry: run spinup db migrate up, then start the API again", err)
+		return fmt.Errorf("auth: the database lacks a column of the auth migration 00007_users_auth_version.sql or a table or a column of 00012_tenants.sql or 00025_operator_entries.sql: %w\nTry: run spinup db migrate up, then start the API again", err)
 	}
 	return err
 }

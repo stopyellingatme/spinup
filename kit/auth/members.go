@@ -211,8 +211,8 @@ func (a *Auth) membership(ctx context.Context, tx pgx.Tx, action string, tenantI
 
 // SetOperator gives the operator mark to the account with email, or takes it
 // away. The session lookup reads the mark on each request, so the change is in
-// effect at the next request. It does not change users.auth_version, so it
-// signs no user out.
+// effect at the next request. It keeps sessions of members and ends operator
+// entries when on is false. It does not change users.auth_version.
 func (a *Auth) SetOperator(ctx context.Context, email string, on bool) error {
 	const action = "set operator"
 	return a.memberTx(ctx, action, email, func(tx pgx.Tx, user User) error {
@@ -225,6 +225,11 @@ func (a *Auth) SetOperator(ctx context.Context, email string, on bool) error {
 		}
 		if err == nil {
 			user.Role = a.memberRole(role, personal)
+		}
+		if !on {
+			if err := a.endEntries(ctx, tx, user, 0, "operator_cleared"); err != nil {
+				return err
+			}
 		}
 		name := EventOperatorClear
 		if on {

@@ -56,7 +56,7 @@ type User struct {
 	// TenantID is the active tenant, 0 when the request has none.
 	TenantID int64 `json:"tenant_id"`
 	// Operator is the operator mark of the user. It is always false on the
-	// bearer path.
+	// bearer path and in an operator entry.
 	Operator bool `json:"operator"`
 }
 
@@ -87,6 +87,7 @@ type options struct {
 	lookup     func(string) (string, bool) // the environment; tests replace it
 	sweep      time.Duration
 
+	entry        bool
 	events       EventSink
 	actorContext func(context.Context, User) context.Context
 	bearer       Bearer
@@ -154,6 +155,7 @@ type Auth struct {
 	limits       *limiter // nil: no rate limit
 	proxies      proxySet
 	warnedAt     atomic.Int64
+	entry        bool
 	events       EventSink                                   // nil: no explicit events (ADR 0025)
 	actorContext func(context.Context, User) context.Context // nil: the context does not change
 	bearer       Bearer                                      // nil: only cookie authentication
@@ -180,6 +182,9 @@ func New(pool *pgxpool.Pool, opts ...Option) (*Auth, error) {
 		lookup: os.LookupEnv, sweep: logSweepInterval}
 	for _, opt := range opts {
 		opt(&o)
+	}
+	if o.entry && o.events == nil {
+		return nil, errors.New("auth: cannot turn on the operator entry: no event sink is set\nTry: add the audit module (spinup module add audit), or remove auth.WithEntry")
 	}
 	if err := o.roles.Validate(); err != nil {
 		return nil, err
@@ -233,6 +238,7 @@ func New(pool *pgxpool.Pool, opts ...Option) (*Auth, error) {
 		window:       o.window,
 		now:          o.now,
 		proxies:      proxies,
+		entry:        o.entry,
 		events:       o.events,
 		actorContext: o.actorContext,
 		bearer:       o.bearer,
@@ -380,10 +386,11 @@ func UserFrom(ctx context.Context) (User, bool) {
 // All other requests use cookie authentication. In order, the middleware:
 //   - rejects unsafe requests from an untrusted origin with a 403 problem,
 //   - loads the session from the cookie and saves it before the response,
-//   - loads the signed-in user, so [UserFrom] returns it.
+//   - loads the signed-in user, so [UserFrom] returns it,
+//   - checks the entry mode and records each view or write before the handler.
 func (a *Auth) Middleware() httpx.Middleware {
 	return func(next http.Handler) http.Handler {
-		inner := a.csrf.Handler(a.sessions.LoadAndSave(a.loadUser(next)))
+		inner := a.csrf.Handler(a.sessions.LoadAndSave(a.loadUser(a.entryMiddleware(next))))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if w.Header().Get("Content-Security-Policy") == "" {
 				w.Header().Set("Content-Security-Policy", DefaultCSP)
@@ -439,6 +446,9 @@ func (a *Auth) loadUser(next http.Handler) http.Handler {
 			}
 			if user, ok := a.sessionUser(ctx, id, version); ok {
 				ctx = context.WithValue(ctx, userContextKey, user)
+				if l := lookupFrom(ctx); l.entry.ID != 0 {
+					ctx = ContextWithEntry(ctx, l.entry)
+				}
 				if a.actorContext != nil {
 					ctx = a.actorContext(ctx, user)
 				}
@@ -458,6 +468,10 @@ func (a *Auth) loadUser(next http.Handler) http.Handler {
 func (a *Auth) sessionUser(ctx context.Context, id, version int64) (User, bool) {
 	l := lookupFrom(ctx)
 	if l == nil || !l.done || l.userID != id || !l.found || !l.member || l.version != version {
+		return User{}, false
+	}
+	entryID, _ := a.sessions.Get(ctx, sessionEntryKey).(int64)
+	if entryID != l.entry.ID || (entryID != 0 && (!a.entry || !a.now().Before(l.entry.ExpiresAt))) {
 		return User{}, false
 	}
 	user := l.user

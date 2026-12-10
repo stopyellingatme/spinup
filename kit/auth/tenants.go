@@ -148,6 +148,10 @@ func (a *Auth) RequireOperator(next http.Handler) http.Handler {
 			httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusForbidden, Detail: "An API key cannot use an operator route. Try: sign in with an operator account."})
 			return
 		}
+		if _, ok := EntryFrom(r.Context()); ok {
+			entryProblem(w, r, http.StatusForbidden, "This route works outside a tenant. Try: exit the tenant first.")
+			return
+		}
 		if !user.Operator {
 			noStore(w)
 			httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusForbidden, Detail: "This route needs an operator account. Try: ask an operator of this app."})

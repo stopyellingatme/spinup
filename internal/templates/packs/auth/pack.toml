@@ -38,3 +38,9 @@ class = "managed"
 path = "api/db/kit/embed.go"
 source = "files/api/db/kit/embed.go"
 class = "managed"
+
+# Operator entries and the state of a tenant (ADR 0055).
+[[files]]
+path = "api/db/kit/00025_operator_entries.sql"
+source = "files/api/db/kit/00025_operator_entries.sql"
+class = "seed"

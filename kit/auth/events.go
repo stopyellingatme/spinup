@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -66,6 +67,17 @@ type Event struct {
 	Method string
 	// Reason is free text, such as the --reason flag of the operator command.
 	Reason string
+	// TenantID overrides the tenant of User when nonzero.
+	TenantID int64
+	// EntryID identifies the operator entry.
+	EntryID int64
+	// HTTPMethod and Path identify the request without its query.
+	HTTPMethod string
+	Path       string
+	// Until is the end of the entry or write mode.
+	Until time.Time
+	// Cause explains the end of the entry.
+	Cause string
 }
 
 // Execer runs a statement. A *pgxpool.Pool, a *pgx.Conn, and a pgx.Tx satisfy it.
@@ -82,6 +94,8 @@ type Execer interface {
 // change back. For sign_in, sign_out, lockout, tenant_switched, and
 // invitation_sent, auth calls it after the effect with the pool as q, and logs
 // an error without a stop.
+// Entry changes call the sink in their transaction. A view or write event
+// precedes its handler. A sink error stops the request.
 type EventSink func(ctx context.Context, q Execer, e Event) error
 
 // WithEvents sets the sink of the account events. Without it, auth records no
