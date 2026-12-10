@@ -129,6 +129,8 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The handlers of the app for billing events (ADR 0052 part 4). The API calls it too.
+	appbilling.Hooks(billingSvc)
 	billingSvc.Register(w)
 	return w, nil
 }

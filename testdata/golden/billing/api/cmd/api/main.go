@@ -112,6 +112,8 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	// The handlers of the app for billing events (ADR 0052 part 4). The worker calls it too.
+	appbilling.Hooks(billingSvc)
 	a := app.New(
 		app.WithName("todo"),
 		app.WithVersion(version),
