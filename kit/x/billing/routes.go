@@ -408,7 +408,12 @@ func (s *Service) syncRoute(w http.ResponseWriter, r *http.Request, u auth.User)
 		s.stripeFailed(w, r, "read the Checkout session", err)
 		return
 	}
-	if session.ClientReferenceID != strconv.FormatInt(u.TenantID, 10) || session.Customer != customer {
+	// A Checkout of this code sets the reference and the metadata tenant_id to
+	// the tenant. A Checkout from before the tenant move has a user ID as its
+	// reference and no tenant_id, so the reference alone does not pass when
+	// that user ID equals the tenant ID (ADR 0043 section 12.3).
+	tenant := strconv.FormatInt(u.TenantID, 10)
+	if session.ClientReferenceID != tenant || session.Metadata["tenant_id"] != tenant || session.Customer != customer {
 		notFound()
 		return
 	}

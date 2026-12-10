@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -139,6 +140,9 @@ func (h *teamHandler) invite(w http.ResponseWriter, r *http.Request) {
 	now := h.auth.now()
 	sent := invitation{Email: email, Role: role, CreatedAt: now, ExpiresAt: now.Add(InvitationLifetime)}
 	err := h.auth.inTx(ctx, func(tx pgx.Tx) error {
+		if err := bindActor(ctx, tx, user); err != nil {
+			return err
+		}
 		var member bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memberships AS m JOIN users AS u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND u.email = $2)`, user.TenantID, email).Scan(&member); err != nil {
@@ -194,16 +198,49 @@ func (h *teamHandler) deleteInvitation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tag, err := h.auth.pool.Exec(r.Context(), `DELETE FROM invitations WHERE id = $1 AND tenant_id = $2`, id, user.TenantID)
+	ctx := r.Context()
+	var deleted int64
+	err := h.auth.inTx(ctx, func(tx pgx.Tx) error {
+		if err := bindActor(ctx, tx, user); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM invitations WHERE id = $1 AND tenant_id = $2`, id, user.TenantID)
+		deleted = tag.RowsAffected()
+		return inviteHint(err)
+	})
 	if err != nil {
-		h.auth.internalError(w, r, "delete an invitation", inviteHint(err))
+		h.auth.internalError(w, r, "delete an invitation", err)
 		return
 	}
-	if tag.RowsAffected() == 0 {
+	if deleted == 0 {
 		httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusNotFound, Detail: missing})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// bindActor binds the session user as the audit actor of tx, so the trigger of
+// invitations names the user of a route (ADR 0043 section 3.4). The value is
+// the JSON object of the setting spinup.audit (ADR 0025 decision 4.2), with the
+// fields that authsink.ActorContext gives a signed-in user. kit/auth does not
+// import kit/audit, so it writes the setting itself. Without the audit module
+// no trigger reads the setting, and it ends with the transaction.
+func bindActor(ctx context.Context, tx pgx.Tx, user User) error {
+	value, err := json.Marshal(struct {
+		Kind      string `json:"kind"`
+		ID        int64  `json:"id,omitempty"`
+		Email     string `json:"email,omitempty"`
+		Role      string `json:"role,omitempty"`
+		Source    string `json:"source"`
+		RequestID string `json:"request_id,omitempty"`
+	}{"user", user.ID, user.Email, user.Role, "api", httpx.RequestIDFrom(ctx)})
+	if err != nil {
+		return fmt.Errorf("auth: encode the audit actor: %w\nTry: report this error, because the actor always encodes", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT set_config('spinup.audit', $1, true)`, string(value)); err != nil {
+		return fmt.Errorf("auth: bind the audit actor: %w\nTry: check the database connection and retry", err)
+	}
+	return nil
 }
 
 // openInvitation is an invitation as the lookup and the accept path read it.
@@ -358,6 +395,9 @@ func (h *teamHandler) accept(w http.ResponseWriter, r *http.Request) {
 		if inv.accountExists {
 			return errInviteSignIn
 		}
+		if err := h.auth.checkInviteAdmin(ctx, tx, inv); err != nil {
+			return err
+		}
 		user = User{Email: inv.email, Role: inv.role, TenantID: inv.tenantID}
 		if err := h.auth.rowEvent(ctx, tx, Event{Name: EventInvitationAccept, User: user}); err != nil {
 			return err
@@ -396,6 +436,9 @@ func (h *teamHandler) acceptSignedIn(w http.ResponseWriter, r *http.Request, dig
 		if inv.email != user.Email {
 			return errInviteOtherEmail
 		}
+		if err := h.auth.checkInviteAdmin(ctx, tx, inv); err != nil {
+			return err
+		}
 		user.TenantID, user.Role = inv.tenantID, inv.role
 		if err := h.auth.rowEvent(ctx, tx, Event{Name: EventInvitationAccept, User: user}); err != nil {
 			return err
@@ -427,6 +470,28 @@ WHERE m.tenant_id = $1 AND m.user_id = $2`, inv.tenantID, user.ID).Scan(&role, &
 		return
 	}
 	h.auth.writeSession(w, r, http.StatusOK, user)
+}
+
+// checkInviteAdmin returns errInviteInvalid when the tenant of the invitation
+// has no member with the admin role and the invitation gives another role. So
+// an accept never makes a tenant with members and no admin (ADR 0043 section
+// 4.12). An example: the only admin sends an invitation, then leaves the tenant
+// as its last member. The caller holds the lock of lockUsers, as each member
+// function does, and memberRows locks the memberships of the tenant.
+func (a *Auth) checkInviteAdmin(ctx context.Context, tx pgx.Tx, inv openInvitation) error {
+	if inv.role == a.roles.Admin {
+		return nil
+	}
+	members, err := memberRows(ctx, tx, `m.tenant_id = $1`, inv.tenantID)
+	if err != nil {
+		return fmt.Errorf("auth: cannot read the members of tenant %d: %w\nTry: check the database schema and connection", inv.tenantID, schemaHint(err))
+	}
+	for _, m := range members {
+		if a.memberRole(m.role, m.personal) == a.roles.Admin {
+			return nil
+		}
+	}
+	return errInviteInvalid
 }
 
 // joinTenant adds the membership of the invitation and marks the invitation as

@@ -37,7 +37,13 @@ func inviteOptions(m mail.Mailer) []TeamOption {
 // teamFixture is a fixture with the team routes. A nil mailer gives TeamRoutes no option.
 func teamFixture(t *testing.T, m mail.Mailer, opts ...Option) *fixture {
 	t.Helper()
-	f := newFixture(t, opts...)
+	return teamFixtureKit(t, coreKit(t), m, opts...)
+}
+
+// teamFixtureKit is teamFixture on a database with the kit migrations kit.
+func teamFixtureKit(t *testing.T, kit fstest.MapFS, m mail.Mailer, opts ...Option) *fixture {
+	t.Helper()
+	f := newFixtureKit(t, kit, opts...)
 	mux := http.NewServeMux()
 	f.auth.Routes(mux)
 	var team []TeamOption

@@ -58,7 +58,16 @@ func newFixture(t *testing.T, opts ...Option) *fixture {
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Skip("DATABASE_URL is not set")
 	}
-	pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(coreKit(t)))
+	return newFixtureKit(t, coreKit(t), opts...)
+}
+
+// newFixtureKit is newFixture on a database with the kit migrations kit.
+func newFixtureKit(t *testing.T, kit fstest.MapFS, opts ...Option) *fixture {
+	t.Helper()
+	if os.Getenv("DATABASE_URL") == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(kit))
 	c := &clock{now: time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)}
 	base := []Option{WithSecureCookie(false), withEnv(map[string]string{"AUTH_RATE_LIMIT": "off"}), func(o *options) { o.params = testParams; o.now = c.Now }}
 	a, err := New(pool, append(base, opts...)...)

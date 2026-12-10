@@ -133,6 +133,7 @@ The accept route has four cases:
 The answers 200 and 201 have the body of `GET /api/session`.
 The last case works in each registration mode, also `closed`. The token proves the mailbox, so an invitation is the way into a closed app.
 A password that breaks the password rule answers 422 and makes no account.
+If the tenant has no admin, an invitation with another role answers 404 as an expired token, and the kit adds no member.
 An account that joined by invitation has no personal tenant. If it loses the last membership, the next sign-in makes a personal tenant.
 
 ## The session
