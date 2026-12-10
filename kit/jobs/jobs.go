@@ -51,7 +51,20 @@ type config struct {
 	pollInterval    time.Duration
 	maxPayloadBytes int
 	jobTimeout      time.Duration
+	// clock is the clock of the calendar schedules (see WithClock). Nil is time.Now.
+	clock func() time.Time
 }
+
+// The retention times of River. A finished job row is the guard against a
+// second insert of a calendar occurrence, so these times are a part of the
+// contract of the package (ADR 0051 section 4.7). They are the defaults of
+// River 0.49.0, and no option changes them. CatchUpLimit plus one hour must
+// not be more than the smallest of them.
+const (
+	completedJobRetention = 24 * time.Hour
+	cancelledJobRetention = 24 * time.Hour
+	discardedJobRetention = 7 * 24 * time.Hour
+)
 
 // WithMaxPayloadBytes limits encoded JSON arguments for inserts and worker attempts.
 // Nonpositive values use DefaultMaxPayloadBytes. Configure the client and worker alike.
@@ -116,9 +129,12 @@ func newConfig(opts []Option) config {
 
 func (c config) river() *river.Config {
 	rc := &river.Config{
-		Logger:            c.logger,
-		MaxAttempts:       c.maxAttempts,
-		FetchPollInterval: c.pollInterval,
+		Logger:                      c.logger,
+		MaxAttempts:                 c.maxAttempts,
+		FetchPollInterval:           c.pollInterval,
+		CompletedJobRetentionPeriod: completedJobRetention,
+		CancelledJobRetentionPeriod: cancelledJobRetention,
+		DiscardedJobRetentionPeriod: discardedJobRetention,
 		Plugins: []rivertype.Plugin{
 			river.HookInsertBeginFunc(func(_ context.Context, params *rivertype.JobInsertParams) error {
 				return checkPayloadSize("insert a job", params.EncodedArgs, c.maxPayloadBytes)

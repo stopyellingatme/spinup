@@ -133,18 +133,39 @@ func (c *Client) FanOutTx(ctx context.Context, tx pgx.Tx, source TenantSource, a
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	params := make([]river.InsertManyParams, 0, len(ids))
-	kind := ""
+	inserts := make([]tenantInsert, 0, len(ids))
 	for _, id := range ids {
 		a := args(id)
 		if a == nil {
 			return 0, &userError{what: "jobs: fan out the jobs", why: fmt.Sprintf("the args function returned nil for the tenant %d", id), try: "return a job args value for each tenant"}
 		}
-		kind = a.Kind()
-		if err := checkTenant(a); err != nil {
+		inserts = append(inserts, tenantInsert{args: a, opts: insertOpts(opts)})
+	}
+	return c.insertTenantJobs(ctx, tx, inserts)
+}
+
+// tenantInsert is one tenant job of a fan-out with its insert options.
+type tenantInsert struct {
+	args TenantArgs
+	opts *river.InsertOpts
+}
+
+// insertTenantJobs is the insert code of each fan-out: [Client.FanOutTx] and
+// the fan-out of [CalendarTenants]. It refuses each job whose tenant ID is not
+// positive (ADR 0047 section 1.3), inserts the jobs in tx, and returns the
+// number of jobs that it inserted. A skipped duplicate does not count.
+func (c *Client) insertTenantJobs(ctx context.Context, tx pgx.Tx, inserts []tenantInsert) (int, error) {
+	if len(inserts) == 0 {
+		return 0, nil
+	}
+	params := make([]river.InsertManyParams, 0, len(inserts))
+	kind := ""
+	for _, in := range inserts {
+		kind = in.args.Kind()
+		if err := checkTenant(in.args); err != nil {
 			return 0, err
 		}
-		params = append(params, river.InsertManyParams{Args: a, InsertOpts: insertOpts(opts)})
+		params = append(params, river.InsertManyParams{Args: in.args, InsertOpts: in.opts})
 	}
 	res, err := c.river.InsertManyTx(ctx, tx, params)
 	if err != nil {

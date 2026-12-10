@@ -136,7 +136,7 @@ w.Periodic(time.Hour, jobsapp.SendDigestArgs{})
 
 Add the call before `w.Start`.
 Only one worker process inserts periodic jobs, so more worker processes do not give more jobs.
-For a fixed time of day, run the job every hour and check the time inside the function.
+For a fixed time of day, use a [calendar schedule](#run-a-job-by-the-calendar).
 
 ### Restarts reset the schedule
 
@@ -157,6 +157,167 @@ w.PeriodicOnStart(24*time.Hour, jobsapp.SendDigestArgs{})
 Only the leader inserts the start job. Each restart of the leader inserts one more job.
 For a long interval, add a guard in the function so that a repeat run does nothing.
 For example, write a row with the date when the job finishes. At the start of the job, return if the row for today exists.
+
+## Run a job by the calendar
+
+`Periodic` counts an interval from the start of the worker.
+To run a job at a wall-clock time, call `jobs.CalendarJob` in `newWorker`, before `w.Start`.
+The job gets one run at each occurrence of a calendar rule:
+
+```go
+type DigestArgs struct {
+	Occurrence time.Time `json:"occurrence"`
+}
+
+func (DigestArgs) Kind() string { return "send_daily_digest" }
+```
+
+```go
+berlin, err := time.LoadLocation("Europe/Berlin")
+if err != nil {
+	return nil, err
+}
+jobs.CalendarJob(w, jobs.Daily(8, 0).In(berlin), func(occurrence time.Time) jobsapp.DigestArgs {
+	return jobsapp.DigestArgs{Occurrence: occurrence}
+})
+```
+
+| Rule | Occurrences |
+| --- | --- |
+| `jobs.Hourly(minute)` | Each hour at this minute of the wall clock. |
+| `jobs.Daily(hour, minute)` | Each local date at `hour:minute`. |
+| `jobs.Weekly(day, hour, minute)` | Each week on `day` at `hour:minute`. |
+
+A rule with no `In` uses UTC. `Next` and `Prev` of a rule give its occurrences, so a test can read them with no clock.
+
+At a clock change, each local date of a `Daily` or `Weekly` rule gets exactly one run.
+These are the two cases in `America/New_York`:
+
+| Case | Example | Occurrence |
+| --- | --- | --- |
+| The time does not exist. The clocks go from 02:00 to 03:00 on 2026-03-08. | `Daily(2, 30)` | 03:00 local, which is `2026-03-08T07:00:00Z`. The job runs one time, 30 minutes late by the wall clock. |
+| The time occurs two times. The clocks go from 02:00 back to 01:00 on 2026-11-01. | `Daily(1, 30)` | The first 01:30, which is `2026-11-01T05:30:00Z`. The second 01:30 gives no run. |
+
+An `Hourly` rule measures real time. An hour that occurs two times runs two times, and an hour that does not exist does not run.
+
+### One job for each occurrence
+
+The job table gets at most one job for each occurrence.
+This is true across restarts, with more than one worker process, and at a change of the leader.
+The unique key of the job holds the kind, the encoded arguments, and the minute of the occurrence.
+So the arguments need no date. Do not put the struct tag `river:"unique"` on a field of the arguments, because `CalendarJob` then panics.
+
+At each start, the leader inserts the last occurrence when no job of it exists.
+It does this only when the occurrence is not older than `jobs.CatchUpLimit`, which is 23 hours. An older occurrence is lost.
+After a stop, only the last occurrence runs. An hourly job that missed five hours runs one time, not five times.
+
+The first start of a new schedule also inserts the last occurrence.
+A schedule `Daily(8, 0)` that you deploy at 10:00 runs one time at 10:00.
+If a job must not run late, compare the occurrence in its arguments with the clock, and return:
+
+```go
+jobs.Register(w, func(ctx context.Context, job jobs.Job[DigestArgs]) error {
+	if time.Since(job.Args.Occurrence) > time.Hour {
+		return nil // too late for this occurrence
+	}
+	return sendDigest(ctx, job.Args.Occurrence)
+})
+```
+
+The function of the job reads the occurrence from its arguments.
+It does not read the scheduled time of the job row, because River changes that time at each new try.
+The function that you give to `CalendarJob` runs in the leader. It does no input or output.
+`jobs.Queue`, `jobs.Priority`, and `jobs.MaxAttempts` work in the options. `jobs.RunAt` and `jobs.UniqueByArgs` have no effect.
+Each kind can have one calendar schedule. A second schedule for the kind panics.
+
+### A calendar schedule for each tenant
+
+Each tenant can have its own time zone. The `tenants` table has no zone column, so keep the zone in a table of your app.
+Write a source that lists each tenant with the IANA name of its zone, in ascending order of the tenant ID.
+The query lists tenants and has no tenant filter, so mark it as a resolver:
+
+```sql
+-- name: TenantZones :many
+-- spinup:tenant-scope resolver: the calendar fan-out lists each tenant with its zone
+SELECT tenant_id, time_zone FROM tenant_settings ORDER BY tenant_id;
+```
+
+The arguments of the job are tenant arguments with the occurrence:
+
+```go
+type TenantDigestArgs struct {
+	TenantID   int64     `json:"tenant_id"`
+	Occurrence time.Time `json:"occurrence"`
+}
+
+func (TenantDigestArgs) Kind() string    { return "send_tenant_digest" }
+func (a TenantDigestArgs) Tenant() int64 { return a.TenantID }
+```
+
+Call `jobs.CalendarTenants` with a rule that has no zone:
+
+```go
+zones := func(ctx context.Context, tx pgx.Tx) ([]jobs.TenantZone, error) {
+	rows, err := store.New(tx).TenantZones(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]jobs.TenantZone, len(rows))
+	for i, r := range rows {
+		out[i] = jobs.TenantZone{TenantID: r.TenantID, Zone: r.TimeZone}
+	}
+	return out, nil
+}
+jobs.CalendarTenants(w, jobs.Daily(8, 0), zones, func(tenantID int64, occurrence time.Time) jobsapp.TenantDigestArgs {
+	return jobsapp.TenantDigestArgs{TenantID: tenantID, Occurrence: occurrence}
+})
+```
+
+If all tenants use one zone, pass `jobs.AllTenantsIn("Europe/Berlin")` as the source.
+Register the function of the job with `jobs.RegisterTenant`.
+
+At each quarter of an hour in UTC, the leader inserts one job of the kind `jobs_calendar_fanout`.
+That job reads the source and inserts the job of each tenant before its time, in one transaction.
+The rules of `CalendarJob` apply to each tenant: one job for each occurrence, and the limit of 23 hours.
+A tenant that the source lists for the first time after its occurrence gets no late job.
+A tenant with an empty zone name, the name `Local`, or a name that Go does not know gets no job.
+The worker logs a warning with the tenant ID and the kind, and it continues with the other tenants.
+
+The encoded arguments must hold the tenant. If the tenant field has `json:"-"`, the fan-out job fails, and no tenant gets a job.
+Each schedule writes 96 small fan-out rows each day. River deletes each row after 24 hours.
+
+### Test a calendar schedule
+
+`jobs.WithClock` sets the clock that the schedules read.
+`InsertDue` does what the leader does at a start, and it returns the number of jobs that it inserted.
+It needs no leader, no timer, and no sleep:
+
+```go
+func TestDigestSchedule(t *testing.T) {
+	pool := testkit.DB(t)
+	// InsertDue writes to the River tables.
+	if err := jobs.MigrationHook().AfterUp(t.Context(), testkit.URL(t, pool)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
+	w, err := jobs.NewWorker(pool, jobs.WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.CalendarJob(w, jobs.Daily(8, 0), func(occurrence time.Time) DigestArgs {
+		return DigestArgs{Occurrence: occurrence}
+	})
+	if n, err := w.InsertDue(t.Context()); err != nil || n != 1 {
+		t.Fatalf("InsertDue = %d, %v, want 1", n, err)
+	}
+	if n, err := w.InsertDue(t.Context()); err != nil || n != 0 {
+		t.Fatalf("a second InsertDue = %d, %v, want 0", n, err)
+	}
+}
+```
+
+The clock does not change when River fires. A test that also starts the worker uses a clock in the real past.
+River starts a job only when its time is in the past by the clock of the database.
 
 ## Jobs for a tenant
 
@@ -372,6 +533,7 @@ It needs `DATABASE_URL`.
 | The worker logs `no job is registered` | The `jobs` package has no job yet. | Run `spinup g job <name>`. |
 | A job stops after one minute | The default time limit of a job is one minute. | Set `jobs.WithJobTimeout`, or add a `Timeout` method to the job arguments. |
 | A periodic job never runs | The worker restarts before the first interval ends, because River keeps the schedule in memory. | Call `PeriodicOnStart`, and guard the job against a repeat run. |
+| A calendar job runs at the first start of the worker | The leader inserts the last occurrence when it is not older than 23 hours. | Compare the occurrence in the arguments with the clock, and return. |
 | `jobs: insert a "..." job` with no tenant | Tenant arguments hold a tenant ID of 0. | Set `TenantID` to the ID of the tenant. |
 | A job is cancelled at shutdown | It ran longer than `SHUTDOWN_TIMEOUT`. | Make it check `ctx.Done()`, or raise the timeout. |
 
