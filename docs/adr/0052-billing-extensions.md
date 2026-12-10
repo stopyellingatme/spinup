@@ -152,7 +152,15 @@ func (f *Fake) FailPayments(customerID string, fail bool)
 2. It adds one line for each licensed price, for the new period.
 3. It adds one line for each metered price. The quantity is the sum of the meter events of the customer for the meter of the price whose timestamp is in the period that ended. The start is in the period, and the end is not. The amount follows the price: the unit amount, or the rule of 2.2.
 4. It moves the period of the subscription ahead by the length that `CompleteCheckout` uses today.
-5. It tries the payment (section 5).
+5. It tries the payment (section 5). A subscription with the status `unpaid` gets no try (see below).
+
+A trial is the first period of the subscription, and a new period begins at the trial end. The invoice at the trial end has no line for the usage of the trial. Stripe does not bill that usage (https://docs.stripe.com/billing/subscriptions/trials/free-trials, read 2026-12-10). A payment that passes moves a `trialing` subscription to `active`.
+
+Each period change sends one subscription event with the new `current_period_start` and `current_period_end`. This event is `customer.subscription.updated`, except in one case: if the retries end with the final status `canceled`, the event is `customer.subscription.deleted` (5.4).
+
+After the final status `unpaid`, the fake still makes a new invoice at each period end. That invoice has the status `draft`. The fake does no payment try for it, and it sends no invoice event. It sends only the subscription event of the period change. Stripe continues to make draft invoices in this case (https://docs.stripe.com/billing/revenue-recovery/smart-retries#custom-retry-schedule, read 2026-12-10).
+
+Review REV-M6c2 changed these rules.
 
 4.3 The fake makes the invoice at the instant of the period end. The vendor waits one hour by default before it closes an invoice, and it adds late usage in that hour. The fake has no such wait.
 Reason: with the rule of section 11.5, the kit never sends usage for a period that ended. A test that needs the wait would test a path that the kit does not have.
@@ -166,11 +174,11 @@ Reason: with the rule of section 11.5, the kit never sends usage for a period th
 5.1 Two new options, each with a stated default: `Options.PaymentRetries int` (default 3) and `Options.FinalStatus string` (default `canceled`. The other values are `unpaid` and `past_due`). A value that is not one of the three makes `New` panic.
 Reason: at the vendor, both are settings of the account. The kit reads neither. The fake needs a value so that a test can reach the end of the tries.
 
-5.2 A try that passes. The invoice gets the status `paid`, `AmountPaid` gets the total, and the fake sends `invoice.paid`. When the subscription was `past_due`, it gets `active`, and the fake sends `customer.subscription.updated`.
+5.2 A try that passes. The invoice gets the status `paid`, `AmountPaid` gets the total, and the fake sends `invoice.paid`. When the subscription was `past_due` or `trialing`, it gets `active`, and the fake sends `customer.subscription.updated` after `invoice.paid`. A try that passes at a period change always sends `customer.subscription.updated`, also when the status does not change, because the period changed (4.2). Each step sends at most one subscription event.
 
-5.3 A try that fails. The invoice stays `open`. `AttemptCount` goes up by one. `NextPaymentAttempt` is one day after the clock, or zero after the last try. The subscription gets `past_due`. The fake sends `invoice.payment_failed`, then `customer.subscription.updated`.
+5.3 A try that fails, and is not the last. The invoice stays `open`. `AttemptCount` goes up by one. `NextPaymentAttempt` is one day after the clock. The fake sends `invoice.payment_failed`. Then it sends `customer.subscription.updated`, in two cases: the subscription changes to `past_due`, or the step is a period change. A later failed try of a subscription that is already `past_due` sends no subscription event.
 
-5.4 After `PaymentRetries` more tries failed, the subscription gets `FinalStatus`. For `canceled` the fake sends `customer.subscription.deleted`. For the two other values it sends `customer.subscription.updated`.
+5.4 After `PaymentRetries` more tries failed, the invoice stays `open`, and `NextPaymentAttempt` is zero. The subscription gets `FinalStatus`. The fake sends `invoice.payment_failed`, then one subscription event. For `canceled` this event is `customer.subscription.deleted`. For `unpaid` and `past_due` it is `customer.subscription.updated`. After `unpaid`, the later period changes follow 4.2 (a `draft` invoice and no payment try).
 
 5.5 The first payment of a Checkout session never fails in the fake. Reason: at the vendor, a failed card keeps the person on the Checkout page, and no subscription starts.
 
@@ -189,7 +197,7 @@ Reason for one route: each other new behavior is on a route of ADR 0032 or is a 
 |---|---|---|---|
 | S1 | A price has `type` (`one_time`, `recurring`), `billing_scheme` (`per_unit`, `tiered`), and `tiers_mode` (`graduated`, `volume`). | `api/prices/object` | verified |
 | S2 | A price answer holds no `tiers`. | `api/prices/object` | verified: the page says that the field needs an expand request. The fake has no expand. |
-| S3 | The graduated amount is the units in each tier times its unit amount, plus the flat amount of each tier reached. | `products-prices/pricing-models` | verified |
+| S3 | The graduated amount is the units in each tier times its unit amount, plus the flat amount of each tier reached. | `subscriptions/pricing-models/tiered-pricing#add-a-flat-rate` | verified. The graduated flat-rate example of the page adds the units times the unit amount and the flat amount of each tier reached. |
 | S4 | The quantity zero bills the flat amount of the first tier. | `subscriptions/pricing-models/tiered-pricing` | verified |
 | S5 | A tiered price on a meter uses the sum of the meter events as the quantity of 2.2. | `subscriptions/pricing-models/tiered-pricing` | partly: the page states tiers for usage. No page shows a worked example with a meter and a first tier of zero. |
 | S6 | Checkout in the mode `subscription` accepts at most 20 recurring and 20 one-time items. | `api/checkout/sessions/create` | verified |
@@ -200,10 +208,10 @@ Reason for one route: each other new behavior is on a route of ADR 0032 or is a 
 | S11 | A line has `id`, `amount`, `currency`, `description`, `quantity`, a period, and its price at `pricing.price_details.price`. | `api/invoices/line_item` | verified |
 | S12 | An invoice has one line for each price. | none | assumed. Reason: no page says if a tiered price gives one line or one line for each tier. A test sums the lines of a price and does not count them. |
 | S13 | The first invoice has the reason `subscription_create` and no line for a metered price. | `api/invoices/object` | partly: the page states the reason value. That a metered price adds no line is a guess. |
-| S14 | With trial days, the first invoice holds only the one-time lines, and a zero invoice still gives `invoice.paid`. | none | assumed. Reason: no page that was read states the first invoice of a trial. |
+| S14 | With trial days, the first invoice holds one line with the amount zero for each licensed price, and the one-time lines. A zero invoice still gives `invoice.paid`. | `billing/subscriptions/trials/free-trials` | partly: The page states an immediate invoice with the amount 0 and trial text in the line descriptions, and a charge of one-time items at the trial start. The exact description text and `invoice.paid` for a zero invoice are a guess. |
 | S15 | An invoice of a period end has the reason `subscription_cycle` and is made at the period end with no wait. | `billing/subscriptions/usage-based/configure-grace-period` | partly: the page states a default wait of one hour, up to 72 hours by a setting. The fake does not copy the wait (4.3). |
 | S16 | The usage of a period is the sum of the meter events whose timestamp is in the period. | `billing/subscriptions/usage-based/recording-usage-api` | partly: the page states that the timestamp places the usage. The exact rule at the two limits of a period is a guess. |
-| S17 | A failed payment of a period end gives the subscription the status `past_due` and sends `invoice.payment_failed` with `attempt_count` and `next_payment_attempt`. | `billing/subscriptions/webhooks` | verified |
+| S17 | A failed payment of a period end gives the subscription the status `past_due` and sends `invoice.payment_failed` with `attempt_count` and `next_payment_attempt`. | `billing/revenue-recovery/smart-retries#webhook-events` | partly: The fake models Smart Retries with no Automations, where `invoice.payment_failed` carries `next_payment_attempt`. With Automations, the vendor sets `next_payment_attempt` in `invoice.updated` and not in `invoice.payment_failed`. The fake does not model Automations. |
 | S18 | The number of tries, the time between two tries, and the last status are options of the fake. | `billing/revenue-recovery/smart-retries` | partly: the page states that the account sets the tries and the last status (`canceled`, `unpaid`, `past_due`, and a pause). The defaults of the fake and the one day between tries are a guess. The fake has no pause. |
 | S19 | A paid invoice sends `invoice.paid`. A subscription that changes sends `customer.subscription.updated`. | `billing/subscriptions/webhooks` | verified |
 | S20 | The period moves ahead also when the payment fails. | none | assumed. Reason: the pages do not state it in one sentence. The status `past_due` of a running subscription implies it. |
@@ -214,6 +222,9 @@ Reason for one route: each other new behavior is on a route of ADR 0032 or is a 
 | S25 | A person cannot complete a session that is expired. | `api/checkout/sessions/expire` | verified for a session that is expired before the person pays. What the vendor does with a payment that is in work at the instant of the expire request is not verified (8.9). |
 | S26 | A session that is not `open` has an empty `url`. | `api/checkout/sessions/expire` | partly: the example answer of the page shows `"url": null` for an expired session. No sentence states it for a complete session. |
 | S27 | The session object of an event holds the metadata of the create request. | `api/checkout/sessions/create` | partly: the page states that the metadata is on the object. That each event carries it is a guess. |
+| S28 | A trial is the first period, and a new period begins at the trial end. The invoice at the trial end bills no usage of the trial. A payment that passes makes a `trialing` subscription `active`, and the fake sends `customer.subscription.updated`. | `billing/subscriptions/trials/free-trials` | partly: The page states the new period at the trial end, that usage in the trial is not billed, and the change to `active`. The fake bills the trial end at once with no wait of one hour, and it adds no metered line for the trial period. Both are a guess. |
+| S29 | After the final status `unpaid`, each new period makes an invoice with the status `draft`, with no payment try and no invoice event. | `billing/revenue-recovery/smart-retries#custom-retry-schedule` | partly: The page states that invoices continue to be generated and stay in a draft state. The fake sends `customer.subscription.updated` for the period change and no `invoice.created`. |
+| S30 | Each period change sends `customer.subscription.updated` with the new `current_period_start` and `current_period_end` of each item, after the invoice event. | `billing/subscriptions/webhooks` | partly: The page states that a renewal sends `customer.subscription.updated`. The order of the events is a guess, and the kit must not depend on it (ADR 0052 section 13.6). |
 
 6.4 Not verified, and so open in the design:
 
