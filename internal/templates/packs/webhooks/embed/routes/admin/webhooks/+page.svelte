@@ -48,7 +48,7 @@
 			source: String(fd.get('source') ?? '').trim(),
 			before_id: null
 		});
-		await goto(`/admin/webhooks${query}`, { keepFocus: true });
+		await goto(`/admin/webhooks${query}`);
 	}
 
 	const olderHref = $derived(

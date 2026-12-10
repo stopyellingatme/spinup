@@ -59,7 +59,7 @@ stderr 'Try: check the scope of each table in spinup\.resources\.toml, set confi
 # The second run moves the app. imports has the scope shared with a reason.
 cd ../old
 exec spinup upgrade --yes --no-verify --offline --to $TENANCY_SINCE
-stdout 'Migration 0009_tenancy: api/db/migrations/00019_tenancy\.sql: add the tenant column and the tenant key to notes, projects'
+stdout 'Migration 0009_tenancy: api/db/migrations/000\d\d_tenancy\.sql: add the tenant column and the tenant key to notes, projects'
 stdout 'Migration 0009_tenancy: api/internal/handlers/notes_tenant_test\.go: add the tenant isolation test of notes'
 stdout 'Migration 0009_tenancy: api/internal/handlers/announcements\.go: replace the file with the shared form of announcements'
 stdout 'Migration 0009_tenancy: api/openapi/schemas/audit_event\.yaml: add tenant_id to the audit event schema'
@@ -78,7 +78,8 @@ stdout 'git merge spinup/upgrade-'
 exec git log --format=%s spinup/upgrade-$TENANCY_SINCE
 stdout '^spinup upgrade: g openapi$'
 cd .spinup/upgrade/$TENANCY_SINCE
-exists api/db/migrations/00019_tenancy.sql
+# The number is one above each kit migration of the new template version (ADR 0043 section 15.4).
+exec sh -c 'ls api/db/migrations/*_tenancy.sql'
 migration TENANCY tenancy
 grep 'ALTER TABLE notes ADD COLUMN tenant_id bigint REFERENCES tenants\(id\) ON DELETE CASCADE;' $TENANCY
 grep 'ALTER TABLE notes ADD CONSTRAINT notes_project_id_fkey FOREIGN KEY \(project_id, tenant_id\) REFERENCES projects \(id, tenant_id\);' $TENANCY
