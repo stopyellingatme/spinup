@@ -6,7 +6,11 @@ import { observedFetch } from '#lib/session-watch.js';
 /** BILLING_DEP is the dependency key of the billing reads. A sync invalidates it. */
 export const BILLING_DEP = 'app:billing';
 
-/** BillingSummary describes the entitlement of the signed-in user. */
+/**
+ * BillingSummary describes the entitlement of the active tenant. can_manage is true when the
+ * signed-in user holds the admin role in that tenant. Only that user can subscribe, open the
+ * portal, or sync. The Go API checks the role again on each of these calls.
+ */
 export interface BillingSummary {
 	plan: string;
 	features: string[];
@@ -14,6 +18,7 @@ export interface BillingSummary {
 	current_period_end: string | null;
 	cancel_at_period_end: boolean;
 	has_customer: boolean;
+	can_manage: boolean;
 }
 
 /** BillingPrice describes a Stripe price with a declared lookup key. */
@@ -106,12 +111,13 @@ async function call<T>(
 	return { ok: false, status, errors };
 }
 
-// The API can answer null for an empty list. The pages loop over these lists.
+// The API can answer null for an empty list. The pages loop over these lists. A missing can_manage
+// shows no billing action.
 function withFeatures(summary: BillingSummary): BillingSummary {
-	return { ...summary, features: summary.features ?? [] };
+	return { ...summary, features: summary.features ?? [], can_manage: summary.can_manage === true };
 }
 
-/** getBilling reads the entitlement of the signed-in user. Pass the fetch of the load. */
+/** getBilling reads the entitlement of the active tenant. Pass the fetch of the load. */
 export async function getBilling(fetch: typeof globalThis.fetch): Promise<BillingResult<BillingSummary>> {
 	const result = await call<BillingSummary>(fetch, 'GET', '/api/me/billing');
 	return result.ok ? { ok: true, data: withFeatures(result.data) } : result;
@@ -141,7 +147,7 @@ export function checkout(fetch: typeof globalThis.fetch, price: string): Promise
 	return call<{ url: string }>(fetch, 'POST', '/api/me/billing/checkout', { price });
 }
 
-/** portal creates a hosted Customer Portal session. A user with no billing account gets a 409. */
+/** portal creates a hosted Customer Portal session. A tenant with no billing account gets a 409. */
 export function portal(fetch: typeof globalThis.fetch): Promise<BillingResult<{ url: string }>> {
 	return call<{ url: string }>(fetch, 'POST', '/api/me/billing/portal');
 }

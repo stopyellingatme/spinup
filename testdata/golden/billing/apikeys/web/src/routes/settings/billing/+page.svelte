@@ -99,10 +99,11 @@
 		void sync(id);
 	}
 
+	// Only a member with the admin role can sync. For another member the page removes the parameter.
 	$effect(() => {
 		const id = page.url.searchParams.get('session_id');
 		if (id === null) return;
-		untrack(() => void sync(id));
+		untrack(() => void sync(billing.can_manage ? id : ''));
 	});
 </script>
 
@@ -110,7 +111,7 @@
 <svelte:window onpageshow={(event) => { if (event.persisted) submitting = false; }} />
 
 <div class="mx-auto grid w-full max-w-3xl gap-6">
-	<PageHeader title="Billing" description="View your plan and manage your subscription with Stripe." />
+	<PageHeader title="Billing" description="View the plan of the team and manage its subscription with Stripe." />
 	{#if syncError}
 		<div class="flex flex-wrap items-center gap-3">
 			<p role="alert" class="text-destructive">{syncError}</p>
@@ -138,12 +139,16 @@
 					{#each billing.features as feature (feature)}<li>{feature}</li>{/each}
 				</ul>
 			{/if}
-			<div class="flex flex-wrap gap-3">
-				<Button href="/pricing" variant="outline">Upgrade</Button>
-				{#if billing.has_customer}
-					<Button type="button" disabled={submitting} onclick={openPortal}>Manage billing</Button>
-				{/if}
-			</div>
+			{#if billing.can_manage}
+				<div class="flex flex-wrap gap-3">
+					<Button href="/pricing" variant="outline">Upgrade</Button>
+					{#if billing.has_customer}
+						<Button type="button" disabled={submitting} onclick={openPortal}>Manage billing</Button>
+					{/if}
+				</div>
+			{:else}
+				<p class="text-muted-foreground text-sm">The plan belongs to the team. Ask an admin of the team to change it.</p>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 </div>

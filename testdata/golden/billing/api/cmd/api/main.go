@@ -101,7 +101,6 @@ func run() (err error) {
 	}
 	billingSvc, err := kitbilling.New(pool, appbilling.Config, stripeClient,
 		kitbilling.WithJobs(jobsClient),
-		kitbilling.WithRoles(roles.Set),
 		kitbilling.WithPublicOrigin(web.PublicOrigin),
 		kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret),
 		kitbilling.WithLogger(slog.Default()),

@@ -14,7 +14,6 @@ import (
 
 	appbilling "example.com/todo/api/internal/billing"
 	jobsapp "example.com/todo/api/internal/jobs"
-	"example.com/todo/api/internal/roles"
 	"github.com/stopyellingatme/spinup/kit/config"
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
@@ -116,7 +115,6 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
 	}
 	billingSvc, err := kitbilling.New(pool, appbilling.Config, stripeClient,
 		kitbilling.WithJobs(jobsClient),
-		kitbilling.WithRoles(roles.Set),
 		kitbilling.WithPublicOrigin(billingEnv.PublicOrigin),
 		kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret),
 		kitbilling.WithLogger(logger),
