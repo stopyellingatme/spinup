@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/stopyellingatme/spinup/internal/manifest"
@@ -25,20 +24,7 @@ func Propose(root string, lock *manifest.Lock) (List, error) {
 		return list, fmt.Errorf("cannot read %s: %w\nTry: check the directory permissions", dir, err)
 	}
 	slices.SortFunc(files, func(a, b os.DirEntry) int {
-		number := func(s string) uint64 {
-			prefix, _, _ := strings.Cut(s, "_")
-			prefix = strings.TrimSuffix(prefix, ".sql")
-			n, _ := strconv.ParseUint(prefix, 10, 64)
-			return n
-		}
-		x, y := number(a.Name()), number(b.Name())
-		if x < y {
-			return -1
-		}
-		if x > y {
-			return 1
-		}
-		return strings.Compare(a.Name(), b.Name())
+		return CompareMigrationNames(a.Name(), b.Name())
 	})
 	tables := map[string]*proposalTable{}
 	for _, file := range files {

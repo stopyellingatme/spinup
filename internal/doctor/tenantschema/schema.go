@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/stopyellingatme/spinup/internal/tenancy"
 )
 
 // Column holds the column properties that the tenant rules need.
@@ -50,7 +52,7 @@ func (t *Table) tenantKey() bool {
 	return false
 }
 
-// Read applies the supported Up statements of app migrations in file order.
+// Read applies the supported Up statements of app migrations in numeric order.
 // It does not read kit tables into the app schema.
 func Read(root string) (Schema, error) {
 	schema := Schema{Tables: map[string]*Table{}}
@@ -58,6 +60,7 @@ func Read(root string) (Schema, error) {
 	if err != nil {
 		return schema, err
 	}
+	slices.SortFunc(files, tenancy.CompareMigrationNames)
 	indexes := map[string]string{}
 	for _, path := range files {
 		data, err := os.ReadFile(path)
@@ -122,7 +125,7 @@ func sequence(words []string, pattern ...string) int {
 func name(words []string, i int) (string, int) {
 	value := at(words, i)
 	i++
-	if at(words, i) == "." {
+	for at(words, i) == "." {
 		value = at(words, i+1)
 		i += 2
 	}

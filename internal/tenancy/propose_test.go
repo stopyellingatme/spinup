@@ -156,6 +156,23 @@ func TestProposeRemovedKeys(t *testing.T) {
 	}
 }
 
+func TestProposeMigrationOrder(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	proposalFile(t, root, "api/db/migrations/2_notes.sql", "CREATE TABLE notes (id bigint); CREATE TABLE removed (id bigint);")
+	proposalFile(t, root, "api/db/migrations/00019_tenancy.sql", "ALTER TABLE notes ADD COLUMN tenant_id bigint; CREATE UNIQUE INDEX notes_key ON notes (tenant_id, id);")
+	proposalFile(t, root, "api/db/migrations/a_remove.sql", "DROP TABLE removed; DROP INDEX notes_key;")
+	proposalFile(t, root, "api/db/migrations/z_key.sql", "CREATE UNIQUE INDEX notes_key ON notes (tenant_id, id);")
+	got, err := Propose(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Table{{Name: "notes", Scope: ScopeTenant}}
+	if !reflect.DeepEqual(got.Tables, want) {
+		t.Fatalf("tables = %+v, want %+v", got.Tables, want)
+	}
+}
+
 func TestProposeMissingAndUnreadable(t *testing.T) {
 	t.Parallel()
 	got, err := Propose(t.TempDir(), nil)

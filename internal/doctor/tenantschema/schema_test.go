@@ -1,0 +1,59 @@
+package tenantschema
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestReadMigrationOrder(t *testing.T) {
+	for _, numbered := range []bool{true, false} {
+		name := "unnumbered"
+		create, alter, drop := "!a_create.sql", "!b_alter.sql", "!c_drop.sql"
+		if numbered {
+			name = "numbered"
+			create, alter, drop = "2_notes.sql", "00019_tenancy.sql", "20_drop.sql"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := "api/db/migrations/"
+			put(t, root, dir+create, "CREATE TABLE notes (id bigint); CREATE TABLE removed (id bigint);")
+			put(t, root, dir+alter, "ALTER TABLE notes ADD COLUMN tenant_id bigint; CREATE UNIQUE INDEX notes_key ON notes (tenant_id, id);")
+			put(t, root, dir+drop, "DROP TABLE removed;")
+			if !numbered {
+				put(t, root, dir+"2_first.sql", "CREATE TABLE first (id bigint);")
+				put(t, root, dir+"!z_last.sql", "DROP TABLE first;")
+			}
+			schema, err := Read(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notes := schema.Tables["notes"]
+			if len(schema.Warnings) != 0 || len(schema.Tables) != 1 || notes == nil || !notes.tenantKey() {
+				t.Fatalf("schema = %+v", schema)
+			}
+			if _, ok := notes.Columns["tenant_id"]; !ok {
+				t.Fatalf("columns = %+v", notes.Columns)
+			}
+		})
+	}
+}
+
+func TestReadQualifiedTable(t *testing.T) {
+	for _, table := range []string{"public.notes", "appdb.public.notes", `"appdb"."public"."notes"`} {
+		t.Run(table, func(t *testing.T) {
+			root := t.TempDir()
+			put(t, root, filepath.Join("api/db/migrations", "2_notes.sql"), "CREATE TABLE "+table+" (id bigint); ALTER TABLE "+table+" ADD COLUMN tenant_id bigint; CREATE UNIQUE INDEX notes_key ON "+table+" (tenant_id, id);")
+			schema, err := Read(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notes := schema.Tables["notes"]
+			if len(schema.Warnings) != 0 || len(schema.Tables) != 1 || notes == nil || !notes.tenantKey() {
+				t.Fatalf("schema = %+v", schema)
+			}
+			if _, ok := notes.Columns["tenant_id"]; !ok {
+				t.Fatalf("columns = %+v", notes.Columns)
+			}
+		})
+	}
+}
