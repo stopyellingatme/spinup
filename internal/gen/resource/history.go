@@ -187,6 +187,9 @@ const auditSchemas = `AuditEvent:
     owner_id:
       type: integer
       format: int64
+    tenant_id:
+      type: integer
+      format: int64
     changes:
       description: Field changes. A row change maps each field to an object with old, new, or redacted. A custom event (audit.Record) may hold any JSON value.
       type: object

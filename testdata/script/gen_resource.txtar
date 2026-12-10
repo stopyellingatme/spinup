@@ -73,20 +73,71 @@ stderr 'Try: choose another name, for example document'
 ! exec spinup g resource global title:string --shared
 stderr 'Try: drop --shared'
 
-# Auth resources require a user and isolate each user's rows.
+# Auth resources require a user with an active tenant and isolate the rows
+# of each tenant (ADR 0043 section 5).
 cd $WORK
 exec spinup new owned --modules auth --module example.com/owned --no-git --non-interactive
 cd owned
 exec spinup g resource note title:string --api-only
 exec spinup g resource bulletin title:string --shared --api-only
-exec spinup g resource entry title:string note:ref:note count:int total:bigint done:bool score:float price:decimal day:date at:time uid:uuid meta:json 'state:enum:draft|published' optional:string? --api-only
+exec spinup g resource entry title:string note:ref:note count:int total:bigint done:bool score:float price:decimal day:date at:time uid:uuid meta:json 'state:enum:draft|published' optional:string? parent:ref:entry? --api-only
+exec spinup g resource memo body:text --role manager --api-only
 # App migrations follow the kit migrations, so the script names them without a number.
 migration NOTES create_notes
 migration BULLETINS create_bulletins
+migration ENTRIES create_entries
+grep 'tenant_id bigint NOT NULL REFERENCES tenants\(id\) ON DELETE CASCADE' $NOTES
 grep 'user_id bigint NOT NULL REFERENCES users' $NOTES
+grep 'CREATE UNIQUE INDEX notes_tenant_id_id_idx ON notes \(tenant_id, id\);' $NOTES
 ! grep 'user_id' $BULLETINS
+! grep 'tenant_id' $BULLETINS
+grep 'CONSTRAINT entries_note_id_fkey FOREIGN KEY \(note_id, tenant_id\) REFERENCES notes \(id, tenant_id\)' $ENTRIES
+grep 'ALTER TABLE entries ADD CONSTRAINT entries_parent_id_fkey FOREIGN KEY \(parent_id, tenant_id\) REFERENCES entries \(id, tenant_id\);' $ENTRIES
+grep 'WHERE id = \$1 AND tenant_id = \$2;' api/db/queries/notes.sql
+! grep 'user_id =' api/db/queries/notes.sql
+cmp spinup.resources.toml $WORK/resources.toml
+exists api/internal/handlers/notes_tenant_test.go api/internal/handlers/entries_tenant_test.go api/internal/handlers/memos_tenant_test.go api/internal/handlers/tenant_schema_test.go
+! exists api/internal/handlers/bulletins_tenant_test.go
+grep 'testkit.SharedTables\("bulletins"\)' api/internal/handlers/tenant_schema_test.go
+grep 'authtest.AsMember\(handler, fixture.MemberA.ID, fixture.TenantA, "manager"\)' api/internal/handlers/memos_tenant_test.go
+# A shared resource cannot refer to a tenant table.
+! exec spinup g resource board title:string note:ref:note --shared --api-only
+stderr 'notes is a tenant table'
+stderr 'Try: '
 cd api
 exec go build ./...
 exec go vet ./...
-exec go test -race ./internal/handlers -run 'RequiresUser|RejectsBadInput|RequiresFields'
+exec go test -race ./internal/handlers -run 'RequiresUser|RejectsBadInput|RequiresFields|RejectsForbiddenRoles'
 [env:DATABASE_URL] exec go test ./...
+[env:DATABASE_URL] exec go test -count=1 -v -run 'TenantIsolation|TenantSchema' ./internal/handlers
+[env:DATABASE_URL] stdout '--- PASS: TestNoteTenantIsolation'
+[env:DATABASE_URL] stdout '--- PASS: TestEntryTenantIsolation'
+[env:DATABASE_URL] stdout '--- PASS: TestMemoTenantIsolation'
+[env:DATABASE_URL] stdout '--- PASS: TestTenantSchema'
+[env:DATABASE_URL] ! stdout '--- SKIP'
+-- resources.toml --
+# The tables of this app and their tenant scope (ADR 0043).
+# `spinup g resource` adds an entry. Edit `scope` and `reason` by hand for a handwritten table.
+schema = 1
+confirmed = true
+
+[[tables]]
+name = "bulletins"
+scope = "shared"
+reason = "generated with --shared"
+generated = true
+
+[[tables]]
+name = "entries"
+scope = "tenant"
+generated = true
+
+[[tables]]
+name = "memos"
+scope = "tenant"
+generated = true
+
+[[tables]]
+name = "notes"
+scope = "tenant"
+generated = true

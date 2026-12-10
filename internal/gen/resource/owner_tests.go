@@ -6,25 +6,25 @@ import "strings"
 // the referenced rows. When col is set, its value is the Go expression value.
 type bodyTextFunc func(second bool, vars map[string]string, col, value string) string
 
-// ownerRefTest writes the checks that user B cannot refer to rows of user A
-// through an owner reference. The code runs inside the CRUD test, after the
-// rows of both users exist.
-func (rc resourceCode) ownerRefTest(g *goFile, base string, bodyText bodyTextFunc, parentVars, otherVars map[string]string) {
+// tenantRefTest writes the checks that tenant B cannot refer to rows of
+// tenant A through a tenant reference. The code runs inside the CRUD test,
+// after the rows of both tenants exist.
+func (rc resourceCode) tenantRefTest(g *goFile, base string, bodyText bodyTextFunc, parentVars, otherVars map[string]string) {
 	g.p("")
-	g.p("// User B cannot refer to rows of user A. Such a row gets the same answer")
+	g.p("// Tenant B cannot refer to rows of tenant A. Such a row gets the same answer")
 	g.p("// as a row that does not exist, so the answer does not show that it exists.")
 	g.p("rec = testkit.Do(t, other, http.MethodPost, %q, strings.NewReader(%s))", base, bodyText(false, otherVars, "", ""))
-	g.p("if rec.Code != http.StatusCreated { t.Fatalf(\"other user create: status %%d: %%s\", rec.Code, rec.Body) }")
+	g.p("if rec.Code != http.StatusCreated { t.Fatalf(\"other tenant create: status %%d: %%s\", rec.Code, rec.Body) }")
 	g.p("otherPath := fmt.Sprintf(\"%s/%%d\", testkit.DecodeJSON[gen.%s](t, rec).Id)", base, rc.item)
 	g.p("for _, tc := range []struct{ name, method, path, body, field string }{")
-	for _, r := range rc.spec.ownerRefs {
+	for _, r := range rc.spec.tenantRefs {
 		mine := "created.Id"
 		if !r.Self {
 			mine = parentVars[r.Table]
 		}
-		g.p("{%q, http.MethodPost, %q, %s, %q},", "create with "+r.Column+" of user A", base, bodyText(false, otherVars, r.Column, mine), r.Column)
+		g.p("{%q, http.MethodPost, %q, %s, %q},", "create with "+r.Column+" of tenant A", base, bodyText(false, otherVars, r.Column, mine), r.Column)
 		g.p("{%q, http.MethodPost, %q, %s, %q},", "create with a missing "+r.Column, base, bodyText(false, otherVars, r.Column, "int64(-1)"), r.Column)
-		g.p("{%q, http.MethodPut, otherPath, %s, %q},", "update with "+r.Column+" of user A", bodyText(true, otherVars, r.Column, mine), r.Column)
+		g.p("{%q, http.MethodPut, otherPath, %s, %q},", "update with "+r.Column+" of tenant A", bodyText(true, otherVars, r.Column, mine), r.Column)
 	}
 	g.p("} {")
 	g.p("rec := testkit.Do(t, other, tc.method, tc.path, strings.NewReader(tc.body))")
@@ -36,13 +36,13 @@ func (rc resourceCode) ownerRefTest(g *goFile, base string, bodyText bodyTextFun
 	g.p("}")
 }
 
-// ownerDeleteTest writes the check that user A can still delete the rows
-// that the owner references point to. A row of user B that referred to one
+// tenantDeleteTest writes the check that tenant A can still delete the rows
+// that the tenant references point to. A row of tenant B that referred to one
 // of them would block the delete. The rows go in the reverse order of their
 // inserts, because a later row can refer to an earlier one.
-func (rc resourceCode) ownerDeleteTest(g *goFile, parents []parentInsert, parentVars map[string]string) {
+func (rc resourceCode) tenantDeleteTest(g *goFile, parents []parentInsert, parentVars map[string]string) {
 	targets := map[string]bool{}
-	for _, r := range rc.spec.ownerRefs {
+	for _, r := range rc.spec.tenantRefs {
 		if !r.Self {
 			targets[r.Table] = true
 		}
@@ -51,7 +51,7 @@ func (rc resourceCode) ownerDeleteTest(g *goFile, parents []parentInsert, parent
 		return
 	}
 	g.p("")
-	g.p("// User A can still delete the rows that the %s referred to.", strings.ReplaceAll(rc.spec.Name.PluralSnake(), "_", " "))
+	g.p("// Tenant A can still delete the rows that the %s referred to.", strings.ReplaceAll(rc.spec.Name.PluralSnake(), "_", " "))
 	for i := len(parents) - 1; i >= 0; i-- {
 		p := parents[i]
 		v, ok := parentVars[p.Table]
@@ -59,7 +59,7 @@ func (rc resourceCode) ownerDeleteTest(g *goFile, parents []parentInsert, parent
 			continue
 		}
 		g.p("if tag, err := pool.Exec(t.Context(), `DELETE FROM %s WHERE id = $1`, %s); err != nil || tag.RowsAffected() != 1 {", p.Table, v)
-		g.p("t.Fatalf(\"delete the %s row of user A: %%v\", err)", p.Table)
+		g.p("t.Fatalf(\"delete the %s row of tenant A: %%v\", err)", p.Table)
 		g.p("}")
 	}
 }

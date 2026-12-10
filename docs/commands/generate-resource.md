@@ -215,9 +215,10 @@ Next: edit api/db/migrations/00004_add_index.sql
 Next: spinup db migrate up
 ```
 
-## Own your data with auth
+## Keep the data of each tenant apart
 
-If the app has the `auth` module, each new resource belongs to the signed-in user.
+If the app has the `auth` module, each new resource is a tenant resource.
+Each row belongs to one tenant, and only the members of that tenant can use it.
 The `auth` module needs the web app, so this example app has no `--api-only`.
 The flag `--api-only` on the resource skips the web pages.
 
@@ -233,33 +234,73 @@ create api/internal/handlers/contacts.go (scaffold)
 
 What changes with `auth`:
 
-- The table gets a `user_id` column, and the API does not show it.
-- Every route needs a signed-in user. A request without one gets 401.
-- A user sees only their own rows. A request for another user's row gets 404, also for update and delete.
-- A `ref:<model>` field to another owned resource can refer only to rows of the same user. This rule also applies to a field that refers to the resource itself.
-- The generated tests check these rules with two users.
+- The table gets a `tenant_id` column. The API shows it as a read-only field.
+- The table also gets a `user_id` column: the user that made the row. No query filters on it, and an update does not change it.
+- Every route needs a signed-in user with an active tenant. A request without one gets 401.
+- A member sees only the rows of the active tenant. A request for a row of another tenant gets 404, also for update and delete.
+- A `ref:<model>` field to another tenant resource can refer only to rows of the same tenant. This rule also applies to a field that refers to the resource itself.
+- The generated tests check these rules with two tenants.
 
-The migration enforces the reference rule with a foreign key on the reference and `user_id` together.
+The migration enforces the reference rule with a foreign key on the reference and `tenant_id` together.
 PostgreSQL checks it in the same statement as the insert or update, so the check needs no extra query.
-A reference to a row of another user gets the same answer as a reference to a row that does not exist.
+A reference to a row of another tenant gets the same answer as a reference to a row that does not exist.
 The answer is 422, with a field error on the reference field.
-Thus the API does not show that the row of the other user exists.
+Thus the API does not show that the row of the other tenant exists.
 
 ```console
 $ spinup g resource project name:string --api-only
 ...
 $ spinup g resource task title:string project:ref:project --api-only --dry-run --diff | grep 'FOREIGN KEY'
-+    CONSTRAINT tasks_project_id_fkey FOREIGN KEY (project_id, user_id) REFERENCES projects (id, user_id)
++    CONSTRAINT tasks_project_id_fkey FOREIGN KEY (project_id, tenant_id) REFERENCES projects (id, tenant_id)
 ```
 
-The foreign key needs a unique index on `(user_id, id)` in the referenced table.
-Each new owned table has this index.
-If an older owned table does not have it, the new migration adds it.
-That statement can block writes to the older table while PostgreSQL builds the index.
-The statement has a `-- spinup:allow-destructive` line, so `spinup db lint` accepts it.
+The foreign key needs the tenant key of the referenced table: a unique index on `(tenant_id, id)`.
+Each new tenant table has this index.
+If the referenced table has only the old key `(user_id, id)`, the generator stops.
+Run `spinup upgrade` to move the table, or add the column and the unique index in a migration.
 
-Use `--shared` for a table that every signed-in user can read and write.
-A shared table has no owner column, but its routes still need a signed-in user.
+Each tenant resource gets the test `api/internal/handlers/<plural>_tenant_test.go`.
+It inserts a row of tenant A and proves these rules:
+
+- A second member of tenant A lists, reads, and changes the row.
+- A member of tenant B does not see the row, and gets 404 for a read, an update, and a delete. The row does not change.
+- A member of tenant B cannot refer to a row of tenant A.
+- A user with no active tenant gets 401.
+
+```console
+$ spinup g resource task title:string project:ref:project --api-only --dry-run | grep tenant_test
+create api/internal/handlers/tasks_tenant_test.go (scaffold)
+```
+
+The file `api/internal/handlers/tenant_schema_test.go` checks the schema of all tables.
+Each table must have the tenant key, or it must be a shared table in the resource list.
+The generator writes this file again on each run.
+
+The resource list `spinup.resources.toml` holds each table and its scope.
+The generator adds an entry for each new resource.
+Commit the file with the resource.
+
+```console
+$ cat spinup.resources.toml
+# The tables of this app and their tenant scope (ADR 0043).
+# `spinup g resource` adds an entry. Edit `scope` and `reason` by hand for a handwritten table.
+schema = 1
+confirmed = true
+
+[[tables]]
+name = "projects"
+scope = "tenant"
+generated = true
+```
+
+For a handwritten table, add an entry by hand.
+The scope `tenant` needs the column `tenant_id` and the tenant key.
+The scope `shared` needs a `reason`.
+`spinup g destroy resource` removes the entry of the resource.
+
+Use `--shared` for a table that every tenant reads.
+A shared table has no tenant column, but its routes still need a signed-in user.
+A shared table cannot refer to a tenant table. The generator stops with a `Try:` line.
 
 ```console
 $ spinup g resource announcement title:string --shared --api-only --dry-run --diff | grep -A5 'CREATE TABLE'
@@ -292,7 +333,7 @@ The OpenAPI files list the 403 answer, and the generated tests send a request fr
 
 Two rules matter:
 
-- A role does not change the owner filter. With `--role` and without `--shared`, each user still sees only their own rows. The generator prints a `Next:` line to remind you. Add `--shared` to share rows between the allowed roles.
+- A role does not change the tenant filter. With `--role`, each member with an allowed role sees all the rows of the active tenant, and no row of another tenant.
 - A caller with the wrong role who sends bad input gets 400 or 422 before 403. The caller learns only the shape of the schema.
 
 If a role is not declared, the generator stops and lists the roles that exist.
@@ -337,7 +378,7 @@ The list and get tools are read-only. The delete tool is marked destructive.
 $ spinup g resource note body:text --mcp
 ```
 
-Each tool calls the same handler as the REST route, so ownership, validation, and the audit trail stay the same.
+Each tool calls the same handler as the REST route, so the tenant filter, validation, and the audit trail stay the same.
 The tools get the `--role` list of the resource.
 Without the `mcp` module, the generator fails and tells you to run `spinup module add mcp`.
 See [generate mcp](generate-mcp.md) and [MCP server](../build/mcp.md).
@@ -375,6 +416,9 @@ $ cd api && go test ./...
 | `cannot generate a shared resource without the auth module` | Drop `--shared`, or add the `auth` module. |
 | `cannot audit the resource because the audit module is missing` | Run `spinup module add audit`, or drop `--audit`. |
 | `role "x" is not declared` | Add the role to `[auth]` and run `spinup g roles`. |
+| `cannot reference x: the table has no tenant key (tenant_id, id).` | The table has only the old key. Run `spinup upgrade`, or add the column and the unique index in a migration. |
+| `cannot reference x from the shared resource y` | A shared table cannot refer to a tenant table. Drop `--shared`, or remove the field. |
+| `cannot read spinup.resources.toml: ...` | The resource list has a syntax error, an unknown key, or a shared table with no `reason`. Correct the file. |
 
 ## See also
 

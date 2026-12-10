@@ -20,6 +20,7 @@ import (
 	"github.com/stopyellingatme/spinup/internal/gen/resource"
 	genrun "github.com/stopyellingatme/spinup/internal/gen/run"
 	"github.com/stopyellingatme/spinup/internal/manifest"
+	"github.com/stopyellingatme/spinup/internal/tenancy"
 	"github.com/stopyellingatme/spinup/internal/vfs"
 )
 
@@ -109,6 +110,10 @@ func Build(ctx context.Context, o Options, lock *manifest.Lock) (*Plan, error) {
 		}
 	}
 	if o.Kind == "resource" {
+		name, _ := fields.ParseName(o.Name)
+		if err := planListEntry(o.Root, name.Table(), &result.Files); err != nil {
+			return nil, err
+		}
 		removed := result.Files.Paths()
 		livePlan, err := resource.PlanLiveDestroy(o.Root, result.Files)
 		if err != nil {
@@ -133,6 +138,20 @@ func Build(ctx context.Context, o Options, lock *manifest.Lock) (*Plan, error) {
 	}
 	result.Dirs = dirs
 	return result, nil
+}
+
+// planListEntry plans an update of the resource list that removes the entry
+// of table (ADR 0043 section 7.4). The other entries and confirmed stay. An
+// app with no list, or a list with no entry of table, gets no update.
+func planListEntry(root, table string, plan *vfs.Plan) error {
+	list, found, err := tenancy.Read(root)
+	if err != nil || !found {
+		return err
+	}
+	if !list.Remove(table) {
+		return nil
+	}
+	return plan.Add(vfs.File{Path: tenancy.ListPath, Data: list.Marshal(), Class: string(manifest.Seed)})
 }
 
 func hasLink(root, path string) (bool, error) {

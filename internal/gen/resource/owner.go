@@ -9,32 +9,26 @@ import (
 	"github.com/stopyellingatme/spinup/internal/gen/fields"
 )
 
-// ownerRef is a ref field of an owned resource whose target table is also
-// owned. The migration gives the field a composite foreign key on
-// (column, user_id). PostgreSQL then checks in the write statement itself
-// that the referenced row exists and belongs to the same user. A row of
-// another user and a missing row violate the same constraint, so the API
-// gives the same answer for both.
-type ownerRef struct {
+// tenantRef is a ref field of a tenant resource whose target is a tenant
+// table (ADR 0043 section 5.2). The migration gives the field the composite
+// foreign key (column, tenant_id) REFERENCES target (id, tenant_id).
+// PostgreSQL then checks in the write statement itself that the referenced
+// row exists and belongs to the same tenant. A row of another tenant and a
+// missing row violate the same constraint, so the API gives the same answer
+// for both.
+type tenantRef struct {
 	// Column is the ref column, such as project_id.
 	Column string
 	// Table is the referenced table.
 	Table string
 	// Self reports a reference to the table of the resource itself.
 	Self bool
-	// AddKey reports that no migration gives Table a unique (user_id, id)
-	// key, so the new migration must add one.
-	AddKey bool
 }
 
 // constraint returns the name of the composite foreign key in table.
-func (r ownerRef) constraint(table string) string {
+func (r tenantRef) constraint(table string) string {
 	return pgName(table + "_" + r.Column + "_fkey")
 }
-
-// ownerKeyName returns the name of the unique (user_id, id) index that a
-// child migration adds to an owned table that lacks one.
-func ownerKeyName(table string) string { return pgName(table + "_user_id_id_key") }
 
 // pgName shortens an identifier to the 63 bytes that PostgreSQL keeps.
 func pgName(name string) string {
@@ -44,22 +38,26 @@ func pgName(name string) string {
 	return name
 }
 
-// planOwnerRefs returns the ref fields of spec that must refer to rows of
-// the same user: references from an owned resource to itself or to another
-// owned table. A table is owned when its migration has the column
-// user_id bigint NOT NULL REFERENCES users. A reference to any other table
-// keeps the plain foreign key.
-func planOwnerRefs(spec Spec) ([]ownerRef, error) {
-	if !spec.Owned {
+// planTenantRefs returns the ref fields of a tenant resource that must refer
+// to rows of the same tenant: references to itself and to other tenant
+// tables. A reference to any other table keeps the plain foreign key. It
+// refuses a parent that has only the owner key (user_id, id) of an older
+// generator (ADR 0043 section 5.4), and a reference from a shared resource
+// to a tenant table (section 5.2).
+func planTenantRefs(spec Spec) ([]tenantRef, error) {
+	if !spec.Owned && !spec.Shared {
 		return nil, nil
 	}
-	var refs []ownerRef
+	table := spec.Name.Table()
+	var refs []tenantRef
 	for _, f := range spec.Fields {
 		if f.Type.Ref == "" {
 			continue
 		}
 		if f.Type.Ref == spec.Name.Snake() {
-			refs = append(refs, ownerRef{Column: f.Column(), Table: spec.Name.Table(), Self: true})
+			if spec.Owned {
+				refs = append(refs, tenantRef{Column: f.Column(), Table: table, Self: true})
+			}
 			continue
 		}
 		parent, _ := fields.ParseName(f.Type.Ref)
@@ -67,45 +65,60 @@ func planOwnerRefs(spec Spec) ([]ownerRef, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !ok || !ownedBody(def.Body) {
+		if !ok {
 			continue
 		}
-		key, err := hasOwnerKey(spec.Root, parent.Table(), def.Body)
+		tenant, err := hasTenantKey(spec.Root, parent.Table(), def.Body)
 		if err != nil {
 			return nil, err
 		}
-		refs = append(refs, ownerRef{Column: f.Column(), Table: parent.Table(), AddKey: !key})
+		switch {
+		case tenant && spec.Shared:
+			return nil, fmt.Errorf("cannot reference %s from the shared resource %s: %s is a tenant table, and a shared row cannot point to a row of one tenant\nTry: drop --shared, or remove the field %s", parent.Table(), table, parent.Table(), f.Column())
+		case tenant:
+			refs = append(refs, tenantRef{Column: f.Column(), Table: parent.Table()})
+		case spec.Owned:
+			owner, err := hasOwnerKey(spec.Root, parent.Table(), def.Body)
+			if err != nil {
+				return nil, err
+			}
+			if owner {
+				return nil, fmt.Errorf("cannot reference %s: the table has no tenant key (tenant_id, id).\nTry: run spinup upgrade, or add the column and the unique index in a migration", parent.Table())
+			}
+		}
 	}
 	return refs, nil
 }
 
-// ownedBody reports whether a CREATE TABLE body has the owner column of an
-// owned resource.
-func ownedBody(body string) bool {
-	for _, col := range requiredColumns(body) {
-		if col.Name == "user_id" && col.Ref == "users" {
-			return true
-		}
-	}
-	return false
-}
+// uniqueTenantColumns matches the column list of the tenant key: exactly
+// (tenant_id, id), in this order.
+const uniqueTenantColumns = `\(\s*"?tenant_id"?\s*,\s*"?id"?\s*\)`
 
 // uniqueOwnerColumns matches the column list of a unique key on user_id and
-// id, in either order.
+// id, in either order: the owner key of an older generator.
 const uniqueOwnerColumns = `\(\s*(?:"?user_id"?\s*,\s*"?id"?|"?id"?\s*,\s*"?user_id"?)\s*\)`
 
-var inlineOwnerKey = regexp.MustCompile(`(?i)\bUNIQUE\s*` + uniqueOwnerColumns)
+// hasTenantKey reports whether table has the tenant key (tenant_id, id): a
+// UNIQUE clause in its CREATE TABLE body, or a unique index in the Up section
+// of any migration (ADR 0043 section 5.3).
+func hasTenantKey(root, table, body string) (bool, error) {
+	return hasUniqueKey(root, table, body, uniqueTenantColumns)
+}
 
-// hasOwnerKey reports whether table has a unique key on (user_id, id): a
-// UNIQUE constraint in its CREATE TABLE body, or a unique index in the Up
-// section of any migration. A composite foreign key needs this key. A missed
-// key only costs a second index, because the new migration adds it with
-// IF NOT EXISTS.
+// hasOwnerKey reports whether table has a unique key on (user_id, id): the
+// key of an owned table of an older generator.
 func hasOwnerKey(root, table, body string) (bool, error) {
-	if inlineOwnerKey.MatchString(body) {
+	return hasUniqueKey(root, table, body, uniqueOwnerColumns)
+}
+
+// hasUniqueKey reports whether table has a unique key on the columns that
+// the pattern columns matches: a UNIQUE clause in body, or a unique index in
+// the Up section of any migration.
+func hasUniqueKey(root, table, body, columns string) (bool, error) {
+	if regexp.MustCompile(`(?i)\bUNIQUE\s*` + columns).MatchString(body) {
 		return true, nil
 	}
-	index := regexp.MustCompile(`(?is)\bCREATE\s+UNIQUE\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?:"?\w+"?\s+)?ON\s+(?:ONLY\s+)?(?:"?public"?\.)?"?` + regexp.QuoteMeta(table) + `"?\s*(?:USING\s+btree\s*)?` + uniqueOwnerColumns)
+	index := regexp.MustCompile(`(?is)\bCREATE\s+UNIQUE\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?:"?\w+"?\s+)?ON\s+(?:ONLY\s+)?(?:"?public"?\.)?"?` + regexp.QuoteMeta(table) + `"?\s*(?:USING\s+btree\s*)?` + columns)
 	paths, err := migrationPaths(root)
 	if err != nil {
 		return false, err
@@ -122,16 +135,16 @@ func hasOwnerKey(root, table, body string) (bool, error) {
 	return false, nil
 }
 
-// ownerRefFor returns the owner reference of column, if any.
-func (s Spec) ownerRefFor(column string) (ownerRef, bool) {
-	for _, r := range s.ownerRefs {
+// tenantRefFor returns the tenant reference of column, if any.
+func (s Spec) tenantRefFor(column string) (tenantRef, bool) {
+	for _, r := range s.tenantRefs {
 		if r.Column == column {
 			return r, true
 		}
 	}
-	return ownerRef{}, false
+	return tenantRef{}, false
 }
 
 // refMessage is the field error of a reference to a row that does not exist
-// or that belongs to another user.
+// or that belongs to another tenant.
 const refMessage = "must refer to an existing record"
