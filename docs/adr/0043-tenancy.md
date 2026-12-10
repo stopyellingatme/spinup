@@ -1,8 +1,8 @@
 # ADR 0043: Tenancy
 
-Status: proposed (lane ARCH, 2026-12-09). The skeptic review and the owner accept it before a lane builds from it.
+Status: proposed (lane ARCH, 2026-12-09). Revised on 2026-12-10 after the independent review and the rulings of the main loop. The owner accepts it before a lane builds from it.
 Date: 2026-12-09
-Amends: ADR 0015 section 1 (resource ownership), ADR 0024 (roles and registration modes), ADR 0025 (the audit trail), ADR 0029 decision 5 (flag precedence), ADR 0030 (API keys), ADR 0031 (the MCP role filter), ADR 0032 (billing), ADR 0033 sections 4 and 13 (the live key), ADR 0039 section 10.2 (the browser session layer)
+Amends: ADR 0015 section 1 (resource ownership), ADR 0024 (roles and registration modes), ADR 0025 (the audit trail), ADR 0029 decision 5 (flag precedence), ADR 0030 (API keys), ADR 0031 (the MCP role filter), ADR 0032 (billing), ADR 0033 sections 4 and 13 (the live key), ADR 0039 section 10.2 (the browser session layer), ADR 0041 (the upgrade step `sqlc`)
 Extends: ADR 0028 (the kit migration space)
 
 ## Context
@@ -51,18 +51,18 @@ Paths in this ADR. A path that starts with `api/` or `web/`, and the files `spin
 
 1.4 An app without the `auth` module has no tenants. Its resources do not change.
 
-1.5 With the answer `teams` off, an app looks as it does today: each user works in a personal tenant and sees no tenant in the web app. The tables and the checks are the same with `teams` on and off. Reason: one data model is easier to keep correct than two.
+1.5 With the module `teams` off, an app looks as it does today: each user works in a personal tenant and sees no tenant in the web app. The tables, the routes of the Go API, and the checks are the same with `teams` on and off. The module adds only the team pages of the web app (13.1). Reason: one data model is easier to keep correct than two, and an app can then turn the pages on later with no data migration.
 
-1.6 With `teams` off, the one member of a personal tenant holds the admin role. A role guard then passes every signed-in user. This is intended. A role guard separates the members of one tenant. The operator mark separates the staff of the app from its users.
+1.6 With the module `teams` off, the one member of a personal tenant holds the admin role. A role guard then passes every signed-in user. This is intended. A role guard separates the members of one tenant. The operator mark separates the staff of the app from its users.
 
 ### 2. Data model
 
-2.1 Kit migration `00012_tenants.sql` creates these objects. `tenants` holds a name and no product field.
+2.1 Kit migration `00012_tenants.sql` creates these objects. `tenants` holds a name and no product field. The name limit is 254 characters. Reason: the name of a personal tenant is the email of its user, and the kit accepts an email of at most 254 bytes on each path (`maxEmailLength` of `kit/auth/handlers.go`).
 
 ```sql
 CREATE TABLE tenants (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name text NOT NULL CONSTRAINT tenants_name_check CHECK (char_length(name) BETWEEN 1 AND 200),
+    name text NOT NULL CONSTRAINT tenants_name_check CHECK (char_length(name) BETWEEN 1 AND 254),
     personal_user_id bigint CONSTRAINT tenants_personal_user_id_key UNIQUE REFERENCES users(id) ON DELETE SET NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
@@ -93,14 +93,16 @@ ALTER TABLE sessions ADD COLUMN tenant_id bigint;
 2.6 The backfill runs in `00012`, in the same transaction as the DDL:
 
 ```sql
-INSERT INTO tenants (name, personal_user_id) SELECT email, id FROM users ORDER BY id;
+INSERT INTO tenants (name, personal_user_id) SELECT left(email, 254), id FROM users ORDER BY id;
 INSERT INTO memberships (tenant_id, user_id, role)
     SELECT t.id, t.personal_user_id, '' FROM tenants AS t ORDER BY t.id;
 UPDATE sessions AS s SET tenant_id = t.id FROM tenants AS t
     WHERE s.user_id IS NOT NULL AND t.personal_user_id = s.user_id;
 ```
 
-Each user that exists gets one personal tenant, named after the email, and one membership with an empty role. Each open session moves into the personal tenant of its user, so no user is signed out. A tenant ID does not equal the ID of its user. No code can assume that it does.
+Each user that exists gets one personal tenant, named after the email, and one membership with an empty role. `left(email, 254)` keeps the migration safe for a `users` row that other code wrote with a longer address. A tenant ID does not equal the ID of its user. No code can assume that it does.
+
+Each open session that has a `user_id` moves into the personal tenant of its user, so the user of such a session is not signed out. A session with no `user_id` gets no tenant. This is a session from before kit migration 00007, which added the column. The session data is not readable in SQL, so the backfill cannot find its user. Today the kit reads the user of such a session with a second query. After this migration it does not: the session ends at its next request (4.3), and the user signs in again. This is intended, and this ADR promises no more for it. A session lives 7 days by default (`DefaultLifetime`). So only an app that applies 00007 and 00012 in the same week, or an app with a longer lifetime, has such a session.
 
 2.7 `users.role` stays in the schema in this release. From M1a the session path does not read it. Section 4.14 has the rule for the time until every reader is gone.
 
@@ -142,11 +144,11 @@ Each file has the class `seed`. Its pack declares it in `pack.toml` or in a `pac
 | `billing_entitlements` | `billing_entitlements_audit` | `('user_id', 'user_id')` | `('', 'tenant_id')` |
 | `invitations` | `invitations_audit` | (new) | `('', 'id', 'token_hash')` |
 
-Each new table also gets the truncate trigger `<table>_audit_truncate`, as the earlier kit tables have. `00012` attaches the triggers of `memberships` in its `DO` block. `00013` attaches them when they are absent, for an app that adds the `audit` module after `00012` ran. The doctor checks `apikeys-wired`, `flags-wired`, and `billing-wired` print the new attach statements for the same case.
+Each new table also gets the truncate trigger `<table>_audit_truncate`, as the earlier kit tables have. `00012` attaches the triggers of `memberships` in its `DO` block, and `00018` attaches the triggers of `invitations` in its `DO` block. Both blocks act only when the audit function exists. `00013` attaches the triggers of both tables, each one when its table exists and the trigger is absent. This is for an app that adds the `audit` module after `00012` and `00018` ran. So each order of the modules gives the four triggers, as `00004` and `00006` do for `user_identities` today. M1b-1 writes the block of `00013` with the arguments of the table above, and tests it with a table `invitations` that the test creates. M1g-1 tests both orders with the real files. The doctor checks `apikeys-wired`, `flags-wired`, and `billing-wired` print the new attach statements for the same case.
 
 3.5 An old `user_id` column that is no longer a key stays for one release. The migration drops its `NOT NULL` and its foreign key, and the new code does not write it. These columns are `api_key_plans.user_id`, `billing_customers.user_id`, `billing_subscriptions.user_id`, `billing_entitlements.user_id`, and `billing_usage_reports.user_id`. Reason: the owner decided that the drop ships one release later (15.9). The dropped foreign key prevents a cascade from a user row into a tenant row.
 
-3.6 Each `Down` part restores the old schema. It raises an exception with a `Try:` hint when a row has no `user_id`, because such a row has no place in the old schema.
+3.6 Each `Down` part restores the old schema. Before it changes a table, it checks that the old schema can hold each row. It raises an exception with a `Try:` hint when a row has no `user_id`, or when the `tenant_id` of a row is not the personal tenant of its `user_id`. The `Down` part of `00012` raises it when a tenant is not a personal tenant, or when a user has a membership outside the own personal tenant. Before `00012` drops its tables, it copies each role of a personal membership that is not empty into `users.role`. Reason: a `Down` part that drops `tenant_id` gives each row back to one user. For a row of a tenant with more than one member, that moves data of the tenant to its maker. Section 15.10 has the full rollback rule.
 
 3.7 Each new kit migration carries the lint markers of the migration lint (`-- spinup:safe`, or `-- spinup:allow-destructive <reason>` where it drops or deletes), and its first statement sets the audit actor: `SELECT set_config('spinup.audit', '{"kind":"system","source":"migrate"}', true);`.
 
@@ -172,7 +174,7 @@ On the session path, `Role` is the role of the membership in the active tenant, 
 
 4.2 The accessors. `auth.UserFrom(ctx)` is unchanged. `auth.TenantFrom(ctx context.Context) (int64, bool)` is new: it returns `User.TenantID`, and false when no user is present or the ID is 0. Generated code and handwritten code read the active tenant only through these two functions. `auth.WithUser` is unchanged, so a test can set each field.
 
-4.3 The session lookup. `sessionStore.FindCtx` reads the session, the user, and the membership in one query. It joins `users` on `sessions.user_id`, and it joins `memberships` and `tenants` on `sessions.tenant_id` and the user. `loadUser` accepts the session only when the membership row exists. A session with no membership row is destroyed, and the request continues without a user. Reason: a membership that ends must end the access at the next request, with no second query.
+4.3 The session lookup. `sessionStore.FindCtx` reads the session, the user, and the membership in one query. It joins `users` on `sessions.user_id`, and it joins `memberships` and `tenants` on `sessions.tenant_id` and the user. `loadUser` accepts the session only when the membership row exists. A session with no membership row is destroyed, and the request continues without a user. A session with no `user_id` (2.6) has no membership row, so it ends the same way. The kit no longer reads the user of such a session with a second query. Reason: a membership that ends must end the access at the next request, with no second query.
 
 4.4 The session values get the key `auth.tenant_id`. `CommitCtx` writes the value into `sessions.tenant_id`. When the values hold no such key (a session from before `00012`), `CommitCtx` keeps the column as it is. Reason: the backfill of 2.6 writes only the column, and a later commit of that session must not clear it.
 
@@ -217,6 +219,8 @@ func (r Roles) AtMost(role, limit string) bool
 
 `tenants` lists the memberships of the user in the order of 4.5. `personal` is true when `tenants.personal_user_id` is the user.
 
+The membership list needs a session. A request with an API key gets only what belongs to the key: `user` holds the maker ID, the role of the key, and the tenant of the key, with an empty email (9.4). `tenant` is the tenant of the key. `tenants` holds that one tenant, with the role of the key. The kit reads no membership of the maker for this answer. Reason: a key is limited to one tenant, and the body must not show the other tenants and roles of its maker. M1g-1 tests it with a key whose maker is also a member of a second tenant.
+
 4.12 The Go API for members. Each function is a method of `*Auth`.
 
 | Function | Rule |
@@ -241,10 +245,11 @@ New types: `Tenant{ID int64; Name string; Personal bool}` and `Membership{Tenant
 | `user set-role --email <e> --role <r> [--tenant <id>]` | With no `--tenant` it calls `SetRole`. |
 | `user set-operator --email <e> [--off]` | New. It calls `SetOperator`. It prints `operator on <email>` or `operator off <email>`. |
 | `user add-member --email <e> --tenant <id> --role <r>` | New. It calls `AddMember`. |
+| `user remove-member --email <e> --tenant <id>` | New. It calls `RemoveMember`. It prints `removed <email> from tenant <id>`. It fails with a `Try:` line for `ErrNotMember`, `ErrPersonalMember`, and `ErrLastAdmin`. |
 | `user list` | It prints the email, the operator mark, and each membership (tenant ID, tenant name, role). |
 | `user backfill` | It calls `BackfillRoles`. |
 
-Each error ends with a `Try:` line, as today. `set-operator` gives the event `EventOperatorSet` or `EventOperatorClear` to the event sink when one is set (4.17).
+Each error ends with a `Try:` line, as today. M1a-2 adds the three new actions and the flag `--tenant`. `set-operator` gives the event `EventOperatorSet` or `EventOperatorClear` to the event sink when one is set (4.17).
 
 4.14 `users.role` until its drop. Until M1d and M1f merge, the bearer path and the billing sync still read `users.role`. So from M1a-1 each kit write of a membership role in the personal tenant of the member also writes the same value into `users.role`. M1d removes the reader of the bearer path. M1f removes the reader and the writer of billing. M1g-1 removes the mirror write. After M1 no kit code reads or writes `users.role`. No kit tag goes out between M1a and M1h. Reason: the module tests of `kit/x` set a role through `CreateUser` and `SetRole` and read it through a key, and they must stay green between the units.
 
@@ -264,7 +269,7 @@ func AsMember(h http.Handler, userID, tenantID int64, role string) http.Handler
 func AsOperator(h http.Handler, userID, tenantID int64) http.Handler
 ```
 
-`AdminA` and `AdminB` hold `roles.Admin`. `MemberA` holds `roles.Default`. The emails are `admin-a@example.test`, `member-a@example.test`, and `admin-b@example.test`. The tenants are not personal tenants. `As`, `AsRole`, and `AsUser` are unchanged: `As` gives a user with no tenant.
+`AdminA` and `AdminB` hold `roles.Admin`. `MemberA` holds `roles.Default`. The emails are `admin-a@example.test`, `member-a@example.test`, and `admin-b@example.test`. The tenants are not personal tenants. `As`, `AsRole`, and `AsUser` are unchanged: `As` gives a user with no tenant. A generated handler reads the role from the user of the request context. So a test gives a member of the fixture another role with `AsMember(h, fixture.MemberA.ID, fixture.TenantA, role)`, and the membership row of the fixture does not need that role.
 
 4.17 Auth events. `auth.Event` is unchanged. Its `User` carries `TenantID`, and `kit/audit/authsink` writes it into the tenant column of each explicit event (6.4). M1a-1 adds eight constants to `kit/auth/events.go` and their cases to `kit/audit/authsink/authsink.go`. A later unit only emits them. Reason: the sink refuses an unknown name, and the units that emit run in parallel with the unit that changes `kit/audit`.
 
@@ -345,11 +350,11 @@ RETURNING id, tenant_id, user_id, title, project_id, created_at, updated_at;
 DELETE FROM notes WHERE id = $1 AND tenant_id = $2;
 ```
 
-The OpenAPI schema of the resource gets the read-only property `tenant_id` next to `user_id`.
+The OpenAPI schema of the resource (`api/openapi/schemas/<singular>.yaml`) gets the read-only property `tenant_id`, after `id`. The schema holds no `user_id` today, and it gets none. The input schema does not change.
 
 5.6 The handler of a tenant resource. Each operation starts with `user, ok := auth.UserFrom(ctx)`. It answers 401 when `!ok || user.TenantID == 0`. It passes `user.TenantID` to each query, and `user.ID` only as the maker of an insert. A row of another tenant answers 404, as a row of another owner does today. A `--role` guard stays the inline check `user.HasRole(...)` and reads the membership role. A foreign key violation of a composite reference answers as the owner reference does today.
 
-5.7 Writes to a shared resource. Each write operation (create, update, delete) of a `--shared` resource answers 403 unless `user.Operator` is true. The detail is `Only an operator can change <resource>. Try: ask an operator of this app.` The read operations are open to each signed-in user, and `--role` guards only the reads. Each write statement of the shared query file carries the line `-- spinup:tenant-scope operator: shared table, written by operators only` (8.3). Reason: after 1.6 a role guard no longer limits who can change data that every tenant reads.
+5.7 Writes to a shared resource. Each write operation (create, update, delete) of a `--shared` resource answers 403 unless `user.Operator` is true. The detail is `Only an operator can change <resource>. Try: ask an operator of this app.` The read operations are open to each signed-in user, and `--role` guards only the reads. The OpenAPI file of the resource (`api/openapi/paths/<plural>.yaml`) declares the 403 answer for each write operation. Each write statement of the shared query file carries the line `-- spinup:tenant-scope operator: shared table, written by operators only` (8.3). Reason: after 1.6 a role guard no longer limits who can change data that every tenant reads.
 
 5.8 The generated tests. The CRUD test of a tenant resource uses `authtest.TwoTenants` and `authtest.AsUser` in place of the two user inserts. A second file is new for each tenant resource: `api/internal/handlers/<table>_tenant_test.go`, with the test `Test<Resource>TenantIsolation`. It inserts one row of tenant A with SQL, with the required columns that the generator reads from the migrations. Then it proves:
 
@@ -358,7 +363,9 @@ The OpenAPI schema of the resource gets the read-only property `tenant_id` next 
 - A create by `AdminB` with a reference to a parent row of tenant A is refused, when the resource has a reference to a tenant table.
 - A user with no tenant (`authtest.As`) gets 401.
 
-The exported function `resource.TenantTestFile(root string, table string) (path string, data []byte, err error)` renders this file from the migrations of the app alone. Codemod `0009_tenancy` calls it for each table that it moves. Reason: the codemod has no field list of a resource, only the schema.
+Each caller of the isolation test holds a role that the guard of the resource allows. With no `--role`, the callers keep the roles of the fixture. With `--role`, the test gives `MemberA` and `AdminB` the first allowed role through `authtest.AsMember` (4.16). Reason: with a role that the guard refuses, a caller of tenant B gets 403 from the guard, and the test then proves nothing about the tenant filter. The role guard keeps its own test: `Test<Resources>RejectsForbiddenRoles` of the CRUD test file calls each operation as a member of tenant A with a role outside the allowed set, and expects 403.
+
+The exported function `resource.TenantTestFile(root string, table string) (path string, data []byte, err error)` renders this file from the files of the app. The migrations give the columns. The handler file gives the role guard, read as `ExistingSpec` of `internal/gen/resource/live.go` reads it today. Codemod `0009_tenancy` calls it for each generated table that it moves. Reason: the codemod has no generator arguments, only the files of the app.
 
 5.9 One more generated file is shared by all resources: `api/internal/handlers/tenant_schema_test.go`. It calls `testkit.AssertTenantSchema` (8.6) with the kit migrations of the app and with the shared tables of the resource list (section 7). `g resource` writes it again on each run.
 
@@ -371,6 +378,23 @@ The exported function `resource.TenantTestFile(root string, table string) (path 
 - The resource pages of the web app do not change. They hold no tenant.
 
 5.11 `spinup g audit <table>` and `spinup g live <feed>` follow the same rules: a History operation filters on the tenant, and a new feed uses `kitlive.TenantKey`. `g live --shared` is unchanged. A feed for one user is a manual edit to `kitlive.OwnedKey`.
+
+5.12 The render of a resource that exists. Codemod `0009_tenancy` needs the files of a resource in the form of this section, and it has no generator arguments. The handler renderer of `internal/gen/resource` is not exported today, and `ExistingSpec` reads no field. So the package gets one more exported function (M1b-3):
+
+```go
+// ExistingFiles renders the files of the generated resource of table again, in the form that
+// spinup g resource of this version writes. It reads the app under root and writes nothing.
+func ExistingFiles(root, table string) ([]vfs.File, error)
+```
+
+- It reads the columns, the references, and the scope from the migrations. It reads the fields from `api/openapi/schemas/<singular>.yaml`, the role guards from the handler file, and the options from the files that exist (the History handler, the live feed file, the MCP tool).
+- The scope comes from the schema after each migration of the tree. A table with the tenant key of 5.2 is a tenant resource. A table with no `tenant_id` and no `user_id` is a shared resource. A table in the form before this ADR gives an error with a `Try:` line. So the codemod writes its migration into the tree first, and then calls the function.
+- It returns, in path order, each file under `api/` that belongs to the one resource: the query file, the two OpenAPI files, the handler, the CRUD test, and, when the resource has them, the History handler with its OpenAPI file, the live feed file, and the MCP tool.
+- It does not return the migration, a file that resources share (`server.go`, `routes_gen.go`, `validation.go`, `feeds_gen.go`, `tools_gen.go`), the isolation test (`TenantTestFile` gives it), or a page of the web app.
+- The contract is a round trip. For an app that `spinup g resource` of this version wrote, each returned file is byte-equal to the file in the app. M1b-3 proves it for each field type, a field that can be null, a reference, a self reference, and the options `--shared`, `--role`, `--history-role`, `--audit`, `--live`, and `--mcp`.
+- A resource that the function cannot read back gives an error with a `Try:` line. The codemod then treats each file of that resource as an edited file (15.6).
+
+Reason: a codemod that copies template text of the generator drifts from the generator.
 
 ### 6. The audit trail
 
@@ -395,7 +419,7 @@ Before the move, each row with an owner belonged to one user, and that user's da
 
 6.7 The fallback. `ADD COLUMN` and `DISABLE TRIGGER` both need the role that owns `audit_events`. That is the role that ran `00006`. With another role, `00013` fails at its first statement with the error of PostgreSQL, and nothing changes. The guide tells the owner to run `migrate up` with the role that owns the tables. The `DO` block of the backfill is between the comment lines `-- spinup:audit-backfill begin` and `-- spinup:audit-backfill end`. It catches exactly `insufficient_privilege` around its three statements, raises a notice (`audit: the tenant backfill of old events was skipped`), and continues. This path is for a host that refuses the `DISABLE TRIGGER` statement to the owner. Old events then have an empty tenant and do not show in a tenant History. The upgrade guide gives the three statements for a role that can run them. The migration adds no permanent bypass to `audit_immutable`. Reason: a setting that turns the guard off would stay as a way around the guard for good.
 
-6.8 `00013` attaches `memberships_audit` and `memberships_audit_truncate` when they are absent (3.4).
+6.8 `00013` attaches the two triggers of `memberships` and the two triggers of `invitations`, each one when its table exists and the trigger is absent (3.4).
 
 ### 7. The resource list
 
@@ -425,7 +449,7 @@ generated = true
 |---|---|
 | `tenant` | The table has `tenant_id` and the tenant key. |
 | `shared` | The table has no tenant. `reason` is required. |
-| `manual` | The owner moves this table by hand. `reason` is required. Only the codemod writes this scope, for a table that it cannot move. The doctor check `tenant-schema` warns on it. |
+| `manual` | The owner moves this table by hand. `reason` is required. Only `spinup g tenancy` proposes this scope, for a table that the codemod cannot move. The doctor check `tenant-schema` warns on it. The generated schema test (5.9) fails for it, until the owner moves the table or gives it the scope `shared` with a reason. |
 
 `generated = true` marks a table that `g resource` made. The codemod changes code only for such a table. The entries are sorted by `name`. An unknown key is an error with a `Try:` line.
 
@@ -483,22 +507,30 @@ Reason: the upgrade cannot write a proposal (15.3), and a handwritten table need
 
 ### 8. Doctor checks and the schema assertion
 
-8.1 Two checks are new. Both are `Local` and `Quick`. Both skip when the app has no `auth` module or no `api/db/migrations`.
+8.1 Two checks are new. Both are `Local`. Neither one is `Quick`: they are full checks, as `openapi-drift` and `sqlc-drift` are. Reason: the verification of `spinup upgrade` skips each `Quick` check (`internal/upgrade/verify.go`), and 15.6 needs both checks there. So `spinup doctor --quick` and the checks before `spinup dev` do not run them. Both skip when the app has no `auth` module or no `api/db/migrations`.
+
+An app from before the move gets one line from each check, not one failure for each table. Such an app has a lock that holds the `auth` pack and no entry for `api/db/kit/00012_tenants.sql`. Each lock below `TenancySince` is in this state. The check then reads no table and gives one warning: `this app is from before the tenancy move. Try: spinup upgrade`. The rule does not compare versions, because a development build writes the template version `0.0.0-dev` into a lock.
 
 | ID | Package | Reads |
 |---|---|---|
 | `tenant-filter` | new: `internal/doctor/tenantfilter` | `api/db/queries/*.sql`, `api/db/migrations/*.sql`, `spinup.resources.toml` |
 | `tenant-schema` | new: `internal/doctor/tenantschema` | `api/db/migrations/*.sql`, `spinup.resources.toml` |
 
-8.2 `tenant-filter` is a text rule on each sqlc statement (the text from one `-- name:` line to the next). A table is a tenant table when the list gives it the scope `tenant`, or when a migration gives it a column `tenant_id`.
+8.2 `tenant-filter` is a text rule on each sqlc statement (the text from one `-- name:` line to the next, with the comments removed). A table is a tenant table when the list gives it the scope `tenant`, or when a migration gives it a column `tenant_id`.
 
-- A statement that names one tenant table must hold the word `tenant_id`.
-- A statement that names more than one tenant table must hold `<name>.tenant_id` for each of them, where `<name>` is the table or its alias in the statement.
+A tenant predicate is an equality between the column `tenant_id` and one bound argument: `tenant_id = $1`, `tenant_id = sqlc.arg(tenant_id)`, `tenant_id = sqlc.narg(tenant_id)`, or `tenant_id = @tenant_id`. The two sides can be in the other order, and the column can have a table name or an alias in front. A predicate counts only in a `WHERE` clause or in the `ON` clause of a join. The word `tenant_id` in a `SELECT` list, in a `SET` clause, in a `RETURNING` clause, or in a comparison with a literal is not a tenant predicate. Reason: `SELECT tenant_id, title FROM notes` holds the word and has no boundary.
+
+- A `SELECT`, an `UPDATE`, or a `DELETE` that names a tenant table must hold a tenant predicate for that table.
+- A statement names a tenant table one time for each table name or alias after `FROM`, `JOIN`, `UPDATE`, or `DELETE FROM`. Each name needs its own predicate, with the name in front of the column. A predicate with no name in front counts for the one name that has no alias.
+- In place of the bound argument, a name can be equal to the `tenant_id` of another name of the statement that has a tenant predicate (`n.tenant_id = p.tenant_id`).
 - An `INSERT` into a tenant table must hold `tenant_id` in its column list.
+- An `UPDATE` of a tenant table must not set `tenant_id`.
 - A write statement (`INSERT`, `UPDATE`, `DELETE`) on a table with the scope `shared` must carry the `operator` annotation of 8.3.
 - A statement on a table with the scope `manual` gives a warning.
 
-A failure names the file, the statement, and the table, and ends with a `Try:` line. The check proves that a filter exists. It does not prove that the filter is correct. The generated isolation test proves the behavior.
+A statement on a tenant table that needs another form (a list of tenants, a literal, a subquery, a change of the tenant) carries an annotation of 8.3. The predicate rules and the `SET` rule then do not apply to it.
+
+A failure names the file, the statement, and the table, and ends with a `Try:` line. The check proves that a tenant predicate with a bound argument exists. It does not prove that the argument is the active tenant, and it does not read the logic of the clause (an `OR` next to the predicate). The generated isolation test proves the behavior.
 
 8.3 The annotation. It is one comment line in the statement, directly after the `-- name:` line:
 
@@ -668,28 +700,41 @@ The backfill sets `tenant_id` to the personal tenant of `user_id` in each table.
 
 12.6 The API key plan of a billing plan goes to the tenant through `apikeys.SetPlanForTenant`. The usage report sums the usage of the keys of the tenant.
 
+The identifier of a meter event must not change for a report that is pending across the move. Today the identifier is `apikeys:<user id>:<day>:<target>`. A row of `billing_usage_reports` with `pending > reported` means that Stripe can hold an event with that identifier: the send passed, and the write of `reported` did not. The rule after the move:
+
+- A row that has a `user_id` is a row from before the move (3.5). Each later send for it keeps the old form, with that user ID.
+- A row with no `user_id` is a row that the new code made. It uses `apikeys:tenant:<tenant id>:<day>:<target>`.
+
+So a retry sends the identifier of the first try, and Stripe counts the event one time. The two forms are never equal, so user 5 and tenant 5 share no identifier. The totals agree: after the backfill of 9.1 the keys of a user are the keys of the personal tenant. This is the one read of an old `user_id` column in the new code. M1f tests a move after a send that passed and a checkpoint that failed.
+
 12.7 The main loop changes `internal/project/billing.go`: the generated file no longer writes `Role` for a plan. The check that a plan role is a declared role stays, so an old `spinup.toml` stays valid. The unit reports the exact text. The later release of 15.9 removes `Plan.Role`.
 
 ### 13. Teams in the kit
 
-13.1 The answer `teams` is a question of the `auth` pack (new: `internal/templates/packs/auth/pack.d/teams.toml`): type `bool`, default `false`, prompt `Turn on teams (members, invitations, and a tenant switcher)?`. It gives the flag `--teams` of `spinup new` and of `spinup module add auth`, with no edit of `internal/cli/new.go`. An app that already has the `auth` module cannot change the answer with a command. This is the limit that `auth_oidc` has today.
+13.1 The teams feature has two parts. The Go API part is in each app with the `auth` module: the member routes, the invitation routes, and kit migration `00018_invitations.sql`. The web part is the module `teams`: the pack new: `internal/templates/packs/teams/`, with `requires = ["auth"]`. It holds only files of the web app (14.4). `spinup new --modules auth,teams` turns it on for a new app. `spinup module add teams` turns it on for an app that exists. That command adds web files and renders the files of 13.2 again. It needs no data migration and no change of the kit. There is no question and no flag `--teams`. Reason: the owner decided that the choice only shows or hides the team pages. A pack that is not a core pack is a module (`internal/modules/modules.go`), and a module is the one kind of choice that `spinup module` can add later.
 
-13.2 What the answer renders. With `teams`: `api/cmd/api/teams.go` and its call in `main.go.tmpl`, and the web files of 14.4. With `teams` and the `mail` module: kit migration `00018_invitations.sql`, the three mail templates, and the invitation page. With `teams` and no `mail` module the app has members and a switcher, and an operator adds a member with `user add-member`. This is the rule that the password reset follows.
+13.2 What renders.
 
-13.3 `(*Auth).TeamRoutes(mux *http.ServeMux, opts ...TeamOption) error` registers the routes of this section. The options are `WithTeamMailer(mail.Mailer)`, `WithInviteURL(baseURL string)`, `WithTeamFrom(from string)`, and `WithInviteTemplates(files fs.FS)`. With no mailer it registers only the member routes. It validates the URL, the sender, and the templates at start, as `ResetRoutes` does. The switch endpoint of 4.10 is not part of it: `Auth.Routes` always registers that one.
+- In each app with `auth`: `api/cmd/api/teams.go`, its call in `main.go.tmpl`, and kit migration `00018_invitations.sql`. The entries are in new: `internal/templates/packs/auth/pack.d/teams.toml`.
+- With the `mail` module: the three mail templates of 13.7.
+- With the module `teams`: the web files of 14.4, and the tenant switcher in the user menu.
+
+`teams.go` passes the mailer options to `TeamRoutes` only when the app has both `mail` and `teams`. Reason: the link of an invitation mail opens the page `/invite`, and that page exists only with the module `teams`. `spinup module add` renders the app again with the new module set. So `teams.go` gets the mailer options when the second of the two modules arrives.
+
+13.3 `(*Auth).TeamRoutes(mux *http.ServeMux, opts ...TeamOption) error` registers the routes of this section. The options are `WithTeamMailer(mail.Mailer)`, `WithInviteURL(baseURL string)`, `WithTeamFrom(from string)`, and `WithInviteTemplates(files fs.FS)`. It registers each route of this section in each app. With no mailer, only `POST /api/tenant/invitations` answers in another way (13.6). With a mailer, it validates the URL, the sender, and the templates at start, as `ResetRoutes` does. The switch endpoint of 4.10 is not part of it: `Auth.Routes` always registers that one.
 
 13.4 The member routes. Each one acts on the active tenant of the session. A request with an API key gets 403.
 
 | Route | Guard | Rule |
 |---|---|---|
 | `PUT /api/tenant` | admin role | Body `{"name": "Acme"}`. Answers 200 with `{"tenant": {...}}`. |
-| `GET /api/tenant/members` | member | `{"members": [{"user_id", "email", "role", "created_at"}], "roles": ["manager", "staff"], "can_manage": true}`. The members are sorted by email. `roles` is `Roles.Names` in the declared order. `can_manage` is true when the caller holds the admin role in the active tenant. |
+| `GET /api/tenant/members` | member | `{"members": [{"user_id", "email", "role", "created_at"}], "roles": ["manager", "staff"], "can_manage": true, "can_invite": true}`. The members are sorted by email. `roles` is `Roles.Names` in the declared order. `can_manage` is true when the caller holds the admin role in the active tenant. `can_invite` is true when `can_manage` is true and `TeamRoutes` has a mailer. |
 | `PUT /api/tenant/members/{user_id}` | admin role | Body `{"role": "staff"}`. 409 for `ErrLastAdmin`. |
 | `DELETE /api/tenant/members/{user_id}` | admin role, or the member for the own row | 409 for `ErrLastAdmin` and for `ErrPersonalMember`. Answers 204. |
 
-A user that is not a member of the active tenant gets 404 for each `{user_id}`. Reason for `roles` and `can_manage`: the web app has no file with the declared roles, and the team page must not guess them. The server checks the guard again on each write.
+A user that is not a member of the active tenant gets 404 for each `{user_id}`. Reason for `roles`, `can_manage`, and `can_invite`: the web app has no file with the declared roles or with the mail setting, and the team page must not guess them. The server checks the guard again on each write.
 
-13.5 Kit migration `00018_invitations.sql`:
+13.5 Kit migration `00018_invitations.sql`, in each app with `auth`:
 
 ```sql
 CREATE TABLE invitations (
@@ -706,7 +751,7 @@ CREATE TABLE invitations (
 CREATE UNIQUE INDEX invitations_open_idx ON invitations (tenant_id, email) WHERE accepted_at IS NULL;
 ```
 
-The token has 32 random bytes. The table stores only its SHA-256 hash. `InvitationLifetime` is 7 days. The email is stored trimmed and in lower case, as `users.email` is.
+The token has 32 random bytes. The table stores only its SHA-256 hash. `InvitationLifetime` is 7 days. The email is stored trimmed and in lower case, as `users.email` is. The `DO` block of the migration attaches the two audit triggers when the audit function exists (3.4).
 
 13.6 The invitation routes.
 
@@ -718,7 +763,11 @@ The token has 32 random bytes. The table stores only its SHA-256 hash. `Invitati
 | `POST /api/auth/invitations/lookup` | none | Body `{"token"}`. Answers `{"email", "tenant_name", "role", "account_exists"}`. 404 for a token that is unknown, used, or expired. |
 | `POST /api/auth/invitations/accept` | none | Body `{"token", "password"}`. See below. |
 
-Only a member with the admin role invites, so an invitation never grants more than its maker holds. The accept path has four cases:
+Only a member with the admin role invites, so an invitation never grants more than its maker holds.
+
+With no mailer (an app with no `mail` module, or with no module `teams`), `POST /api/tenant/invitations` answers 501 with the detail `This app sends no invitation mail. Try: ask an operator of this app to add the member.` It writes no row. An operator adds the member with `user add-member`. The other four routes do not depend on the mailer: an invitation from the time before a module was removed stays valid until it expires.
+
+The accept path has four cases:
 
 - The request has a session, and the email of the user is the email of the invitation. The kit adds the membership, marks the invitation as accepted, and switches the session to the new tenant by the rule of 4.10.
 - The request has a session of another email. It answers 409: `This invitation is for another email address. Try: sign out, then open the link again.`
@@ -739,13 +788,15 @@ The two public routes use the rate limit class that `POST /api/auth/reset/confir
 
 14.3 Each page under `/admin/` uses `requireOperator`: `/admin/flags` and `/admin/apikeys` today, and each later one. The layout shows the admin links only to an operator. The Go API checks the operator again on every call.
 
-14.4 With `teams`: the user menu holds the tenant switcher (`web/src/lib/components/app/tenant-switcher.svelte`), which lists `tenants` and marks the active one. The page `/settings/team` shows the members, the role of each one, and the rename form. With the `mail` module it also shows the open invitations and the invite form, and the page `/invite` reads the token from the fragment, calls the lookup, and then shows the accept form for the case. The browser code is in `web/src/lib/team.ts`. The token never goes into a query or into storage that outlives the tab.
+14.4 With the module `teams`: the user menu holds the tenant switcher (`web/src/lib/components/app/tenant-switcher.svelte`), which lists `tenants` and marks the active one. The page `/settings/team` shows the members, the role of each one, and the rename form. For a caller with `can_manage` it shows the open invitations, and for a caller with `can_invite` it shows the invite form. The page `/invite` reads the token from the fragment, calls the lookup, and then shows the accept form for the case. The browser code is in `web/src/lib/team.ts`. The token never goes into a query or into storage that outlives the tab. The sources are in new: `internal/templates/packs/teams/`. The pack renders each of its files in each app with the module: no file of it depends on the `mail` module.
 
-14.5 With `teams` off, none of these files render, and the user menu does not change.
+The source of the user menu becomes a template: `internal/templates/packs/web/embed/components/app/user-menu.svelte` gets the name new: `internal/templates/packs/web/embed/components/app/user-menu.svelte.tmpl`, and `internal/templates/packs/web/pack.d/embed.toml` names the new source. Reason: the render executes only a source that ends in `.tmpl` (`internal/render/render.go`), and a static file cannot hold the switcher for one module set only.
+
+14.5 With the module `teams` off, none of these files render, and the rendered user menu is byte-equal to the file of today.
 
 ### 15. The upgrade path
 
-15.1 The release. M1 ships as one release of the kit and the templates. It holds the kit migrations 00012 to 00018, the generator `spinup g tenancy` (7.5), the codemods `0009_tenancy` (stage `Before`) and `0010_tenancy_report` (stage `After`), and the guide new: `docs/upgrade/tenancy.md`. Both codemods use the constant `TenancySince` of new: `internal/migrate/0009_tenancy.go`. The main loop sets its value to the template version of the release. The script harness gives each script `TENANCY_SINCE` and `TENANCY_BEFORE`, as it does for the removal of the old web server.
+15.1 The release. M1 ships as one release of the kit and the templates. It holds the kit migrations 00012 to 00018, the generator `spinup g tenancy` (7.5), the codemods `0009_tenancy` (stage `Before`) and `0010_tenancy_report` (stage `After`), the OpenAPI step of the upgrade (15.13), and the guide new: `docs/upgrade/tenancy.md`. Both codemods use the constant `TenancySince` of new: `internal/migrate/0009_tenancy.go`. The main loop sets its value to the template version of the release. The script harness gives each script `TENANCY_SINCE` and `TENANCY_BEFORE`, as it does for the removal of the old web server.
 
 15.2 The maintenance stop. The deploy of this release stops the app, runs `migrate up` (the kit space, then the app space), and starts the new version. Reason: four kit tables get a new primary key, each app table gets a new column that is not null, and the old binary cannot write either form. Each migration is one transaction with one `UPDATE` for each table, so the stop is short for the data sizes of an app on one VM. The guide says how to measure it on a copy of the database.
 
@@ -765,11 +816,13 @@ The two public routes use the rate limit class that `POST /api/auth/reset/confir
 15.4 What `0009_tenancy` writes on the second run, for the tables with the scope `tenant`:
 
 - One app migration `api/db/migrations/<n>_tenancy.sql`. `<n>` is one more than the highest number of the app migrations and of the kit migrations of the new template version, and at least 00019.
-- The query file, the handler, and the CRUD test of each generated table, in the form of section 5.
-- The file `<table>_tenant_test.go` of each table, through `resource.TenantTestFile` (5.8), and `tenant_schema_test.go` (5.9).
-- The live key and the MCP tool of a generated table that has them.
+- The files of each generated table, in the form of section 5, with the bytes of `resource.ExistingFiles` (5.12): the query file, the handler, the CRUD test, and the two OpenAPI files `api/openapi/schemas/<singular>.yaml` (the property `tenant_id`) and `api/openapi/paths/<plural>.yaml`.
+- For a generated table that has them: the History handler with its OpenAPI file, the live feed file, and the MCP tool, from the same function.
+- The file `<table>_tenant_test.go` of each generated table, through `resource.TenantTestFile` (5.8), and `tenant_schema_test.go` (5.9).
 
-For a generated table with the scope `shared` it writes the operator check of 5.7 into the write operations and the annotation into the write statements.
+For a generated table with the scope `shared` it writes the same files in the form of 5.7: the operator check in the write operations, the 403 answer of each write operation in the OpenAPI file, and the annotation in the write statements.
+
+The codemod does not write `api/openapi/bundle.gen.yaml`, the generated Go types, the sqlc output, or the TypeScript client. The upgrade writes them again after the lock commit (15.13).
 
 15.5 The migration. For each table with the scope `tenant`, in the order of the list:
 
@@ -785,23 +838,47 @@ ALTER TABLE notes ENABLE TRIGGER USER;
 
 Then, for each composite reference `(<ref>_id, user_id)`, it drops the constraint and adds it again as `(<ref>_id, tenant_id) REFERENCES <parent> (id, tenant_id)`. Last, it drops each index `<table>_user_id_id_idx`. `DISABLE TRIGGER USER` stops the audit trigger for the backfill, so the backfill writes no audit event. The file starts with the audit actor line of 3.7 and has a `Down` part. The kit space runs first, so `tenants` and the personal tenants exist when this file runs.
 
-15.6 Edited files. The codemod changes a code file only where the text has the form that the resource generator wrote. It leaves each other part as it is and records the file for the report. An app with such a file fails closed: sqlc writes the new parameter types, so a handler that the codemod did not change does not compile, and the doctor check `tenant-filter` fails on a statement that the codemod did not change. A write statement of a shared table that has no annotation fails the same check. The verify phase of `spinup upgrade` runs the doctor checks, so the owner sees each failure before the merge.
+The `Down` part first checks each table that the file moved. It raises an exception when a row has a `tenant_id` that is not the personal tenant of its `user_id`: `cannot move <table> back: a row belongs to a tenant that is not the personal tenant of its maker. Try: restore the backup from before the upgrade (docs/upgrade/tenancy.md).` It changes nothing in that case. Reason: without the tenant column, the row belongs to its maker again. For a row of a tenant with more than one member, that moves data of the tenant to one user.
+
+15.6 Edited files. The codemod replaces a generated file only when the owner did not change it: the hash of the file is the hash that the lock records. It then replaces the whole file with the bytes of `resource.ExistingFiles` (5.12). A file with another hash stays as it is, byte for byte, and the codemod records it for the report. The codemod never changes a part of a file. Reason: the generator of this version cannot write the form from before this ADR, so the codemod cannot know which part of an edited file is still generated text.
+
+An app with an edited file fails closed. sqlc writes the new parameter types, so a handler that the codemod did not change does not compile. The doctor check `tenant-filter` fails on each statement that has no tenant predicate, also on a statement in a query file that the owner wrote. A write statement of a shared table that has no annotation fails the same check. The verify phase of `spinup upgrade` runs both tenant checks, because they are full checks (8.1). So the owner sees each failure before the merge. The codemod always writes the isolation test of a generated table, so that test also proves a file that the owner moved by hand.
 
 15.7 `0010_tenancy_report` never fails the upgrade. It prints `Manual step:` lines for: each file of 15.6, each table with the scope `manual`, the operator command for the accounts that held the admin role (`<app> user set-operator --email <email>`, with the SQL statement that lists those accounts), the maintenance stop, the three statements of the audit backfill for the case of 6.7, and a plan with the key `role`.
 
 15.8 Operators after the upgrade. No account is an operator after the migrations. Until the owner runs `user set-operator`, the pages under `/admin/` answer 403 for each account. Reason: only the app binary sets the mark, and a migration cannot know which admin of the old app is staff.
 
-15.9 What a later release drops, with a later ADR: `users.role`, the five kit columns of 3.5, and the field `Plan.Role` of `kit/x/billing`. The app tables keep `user_id` as the maker column. A kit migration cannot drop a column of an app table.
+15.9 What a later release drops, with a later ADR: `users.role`, the five kit columns of 3.5, and the field `Plan.Role` of `kit/x/billing`. The app tables keep `user_id` as the maker column. A kit migration cannot drop a column of an app table. The drop of `billing_usage_reports.user_id` must wait until each row with a `user_id` is older than the meter event window of Stripe (35 days), because of 12.6.
 
-15.10 Rollback. Before the first sign-up on the new version, `migrate down` (the app file) and `migrate kit down` (00018 to 00012) restore the old schema. After that, the rule of 3.6 applies, and the way back is the backup that the guide tells the owner to take in the stop.
+15.10 Rollback. `migrate down` (the app file) and `migrate kit down` (00018 to 00012) restore the old schema only while the old schema can hold the data. Each `Down` part checks this and refuses with an exception when it cannot (3.6, 15.5). The conditions:
 
-15.11 The script new: `testdata/script/upgrade_tenancy.txtar` proves the path. M1h-2 writes it for an app with the modules `auth`, `audit`, `live`, `apikeys`, and `mcp`, with a tenant resource that has `--audit`, `--live`, and `--mcp` and a reference to a second tenant resource, a shared resource, and a handwritten table. It covers the first run and its error, `spinup g tenancy`, the confirmation and the commit of the list, the second run, a build, the doctor checks, and, with a database, the backfill of rows that exist. M1h-3 extends it to an app with every module and adds the lines of the report. Then the main loop runs the upgrade on the dogfood app on a branch.
+- Each tenant is a personal tenant, and each user is a member of the own personal tenant only. So no invitation was accepted, and no operator added a member.
+- Each row of a tenant table, and each API key, is in the personal tenant of its maker.
+- No kit row has an empty `user_id`. So the new version wrote no plan row and no billing row.
+
+A sign-up on the new version does not block the rollback. But `users.role` is not written after M1, so the `Down` part of `00012` copies the role of each personal membership back (3.6). A rollback that passes still loses what the old schema cannot hold: the operator marks, the tenant names, the tenant overrides of flags, the open invitations, and the role of each API key. In each other case the way back is the backup that the guide tells the owner to take in the stop.
+
+15.11 The script new: `testdata/script/upgrade_tenancy.txtar` proves the path. M1h-2 writes it for an app with the modules `auth`, `audit`, `live`, `apikeys`, and `mcp`, with a tenant resource that has `--audit`, `--live`, and `--mcp` and a reference to a second tenant resource, a shared resource, and a handwritten table. It covers the first run and its error, `spinup g tenancy`, the confirmation and the commit of the list, the second run, a build, the doctor checks, and, with a database, the backfill of rows that exist. Before the run that must pass, the script gives the handwritten table the scope `shared` with a reason. One more copy of the app keeps the scope `manual`: it proves the warning of `tenant-schema` and the failure of the generated schema test for that table. Another copy holds a handwritten query on a tenant table with no tenant predicate, and runs the upgrade with the verification: the run stops on `doctor tenant-filter`. M1h-3 extends it to an app with every module and adds the lines of the report. Then the main loop runs the upgrade on the dogfood app on a branch.
 
 15.12 The frozen files of an app in the form before this ADR are in new: `testdata/corpus/tenancy/old/` (M1h-2). The CLI of commit `c1632d14` makes them. No unit makes them again with a later CLI. The tests of the two codemods and the script start from these files. Reason: after M1b-2 no CLI of the branch can write the old form, and a codemod that is tested against a hand copy of the old form proves nothing.
 
+15.13 The OpenAPI step of the upgrade. The codemod changes OpenAPI files of the app (15.4). The upgrade has a step for the sqlc output today, and none for the OpenAPI bundle, the Go types, or the TypeScript client. Without one, the handlers of 5.7 do not compile in the upgrade worktree. new: `internal/upgrade/openapi.go` (M1h-1) adds `openapiPhase`. It runs in the status `sqlc` of an upgrade step, before the sqlc phase, and the state file gets no new status.
+
+- The phase acts only when the bundle of `openapi.Bundle` differs from `api/openapi/bundle.gen.yaml` in the worktree.
+- It then runs the post-step `gen.PostOpenAPI` (the bundle and the Go types) and, when the app has a web app, the post-step `gen.PostClient` (the TypeScript client). These are the steps that `spinup g client` runs for an OpenAPI change.
+- The run commits a change as `spinup upgrade: g openapi`.
+- When a tool cannot start, the phase prints one `Skipped` line and goes on, as the sqlc phase does. The checks `openapi-drift` and `client-drift` of the verification then report the files.
+- A tool error stops the run with a `Try:` line that names `spinup upgrade --continue`.
+
+The phase is not special to this ADR: each later upgrade that changes an OpenAPI file uses it.
+
 ### 16. Docs
 
-Each unit changes the page of its feature in its file set, with runnable blocks: `docs/build/auth-security.md`, `docs/build/roles.md`, `docs/commands/generate-resource.md`, `docs/commands/generate-audit.md`, `docs/reference/doctor-checks.md`, `docs/build/api-keys.md`, `docs/build/mcp.md`, `docs/build/flags.md`, `docs/build/live.md`, `docs/build/billing.md`, `docs/commands/new.md`, `docs/reference/app-commands.md` (M1h-3, for the commands of each unit), and `docs/contributing/upgrade-matrix.md`. M1 adds three pages: new: `docs/build/teams.md`, new: `docs/commands/generate-tenancy.md`, and new: `docs/upgrade/tenancy.md`. The file `docs/llms.txt` is generated from the titles and the first sentences of the pages, and `TestLLMSIsCurrent` of `internal/cli` compares it. No unit writes it. The main loop writes it again after each merge, as it does for the golden trees.
+Each unit changes the page of its feature in its file set, with runnable blocks: `docs/build/auth-security.md`, `docs/build/roles.md`, `docs/commands/generate-resource.md`, `docs/commands/generate-audit.md`, `docs/reference/doctor-checks.md`, `docs/build/api-keys.md`, `docs/build/mcp.md`, `docs/build/flags.md`, `docs/build/live.md`, `docs/build/billing.md`, `docs/commands/new.md`, `docs/commands/module.md`, `docs/commands/upgrade.md` (M1h-1, for the step of 15.13), `docs/reference/app-commands.md` (M1h-3, for the commands of each unit), and `docs/contributing/upgrade-matrix.md`. M1 adds three pages: new: `docs/build/teams.md`, new: `docs/commands/generate-tenancy.md`, and new: `docs/upgrade/tenancy.md`. The file `docs/llms.txt` is generated from the titles and the first sentences of the pages, and `TestLLMSIsCurrent` of `internal/cli` compares it. No unit writes it. The main loop writes it again after each merge, as it does for the golden trees.
+
+Agent guidance. The fragment `internal/templates/packs/auth/fragments/agents-rows.md.tmpl` gets one row (M1g-1). It tells an agent that each query on a tenant table needs a tenant predicate with the active tenant of `auth.TenantFrom`, and it names the doctor check `tenant-filter` and the annotation of 8.3. M1g-1 takes the row because it edits the Go test file `internal/templates/agent_rows_test.go` for the new pack, and that file belongs to chain A (Appendix B). The new pack `teams` gets its own fragment in the same unit.
+
+`CHANGELOG.md` gets one `Breaking` entry for the move. M1h-3 reports the text, and the main loop writes the file.
 
 ### 17. Amendments to other ADRs
 
@@ -814,15 +891,17 @@ Each unit changes the page of its feature in its file set, with runnable blocks:
 - ADR 0032: the tenant is the customer, and a plan has no role (section 12).
 - ADR 0033: the generated key is the tenant key (section 11).
 - ADR 0039 section 10.2: the identity of the session layer includes the tenant and the operator mark (11.4).
+- ADR 0041 (the upgrade step `sqlc`): the same status of a step also runs the OpenAPI step of 15.13.
 
 ## Not done, with the reason
 
-- **Operator entry into a tenant.** A later ADR. It needs an audit event, a time limit, and a visible mark in the web app (2.8).
+- **Operator entry into a tenant.** The owner decided what operator entry is: an operator picks a tenant on an admin page and enters it, a banner shows the mode, the entry is read-only, a write needs a typed reason, and the entry, the reason, and each write go to the audit trail. That decision stands. The approved plan builds it in the admin milestone, with its own ADR. This ADR only defers the work, and it changes no part of the decision (2.8).
 - **Tenant delete and tenant export.** A later ADR. The cascades of section 2 and section 5 are ready for a delete, but the Stripe customer, the files of a tenant, and the audit events need rules.
 - **User delete.** The kit has none. The maker column of a generated table cascades from `users`, so a manual delete of a user removes the rows that the user made in a shared tenant. The ADR that adds a user delete must change that foreign key first.
 - **Rate limits for each tenant.** The auth rate limits of ADR 0016 stay keyed on the client address and the email.
 - **A last-used tenant.** Sign-in picks the tenant by the fixed rule of 4.5.
-- **A change of the `teams` answer for an app that exists.** It needs a change of `spinup module`, as `auth_oidc` does.
+- **A merge of an edited resource file.** The codemod leaves an edited file as it is (15.6). A three-way merge needs a generator that still writes the form from before this ADR.
+- **Invitations with no mail.** An app with no mailer answers 501 for a new invitation (13.6). A link that an admin copies by hand needs its own design.
 - **A tenant in the URL.** See 1.3.
 - **Row-level security.** Owner decision.
 - **Roles for each tenant.** Each tenant uses the role names of `spinup.toml`.
@@ -832,6 +911,9 @@ Each unit changes the page of its feature in its file set, with runnable blocks:
 - Each existing user becomes the admin of a personal tenant. A resource with `--role <admin role>` is then open to each user for the rows of the own tenant. The guide says this.
 - The pages under `/admin/` are closed until the owner names an operator (15.8).
 - The deploy of this release needs a stop (15.2).
+- `spinup doctor --quick` and the checks before `spinup dev` do not run the two tenant checks (8.1).
+- The upgrade writes the OpenAPI output and the TypeScript client again (15.13).
+- The module `teams` is a new module name. An app turns the team pages on with `spinup module add teams` (13.1).
 - An API key request has no email (9.4).
 - An app with edited resource files gets a build failure or a doctor failure in the upgrade worktree, never a silent query without a tenant (15.6).
 - The number of the next app migration moves by seven, because the next number is the highest of both spaces plus one (ADR 0028). The scripts and the docs blocks that named such a number match by name from M1a-1 on.
@@ -861,15 +943,27 @@ Each claim was checked on 2026-12-09 in the worktree at `c1632d14`.
 | The golden trees of the resource generator render the real `auth` pack | Verified. A new kit migration moves the number of the generated migration. | `internal/gen/resource/resource_test.go` |
 | The session layer already leaves the session on an identity change | Verified | `internal/templates/packs/web/embed/lib/session.svelte.ts.tmpl` (`changed`, `sameUser`, `leaveSession`) |
 | The kit deletes no user | Verified by search | no `DELETE FROM users` under `kit/` outside tests |
+| The kit accepts an email of at most 254 bytes on each path | Verified on 2026-12-10 | `kit/auth/handlers.go` (`maxEmailLength`, `normalizeEmail`), `kit/auth/users.go`, `kit/auth/oidc.go` |
+| The verification of the upgrade skips each `Quick` doctor check | Verified on 2026-12-10. The two tenant checks are full checks (8.1). | `internal/upgrade/verify.go` (`verify`), `internal/doctor/registry.go` |
+| A request with an API key can call `GET /api/session` | Verified on 2026-12-10. The bearer path refuses only `/api/auth/`. | `kit/auth/bearer.go` (`serveBearer`), `kit/x/apikeys/middleware.go` |
+| The identifier of a meter event holds the user ID | Verified on 2026-12-10 | `kit/x/billing/usage.go`, `kit/x/billing/stripe/stripefake/api.go` |
+| The audit triggers of an auth table attach in each module order | Verified on 2026-12-10 for `user_identities` | `00004_oidc_identities.sql`, `00006_audit_events.sql` |
+| A session from before kit migration 00007 has no `user_id`, and the kit reads its user with a second query today | Verified on 2026-12-10. After M1a-1 such a session ends (2.6). | `00007_users_auth_version.sql`, `kit/auth/auth.go` (`sessionUser`) |
+| The OpenAPI schema of a resource holds no `user_id`, and a role guard declares its 403 answer in the OpenAPI file | Verified on 2026-12-10 | `internal/gen/resource/openapi.go` (`schemasYAML`), `testdata/golden/gen-resource-role/` |
+| The upgrade has a step for sqlc and none for the OpenAPI output | Verified on 2026-12-10 | `internal/upgrade/run.go`, `internal/upgrade/sqlc.go`, `internal/gen/openapi/generator.go`, `internal/gen/client/client.go` |
+| The handler renderer is not exported, and `ExistingSpec` reads no field | Verified on 2026-12-10 | `internal/gen/resource/handlers.go` (`handlersGo`), `internal/gen/resource/live.go` |
+| The source of the user menu is a static file, and the render executes only a `.tmpl` source | Verified on 2026-12-10 | `internal/templates/packs/web/pack.d/embed.toml`, `internal/render/render.go` |
+| Each pack that is not a core pack is a module | Verified on 2026-12-10 | `internal/modules/modules.go` (`catalog`, `core`) |
+| A development build writes the template version `0.0.0-dev` | Verified on 2026-12-10 | `internal/templates/source.go`, `testdata/corpus/0.0.0-dev/` |
 
 ## Appendix B: Units
 
 The unit files are in the run directory. Each unit names its file set, its tests, and its check. The units form two chains that can run side by side. Chain A changes `kit/auth` and the modules. Chain B changes the audit trail, the generator, the doctor checks, and the codemods. Reason: the units of chain A edit test files of the one Go package `internal/templates`, and two units that edit one Go package run in sequence. A unit of chain B edits no Go file of `internal/templates`.
 
 - M1a-1: kit migration 00012, the session, `auth.User`, the guards, the sign-up, the sign-in, `authtest`, the event names, new: `kit/internal/packsql`. First.
-- Chain A, each one after the one before: M1a-2 (the switch endpoint, the member functions, the `user` command, the operator guard of the admin routes), M1d (API keys and MCP, kit migration 00014), M1e-1 (flags, kit migration 00015), M1f (billing, kit migration 00017), M1g-1 (teams in the kit, kit migration 00018, the end of the `users.role` mirror), M1g-2 (the web app).
-- Chain B, each one after the one before: M1b-1 (`kit/audit` and kit migration 00013, `testkit.AssertTenantSchema`, `live.TenantKey`), M1b-2 (the tenant resource and new: `internal/tenancy`), M1b-3 (the resource options, parents in the `ALTER TABLE` form, `g audit`).
+- Chain A, each one after the one before: M1a-2 (the switch endpoint, the member functions, the `user` command, the operator guard of the admin routes), M1d (API keys and MCP, kit migration 00014), M1e-1 (flags, kit migration 00015), M1f (billing, kit migration 00017), M1g-1 (teams in the kit, kit migration 00018, the pack `teams` with no web file yet, the agent guidance row, the end of the `users.role` mirror), M1g-2 (the web app and the web files of the pack `teams`).
+- Chain B, each one after the one before: M1b-1 (`kit/audit` and kit migration 00013, `testkit.AssertTenantSchema`, `live.TenantKey`), M1b-2 (the tenant resource and new: `internal/tenancy`), M1b-3 (the resource options, parents in the `ALTER TABLE` form, `g audit`, `resource.ExistingFiles`).
 - After M1b-3, side by side: M1c (the doctor checks) and M1e-2 (live, kit migration 00016, `g live`).
-- M1h-1: `spinup g tenancy` and `tenancy.Propose`. After M1c.
+- M1h-1: `spinup g tenancy`, `tenancy.Propose`, and the OpenAPI step of the upgrade (15.13). After M1c.
 - M1h-2: codemod `0009_tenancy`, the frozen files of 15.12, the harness variables, the script. After M1h-1.
 - M1h-3: codemod `0010_tenancy_report`, the guide, the script with every module, `docs/reference/app-commands.md`. After M1h-2, M1e-2, and M1g-2.
