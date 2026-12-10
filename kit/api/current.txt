@@ -78,6 +78,7 @@ kit/audit field Filter.TenantID int64
 kit/audit field Filter.Unattributed bool
 kit/audit field Filter.Until time.Time
 kit/audit func ActorFrom(context.Context) (Actor, bool)
+kit/audit func AdminHandler(*pgxpool.Pool) http.Handler
 kit/audit func Bind(context.Context, Execer) error
 kit/audit func Command(*pgxpool.Pool) func(ctx context.Context, args []string) error
 kit/audit func InTx(context.Context, *pgxpool.Pool, func(pgx.Tx) error) error
