@@ -422,6 +422,13 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 		}
 		if state.Status == "gofix" {
 			if phases.GoFix != nil {
+				// go fix type-checks the API. A codemod can change the OpenAPI files and the
+				// queries (ADR 0043 section 15.13), so write the OpenAPI output and the sqlc
+				// output first. A failure keeps the status gofix, so --continue runs both again.
+				// The status sqlc runs them again after the lock commit.
+				if err := r.generateOutputs(ctx, step); err != nil {
+					return err
+				}
 				changed, err := phases.GoFix(ctx, step)
 				if err != nil {
 					return phaseError("GoFix", err)
@@ -496,26 +503,12 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 			}
 		}
 		if state.Status == sqlcStatus {
-			changed, err := openapiPhase(ctx, step)
-			if err != nil {
-				return phaseError("g openapi", err)
-			}
-			if changed {
-				if err := r.commit(ctx, step.Worktree, "spinup upgrade: g openapi", false); err != nil {
-					return err
-				}
-			}
 			// The codemods and the lock can change the schema and api/sqlc.yaml. Regenerate the
-			// sqlc output before the verification. A failure keeps this status, so --continue
-			// runs the step again. A state from an older CLI has no such status and goes on.
-			changed, err = sqlcPhase(ctx, step)
-			if err != nil {
-				return phaseError("sqlc generate", err)
-			}
-			if changed {
-				if err := r.commit(ctx, step.Worktree, "spinup upgrade: sqlc generate", false); err != nil {
-					return err
-				}
+			// OpenAPI output and the sqlc output before the verification. A failure keeps this
+			// status, so --continue runs the step again. A state from an older CLI has no such
+			// status and goes on.
+			if err := r.generateOutputs(ctx, step); err != nil {
+				return err
 			}
 			state.Status = "verify"
 			if err := saveState(r.Root, state); err != nil {
@@ -614,6 +607,29 @@ func writePlan(work string, plan *Plan) error {
 		}
 		if err != nil {
 			return fmt.Errorf("apply upgrade file %q: %w\nTry: correct the file permissions and continue the upgrade", file.Path, err)
+		}
+	}
+	return nil
+}
+
+// generateOutputs runs the OpenAPI step and then the sqlc step, and commits each change.
+func (r *Runner) generateOutputs(ctx context.Context, step *Step) error {
+	changed, err := openapiPhase(ctx, step)
+	if err != nil {
+		return phaseError("g openapi", err)
+	}
+	if changed {
+		if err := r.commit(ctx, step.Worktree, "spinup upgrade: g openapi", false); err != nil {
+			return err
+		}
+	}
+	changed, err = sqlcPhase(ctx, step)
+	if err != nil {
+		return phaseError("sqlc generate", err)
+	}
+	if changed {
+		if err := r.commit(ctx, step.Worktree, "spinup upgrade: sqlc generate", false); err != nil {
+			return err
 		}
 	}
 	return nil
