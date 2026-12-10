@@ -29,6 +29,14 @@ func (c *Client) CreateCheckoutSession(ctx context.Context, p CheckoutParams, id
 	for i, id := range p.MeteredPrices {
 		form.Set("line_items["+strconv.Itoa(i+1)+"][price]", id)
 	}
+	for i, id := range p.OneTimePrices {
+		n := strconv.Itoa(i + 1 + len(p.MeteredPrices))
+		form.Set("line_items["+n+"][price]", id)
+		form.Set("line_items["+n+"][quantity]", "1")
+	}
+	if !p.ExpiresAt.IsZero() {
+		form.Set("expires_at", strconv.FormatInt(p.ExpiresAt.Unix(), 10))
+	}
 	if p.TrialDays > 0 {
 		form.Set("subscription_data[trial_period_days]", strconv.Itoa(p.TrialDays))
 	}
@@ -53,6 +61,17 @@ func (c *Client) CreateCheckoutSession(ctx context.Context, p CheckoutParams, id
 func (c *Client) GetCheckoutSession(ctx context.Context, id string) (*CheckoutSession, error) {
 	var result CheckoutSession
 	if err := c.request(ctx, http.MethodGet, "/v1/checkout/sessions/"+url.PathEscape(id), nil, "", &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ExpireCheckoutSession ends an open Checkout session. It sends
+// POST /v1/checkout/sessions/{id}/expire and returns the session of the answer.
+// Stripe answers with an error for a session that is not open.
+func (c *Client) ExpireCheckoutSession(ctx context.Context, id string) (*CheckoutSession, error) {
+	var result CheckoutSession
+	if err := c.request(ctx, http.MethodPost, "/v1/checkout/sessions/"+url.PathEscape(id)+"/expire", url.Values{}, "", &result); err != nil {
 		return nil, err
 	}
 	return &result, nil

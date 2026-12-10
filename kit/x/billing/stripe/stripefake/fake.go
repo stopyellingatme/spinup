@@ -32,6 +32,12 @@ type Options struct {
 	Now func() time.Time
 	// Deliver sends webhooks. The default is http.DefaultClient.
 	Deliver *http.Client
+	// PaymentRetries is the number of payment tries after the first failed try of an
+	// invoice. The default is 3. At the vendor this is a setting of the account.
+	PaymentRetries int
+	// FinalStatus is the status of a subscription after the last failed try:
+	// "canceled" (the default), "unpaid", or "past_due".
+	FinalStatus string
 }
 
 // Request is a recorded API request with parsed form values and headers.
@@ -49,9 +55,19 @@ type Request struct {
 type checkoutState struct {
 	session   stripe.CheckoutSession
 	prices    []stripe.Price
+	oneTime   []oneTimeItem
 	trialDays int
 	metadata  map[string]string
 }
+
+// oneTimeItem is a one-time price of a Checkout session with its quantity.
+type oneTimeItem struct {
+	price    stripe.Price
+	quantity int64
+}
+
+// period is the current billing period of a subscription.
+type period struct{ start, end time.Time }
 
 type cachedResponse struct {
 	path, body string
@@ -78,6 +94,12 @@ type Fake struct {
 	events        []stripe.Event
 	requests      []Request
 	failures      []failure
+	// clock is the time of the fake after the first Advance (ADR 0052 section 4.1).
+	clock    time.Time
+	advanced bool
+	periods  map[string]*period
+	invoices []*stripe.Invoice
+	failPay  map[string]bool
 }
 
 // New creates a fake without a listener. It panics when Secret is blank.
@@ -91,9 +113,26 @@ func New(o Options) *Fake {
 	if o.Deliver == nil {
 		o.Deliver = http.DefaultClient
 	}
-	o.Prices = clone(o.Prices)
+	switch {
+	case o.PaymentRetries < 0:
+		panic("create Stripe fake: Options.PaymentRetries is negative\nTry: use 0 for the default of 3, or a positive number")
+	case o.PaymentRetries == 0:
+		o.PaymentRetries = 3
+	}
+	switch o.FinalStatus {
+	case "":
+		o.FinalStatus = "canceled"
+	case "canceled", "unpaid", "past_due":
+	default:
+		panic(fmt.Sprintf("create Stripe fake: Options.FinalStatus %q is not a status after the last failed payment\nTry: use canceled, unpaid, or past_due", o.FinalStatus))
+	}
+	o.Prices = copyPrices(o.Prices)
+	for i := range o.Prices {
+		checkPrice(&o.Prices[i])
+	}
 	o.Meters = clone(o.Meters)
-	return &Fake{o: o, counters: map[string]int{}, customers: map[string]stripe.Customer{}, sessions: map[string]*checkoutState{}, idempotency: map[string]cachedResponse{}, meterSeen: map[string]time.Time{}}
+	return &Fake{o: o, counters: map[string]int{}, customers: map[string]stripe.Customer{}, sessions: map[string]*checkoutState{}, idempotency: map[string]cachedResponse{}, meterSeen: map[string]time.Time{},
+		periods: map[string]*period{}, failPay: map[string]bool{}}
 }
 
 // Handler returns the Stripe API handler.
@@ -295,7 +334,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-// CompleteCheckout completes a session and emits the session and subscription events.
+// CompleteCheckout completes an open session. It sends checkout.session.completed,
+// customer.subscription.created, and invoice.paid with the first invoice, in that order.
+// It returns an error for a session that is not open. The first payment never fails.
 func (f *Fake) CompleteCheckout(sessionID string) (string, error) {
 	f.mu.Lock()
 	state, ok := f.sessions[sessionID]
@@ -303,16 +344,17 @@ func (f *Fake) CompleteCheckout(sessionID string) (string, error) {
 		f.mu.Unlock()
 		return "", fmt.Errorf("complete Stripe checkout: session does not exist\nTry: create a Checkout session first")
 	}
-	if state.session.Subscription != "" {
-		id := state.session.Subscription
+	f.expireIfDue(state)
+	if state.session.Status != "open" {
+		status := state.session.Status
 		f.mu.Unlock()
-		return id, nil
+		return "", fmt.Errorf("complete Stripe checkout: the session has the status %s, and only an open session can complete\nTry: create a new Checkout session", status)
 	}
-	now := f.o.Now()
+	now := f.now()
 	sub := stripe.Subscription{ID: f.id("sub_"), Customer: state.session.Customer, Status: "active", Items: make([]stripe.SubscriptionItem, 0, len(state.prices))}
 	allMetered := true
 	for _, price := range state.prices {
-		sub.Items = append(sub.Items, stripe.SubscriptionItem{ID: f.id("si_"), Price: price, CurrentPeriodEnd: now.Add(30 * 24 * time.Hour).Unix()})
+		sub.Items = append(sub.Items, stripe.SubscriptionItem{ID: f.id("si_"), Price: price, CurrentPeriodEnd: now.Add(periodLength).Unix()})
 		allMetered = allMetered && price.Recurring.UsageType == "metered"
 	}
 	if state.trialDays > 0 {
@@ -320,13 +362,15 @@ func (f *Fake) CompleteCheckout(sessionID string) (string, error) {
 		sub.TrialEnd = now.Add(time.Duration(state.trialDays) * 24 * time.Hour).Unix()
 	}
 	f.subscriptions = append(f.subscriptions, sub)
+	f.periods[sub.ID] = &period{start: now, end: now.Add(periodLength)}
 	state.session.Status = "complete"
 	state.session.PaymentStatus = "paid"
 	state.session.Subscription = sub.ID
-	if state.trialDays > 0 || allMetered {
+	if (state.trialDays > 0 || allMetered) && len(state.oneTime) == 0 {
 		state.session.PaymentStatus = "no_payment_required"
 	}
-	events := []stripe.Event{f.event("checkout.session.completed", sessionObject(state)), f.event("customer.subscription.created", subscriptionObject(sub))}
+	invoice := f.firstInvoice(sub, state, now)
+	events := []stripe.Event{f.event("checkout.session.completed", f.sessionObject(state)), f.event("customer.subscription.created", subscriptionObject(sub)), f.event("invoice.paid", f.invoiceObject(*invoice))}
 	f.mu.Unlock()
 	var deliveryErr error
 	for _, event := range events {
@@ -378,19 +422,32 @@ func (f *Fake) Resend(eventID string) error {
 }
 
 func (f *Fake) event(kind string, object any) stripe.Event {
-	event := stripe.Event{ID: f.id("evt_"), Type: kind, APIVersion: stripe.APIVersion, Created: f.o.Now().Unix()}
+	event := stripe.Event{ID: f.id("evt_"), Type: kind, APIVersion: stripe.APIVersion, Created: f.now().Unix()}
 	event.Data.Object, _ = json.Marshal(object)
 	f.events = append(f.events, event)
 	return event
 }
 
-func sessionObject(state *checkoutState) map[string]any {
+// sessionObject is the session in the wire form. It first ends a session whose end
+// time passed. A session that is not open has no URL (entry S26).
+func (f *Fake) sessionObject(state *checkoutState) map[string]any {
+	f.expireIfDue(state)
 	data, _ := json.Marshal(state.session)
 	var object map[string]any
 	_ = json.Unmarshal(data, &object)
 	object["object"] = "checkout.session"
 	object["metadata"] = state.metadata
+	if state.session.Status != "open" {
+		object["url"] = nil
+	}
 	return object
+}
+
+// expireIfDue gives an open session whose end time passed the status expired.
+func (f *Fake) expireIfDue(state *checkoutState) {
+	if state.session.Status == "open" && f.now().Unix() >= state.session.ExpiresAt {
+		state.session.Status = "expired"
+	}
 }
 
 func subscriptionObject(sub stripe.Subscription) map[string]any {
@@ -407,7 +464,7 @@ func (f *Fake) deliver(event stripe.Event) error {
 	destination := f.o.WebhookURL
 	client := f.o.Deliver
 	secret := f.o.Secret
-	now := f.o.Now()
+	now := f.now()
 	f.mu.Unlock()
 	if destination == "" {
 		return nil

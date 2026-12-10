@@ -35,7 +35,23 @@ func route(method, path string) string {
 	if method == http.MethodGet && strings.HasPrefix(path, "/v1/checkout/sessions/") {
 		return "session"
 	}
+	if id, ok := expirePath(path); method == http.MethodPost && ok && id != "" {
+		return "expire"
+	}
 	return ""
+}
+
+// expireRoute is the route of the fake that ends an open Checkout session (ADR 0052 section 3.6).
+const expireRoute = "POST /v1/checkout/sessions/{id}/expire"
+
+// expirePath returns the session ID of a path of the expire route.
+func expirePath(path string) (string, bool) {
+	rest, ok := strings.CutPrefix(path, "/v1/checkout/sessions/")
+	if !ok {
+		return "", false
+	}
+	id, ok := strings.CutSuffix(rest, "/expire")
+	return id, ok && !strings.Contains(id, "/")
 }
 
 func allowed(endpoint, key string) bool {
@@ -43,7 +59,7 @@ func allowed(endpoint, key string) bool {
 	case "customer":
 		return key == "email" || key == "name" || metadataKey(key)
 	case "checkout":
-		return lineItemKey.MatchString(key) || slices.Contains([]string{"mode", "ui_mode", "customer", "client_reference_id", "success_url", "cancel_url", "subscription_data[trial_period_days]", "automatic_tax[enabled]", "managed_payments[enabled]", "allow_promotion_codes"}, key) || metadataKey(key)
+		return lineItemKey.MatchString(key) || slices.Contains([]string{"mode", "ui_mode", "customer", "client_reference_id", "success_url", "cancel_url", "subscription_data[trial_period_days]", "automatic_tax[enabled]", "managed_payments[enabled]", "allow_promotion_codes", "expires_at"}, key) || metadataKey(key)
 	case "portal":
 		return key == "customer" || key == "return_url"
 	case "subscriptions":
@@ -94,7 +110,19 @@ func (f *Fake) dispatch(endpoint, path string, form url.Values) (any, *apiError)
 		if !ok {
 			return nil, missing("session")
 		}
-		return sessionObject(session), nil
+		return f.sessionObject(session), nil
+	case "expire":
+		id, _ := expirePath(path)
+		session, ok := f.sessions[id]
+		if !ok {
+			return nil, missing("session")
+		}
+		f.expireIfDue(session)
+		if session.session.Status != "open" {
+			return nil, invalid("checkout_session_not_open", "", "Only a Checkout session with the status open can be expired. This session has the status "+session.session.Status)
+		}
+		session.session.Status = "expired"
+		return f.sessionObject(session), nil
 	case "portal":
 		if _, ok := f.customers[form.Get("customer")]; !ok {
 			return nil, missing("customer")
@@ -129,6 +157,8 @@ func (f *Fake) checkout(form url.Values) (any, *apiError) {
 		return nil, missing("customer")
 	}
 	var items []stripe.Price
+	var fields []string
+	var oneTime []oneTimeItem
 	for i := 0; ; i++ {
 		field := fmt.Sprintf("line_items[%d][price]", i)
 		id, ok := form[field]
@@ -157,11 +187,36 @@ func (f *Fake) checkout(form url.Values) (any, *apiError) {
 		if f.o.ManagedPaymentsDefault && form.Get("managed_payments[enabled]") != "false" && price.Product.TaxCode == "" {
 			return nil, invalid("parameter_invalid", field, "Product tax code is required for Managed Payments")
 		}
-		if !price.Active || price.Recurring == nil {
-			return nil, invalid("parameter_invalid", field, "An active recurring price is required")
+		if !price.Active {
+			return nil, invalid("parameter_invalid", field, "An active price is required")
+		}
+		for _, other := range items {
+			if other.ID == price.ID {
+				return nil, invalid("parameter_invalid", field, "A price can appear only once in the line items")
+			}
+		}
+		for _, other := range oneTime {
+			if other.price.ID == price.ID {
+				return nil, invalid("parameter_invalid", field, "A price can appear only once in the line items")
+			}
 		}
 		qfield := fmt.Sprintf("line_items[%d][quantity]", i)
 		quantity, provided := form[qfield]
+		if price.Recurring == nil {
+			// A one-time item (ADR 0052 section 3.1, entries S7 and S8).
+			if !provided {
+				return nil, invalid("parameter_missing", qfield, "A one-time price requires a quantity")
+			}
+			if len(quantity) != 1 {
+				return nil, invalid("parameter_invalid_integer", qfield, "A quantity must be a positive integer")
+			}
+			n, err := strconv.ParseInt(quantity[0], 10, 64)
+			if err != nil || n < 1 {
+				return nil, invalid("parameter_invalid_integer", qfield, "A quantity must be a positive integer")
+			}
+			oneTime = append(oneTime, oneTimeItem{price: price, quantity: n})
+			continue
+		}
 		if price.Recurring.UsageType == "metered" {
 			if provided {
 				return nil, invalid("parameter_invalid", qfield, "A metered price must not have a quantity")
@@ -169,20 +224,27 @@ func (f *Fake) checkout(form url.Values) (any, *apiError) {
 		} else if len(quantity) != 1 || quantity[0] != "1" {
 			return nil, invalid("parameter_invalid", qfield, "A licensed price requires quantity 1")
 		}
-		for _, other := range items {
-			if other.ID == price.ID {
-				return nil, invalid("parameter_invalid", field, "A price can appear only once in the line items")
-			}
-		}
 		items = append(items, price)
+		fields = append(fields, field)
+	}
+	if len(items) == 0 && len(oneTime) == 0 {
+		return nil, invalid("parameter_missing", "line_items[0][price]", "Missing required param: line_items[0][price]")
 	}
 	if len(items) == 0 {
-		return nil, invalid("parameter_missing", "line_items[0][price]", "Missing required param: line_items[0][price]")
+		return nil, invalid("parameter_invalid", "line_items", "Subscription mode requires at least one recurring price")
+	}
+	if len(items) > maxItems || len(oneTime) > maxItems {
+		return nil, invalid("parameter_invalid", "line_items", "Subscription mode accepts at most 20 recurring and 20 one-time line items")
 	}
 	// Stripe needs one billing interval and one currency for all items of a subscription.
 	for i, item := range items[1:] {
 		if !sameCycle(items[0], item) {
-			return nil, invalid("parameter_invalid", fmt.Sprintf("line_items[%d][price]", i+1), "All prices of a subscription must have the same billing interval, interval count and currency")
+			return nil, invalid("parameter_invalid", fields[i+1], "All prices of a subscription must have the same billing interval, interval count and currency")
+		}
+	}
+	for _, item := range oneTime {
+		if item.price.Currency != items[0].Currency {
+			return nil, invalid("parameter_invalid", "line_items", "All prices of a Checkout session must have the same currency")
 		}
 	}
 	if !validURL(form.Get("success_url")) || !validURL(form.Get("cancel_url")) {
@@ -201,10 +263,24 @@ func (f *Fake) checkout(form url.Values) (any, *apiError) {
 			return nil, invalid("parameter_invalid_boolean", key, "A boolean value is required")
 		}
 	}
+	// The end time is from 30 minutes to 24 hours after the clock (entry S23).
+	now := f.now().Unix()
+	expires := now + 24*60*60
+	if value := form.Get("expires_at"); value != "" {
+		at, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return nil, invalid("parameter_invalid_integer", "expires_at", "A Unix timestamp is required")
+		}
+		if at < now+30*60 || at > now+24*60*60 {
+			return nil, invalid("parameter_invalid", "expires_at", "The expires_at value must be from 30 minutes to 24 hours after the creation of the session")
+		}
+		expires = at
+	}
 	id := f.id("cs_test_")
-	state := &checkoutState{session: stripe.CheckoutSession{ID: id, URL: "https://checkout.stripe.fake/c/pay/" + id, Customer: form.Get("customer"), ClientReferenceID: form.Get("client_reference_id"), Status: "open", PaymentStatus: "unpaid"}, prices: items, trialDays: trial, metadata: metadataValues(form)}
+	state := &checkoutState{session: stripe.CheckoutSession{ID: id, URL: "https://checkout.stripe.fake/c/pay/" + id, Customer: form.Get("customer"), ClientReferenceID: form.Get("client_reference_id"), Status: "open", PaymentStatus: "unpaid", ExpiresAt: expires},
+		prices: items, oneTime: oneTime, trialDays: trial, metadata: metadataValues(form)}
 	f.sessions[id] = state
-	return sessionObject(state), nil
+	return f.sessionObject(state), nil
 }
 
 func (f *Fake) listSubscriptions(form url.Values) (any, *apiError) {
@@ -299,7 +375,7 @@ func (f *Fake) meterEvent(form url.Values) (any, *apiError) {
 	if !active {
 		return nil, invalid("resource_missing", "event_name", "An active billing meter is required")
 	}
-	now := f.o.Now()
+	now := f.now()
 	stamp := now
 	if raw := form.Get("timestamp"); raw != "" {
 		seconds, err := strconv.ParseInt(raw, 10, 64)
@@ -326,6 +402,9 @@ func (f *Fake) meterEvent(form url.Values) (any, *apiError) {
 	}
 	return map[string]any{"object": "billing.meter_event", "event_name": event.EventName, "identifier": identifier, "timestamp": stamp.Unix(), "payload": map[string]string{"stripe_customer_id": customer, "value": strconv.FormatInt(value, 10)}}, nil
 }
+
+// maxItems is the limit of recurring items, and of one-time items, of one session (entry S6).
+const maxItems = 20
 
 // sameCycle reports whether two recurring prices have the same interval,
 // interval count (0 means 1) and currency.
