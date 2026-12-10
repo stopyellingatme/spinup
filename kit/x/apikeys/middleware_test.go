@@ -39,7 +39,7 @@ func requestContext(ctx context.Context, req Request) context.Context {
 	return context.WithValue(ctx, requestKey{}, req)
 }
 func testRequest() Request {
-	return Request{Key: Key{ID: 7, UserID: 1, Scope: ScopeRead}, PlanName: "free", Plan: Plan{PerMinute: 60, PerDay: 1000}}
+	return Request{Key: Key{ID: 7, UserID: 1, TenantID: 1, Scope: ScopeRead}, PlanName: "free", Plan: Plan{PerMinute: 60, PerDay: 1000}}
 }
 
 func TestMiddlewareMatrix(t *testing.T) {
@@ -68,7 +68,7 @@ func TestMiddlewareMatrix(t *testing.T) {
 		t.Run(tc.method+tc.path+string(tc.scope), func(t *testing.T) {
 			now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 			s := testStore(t, &now)
-			s.days[userDay{1, utcDay(now)}] = &dayUsage{base: 42}
+			s.days[tenantDay{1, utcDay(now)}] = &dayUsage{base: 42}
 			r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
 			ctx := audit.WithActor(r.Context(), audit.Actor{ID: 1, Email: "u@example.com", Reason: "before"})
 			req := testRequest()
@@ -119,7 +119,7 @@ func TestMiddlewareMatrix(t *testing.T) {
 func TestMiddlewareQuotaLimits(t *testing.T) {
 	now := time.Date(2026, 11, 6, 23, 58, 59, 0, time.UTC)
 	s := testStore(t, &now)
-	who := userDay{1, utcDay(now)}
+	who := tenantDay{1, utcDay(now)}
 	s.days[who] = &dayUsage{}
 	req := testRequest()
 	req.Plan = Plan{PerMinute: 2, PerDay: 3}
@@ -163,7 +163,7 @@ func TestMiddlewareConcurrentDayLimit(t *testing.T) {
 	s := testStore(t, &now)
 	req := testRequest()
 	req.Plan = Plan{PerMinute: 1000, PerDay: 5}
-	s.days[userDay{1, utcDay(now)}] = &dayUsage{base: 2}
+	s.days[tenantDay{1, utcDay(now)}] = &dayUsage{base: 2}
 	h := s.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	var wg sync.WaitGroup
 	results := make(chan int, 50)
@@ -221,7 +221,7 @@ func TestMiddlewareWithoutActorAndRoundedRetry(t *testing.T) {
 	s := testStore(t, &now)
 	req := testRequest()
 	req.Plan = Plan{PerMinute: 2, PerDay: 1000}
-	s.days[userDay{1, utcDay(now)}] = &dayUsage{}
+	s.days[tenantDay{1, utcDay(now)}] = &dayUsage{}
 	calls := 0
 	h := s.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -264,7 +264,7 @@ func TestMiddlewareRPCPath(t *testing.T) {
 			now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 			s := testStore(t, &now)
 			s.rpcPath = tc.rpc
-			s.days[userDay{1, utcDay(now)}] = &dayUsage{base: 42}
+			s.days[tenantDay{1, utcDay(now)}] = &dayUsage{base: 42}
 			r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
 			r = r.WithContext(requestContext(r.Context(), testRequest()))
 			w := httptest.NewRecorder()
@@ -293,7 +293,7 @@ func TestMiddlewareRPCPathCountsQuota(t *testing.T) {
 	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 	s := testStore(t, &now)
 	s.rpcPath = "/api/mcp"
-	s.days[userDay{1, utcDay(now)}] = &dayUsage{}
+	s.days[tenantDay{1, utcDay(now)}] = &dayUsage{}
 	req := testRequest()
 	req.Plan = Plan{PerMinute: 1, PerDay: 10}
 	h := s.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
@@ -342,7 +342,7 @@ func TestMiddlewareSessionOnly(t *testing.T) {
 			var o storeOptions
 			WithSessionOnly(tc.prefixes...)(&o)
 			s.sessionOnly = o.only
-			s.days[userDay{1, utcDay(now)}] = &dayUsage{}
+			s.days[tenantDay{1, utcDay(now)}] = &dayUsage{}
 			r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
 			if tc.key {
 				r = r.WithContext(requestContext(r.Context(), testRequest()))

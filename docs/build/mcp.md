@@ -38,7 +38,7 @@ The API checks each request in this order:
 | --- | --- | --- |
 | 1 | If the request has an `Origin` header, it must be `PUBLIC_ORIGIN`. | 403 with a problem body |
 | 2 | The request must carry an API key in `Authorization: Bearer <key>`. A cookie session is not enough. | 401 with `WWW-Authenticate: Bearer resource_metadata="..."` |
-| 3 | The key and the user must be able to call the tool. | JSON-RPC error `-32602` |
+| 3 | The scope and the role of the key must allow the tool. | JSON-RPC error `-32602` |
 
 One HTTP request uses one request of the [plan quota](../build/api-keys.md#declare-plans).
 The route `GET /.well-known/oauth-protected-resource/api/mcp` serves the RFC 9728 metadata. It needs no credential.
@@ -82,7 +82,7 @@ The doctor check `mcp-wired` finds a missing line. It names the line and shows i
 
 ## The whoami tool
 
-The module starts with one read-only tool, `whoami`. It returns the user ID, the email, the role, the key name, the key scope, and the plan name.
+The module starts with one read-only tool, `whoami`. It returns the user ID of the key maker, the tenant ID, the role of the key, the key name, the key scope, and the plan name.
 Use it to make sure that a client connects with the correct key.
 The file is a seed file. Change it or delete it, and spinup does not put it back.
 
@@ -95,7 +95,7 @@ $ go run ./cmd/api mcp tools
 [
   {
     "name": "whoami",
-    "description": "Returns the authenticated user and API key.",
+    "description": "Returns the API key, its tenant, its role, and its maker.",
     ...
 ```
 
@@ -111,7 +111,9 @@ $ grep -c registerLookupOrder api/internal/mcp/tools_gen.go
 1
 ```
 
-The new file has an `In` struct for the arguments, an `Out` struct for the result, and a handler that returns `kitmcp.ToolError("not implemented")`.
+The new file has an `In` struct for the arguments, an `Out` struct for the result, and a handler.
+The handler reads the tenant of the key with `auth.UserFrom`, as a REST handler does. A request with no tenant gets a tool error.
+Then the handler returns `kitmcp.ToolError("not implemented")`.
 Add fields with `json` and `jsonschema` tags. The kit makes the input and output schemas from these tags.
 
 ```go
@@ -132,8 +134,13 @@ func registerLookupOrder(s *kitmcp.Server, d Deps) {
 		Description: "Returns the status of one order.",
 		ReadOnly:    true,
 	}, func(ctx context.Context, in LookupOrderIn) (LookupOrderOut, error) {
+		// The tool reads the tenant as a handler does. Pass user.TenantID to each query.
+		user, ok := auth.UserFrom(ctx)
+		if !ok || user.TenantID == 0 {
+			return LookupOrderOut{}, kitmcp.ToolError("The request has no tenant. Try: use an API key of a tenant.")
+		}
 		var status string
-		err := d.DB.QueryRow(ctx, "SELECT status FROM orders WHERE id = $1", in.ID).Scan(&status)
+		err := d.DB.QueryRow(ctx, "SELECT status FROM orders WHERE id = $1 AND tenant_id = $2", in.ID, user.TenantID).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return LookupOrderOut{}, kitmcp.ToolError("The order %d does not exist. Try: use an existing order number.", in.ID)
 		}
@@ -143,12 +150,13 @@ func registerLookupOrder(s *kitmcp.Server, d Deps) {
 ```
 
 Keep the marker comment `// spinup:mcp-tool register<Name>`. The generators read it to write `tools_gen.go`.
+Pass `user.TenantID` to each query of a tool. A key of one tenant then reads no row of another tenant.
 
 | Flag | What it does |
 | --- | --- |
 | `--write` | Makes a write tool. Only a write key can call it. |
 | `--destructive` | Marks the tool as destructive. It implies `--write`. |
-| `--role <role>` | Lets only users with this role call the tool. Repeat the flag for more roles. The role must be in `[auth]` of `spinup.toml`. |
+| `--role <role>` | Lets only keys with this role call the tool. Repeat the flag for more roles. The role must be in `[auth]` of `spinup.toml`. |
 | `--force` | Writes the file again when it exists. |
 
 A tool is read-only by default.
@@ -159,7 +167,7 @@ A result larger than 256 KiB is an error. Return a page of records, with a `limi
 ## Tools for a resource
 
 Add `--mcp` to `spinup g resource` to write five tools for the resource.
-The tools call the same handlers as the REST routes, so they use the same validation and the same owner checks.
+The tools call the same handlers as the REST routes, so they use the same validation and the same tenant checks.
 
 ```console
 $ spinup g resource note body:text --mcp --dry-run | grep mcp
@@ -225,19 +233,20 @@ $ curl -sS -X POST https://app.example.com/api/mcp \
     -H "Accept: application/json, text/event-stream" \
     -H "MCP-Protocol-Version: 2025-11-25" \
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}'
-{"jsonrpc":"2.0","id":1,"result":{"content":[...],"structuredContent":{"user_id":1,"email":"ada@example.com",...}}}
+{"jsonrpc":"2.0","id":1,"result":{"content":[...],"structuredContent":{"user_id":1,"tenant_id":1,"role":"staff",...}}}
 ```
 
 ## Scopes and roles
 
-A key acts as its user. The scope of the key and the role of the user decide which tools the client sees and calls.
+A key acts in its tenant with its own role (see [the role of a key](../build/api-keys.md#the-role-of-a-key)).
+The scope and the role of the key decide which tools the client sees and calls. The role of the key maker does not count.
 
 | Key scope | `tools/list` shows | `tools/call` accepts |
 | --- | --- | --- |
 | `read` | Only the read-only tools | Only the read-only tools |
 | `write` | Every tool | Every tool |
 
-If a tool has `Roles`, the user must have one of these roles. Other users do not see the tool, and a call fails.
+If a tool has `Roles`, the key must have one of these roles. A client with another key does not see the tool, and a call fails.
 A refused call answers the JSON-RPC error `-32602` with one of these messages:
 
 - `The tool <name> is not available for this key. Try: use a key with the write scope.`

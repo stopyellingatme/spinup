@@ -8,9 +8,11 @@ import (
 	kitmcp "github.com/stopyellingatme/spinup/kit/x/mcp"
 )
 
+// whoamiOutput describes the API key of the request. The key is the principal:
+// UserID is the maker of the key, and Role is the role of the key.
 type whoamiOutput struct {
 	UserID   int64  `json:"user_id"`
-	Email    string `json:"email"`
+	TenantID int64  `json:"tenant_id"`
 	Role     string `json:"role"`
 	KeyName  string `json:"key_name"`
 	KeyScope string `json:"key_scope"`
@@ -20,14 +22,14 @@ type whoamiOutput struct {
 func registerWhoami(s *kitmcp.Server) {
 	kitmcp.Tool(s, kitmcp.ToolDef{
 		Name:        "whoami",
-		Description: "Returns the authenticated user and API key.",
+		Description: "Returns the API key, its tenant, its role, and its maker.",
 		ReadOnly:    true,
 	}, func(ctx context.Context, _ struct{}) (whoamiOutput, error) {
 		user, _ := auth.UserFrom(ctx)
 		key, _ := apikeys.KeyFrom(ctx)
 		return whoamiOutput{
 			UserID:   user.ID,
-			Email:    user.Email,
+			TenantID: user.TenantID,
 			Role:     user.Role,
 			KeyName:  key.Key.Name,
 			KeyScope: string(key.Key.Scope),

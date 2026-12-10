@@ -40,10 +40,10 @@ func TestMinuteBurstRefillAndIsolation(t *testing.T) {
 func TestMinuteCap(t *testing.T) {
 	now := time.Now()
 	s := testStore(t, &now)
-	for i := int64(1); i <= maxMinuteUsers+10; i++ {
+	for i := int64(1); i <= maxMinuteTenants+10; i++ {
 		s.takeMinute(i, 60, now)
 	}
-	if len(s.minute) != maxMinuteUsers {
+	if len(s.minute) != maxMinuteTenants {
 		t.Fatalf("entries = %d", len(s.minute))
 	}
 }
@@ -55,13 +55,13 @@ func TestDayArithmetic(t *testing.T) {
 		t.Fatal("incorrect UTC day or reset")
 	}
 	s := testStore(t, &now)
-	who := userDay{1, utcDay(now)}
+	who := tenantDay{1, utcDay(now)}
 	s.days[who] = &dayUsage{base: 999, local: 1}
 	if s.cachedUsed(who) != 1000 {
 		t.Fatal("base and local must both count")
 	}
 	now = now.Add(time.Second)
-	if s.cachedUsed(userDay{1, utcDay(now)}) != 0 {
+	if s.cachedUsed(tenantDay{1, utcDay(now)}) != 0 {
 		t.Fatal("old counts crossed midnight")
 	}
 	if s.cachedUsed(who) != 1000 {

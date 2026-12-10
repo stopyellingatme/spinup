@@ -11,6 +11,7 @@ grep 'registerWhoami\(s\)' api/internal/mcp/server.go
 grep 'registerGenerated\(s, d\)' api/internal/mcp/server.go
 grep 'Name: +"whoami",' api/internal/mcp/whoami.go
 grep 'ReadOnly: +true,' api/internal/mcp/whoami.go
+grep 'TenantID +int64 +.json:"tenant_id".' api/internal/mcp/whoami.go
 
 # The main.go lines of §9.2.
 grep 'appmcp "example.com/demo/api/internal/mcp"' api/cmd/api/main.go

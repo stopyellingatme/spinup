@@ -9,8 +9,15 @@ import (
 type Key struct {
 	// ID is the key ID.
 	ID int64 `json:"id"`
-	// UserID is the ID of the user who owns the key.
+	// UserID is the ID of the user who made the key (the maker).
 	UserID int64 `json:"-"`
+	// TenantID is the ID of the tenant of the key. A key acts only in this tenant.
+	TenantID int64 `json:"-"`
+	// Role is the role of the key. It never changes after the create. An empty
+	// role reads as the default role.
+	Role string `json:"role"`
+	// MakerEmail is the email address of the maker. A key of a request has no value.
+	MakerEmail string `json:"maker_email,omitempty"`
 	// Name is the label selected by the user.
 	Name string `json:"name"`
 	// Scope selects the permitted request methods.
@@ -47,6 +54,10 @@ func KeyFrom(ctx context.Context) (Request, bool) {
 
 // CreateInput describes a new key. An ExpiresIn of zero means no expiry.
 type CreateInput struct {
+	// TenantID is the tenant of the key. Zero selects the personal tenant of the maker.
+	TenantID int64
+	// Role is the role of the key. Empty selects the membership role of the maker.
+	Role string
 	// Name is the label for the new key.
 	Name string
 	// Scope selects read or write access.
@@ -65,14 +76,12 @@ type UsageDay struct {
 	Count int64 `json:"count"`
 }
 
-// Account describes a user with keys or an explicit plan.
+// Account describes a tenant with its plan and its keys.
 type Account struct {
-	// UserID identifies the account.
-	UserID int64 `json:"user_id"`
-	// Email is the normalized email address.
-	Email string `json:"email"`
-	// Role is the stored role of the user.
-	Role string `json:"role"`
+	// TenantID identifies the tenant.
+	TenantID int64 `json:"tenant_id"`
+	// Name is the name of the tenant.
+	Name string `json:"name"`
 	// Plan is the effective declared plan name.
 	Plan string `json:"plan"`
 	// Today is the stored request total for the current UTC day.

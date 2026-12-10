@@ -27,6 +27,7 @@ stdout 'app.WithMiddleware\(keyStore.Middleware\(\)\),'
 stdout 'Next: run spinup db migrate before starting the new binary\.'
 stdout 'apikeys-drift and apikeys-wired'
 exists .spinup/upgrade/0.0.0-dev/api/db/kit/00009_api_keys.sql
+exists .spinup/upgrade/0.0.0-dev/api/db/kit/00014_api_keys_tenant.sql
 exists .spinup/upgrade/0.0.0-dev/api/internal/apikeys/apikeys.gen.go
 exists .spinup/upgrade/0.0.0-dev/web/src/routes/settings/api-keys/+page.svelte
 ! exists .spinup/upgrade/0.0.0-dev/api/db/migrations/00009_api_keys.sql
@@ -36,6 +37,7 @@ grep '^modules = .*apikeys' .spinup/upgrade/0.0.0-dev/spinup.toml
 exec sh -c 'ls api/db/migrations > $WORK/after.txt'
 exec diff $WORK/before.txt $WORK/after.txt
 ! exists api/db/kit/00009_api_keys.sql
+! exists api/db/kit/00014_api_keys_tenant.sql
 exec git status --porcelain
 ! stdout .
 
