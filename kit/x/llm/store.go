@@ -84,8 +84,6 @@ func utcDay(t time.Time) string { return t.UTC().Format(time.DateOnly) }
 // admit is step 2 of ADR 0053 section 7.1: in one transaction it takes the lock
 // of the tenant, reads the count of the day, and inserts the reservation.
 func (s *Service) admit(ctx context.Context, c *call) (*reservation, error) {
-	now := s.now().UTC()
-	day := utcDay(now)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, admitError(err)
@@ -94,6 +92,10 @@ func (s *Service) admit(ctx context.Context, c *call) (*reservation, error) {
 	if _, err := tx.Exec(ctx, sqlLock, c.tenant); err != nil {
 		return nil, admitError(err)
 	}
+	// The clock is read after the lock. An admission that waits for the lock
+	// across midnight then counts against the new day.
+	now := s.now().UTC()
+	day := utcDay(now)
 	var count int64
 	if err := tx.QueryRow(ctx, sqlCount, c.tenant, day).Scan(&count); err != nil {
 		return nil, admitError(err)
@@ -110,10 +112,30 @@ func (s *Service) admit(ctx context.Context, c *call) (*reservation, error) {
 		}
 		return nil, admitError(err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	err = tx.Commit(ctx)
+	if err == nil && s.failAdmitCommit != nil {
+		err = s.failAdmitCommit()
+	}
+	if err != nil {
+		// The commit can be done when its reply is lost. The service makes no
+		// call for this reservation, so it deletes it. When the commit failed,
+		// the delete finds no row.
+		s.release(ctx, c, r)
 		return nil, admitError(err)
 	}
 	return r, nil
+}
+
+// release deletes the reservation of an admission whose commit returned an
+// error, in a new short transaction. A failed delete leaves the reservation to
+// the prune job, which moves it into the use record (section 7.9).
+func (s *Service) release(ctx context.Context, c *call, r *reservation) {
+	ctx, cancel := writeContext(ctx)
+	defer cancel()
+	if _, err := s.pool.Exec(ctx, sqlRelease, c.tenant, r.id); err != nil {
+		s.log.Error("llm: the reservation of an admission with a commit error was not deleted. It counts for the day until the prune moves it. Try: check the database",
+			slog.Int64("tenant_id", c.tenant), slog.Int64("reservation_id", r.id), slog.String("error", err.Error()))
+	}
 }
 
 func admitError(err error) error {

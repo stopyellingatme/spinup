@@ -22,3 +22,7 @@ func WorkWith(s *Service, w *jobs.Worker, periodic func(time.Duration, jobs.Args
 func RunPruneJob(ctx context.Context, s *Service) error {
 	return s.pruneJob(ctx, jobs.Job[pruneArgs]{})
 }
+
+// SetFailAdmitCommit makes the commit of an admission return the error of fn
+// after the commit is done, as when the reply of the database is lost.
+func SetFailAdmitCommit(s *Service, fn func() error) { s.failAdmitCommit = fn }

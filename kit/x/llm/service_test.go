@@ -1205,3 +1205,107 @@ func TestMigrationFileMarkers(t *testing.T) {
 		t.Error("the tables must get no trigger (ADR 0053 section 7.4)")
 	}
 }
+
+// waitForLockWaiter waits until one session of the test database waits for an advisory lock.
+func (f *fixture) waitForLockWaiter() {
+	f.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for f.count(`SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()`) == 0 {
+		if time.Now().After(deadline) {
+			f.t.Fatal("no admission waits for the lock of the tenant")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestAdmissionWaitsAcrossMidnight is finding 1 of the review of M7c-2: the
+// admission reads the day after it holds the lock of the tenant.
+func TestAdmissionWaitsAcrossMidnight(t *testing.T) {
+	req := simpleRequest()
+	r := reserveOf(req)
+	f := newFixture(t, fixtureOptions{limit: r})
+	a := f.ten.TenantA
+	// The first day is full.
+	f.exec(`INSERT INTO llm_usage (tenant_id, day, provider, model, purpose, requests, input_tokens) VALUES ($1, $2::date, 'anthropic', 'dev-model', 'summary', 1, $3)`, a, today(), r)
+	f.clock.Set(time.Date(2026, 12, 10, 23, 59, 59, 0, time.UTC))
+
+	tx, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtext('llm:tenant:' || $1::bigint))`, a); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.complete(a, req)
+		done <- err
+	}()
+	f.waitForLockWaiter()
+	f.clock.Set(time.Date(2026, 12, 11, 0, 0, 1, 0, time.UTC))
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the admission on the new day: %v", err)
+	}
+	if n := f.count(`SELECT count(*) FROM llm_usage WHERE tenant_id = $1 AND day = '2026-12-11' AND requests = 1`, a); n != 1 {
+		t.Fatalf("the use row of 2026-12-11 is missing: %+v", f.rows(a))
+	}
+	if n := f.reservations(); n != 0 {
+		t.Fatalf("%d reservations stay, want 0", n)
+	}
+}
+
+type panicValue struct{}
+
+// panicProvider panics in each call.
+type panicProvider struct{}
+
+func (panicProvider) Name() string  { return "test" }
+func (panicProvider) Model() string { return "test-model" }
+func (panicProvider) Complete(context.Context, llm.Request) (llm.Response, error) {
+	panic(panicValue{})
+}
+
+// TestProviderPanic is finding 2 of the review of M7c-2: a panic of the
+// provider settles the reservation, records one failure, and reaches the caller.
+func TestProviderPanic(t *testing.T) {
+	f := newFixture(t, fixtureOptions{provider: panicProvider{}})
+	req := simpleRequest()
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		_, _ = f.complete(f.ten.TenantA, req)
+	}()
+	if _, ok := got.(panicValue); !ok {
+		t.Fatalf("the caller recovered %#v, want the panic of the provider", got)
+	}
+	if n := f.reservations(); n != 0 {
+		t.Fatalf("%d reservations stay open, want 0", n)
+	}
+	want := usage{day: today(), provider: "test", model: "test-model", purpose: "summary", failures: 1, uncertain: reserveOf(req)}
+	if row := f.one(f.ten.TenantA); row != want {
+		t.Fatalf("row = %+v, want %+v", row, want)
+	}
+}
+
+// TestAdmitCommitReplyLost is finding 3 of the review of M7c-2: after a commit
+// error the admission deletes its reservation and makes no call.
+func TestAdmitCommitReplyLost(t *testing.T) {
+	f := newFixture(t, fixtureOptions{})
+	llm.SetFailAdmitCommit(f.svc, func() error { return errors.New("the test lost the reply of the commit") })
+	_, err := f.complete(f.ten.TenantA, simpleRequest())
+	if err == nil || !hasTry(err) {
+		t.Fatalf("error = %v, want an admission error with a Try line", err)
+	}
+	if n := f.requests(); n != 0 {
+		t.Fatalf("the vendor got %d requests, want 0", n)
+	}
+	if n := f.reservations(); n != 0 {
+		t.Fatalf("%d reservations stay, want 0", n)
+	}
+	f.noRowsFor(f.ten.TenantA)
+}
