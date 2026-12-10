@@ -106,6 +106,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [generate live — add a live feed](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-live.md): `spinup g live <resource>` adds a live feed to an existing resource.
 - [generate mailer — add an email template](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-mailer.md): `spinup g mailer <name> [field:type...]` adds one email to your app.
 - [generate mcp — add a typed MCP tool](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-mcp.md): `spinup g mcp tool <name>` adds one typed tool to the MCP server of your app.
+- [generate nav — rebuild sidebar links](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-nav.md): `spinup g nav` rebuilds the sidebar links from resource pages and marked pages.
 - [generate openapi — rebuild the Go server code](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-openapi.md): The OpenAPI files in `api/openapi/` describe your API.
 - [generate page — add a web page](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-page.md): `spinup g page` adds a SvelteKit page to the web app in `web/src/routes/`.
 - [generate resource — add a CRUD API](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-resource.md): `spinup g resource` turns one line into a working REST API for a database table.
