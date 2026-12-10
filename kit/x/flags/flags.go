@@ -101,22 +101,32 @@ func (d Decl) Expired(now time.Time) bool {
 // Rule is the stored targeting of one flag.
 type Rule struct {
 	Enabled    bool
+	Operators  bool           // on for a subject with the operator mark
 	Roles      []string       // sorted, unique
 	Percentage int            // 0 to 100
 	Users      map[int64]bool // user ID to on or off
+	Tenants    map[int64]bool // tenant ID to on or off
 }
 
 // clone returns a deep copy of r with sorted, unique roles.
 func (r Rule) clone() Rule {
-	out := Rule{Enabled: r.Enabled, Percentage: r.Percentage}
+	out := Rule{Enabled: r.Enabled, Operators: r.Operators, Percentage: r.Percentage}
 	if r.Roles != nil {
 		out.Roles = slices.Compact(slices.Sorted(slices.Values(r.Roles)))
 	}
-	if r.Users != nil {
-		out.Users = make(map[int64]bool, len(r.Users))
-		for id, on := range r.Users {
-			out.Users[id] = on
-		}
+	out.Users = cloneOverrides(r.Users)
+	out.Tenants = cloneOverrides(r.Tenants)
+	return out
+}
+
+// cloneOverrides returns a copy of m. A nil m gives nil.
+func cloneOverrides(m map[int64]bool) map[int64]bool {
+	if m == nil {
+		return nil
+	}
+	out := make(map[int64]bool, len(m))
+	for id, on := range m {
+		out[id] = on
 	}
 	return out
 }
@@ -180,21 +190,24 @@ func (s *Snapshot) LoadedAt() time.Time {
 	return s.loadedAt
 }
 
-// Subject is who asks. Anonymous is true for a signed-out visitor.
+// Subject is who asks (ADR 0043 section 10.1). Anonymous is true for a
+// signed-out visitor. The middleware fills it from auth.UserFrom.
 type Subject struct {
 	UserID    int64
-	Role      string
+	TenantID  int64  // the active tenant, 0 when the request has none
+	Role      string // the membership role, or the role of the key
+	Operator  bool   // the operator mark of the user, always false for a key
 	Anonymous bool
 }
 
 // Reason says which step decided the value (OpenFeature reasons).
 type Reason string
 
-// The reasons of ADR 0029 decision 5.
+// The reasons of ADR 0029 decision 5, with the steps of ADR 0043 section 10.3.
 const (
 	ReasonStatic         Reason = "static"          // the global switch decided
 	ReasonDefault        Reason = "default"         // the declared default: no rule, or no snapshot
-	ReasonTargetingMatch Reason = "targeting_match" // a user rule or a role rule
+	ReasonTargetingMatch Reason = "targeting_match" // a user, tenant, operator, or role rule
 	ReasonSplit          Reason = "split"           // the percentage bucket
 	ReasonError          Reason = "error"           // an undeclared key, or no flags scope in the context
 )

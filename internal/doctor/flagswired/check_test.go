@@ -162,3 +162,91 @@ func write(t *testing.T, root, path, text string) {
 		t.Fatal(err)
 	}
 }
+
+// tenantAttach is the pair of attach statements of feature_flag_tenants (ADR 0043 section 3.4).
+const tenantAttach = `CREATE TRIGGER feature_flag_tenants_audit AFTER INSERT OR UPDATE OR DELETE ON public.feature_flag_tenants FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'flag_key,tenant_id');
+CREATE TRIGGER feature_flag_tenants_audit_truncate AFTER TRUNCATE ON public.feature_flag_tenants FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();`
+
+// flagsAttach is the first attach statement of feature_flags.
+const flagsAttach = `CREATE TRIGGER feature_flags_audit AFTER INSERT OR UPDATE OR DELETE ON public.feature_flags FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'key');`
+
+// An app that added the audit module after the flags module gets the attach
+// statements of feature_flag_tenants from kit migration 00015.
+func TestTenantAuditTriggers(t *testing.T) {
+	t.Parallel()
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	flagsSQL := read("../../templates/packs/flags/files/api/db/kit/00008_feature_flags.sql")
+	tenantSQL := read("../../templates/packs/flags/files/api/db/kit/00015_flags_tenant.sql")
+	auditSQL := read("../../templates/packs/audit/files/api/db/kit/00006_audit_events.sql")
+	for _, tc := range []struct {
+		name, auditPath, retrofit string
+		want                      doctor.Status
+		message                   string
+		try, notTry               []string
+	}{
+		{name: "audit first", auditPath: "api/db/kit/00006_audit.sql", want: doctor.OK},
+		{
+			name: "audit later", auditPath: "api/db/kit/00016_audit.sql", want: doctor.Warn,
+			message: "feature_flags and feature_flag_tenants can lack their audit triggers",
+			try:     []string{"spinup db new audit_feature_flags", flagsAttach, tenantAttach},
+		},
+		{
+			name: "audit between", auditPath: "api/db/kit/00009_audit.sql", want: doctor.Warn,
+			message: "feature_flags can lack its audit triggers",
+			try:     []string{flagsAttach},
+			notTry:  []string{"feature_flag_tenants_audit"},
+		},
+		{
+			name: "flags retrofit only", auditPath: "api/db/kit/00016_audit.sql", retrofit: flagsAttach, want: doctor.Warn,
+			message: "feature_flag_tenants can lack its audit triggers",
+			try:     []string{tenantAttach},
+			notTry:  []string{flagsAttach},
+		},
+		{name: "full retrofit", auditPath: "api/db/kit/00016_audit.sql", retrofit: flagsAttach + "\n" + tenantAttach, want: doctor.OK},
+		{
+			name: "tenant retrofit in the down part", auditPath: "api/db/kit/00016_audit.sql", retrofit: flagsAttach + "\n-- +goose Down\n" + tenantAttach, want: doctor.Warn,
+			message: "feature_flag_tenants can lack its audit triggers",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			lock := manifest.New()
+			lock.Packs = []string{"flags", "audit"}
+			if err := lock.Save(filepath.Join(root, "spinup.lock")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, root, "api/cmd/api/main.go", wired)
+			write(t, root, "api/db/kit/00008_feature_flags.sql", flagsSQL)
+			write(t, root, "api/db/kit/00015_flags_tenant.sql", tenantSQL)
+			write(t, root, tc.auditPath, auditSQL)
+			if tc.retrofit != "" {
+				write(t, root, "api/db/migrations/00002_attach.sql", "-- +goose Up\n"+tc.retrofit+"\n")
+			}
+			got := runCheck(t.Context(), &doctor.Context{Root: root})
+			if got.Status != tc.want {
+				t.Fatalf("result = %+v", got)
+			}
+			if tc.message != "" && !strings.Contains(got.Message, tc.message) {
+				t.Fatalf("message = %q, want %q", got.Message, tc.message)
+			}
+			for _, want := range tc.try {
+				if !strings.Contains(got.Try, want) {
+					t.Errorf("Try lacks %q:\n%s", want, got.Try)
+				}
+			}
+			for _, unwanted := range tc.notTry {
+				if strings.Contains(got.Try, unwanted) {
+					t.Errorf("Try has %q:\n%s", unwanted, got.Try)
+				}
+			}
+		})
+	}
+}

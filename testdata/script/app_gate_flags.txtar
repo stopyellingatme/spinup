@@ -10,6 +10,7 @@ env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec spinup new gateflags --modules auth,flags --module example.com/gateflags --no-git --non-interactive
 cd gateflags
 exists api/db/kit/00008_feature_flags.sql
+exists api/db/kit/00015_flags_tenant.sql
 
 # Declare a public flag and generate the typed keys.
 exec sh -c 'cat "$WORK/declaration.toml" >> spinup.toml'
@@ -46,18 +47,21 @@ cd ..
 exec spinup db migrate up
 exec spinup db migrate status
 stdout 'kit 00008_feature_flags\.sql'
+stdout 'kit 00015_flags_tenant\.sql'
 ! stdout '^pending'
 
-# Make two accounts: an administrator and a member of staff.
+# Make two accounts: an administrator and a member of staff. The admin routes of flags
+# need the operator mark (ADR 0043 section 4.8), so ada becomes an operator. bob is not one.
 cd api
 stdin $WORK/password.txt
 exec $WORK/gateflags-api user create --email ada@example.com --role manager --password-stdin
 stdin $WORK/password.txt
 exec $WORK/gateflags-api user create --email bob@example.com --role staff --password-stdin
+exec $WORK/gateflags-api user set-operator --email ada@example.com
 
 # The flag starts with its declared default.
 exec $WORK/gateflags-api flags list
-stdout 'new_checkout +off +- +0 +0 +public'
+stdout 'new_checkout +off +- +0 +0 +0 +public'
 
 # Start the server with a refresh time of one second.
 env PORT=38437
@@ -86,10 +90,15 @@ stdout '^\{"flags":\{"new_checkout":true\}\}$'
 exec curl -sS http://127.0.0.1:38437/api/flags
 stdout '^\{"flags":\{"new_checkout":false\}\}$'
 
-# The admin route lists the rule. Staff cannot use it. The manager turns the flag off.
+# The admin route lists the rule. A member who is not an operator cannot use it. The
+# operator turns the flag off.
 exec curl -sS -b ada.jar http://127.0.0.1:38437/api/admin/flags
 stdout '"percentage":100'
+stdout '"operators":false'
+stdout '"tenant_rules":\[\]'
 stdout '"admin_role":"manager"'
+exec curl -sS -o /dev/null -w '%{http_code}' -b bob.jar http://127.0.0.1:38437/api/admin/flags
+stdout '^403$'
 exec curl -sS -o /dev/null -w '%{http_code}' -X PUT -b bob.jar -H 'Content-Type: application/json' -d '{"enabled":false,"roles":[],"percentage":0}' http://127.0.0.1:38437/api/admin/flags/new_checkout
 stdout '^403$'
 exec curl -sS -o /dev/null -w '%{http_code}' -X PUT -b ada.jar -H 'Content-Type: application/json' -d '{"enabled":false,"roles":[],"percentage":0}' http://127.0.0.1:38437/api/admin/flags/new_checkout
@@ -105,7 +114,7 @@ stdout '^\{"flags":\{"new_checkout":false\}\}$'
 
 # The command shows the final state.
 exec $WORK/gateflags-api flags list
-stdout 'new_checkout +off +- +0 +1 +public'
+stdout 'new_checkout +off +- +0 +1 +0 +public'
 kill server
 cd ..
 

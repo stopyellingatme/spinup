@@ -118,6 +118,9 @@ func TestStoreValidation(t *testing.T) {
 		func() error { return s.SetRule(ctx, "x", Rule{}) },
 		func() error { return s.SetUser(ctx, "x", "a@example.com", true) },
 		func() error { return s.ClearUser(ctx, "x", "a@example.com") },
+		func() error { return s.SetOperators(ctx, "x", true) },
+		func() error { return s.SetTenant(ctx, "x", 1, true) },
+		func() error { return s.ClearTenant(ctx, "x", 1) },
 	} {
 		checkStoreError(t, write(), ErrUnknownKey, unknown)
 	}
@@ -416,18 +419,21 @@ func TestStoreDatabaseErrors(t *testing.T) {
 	ctx := t.Context()
 	old := f.Snapshot()
 	for name, write := range map[string]func() error{
-		"enable":     func() error { return s.Enable(ctx, "new_checkout") },
-		"disable":    func() error { return s.Disable(ctx, "new_checkout") },
-		"roles":      func() error { return s.SetRoles(ctx, "new_checkout", nil) },
-		"percentage": func() error { return s.SetPercentage(ctx, "new_checkout", 0) },
-		"rule":       func() error { return s.SetRule(ctx, "new_checkout", Rule{}) },
-		"user":       func() error { return s.SetUser(ctx, "new_checkout", "a@example.com", true) },
-		"clear user": func() error { return s.ClearUser(ctx, "new_checkout", "a@example.com") },
-		"prune":      func() error { _, err := s.Prune(ctx); return err },
-		"sync":       func() error { _, err := s.Sync(ctx); return err },
-		"load":       func() error { _, err := s.Load(ctx); return err },
-		"list":       func() error { _, err := s.List(ctx, time.Now()); return err },
-		"refresh":    func() error { return s.Refresh(ctx) },
+		"enable":       func() error { return s.Enable(ctx, "new_checkout") },
+		"disable":      func() error { return s.Disable(ctx, "new_checkout") },
+		"roles":        func() error { return s.SetRoles(ctx, "new_checkout", nil) },
+		"percentage":   func() error { return s.SetPercentage(ctx, "new_checkout", 0) },
+		"rule":         func() error { return s.SetRule(ctx, "new_checkout", Rule{}) },
+		"user":         func() error { return s.SetUser(ctx, "new_checkout", "a@example.com", true) },
+		"clear user":   func() error { return s.ClearUser(ctx, "new_checkout", "a@example.com") },
+		"operators":    func() error { return s.SetOperators(ctx, "new_checkout", true) },
+		"tenant":       func() error { return s.SetTenant(ctx, "new_checkout", 1, true) },
+		"clear tenant": func() error { return s.ClearTenant(ctx, "new_checkout", 1) },
+		"prune":        func() error { _, err := s.Prune(ctx); return err },
+		"sync":         func() error { _, err := s.Sync(ctx); return err },
+		"load":         func() error { _, err := s.Load(ctx); return err },
+		"list":         func() error { _, err := s.List(ctx, time.Now()); return err },
+		"refresh":      func() error { return s.Refresh(ctx) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := write(); err == nil || !strings.HasPrefix(err.Error(), "flags:") || !strings.Contains(err.Error(), "\nTry:") {
@@ -525,7 +531,7 @@ func (o *loadObserver) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pg
 
 func (o *loadObserver) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
 	sql, _ := ctx.Value(loadQueryKey{}).(string)
-	if strings.HasPrefix(sql, "SELECT key, enabled, roles, percentage, updated_at FROM feature_flags") {
+	if strings.HasPrefix(sql, "SELECT key, enabled, roles, percentage, updated_at, operators FROM feature_flags") {
 		o.once.Do(func() { o.afterFlags(ctx) })
 	}
 }
@@ -541,6 +547,13 @@ func TestStoreLoadUsesOneDatabaseSnapshot(t *testing.T) {
 	if err := s.SetUser(ctx, "new_checkout", "target@example.com", false); err != nil {
 		t.Fatal(err)
 	}
+	var tenant int64
+	if err := pool.QueryRow(ctx, `INSERT INTO tenants (name) VALUES ('Tenant A') RETURNING id`).Scan(&tenant); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTenant(ctx, "new_checkout", tenant, false); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := pgxpool.ParseConfig(testkit.URL(t, pool))
 	if err != nil {
 		t.Fatal(err)
@@ -550,6 +563,7 @@ func TestStoreLoadUsesOneDatabaseSnapshot(t *testing.T) {
 		// Commit an external change between the two reads of Load.
 		storeExec(t, pool, `UPDATE feature_flags SET enabled = true WHERE key = 'new_checkout'`)
 		storeExec(t, pool, `UPDATE feature_flag_users SET enabled = true WHERE flag_key = 'new_checkout'`)
+		storeExec(t, pool, `UPDATE feature_flag_tenants SET enabled = true WHERE flag_key = 'new_checkout'`)
 		changed = true
 	}}
 	observed, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -563,7 +577,7 @@ func TestStoreLoadUsesOneDatabaseSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule, ok := snap.Rule("new_checkout")
-	if !changed || !ok || rule.Enabled || len(rule.Users) != 1 || rule.Users[1] {
+	if !changed || !ok || rule.Enabled || len(rule.Users) != 1 || rule.Users[1] || len(rule.Tenants) != 1 || rule.Tenants[tenant] {
 		t.Fatalf("Load mixed database states: %+v, changed = %v", rule, changed)
 	}
 	if snap.LoadedAt().IsZero() {
@@ -575,7 +589,7 @@ func TestStoreLoadUsesOneDatabaseSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule, _ = snap.Rule("new_checkout")
-	if !rule.Enabled || !rule.Users[1] {
+	if !rule.Enabled || !rule.Users[1] || !rule.Tenants[tenant] {
 		t.Fatalf("later Load missed committed changes: %+v", rule)
 	}
 }
@@ -635,6 +649,123 @@ func TestStoreStartNoAuditGapWithoutAudit(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
 	if strings.Contains(logs.String(), "audit triggers") {
+		t.Fatalf("logs = %s", logs.String())
+	}
+}
+
+// The store writes and reads the tenant overrides and the operator rule, and the
+// refresh puts both into the snapshot (ADR 0043 section 10).
+func TestStoreTenantRules(t *testing.T) {
+	pool := flagDB(t, true)
+	s, f, _ := storeFixture(t, pool)
+	ctx := audit.WithActor(t.Context(), audit.Actor{Kind: audit.KindOperator, Email: "operator:ops", Source: audit.SourceCLI})
+	if _, err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var b, a int64
+	if err := pool.QueryRow(ctx, `INSERT INTO tenants (name) VALUES ('Tenant B') RETURNING id`).Scan(&b); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO tenants (name) VALUES ('Tenant A') RETURNING id`).Scan(&a); err != nil {
+		t.Fatal(err)
+	}
+	const key = "new_checkout"
+	steps := []struct {
+		write func() error
+		check func(Rule) bool
+	}{
+		{func() error { return s.SetOperators(ctx, key, true) }, func(r Rule) bool { return r.Operators }},
+		{func() error { return s.SetTenant(ctx, key, b, true) }, func(r Rule) bool { return len(r.Tenants) == 1 && r.Tenants[b] }},
+		{func() error { return s.SetTenant(ctx, key, b, false) }, func(r Rule) bool { on, ok := r.Tenants[b]; return ok && !on }},
+		{func() error { return s.SetTenant(ctx, key, a, true) }, func(r Rule) bool { return len(r.Tenants) == 2 && r.Tenants[a] }},
+		{func() error { return s.SetRule(ctx, key, Rule{Enabled: true, Tenants: map[int64]bool{999: true}}) }, func(r Rule) bool {
+			return r.Enabled && !r.Operators && len(r.Tenants) == 2
+		}},
+		{func() error { return s.SetRule(ctx, key, Rule{Operators: true}) }, func(r Rule) bool { return r.Operators && !r.Enabled }},
+	}
+	for i, step := range steps {
+		if err := step.write(); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		r, ok := f.Snapshot().Rule(key)
+		if !ok || !step.check(r) {
+			t.Fatalf("step %d: rule = %+v", i, r)
+		}
+	}
+	entries, err := s.List(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []TenantRule{{TenantID: a, TenantName: "Tenant A", Enabled: true}, {TenantID: b, TenantName: "Tenant B", Enabled: false}}
+	if e := entries[1]; e.Key != key || !e.Operators || !reflect.DeepEqual(e.TenantRules, want) {
+		t.Fatalf("List = %+v, want the tenant rules %+v", e, want)
+	}
+	if e := entries[0]; e.TenantRules == nil || len(e.TenantRules) != 0 {
+		t.Fatalf("an entry with no tenant rule = %+v", e)
+	}
+	data, err := json.Marshal(entries)
+	if err != nil || bytes.Contains(data, []byte(`"tenant_rules":null`)) || !bytes.Contains(data, []byte(`"operators":true`)) {
+		t.Fatalf("List JSON = %s, %v", data, err)
+	}
+	for range 2 {
+		if err := s.ClearTenant(ctx, key, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, _ := f.Snapshot().Rule(key); len(r.Tenants) != 1 || !r.Tenants[a] {
+		t.Fatalf("ClearTenant did not refresh: %+v", r)
+	}
+	missing := "flags: no tenant has this ID.\nTry: run \"user list\" to see the tenants and their IDs."
+	checkStoreError(t, s.SetTenant(ctx, key, b+a+1000, true), ErrTenantNotFound, missing)
+	checkStoreError(t, s.ClearTenant(ctx, key, b+a+1000), ErrTenantNotFound, missing)
+	checkStoreError(t, s.SetTenant(ctx, key, 0, true), ErrTenantNotFound, missing)
+
+	// An external write reaches the snapshot at the next refresh.
+	storeExec(t, pool, fmt.Sprintf(`INSERT INTO feature_flag_tenants (flag_key, tenant_id, enabled) VALUES ('dark_mode', %d, false)`, b))
+	if err := s.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := f.Snapshot().Rule("dark_mode"); len(r.Tenants) != 1 || r.Tenants[b] {
+		t.Fatalf("the refresh missed the tenant rule: %+v", r)
+	}
+	if got := f.Resolve("dark_mode", Subject{UserID: 1, TenantID: b}); got.Value || got.Reason != ReasonTargetingMatch {
+		t.Fatalf("Resolve for tenant B = %+v", got)
+	}
+
+	// The tenant writes are audited with the actor and the composite key.
+	events, err := audit.List(ctx, pool, audit.Filter{ActorEmail: "operator:ops", Table: "feature_flag_tenants"})
+	if err != nil || len(events) != 4 {
+		t.Fatalf("audit events = %+v, %v", events, err)
+	}
+	if e := events[0]; e.Action != "delete" || e.RecordID != fmt.Sprintf("%s:%d", key, b) {
+		t.Fatalf("last event = %+v", e)
+	}
+
+	// A deleted tenant takes its rules with it, and a pruned flag takes its tenant rules.
+	storeExec(t, pool, fmt.Sprintf(`DELETE FROM tenants WHERE id = %d`, b))
+	storeExec(t, pool, `INSERT INTO feature_flags (key) VALUES ('stale')`)
+	storeExec(t, pool, fmt.Sprintf(`INSERT INTO feature_flag_tenants (flag_key, tenant_id, enabled) VALUES ('stale', %d, true)`, a))
+	if _, err := s.Prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var rules int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM feature_flag_tenants`).Scan(&rules); err != nil || rules != 1 {
+		t.Fatalf("tenant rules after the cascades = %d, %v", rules, err)
+	}
+}
+
+// An app that added the audit module after the flags module can have the
+// triggers of feature_flags and lack the triggers of feature_flag_tenants.
+func TestStoreStartWarnsAboutTenantAuditGap(t *testing.T) {
+	pool := flagDB(t, false)
+	storeExec(t, pool, `CREATE FUNCTION audit_row_change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`)
+	storeExec(t, pool, `CREATE TRIGGER feature_flags_audit AFTER INSERT ON feature_flags FOR EACH ROW EXECUTE FUNCTION audit_row_change()`)
+	s, _, logs := storeFixture(t, pool)
+	if err := s.Start(t.Context(), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	if !strings.Contains(logs.String(), "feature_flag_tenants has no audit triggers") || strings.Contains(logs.String(), "feature_flags has no audit triggers") {
 		t.Fatalf("logs = %s", logs.String())
 	}
 }

@@ -8,14 +8,18 @@ import (
 
 // Resolve evaluates key for s against snap. It has no side effect.
 //
-// It applies the precedence of ADR 0029 decision 5, in this order:
-//  0. An undeclared key gives false (error). A declared key with no
-//     rule, or a nil or empty snapshot, gives the declared default (default).
-//  1. A signed-in subject with a user rule gets that value (targeting_match).
-//  2. A global switch that is on gives true (static).
-//  3. A signed-in subject whose role is in the rule gets true (targeting_match).
-//  4. A signed-in subject whose bucket is below the percentage gets true (split).
-//  5. Otherwise the value is false (static).
+// It applies the precedence of ADR 0043 section 10.3. The first step that
+// matches decides:
+//  1. An undeclared key gives false (error). A declared key with no rule,
+//     or a nil or empty snapshot, gives the declared default (default).
+//  2. A signed-in subject with a user override gets that value (targeting_match).
+//  3. A signed-in subject whose tenant has an override gets that value (targeting_match).
+//  4. A global switch that is on gives true (static).
+//  5. An operator rule that is on gives true to an operator (targeting_match).
+//  6. A signed-in subject whose role is in the rule gets true (targeting_match).
+//  7. A signed-in subject whose bucket is below the percentage gets true (split).
+//     The bucket uses the user ID, so a user keeps the value in each tenant.
+//  8. Otherwise the value is false (static).
 //
 // An active test override (see flagstest.Override) decides first, with
 // the reason static.
@@ -44,9 +48,17 @@ func resolve(snap *Snapshot, key string, s Subject) Resolution {
 		if on, ok := rule.Users[s.UserID]; ok {
 			return resolution(on, ReasonTargetingMatch)
 		}
+		if s.TenantID != 0 {
+			if on, ok := rule.Tenants[s.TenantID]; ok {
+				return resolution(on, ReasonTargetingMatch)
+			}
+		}
 	}
 	if rule.Enabled {
 		return resolution(true, ReasonStatic)
+	}
+	if signedIn && rule.Operators && s.Operator {
+		return resolution(true, ReasonTargetingMatch)
 	}
 	if signedIn && s.Role != "" {
 		if _, found := slices.BinarySearch(rule.Roles, s.Role); found {

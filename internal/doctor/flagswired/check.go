@@ -217,8 +217,44 @@ var (
 	doBlock       = regexp.MustCompile(`(?is)\bDO\s+\$[^$]*\$.*?\$[^$]*\$\s*;`)
 	functionGuard = regexp.MustCompile(`(?i)\bto_regprocedure\s*\(`)
 	auditFunction = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:"?public"?\s*\.\s*)?"?audit_row_change"?\s*\(`)
-	flagTrigger   = regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+[^;]+?\sON\s+(?:"?public"?\s*\.\s*)?"?feature_flags"?\s+[^;]*?EXECUTE\s+(?:FUNCTION|PROCEDURE)\s+(?:"?public"?\s*\.\s*)?"?audit_row_change"?\s*\(`)
 )
+
+// tableTrigger matches a statement that attaches audit_row_change to table.
+func tableTrigger(table string) *regexp.Regexp {
+	return regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+[^;]+?\sON\s+(?:"?public"?\s*\.\s*)?"?` + table + `"?\s+[^;]*?EXECUTE\s+(?:FUNCTION|PROCEDURE)\s+(?:"?public"?\s*\.\s*)?"?audit_row_change"?\s*\(`)
+}
+
+// auditGroup is one flags migration and the triggers that its guarded DO block
+// attaches. trigger finds an attach statement of the group. attach holds the
+// statements that a user pastes into a new migration.
+type auditGroup struct {
+	table   string
+	trigger *regexp.Regexp
+	attach  []string
+}
+
+// auditGroups are the trigger groups of kit migrations 00008 and 00015
+// (ADR 0029 decision 11.7, ADR 0043 section 3.4).
+var auditGroups = []auditGroup{
+	{
+		table:   "feature_flags",
+		trigger: tableTrigger("feature_flags"),
+		attach: []string{
+			"CREATE TRIGGER feature_flags_audit AFTER INSERT OR UPDATE OR DELETE ON public.feature_flags FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'key');",
+			"CREATE TRIGGER feature_flags_audit_truncate AFTER TRUNCATE ON public.feature_flags FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();",
+			"CREATE TRIGGER feature_flag_users_audit AFTER INSERT OR UPDATE OR DELETE ON public.feature_flag_users FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'flag_key,user_id');",
+			"CREATE TRIGGER feature_flag_users_audit_truncate AFTER TRUNCATE ON public.feature_flag_users FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();",
+		},
+	},
+	{
+		table:   "feature_flag_tenants",
+		trigger: tableTrigger("feature_flag_tenants"),
+		attach: []string{
+			"CREATE TRIGGER feature_flag_tenants_audit AFTER INSERT OR UPDATE OR DELETE ON public.feature_flag_tenants FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'flag_key,tenant_id');",
+			"CREATE TRIGGER feature_flag_tenants_audit_truncate AFTER TRUNCATE ON public.feature_flag_tenants FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();",
+		},
+	},
+}
 
 type migration struct {
 	space     int
@@ -264,12 +300,11 @@ func checkTriggers(root string) doctor.Result {
 		}
 		return strings.Compare(a.name, b.name)
 	})
-	var functions, atRisk, attached bool
+	atRisk := make([]bool, len(auditGroups))
+	attached := make([]bool, len(auditGroups))
+	functions := false
 	for _, m := range migrations {
 		functions = functions || auditFunction.MatchString(m.sql)
-		if flagTrigger.MatchString(m.sql) && functionGuard.MatchString(m.sql) && !functions {
-			atRisk = true
-		}
 		// A guarded DO block does not repair a previous conditional attach.
 		unconditional := doBlock.ReplaceAllStringFunc(m.sql, func(block string) string {
 			if functionGuard.MatchString(block) {
@@ -277,10 +312,27 @@ func checkTriggers(root string) doctor.Result {
 			}
 			return block
 		})
-		attached = attached || flagTrigger.MatchString(unconditional)
+		for i, g := range auditGroups {
+			if g.trigger.MatchString(m.sql) && functionGuard.MatchString(m.sql) && !functions {
+				atRisk[i] = true
+			}
+			attached[i] = attached[i] || g.trigger.MatchString(unconditional)
+		}
 	}
-	if atRisk && !attached {
-		return warn("feature_flags can lack its audit triggers: the flags migration ran before the audit functions existed.", "run spinup db new audit_feature_flags, paste the four CREATE TRIGGER statements from docs/build/flags.md, then run spinup db migrate up")
+	var tables, statements []string
+	for i, g := range auditGroups {
+		if atRisk[i] && !attached[i] {
+			tables = append(tables, g.table)
+			statements = append(statements, g.attach...)
+		}
 	}
-	return doctor.Result{Status: doctor.OK, Message: "flags wiring is present"}
+	if len(tables) == 0 {
+		return doctor.Result{Status: doctor.OK, Message: "flags wiring is present"}
+	}
+	subject := tables[0] + " can lack its audit triggers"
+	if len(tables) > 1 {
+		subject = strings.Join(tables, " and ") + " can lack their audit triggers"
+	}
+	return warn(subject+": the flags migration ran before the audit functions existed.",
+		"run spinup db new audit_feature_flags, paste these statements into the new migration, then run spinup db migrate up:\n"+strings.Join(statements, "\n"))
 }

@@ -1,6 +1,6 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
 // The browser calls the flag admin endpoints of the Go API with these helpers (ADR 0029, ADR 0039).
-// The Go API checks the admin role on every call.
+// The Go API checks the operator mark on every call (ADR 0043 section 4.8).
 import { observedFetch } from '#lib/session-watch.js';
 
 /** FLAGS_ADMIN_DEP is the dependency key of the admin flags load. A save invalidates it. */
@@ -13,6 +13,13 @@ export interface UserRule {
 	enabled: boolean;
 }
 
+/** TenantRule is an explicit on or off rule for one tenant (ADR 0043 section 10.4). */
+export interface TenantRule {
+	tenant_id: number;
+	tenant_name: string;
+	enabled: boolean;
+}
+
 /** FlagEntry is one flag with its declaration, its stored rule, and its status. */
 export interface FlagEntry {
 	key: string;
@@ -21,9 +28,11 @@ export interface FlagEntry {
 	public: boolean;
 	expires?: string;
 	enabled: boolean;
+	operators: boolean;
 	roles: string[];
 	percentage: number;
 	users: UserRule[];
+	tenant_rules: TenantRule[];
 	stale: boolean;
 	expired: boolean;
 	updated_at: string;
@@ -39,6 +48,7 @@ export interface FlagsAdmin {
 /** FlagRule is the body of a rule change. */
 export interface FlagRule {
 	enabled: boolean;
+	operators: boolean;
 	roles: string[];
 	percentage: number;
 }
@@ -53,15 +63,15 @@ export interface FlagErrors {
 export type FlagResult<T> = { ok: true; data: T } | { ok: false; status: number; errors: FlagErrors };
 
 /** FlagForm names one form of the admin page. */
-export type FlagForm = 'rule' | 'user' | 'clearUser';
+export type FlagForm = 'rule' | 'user' | 'clearUser' | 'tenant' | 'clearTenant';
 
 /**
  * pendingKey names the pending state of one form and its button. A rule form and an add form are
- * one for each flag, so their key has no email address, also when the add form holds one. Each
- * clear button belongs to one account, so its key has the email address.
+ * one for each flag, so their key has no account, also when the add form holds one. Each clear
+ * button belongs to one account (an email address or a tenant ID), so its key has the account.
  */
-export function pendingKey(form: FlagForm, key: string, email = ''): string {
-	return form === 'clearUser' ? `clearUser:${key}:${email}` : `${form}:${key}`;
+export function pendingKey(form: FlagForm, key: string, account: string | number = ''): string {
+	return form === 'clearUser' || form === 'clearTenant' ? `${form}:${key}:${account}` : `${form}:${key}`;
 }
 
 interface Problem {
@@ -150,4 +160,14 @@ export function putUser(
 /** clearUser removes the rule of one account. A missing rule is not an error. */
 export function clearUser(fetch: typeof globalThis.fetch, key: string, email: string): Promise<FlagResult<void>> {
 	return call<void>(fetch, 'DELETE', `/api/admin/flags/${encodeURIComponent(key)}/users/${encodeURIComponent(email)}`);
+}
+
+/** putTenant sets an on or off rule for the tenant with this ID. */
+export function putTenant(fetch: typeof globalThis.fetch, key: string, tenantId: number, enabled: boolean): Promise<FlagResult<FlagEntry>> {
+	return call<FlagEntry>(fetch, 'PUT', `/api/admin/flags/${encodeURIComponent(key)}/tenants/${tenantId}`, { enabled });
+}
+
+/** clearTenant removes the rule of one tenant. A missing rule is not an error. */
+export function clearTenant(fetch: typeof globalThis.fetch, key: string, tenantId: number): Promise<FlagResult<void>> {
+	return call<void>(fetch, 'DELETE', `/api/admin/flags/${encodeURIComponent(key)}/tenants/${tenantId}`);
 }
