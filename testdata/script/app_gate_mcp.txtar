@@ -99,7 +99,7 @@ grep '"name":"delete_note"' write-list.json
 # whoami names the user and the key.
 exec sh $WORK/mcp.sh read.out '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"whoami","arguments":{}}}' whoami.json
 stdout '^200$'
-grep '"email":"ada@example.com"' whoami.json
+grep '"tenant_id":1' whoami.json
 grep '"key_name":"reader"' whoami.json
 grep '"key_scope":"read"' whoami.json
 

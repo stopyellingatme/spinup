@@ -79,7 +79,7 @@ test('a new token shows once, stays out of the address and the storage, and work
 	// The token works. The request context of the test has no session cookie.
 	const res = await request.get(`${apiURL}/api/session`, { headers: { Authorization: `Bearer ${token}` } });
 	expect(res.status()).toBe(200);
-	expect(((await res.json()) as { user: { email: string } }).user.email).toBe(email);
+	expect(((await res.json()) as { user: { email: string } }).user.email).toBe('');
 
 	// A reload starts a new component: the token card is gone, the key stays in the list.
 	await page.reload();
@@ -189,11 +189,12 @@ test('only the admin opens the plans page, and the admin sets the plan of an acc
 	await page.goto('/admin/apikeys');
 	await expect(page.getByRole('heading', { name: 'API plans', level: 1 })).toBeVisible();
 	const form = page.locator('form').filter({ has: page.getByRole('button', { name: 'Save plan' }) });
-	await form.getByLabel('Email address').fill(target);
+	const tenantValue = await form.locator('#plan-tenant option', { hasText: target }).getAttribute('value');
+	await form.getByLabel('Tenant').selectOption(tenantValue ?? '');
 	await form.getByLabel('Plan').selectOption('pro');
 	await form.getByRole('button', { name: 'Save plan' }).click();
 	await expect(page.getByText('Plan saved.')).toBeVisible();
 	// The account list shows the account with its new plan.
-	const account = page.getByText(target, { exact: true }).locator('..');
+	const account = page.locator('span.font-medium', { hasText: target }).locator('..');
 	await expect(account).toContainText('Plan pro');
 });

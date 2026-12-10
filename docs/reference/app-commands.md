@@ -192,11 +192,11 @@ It writes to the database. A revoke or a plan change acts on the next key reques
 
 | Action | What it does |
 | --- | --- |
-| `apikeys list [--email E] [--json]` | Prints one line for each account: the email, the plan, and today's use. `--json` prints the accounts with their keys. |
-| `apikeys create EMAIL --name N [--scope read\|write] [--expires-days D]` | Makes a key and prints the token one time. The default scope is `read`. `--expires-days` is 0 to 365. |
-| `apikeys revoke ID` | Revokes the key with this ID for any user. |
-| `apikeys plan EMAIL PLAN` | Sets the plan of a user. The plan must be declared in `spinup.toml`. |
-| `apikeys usage EMAIL [--days 30] [--json]` | Prints the stored counts as day, key ID, and count. |
+| `apikeys list [--tenant ID] [--json]` | Prints one line for each tenant: the tenant ID, the name, the plan, the number of keys, and today's use. `--json` prints the accounts with their keys. |
+| `apikeys create EMAIL [--tenant ID] --name N [--scope read\|write] [--role R] [--expires-days D]` | Makes a key for the user in the tenant and prints the token one time. Without `--tenant`, the key goes into the personal tenant of the user. The default scope is `read`. `--expires-days` is 0 to 365. |
+| `apikeys revoke ID` | Revokes the key with this ID in any tenant. |
+| `apikeys plan PLAN --tenant ID` | Sets the plan of a tenant. The plan must be declared in `spinup.toml`. |
+| `apikeys usage --tenant ID [--days 30] [--json]` | Prints the stored counts of the tenant as day, key ID, and count. |
 | `apikeys prune --days N --yes` | Deletes usage rows and revoked keys older than N days. |
 
 <!-- doctest: skip -->
@@ -204,8 +204,8 @@ It writes to the database. A revoke or a plan change acts on the next key reques
 $ go run ./cmd/api apikeys create ada@example.com --name reports --scope read
 todo_Q3n8...
 This token cannot be shown again.
-$ go run ./cmd/api apikeys plan ada@example.com pro
-updated ada@example.com	pro
+$ go run ./cmd/api apikeys plan pro --tenant 1
+updated tenant 1	pro
 $ go run ./cmd/api apikeys prune --days 90
 apikeys prune: --yes is required.
 Try: apikeys prune --days <n> --yes

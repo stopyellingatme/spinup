@@ -126,7 +126,7 @@ stdout '"has_customer":true'
 stdout '"features":\["basic","export"\]'
 exec $WORK/gate-api user list
 stdout 'ada@example.com\s+pro'
-exec $WORK/gate-api apikeys list --email ada@example.com
+exec $WORK/gate-api apikeys list --tenant 1
 stdout 'ada@example.com\s+pro\s+0'
 exec $WORK/gate-api billing status ada@example.com
 stdout 'subscription\s+sub_1\s+active\s+pro\s+pro_monthly'
@@ -157,7 +157,7 @@ stdout '^2$'
 exec $WORK/gate-api apikeys create ada@example.com --name meter --scope read
 cp stdout key.out
 exec sh $WORK/calls.sh key.out 3
-exec sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do $WORK/gate-api apikeys usage ada@example.com --json | grep -q "\"count\":3" && exit 0; sleep 1; done; echo "the usage was not flushed"; exit 1'
+exec sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do $WORK/gate-api apikeys usage --tenant 1 --json | grep -q "\"count\":3" && exit 0; sleep 1; done; echo "the usage was not flushed"; exit 1'
 exec $WORK/gate-api billing report-usage
 stdout '^sent 1 meter events$'
 stripefake meter-events
@@ -176,7 +176,7 @@ stripefake status sub_1 canceled
 exec sh $WORK/poll.sh ada.jar '"plan":"free"'
 exec $WORK/gate-api user list
 stdout 'ada@example.com\s+member'
-exec $WORK/gate-api apikeys list --email ada@example.com
+exec $WORK/gate-api apikeys list --tenant 1
 stdout 'ada@example.com\s+free\s'
 exec curl -sS -b ada.jar -o export-again.json -w '%{http_code}' http://127.0.0.1:38468/api/export
 stdout '^402$'
