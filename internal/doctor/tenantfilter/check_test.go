@@ -248,6 +248,14 @@ func TestReviewRegressions(t *testing.T) {
 	for _, tc := range []struct {
 		name, bad, good string
 	}{
+		{"ValuesSubquery", "SELECT * FROM notes n WHERE EXISTS (VALUES (n.tenant_id=$1))", "SELECT * FROM notes n WHERE n.tenant_id=$1 AND EXISTS (VALUES (true))"},
+		{"ValuesScalar", "SELECT * FROM notes n WHERE (VALUES (n.tenant_id=$1))", "SELECT * FROM notes n WHERE n.tenant_id=$1 AND (VALUES (true))"},
+		{"QualifiedTable", "SELECT * FROM appdb.public.notes n", "SELECT * FROM appdb.public.notes n WHERE n.tenant_id=$1"},
+		{"QuotedQualifiedTable", `SELECT * FROM "appdb"."public"."notes" n`, `SELECT * FROM "appdb"."public"."notes" n WHERE n.tenant_id=$1`},
+		{"QualifiedUpdate", "UPDATE appdb.public.notes SET title=$1", "UPDATE appdb.public.notes SET title=$1 WHERE tenant_id=$2"},
+		{"QualifiedDelete", "DELETE FROM appdb.public.notes", "DELETE FROM appdb.public.notes WHERE tenant_id=$1"},
+		{"QualifiedInsert", "INSERT INTO appdb.public.notes (title) VALUES ($1)", "INSERT INTO appdb.public.notes (tenant_id, title) VALUES ($1, $2)"},
+		{"SchemaQualifiedTable", "SELECT * FROM public.notes n", "SELECT * FROM public.notes n WHERE n.tenant_id=$1"},
 		{"ModifyingCTE", "WITH c AS (UPDATE notes n SET title=$1 RETURNING *) SELECT * FROM c n WHERE n.tenant_id=$2", "WITH c AS (UPDATE notes n SET title=$1 WHERE n.tenant_id=$2 RETURNING *) SELECT * FROM c n"},
 		{"InsertCTE", "WITH c AS (INSERT INTO notes (title) VALUES ($1) RETURNING *) SELECT * FROM c", "WITH c AS (INSERT INTO notes (tenant_id, title) VALUES ($1, $2) RETURNING *) SELECT * FROM c"},
 		{"DeleteCTE", "WITH c AS (DELETE FROM notes n RETURNING *) SELECT * FROM c n WHERE n.tenant_id=$2", "WITH c AS (DELETE FROM notes n WHERE n.tenant_id=$2 RETURNING *) SELECT * FROM c n"},

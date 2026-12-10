@@ -164,7 +164,7 @@ func word(tokens []tenantschema.Token, i int) string {
 func tableName(tokens []tenantschema.Token, i int) (string, int) {
 	value := word(tokens, i)
 	i++
-	if word(tokens, i) == "." {
+	for word(tokens, i) == "." {
 		value = word(tokens, i+1)
 		i += 2
 	}
@@ -187,7 +187,7 @@ func queryScopes(tokens []tenantschema.Token) []int {
 		}
 		if token.Text == "(" {
 			scope := stack[len(stack)-1]
-			if slices.Contains([]string{"select", "with", "update", "insert", "delete"}, word(tokens, i+1)) {
+			if slices.Contains([]string{"select", "with", "update", "insert", "delete", "values"}, word(tokens, i+1)) {
 				next++
 				scope = next
 			}
