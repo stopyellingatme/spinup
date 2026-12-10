@@ -123,6 +123,8 @@ var Provenance = []Fact{
 		Reason: "The page of the update call names no type of number.", Date: read, Status: "assumed"},
 	{ID: "F37", Behavior: "`Imported` is a method of the fake, and a number of `AddNumber` has the type `retell-twilio`.",
 		Reason: "A test needs the result, and a number of the control route of F20 must differ from an imported one.", Date: read, Status: "control"},
+	{ID: "F38", Behavior: "`DELETE /delete-agent/{agent_id}` removes the agent. It answers 204, or 404 if absent.", Reason: "The route and its answers await verification.", Date: read, Status: "assumed"},
+	{ID: "F39", Behavior: "`DELETE /delete-retell-llm/{llm_id}` removes the response engine. It answers 204, or 404 if absent.", Reason: "The route and its answers await verification.", Date: read, Status: "assumed"},
 }
 
 var datePattern = regexp.MustCompile(`^20[0-9]{2}-[01][0-9]-[0-3][0-9]$`)

@@ -36,6 +36,8 @@ type Provider interface {
 	// PutAgent makes the agent of spec when ref is the zero value. With a ref it changes that agent to spec.
 	// It returns the ref to store. After an error it returns the ref of the parts that exist.
 	PutAgent(ctx context.Context, ref AgentRef, spec AgentSpec) (AgentRef, error)
+	// DeleteAgent removes the agent and its parts. An absent object is a success.
+	DeleteAgent(ctx context.Context, ref AgentRef) error
 	// BindNumber sends each inbound call of number to the agent of ref. number is in E.164 form.
 	BindNumber(ctx context.Context, number string, ref AgentRef) error
 	// ImportNumber makes number known at the vendor, so that BindNumber can use it. number is in E.164 form.

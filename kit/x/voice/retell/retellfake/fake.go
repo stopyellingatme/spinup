@@ -158,6 +158,8 @@ type route struct {
 var routes = []route{
 	{http.MethodPost, "/create-retell-llm", false, (*Fake).createLLM},
 	{http.MethodPatch, "/update-retell-llm/{llm_id}", false, (*Fake).updateLLM},
+	{http.MethodDelete, "/delete-retell-llm/{llm_id}", false, (*Fake).deleteLLM},
+	{http.MethodDelete, "/delete-agent/{agent_id}", false, (*Fake).deleteAgent},
 	{http.MethodPost, "/create-agent", false, (*Fake).createAgent},
 	{http.MethodPatch, "/update-agent/{agent_id}", false, (*Fake).updateAgent},
 	{http.MethodPatch, "/update-phone-number/{phone_number}", false, (*Fake).updateNumber},
@@ -815,4 +817,28 @@ func Payload(event string, c CallInput, callID string) []byte {
 		Call  payloadCall `json:"call"`
 	}{event, p})
 	return data
+}
+
+func (f *Fake) deleteAgent(w http.ResponseWriter, r *http.Request, _ []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := r.PathValue("agent_id")
+	if f.agents[id] == nil {
+		writeError(w, http.StatusNotFound, "the agent does not exist")
+		return
+	}
+	delete(f.agents, id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (f *Fake) deleteLLM(w http.ResponseWriter, r *http.Request, _ []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := r.PathValue("llm_id")
+	if f.llms[id] == nil {
+		writeError(w, http.StatusNotFound, "the response engine does not exist")
+		return
+	}
+	delete(f.llms, id)
+	w.WriteHeader(http.StatusNoContent)
 }

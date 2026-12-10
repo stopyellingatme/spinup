@@ -24,6 +24,10 @@ func (fakeProvider) PutAgent(context.Context, voice.AgentRef, voice.AgentSpec) (
 	return voice.AgentRef{}, errors.New("not used")
 }
 
+var _ voice.Provider = fakeProvider{}
+
+func (fakeProvider) DeleteAgent(context.Context, voice.AgentRef) error { return nil }
+
 func (fakeProvider) BindNumber(context.Context, string, voice.AgentRef) error {
 	return errors.New("not used")
 }
