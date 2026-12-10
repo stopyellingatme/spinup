@@ -81,10 +81,12 @@ kit/audit func ActorFrom(context.Context) (Actor, bool)
 kit/audit func AdminHandler(*pgxpool.Pool) http.Handler
 kit/audit func Bind(context.Context, Execer) error
 kit/audit func Command(*pgxpool.Pool) func(ctx context.Context, args []string) error
+kit/audit func ExportTenant(context.Context, Querier, int64, io.Writer) (int64, error)
 kit/audit func InTx(context.Context, *pgxpool.Pool, func(pgx.Tx) error) error
 kit/audit func List(context.Context, Querier, Filter) ([]Event, error)
 kit/audit func Operator() Actor
 kit/audit func Prune(context.Context, *pgxpool.Pool, time.Time, string) (int64, error)
+kit/audit func PruneTenant(context.Context, *pgxpool.Pool, int64, string) (int64, error)
 kit/audit func Record(context.Context, Execer, Event) error
 kit/audit func System(string, string) Actor
 kit/audit func WithActor(context.Context, Actor) context.Context
