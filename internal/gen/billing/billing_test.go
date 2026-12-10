@@ -49,3 +49,28 @@ func TestPlan(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+// TestPlanWritesSetupPriceAndMeters checks that both keys of ADR 0052 section 7
+// reach the generated file (section 17.4).
+func TestPlanWritesSetupPriceAndMeters(t *testing.T) {
+	root := t.TempDir()
+	lock := manifest.New()
+	lock.Packs = []string{"billing"}
+	toml := "[billing]\nmeters = ['report_pages', 'exports']\n[[billing.plans]]\nname='free'\n[[billing.plans]]\nname='pro'\nprices=['pro_monthly']\nsetup_price='pro_setup'\n"
+	if err := os.WriteFile(filepath.Join(root, project.ConfigFile), []byte(toml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Plan(context.Background(), gen.Input{Root: root, Lock: lock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(out.Plan.Files[0].Data)
+	if out.Plan.Files[0].Path != project.BillingFilePath {
+		t.Fatalf("first file = %s", out.Plan.Files[0].Path)
+	}
+	for _, want := range []string{`Meters:      []string{"report_pages", "exports"},`, `{Name: "pro", Prices: []string{"pro_monthly"}, SetupPrice: "pro_setup"}`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the generated file lacks %q:\n%s", want, src)
+		}
+	}
+}

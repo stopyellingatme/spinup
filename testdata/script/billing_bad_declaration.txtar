@@ -34,6 +34,22 @@ stderr 'plan "pro": the role "gold" is not an \[auth\] role'
 stderr 'plan "pro" sets meter, and the app does not have the apikeys module'
 cmp api/internal/billing/billing.gen.go $WORK/original.gen.go
 
+# A setup_price that is a price of its plan (ADR 0052 section 7.1).
+exec cp $WORK/original.toml spinup.toml
+exec sh -c 'cat "$WORK/setup-price.toml" >> spinup.toml'
+! exec spinup g billing
+stderr 'plan "pro": the setup_price "pro_monthly" is also a price of plan "pro"'
+stderr 'Try: correct \[billing\] in spinup.toml and run spinup g billing\.'
+cmp api/internal/billing/billing.gen.go $WORK/original.gen.go
+
+# A meter name of the app that is listed two times (ADR 0052 section 7.1).
+exec cp $WORK/original.toml spinup.toml
+exec sh -c 'cat "$WORK/meters.toml" >> spinup.toml'
+! exec spinup g billing
+stderr 'meters lists "report_pages" more than once'
+stderr 'Try: correct \[billing\] in spinup.toml and run spinup g billing\.'
+cmp api/internal/billing/billing.gen.go $WORK/original.gen.go
+
 # The doctor reports the same fault.
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "billing-drift",\s+"status": "warn"'
@@ -89,3 +105,18 @@ name = "pro"
 prices = ["pro_monthly"]
 role = "gold"
 meter = "api_calls"
+
+-- setup-price.toml --
+
+[[billing.plans]]
+name = "free"
+
+[[billing.plans]]
+name = "pro"
+prices = ["pro_monthly"]
+setup_price = "pro_monthly"
+
+-- meters.toml --
+
+[billing]
+meters = ["report_pages", "report_pages"]

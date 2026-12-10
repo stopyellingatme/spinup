@@ -42,6 +42,9 @@ type Plan struct {
 	Role string
 	// Meter is the Stripe meter event name for the API key calls, or "".
 	Meter string
+	// SetupPrice is the lookup key of a one-time price, or "". A tenant pays it
+	// with its first subscription (ADR 0052 section 8.1).
+	SetupPrice string
 }
 
 // Config is the [billing] table of spinup.toml, as spinup g billing writes it.
@@ -54,6 +57,9 @@ type Config struct {
 	AutomaticTax bool
 	// AllowPromotionCodes lets a customer enter a promotion code in Checkout.
 	AllowPromotionCodes bool
+	// Meters are the meter event names that the app records (ADR 0052 part 3).
+	// A name is never the Meter of a plan.
+	Meters []string
 	// Plans are the plans in rank order, lowest first.
 	Plans []Plan
 }
@@ -66,7 +72,8 @@ var (
 
 const configHint = "\nTry: correct [billing] in spinup.toml and run spinup g billing."
 
-// Validate checks the rules of ADR 0032 section 3.2 that need no other table.
+// Validate checks the rules of ADR 0032 section 3.2 and ADR 0052 section 7.1
+// that need no other table.
 // The apikeys plans are checked by the sync.
 func (c Config) Validate() error {
 	var problems []error
@@ -136,6 +143,37 @@ func (c Config) Validate() error {
 		case !meterPattern.MatchString(p.Meter):
 			fail("%s: the meter %q does not match %s", label, p.Meter, meterPattern.String())
 		}
+		switch {
+		case p.SetupPrice == "":
+		case isDefault:
+			fail("%s is the default plan, so it must have no setup_price", label)
+		case !pricePattern.MatchString(p.SetupPrice):
+			fail("%s: the setup_price lookup key %q does not match %s", label, p.SetupPrice, pricePattern.String())
+		}
+	}
+	// The map of the prices is complete only after the loop.
+	for _, p := range c.Plans {
+		if other, ok := prices[p.SetupPrice]; ok && p.SetupPrice != "" {
+			fail("plan %q: the setup_price %q is also a price of plan %q. A setup price is a one-time price with its own lookup key", p.Name, p.SetupPrice, other)
+		}
+	}
+	if len(c.Meters) > 16 {
+		fail("Meters has %d names, and the limit is 16", len(c.Meters))
+	}
+	seenMeters := map[string]bool{}
+	for _, m := range c.Meters {
+		switch {
+		case !meterPattern.MatchString(m):
+			fail("Meters: the name %q does not match %s", m, meterPattern.String())
+		case seenMeters[m]:
+			fail("Meters lists %q more than once", m)
+		}
+		seenMeters[m] = true
+		for _, p := range c.Plans {
+			if p.Meter == m {
+				fail("Meters: %q is also the meter of plan %q, which counts API key calls. Use another name for the meter that the app records", m, p.Name)
+			}
+		}
 	}
 	if !foundDefault {
 		declared := make([]string, 0, len(c.Plans))
@@ -181,6 +219,23 @@ func (c Config) lookupKeys() []string {
 	return keys
 }
 
+// setupKeys returns each setup price lookup key one time, in plan order.
+func (c Config) setupKeys() []string {
+	var keys []string
+	for _, p := range c.Plans {
+		if p.SetupPrice != "" && !slices.Contains(keys, p.SetupPrice) {
+			keys = append(keys, p.SetupPrice)
+		}
+	}
+	return keys
+}
+
+// catalogKeys returns the plan prices and then the setup prices. The Checkout
+// route reads both from one price list (ADR 0052 section 8.3).
+func (c Config) catalogKeys() []string {
+	return append(c.lookupKeys(), c.setupKeys()...)
+}
+
 func (c Config) clone() Config {
 	plans := make([]Plan, len(c.Plans))
 	for i, p := range c.Plans {
@@ -189,6 +244,7 @@ func (c Config) clone() Config {
 		plans[i] = p
 	}
 	c.Plans = plans
+	c.Meters = slices.Clone(c.Meters)
 	return c
 }
 
@@ -269,6 +325,11 @@ type Service struct {
 
 	warnMu sync.Mutex
 	warned map[string]bool
+
+	// checkoutWait is the longest wait for the Checkout lock of a tenant.
+	checkoutWait time.Duration
+	// checkoutHook stops the Checkout route at a stage of step 5 in a test. It is nil otherwise.
+	checkoutHook func(stage string) error
 }
 
 func newError(format string, args ...any) error {
@@ -312,7 +373,7 @@ func New(pool *pgxpool.Pool, cfg Config, client *stripe.Client, opts ...Option) 
 		o.reporter = notConfigured{}
 	}
 	return &Service{managedPayments: o.managedPayments, pool: pool, cfg: cfg, client: client, logger: o.logger, now: o.now, jobs: o.jobs, keys: o.keys,
-		origin: origin, secrets: o.secrets, reporter: o.reporter, warned: map[string]bool{}}, nil
+		origin: origin, secrets: o.secrets, reporter: o.reporter, warned: map[string]bool{}, checkoutWait: checkoutLockWait}, nil
 }
 
 func normalizeOrigin(origin string) (string, error) {

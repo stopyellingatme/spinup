@@ -2,6 +2,9 @@ package billing
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
@@ -12,6 +15,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/stopyellingatme/spinup/kit/audit"
 	"github.com/stopyellingatme/spinup/kit/auth"
@@ -305,6 +310,95 @@ func (s *Service) checkout(w http.ResponseWriter, r *http.Request, u auth.User) 
 			return
 		}
 	}
+	setup, ok := s.setupPrice(w, r, plan, price, prices)
+	if !ok {
+		return
+	}
+	s.checkoutLocked(w, r, u, checkoutItems{price: price, metered: chosenMetered, meteredIDs: meteredIDs, setup: setup, setupKey: plan.SetupPrice})
+}
+
+// setupPrice applies the rule of ADR 0052 section 8.3 to the setup price of the
+// plan. It returns nil for a plan with no setup price. A price that is not
+// active, not one-time, or in another currency than the chosen price answers 503,
+// and the route sends no session.
+func (s *Service) setupPrice(w http.ResponseWriter, r *http.Request, plan Plan, chosen stripe.Price, prices map[string]stripe.Price) (*stripe.Price, bool) {
+	key := plan.SetupPrice
+	if key == "" {
+		return nil, true
+	}
+	ctx := r.Context()
+	price, ok := prices[key]
+	var why string
+	switch {
+	case !ok || !price.Active:
+		why = "is not an active Stripe price"
+	case price.Type != "one_time" || price.Recurring != nil:
+		why = "is not a one-time price"
+	case price.Currency != chosen.Currency:
+		why = "has another currency than the price of the plan"
+	default:
+		return &price, true
+	}
+	s.warnOnce(ctx, "setup:"+key+":"+chosen.LookupKey, "billing: the setup_price of a plan "+why+". Try: run billing check.", "lookup_key", key, "plan", plan.Name)
+	problem(w, r, http.StatusServiceUnavailable, "The one-time price of the plan is not available now. Try: retry later, or ask the operator to run billing check.")
+	return nil, false
+}
+
+// checkoutItems are the items of a Checkout that the checks chose.
+type checkoutItems struct {
+	price      stripe.Price
+	metered    bool
+	meteredIDs []string
+	// setup is the setup price of the plan, or nil.
+	setup    *stripe.Price
+	setupKey string
+}
+
+// checkoutTTL is the life of a session that the route makes (ADR 0052 section 8.7).
+const checkoutTTL = time.Hour
+
+// checkoutLockWait is the longest wait for the lock of the sessions of a tenant.
+const checkoutLockWait = 10 * time.Second
+
+// checkoutStatusRetries limits the reads of the row and the session in step 4.
+const checkoutStatusRetries = 4
+
+// checkoutLocked runs the steps of ADR 0052 section 8.7 under the advisory lock
+// of the tenant. A tenant has at most one open Checkout session (section 8.4).
+func (s *Service) checkoutLocked(w http.ResponseWriter, r *http.Request, u auth.User, items checkoutItems) {
+	ctx := r.Context()
+	// Step 1: the lock, with a wait of at most checkoutLockWait.
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		s.internal(w, r, "take a database connection", err)
+		return
+	}
+	locked, err := s.lockCheckout(ctx, conn, u.TenantID)
+	if err != nil {
+		// The lock can be held, so the connection does not go back to the pool.
+		_ = conn.Hijack().Close(context.WithoutCancel(ctx))
+		s.internal(w, r, "lock the Checkout sessions of the tenant", err)
+		return
+	}
+	if !locked {
+		conn.Release()
+		problem(w, r, http.StatusConflict, "Another Checkout request of the tenant is in progress. Try: wait some seconds, then send the request again.")
+		return
+	}
+	defer s.unlockCheckout(ctx, conn, u.TenantID)
+
+	// Step 2: the guard of ADR 0032 again, under the lock.
+	found, err := s.hasLiveSubscription(ctx, u.TenantID)
+	if err != nil {
+		s.internal(w, r, "read the subscriptions", err)
+		return
+	}
+	if found {
+		problem(w, r, http.StatusConflict, "The tenant already has a subscription. Try: open the billing portal to change the plan.")
+		return
+	}
+
+	// Step 3: the form of the create request, the item rule of section 8.1, and the digest.
 	customer, err := s.ensureCustomer(ctx, u.TenantID, u.Email)
 	if err != nil {
 		var se *stripe.Error
@@ -316,9 +410,9 @@ func (s *Service) checkout(w http.ResponseWriter, r *http.Request, u auth.User) 
 		return
 	}
 	tenant := strconv.FormatInt(u.TenantID, 10)
-	session, err := s.client.CreateCheckoutSession(ctx, stripe.CheckoutParams{
+	params := stripe.CheckoutParams{
 		Customer:            customer,
-		Price:               price.ID,
+		Price:               items.price.ID,
 		ClientReferenceID:   tenant,
 		SuccessURL:          s.origin + "/settings/billing?session_id={CHECKOUT_SESSION_ID}",
 		CancelURL:           s.origin + "/pricing",
@@ -327,16 +421,209 @@ func (s *Service) checkout(w http.ResponseWriter, r *http.Request, u auth.User) 
 		ManagedPayments:     s.managedPayments,
 		AllowPromotionCodes: s.cfg.AllowPromotionCodes,
 		Metadata:            map[string]string{"tenant_id": tenant},
-		Metered:             chosenMetered,
-		MeteredPrices:       meteredIDs,
-	}, "")
+		Metered:             items.metered,
+		MeteredPrices:       items.meteredIDs,
+	}
+	if items.setup != nil {
+		var hasSubscription, paid bool
+		err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_subscriptions WHERE tenant_id=$1),
+  EXISTS(SELECT 1 FROM billing_checkout_sessions WHERE tenant_id=$1 AND setup_paid_at IS NOT NULL)`, u.TenantID).Scan(&hasSubscription, &paid)
+		if err != nil {
+			s.internal(w, r, "read the subscriptions", err)
+			return
+		}
+		if !hasSubscription && !paid {
+			params.OneTimePrices = []string{items.setup.ID}
+			params.Metadata["setup_price"] = items.setupKey
+		}
+	}
+	digest, err := checkoutDigest(params)
+	if err != nil {
+		s.internal(w, r, "make the digest of the Checkout request", err)
+		return
+	}
+
+	// Step 4: the row of the tenant and its session at Stripe.
+	for range checkoutStatusRetries {
+		var (
+			attempt   int64
+			rowDigest string
+			sessionID *string
+			expiresAt *time.Time
+		)
+		err := conn.QueryRow(ctx, `SELECT attempt, request_digest, session_id, expires_at FROM billing_checkout_sessions WHERE tenant_id=$1`, u.TenantID).
+			Scan(&attempt, &rowDigest, &sessionID, &expiresAt)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			s.internal(w, r, "read the Checkout session of the tenant", err)
+			return
+		}
+		switch {
+		case err != nil:
+			// No row: step 5.
+		case sessionID != nil && *sessionID != "":
+			session, err := s.client.GetCheckoutSession(ctx, *sessionID)
+			if err != nil {
+				s.stripeFailed(w, r, "read the Checkout session", err)
+				return
+			}
+			switch session.Status {
+			case "open":
+				if rowDigest == digest {
+					writeURL(w, session.URL)
+					return
+				}
+				if _, err := s.client.ExpireCheckoutSession(ctx, session.ID); err != nil {
+					var se *stripe.Error
+					if errors.As(err, &se) && se.Status >= 400 && se.Status < 500 {
+						// Stripe refused: read the session again and apply the list to its new status.
+						continue
+					}
+					s.stripeFailed(w, r, "end the Checkout session", err)
+					return
+				}
+			case "complete":
+				var known bool
+				err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_subscriptions WHERE tenant_id=$1 AND id=$2)`, u.TenantID, session.Subscription).Scan(&known)
+				if err != nil {
+					s.internal(w, r, "read the subscriptions", err)
+					return
+				}
+				if !known {
+					problem(w, r, http.StatusConflict, "The payment of a Checkout session of the tenant is complete, and the subscription is not stored yet. Try: open the billing page.")
+					return
+				}
+			}
+		case expiresAt != nil && !s.now().After(*expiresAt):
+			// An attempt with no known answer (section 8.8).
+			retry := func() {
+				problem(w, r, http.StatusConflict, fmt.Sprintf("A Checkout request of the tenant has no known answer, and its session can still be open. Try: select the first price again, or wait until %s.", expiresAt.UTC().Format(time.RFC3339)))
+			}
+			if rowDigest != digest {
+				retry()
+				return
+			}
+			params.ExpiresAt = *expiresAt
+			session, err := s.client.CreateCheckoutSession(ctx, params, checkoutKey(u.TenantID, attempt))
+			if err != nil {
+				var se *stripe.Error
+				if errors.As(err, &se) && se.Status >= 400 && se.Status < 500 {
+					s.logger.WarnContext(ctx, "billing: Stripe refused the create request of a Checkout attempt with no known answer", "tenant_id", u.TenantID, "attempt", attempt, "error", err)
+					retry()
+					return
+				}
+				s.stripeFailed(w, r, "create the Checkout session", err)
+				return
+			}
+			if _, err := conn.Exec(ctx, `UPDATE billing_checkout_sessions SET session_id=$3, updated_at=now() WHERE tenant_id=$1 AND attempt=$2`, u.TenantID, attempt, session.ID); err != nil {
+				s.internal(w, r, "store the Checkout session", err)
+				return
+			}
+			continue
+		}
+		s.newCheckoutAttempt(w, r, conn, u.TenantID, params, digest)
+		return
+	}
+	s.internal(w, r, "settle the Checkout session", errors.New("the session of the tenant changed its status on each read"))
+}
+
+// newCheckoutAttempt is step 5 of ADR 0052 section 8.7. It commits the attempt
+// before the create request, so the key of the attempt is never lost.
+func (s *Service) newCheckoutAttempt(w http.ResponseWriter, r *http.Request, conn *pgxpool.Conn, tenantID int64, params stripe.CheckoutParams, digest string) {
+	ctx := r.Context()
+	expires := s.now().Add(checkoutTTL).Truncate(time.Second)
+	var attempt int64
+	err := conn.QueryRow(ctx, `INSERT INTO billing_checkout_sessions AS c (tenant_id, attempt, request_digest, session_id, expires_at, updated_at)
+VALUES ($1, 1, $2, NULL, $3, now())
+ON CONFLICT (tenant_id) DO UPDATE SET attempt = c.attempt + 1, request_digest = EXCLUDED.request_digest,
+  session_id = NULL, expires_at = EXCLUDED.expires_at, updated_at = now()
+RETURNING attempt`, tenantID, digest, expires).Scan(&attempt)
+	if err != nil {
+		s.internal(w, r, "store the Checkout attempt", err)
+		return
+	}
+	if err := s.checkoutStop("committed"); err != nil {
+		s.internal(w, r, "create the Checkout session", err)
+		return
+	}
+	params.ExpiresAt = expires
+	session, err := s.client.CreateCheckoutSession(ctx, params, checkoutKey(tenantID, attempt))
 	if err != nil {
 		s.stripeFailed(w, r, "create the Checkout session", err)
 		return
 	}
+	if err := s.checkoutStop("created"); err != nil {
+		s.internal(w, r, "store the Checkout session", err)
+		return
+	}
+	if _, err := conn.Exec(ctx, `UPDATE billing_checkout_sessions SET session_id=$3, updated_at=now() WHERE tenant_id=$1 AND attempt=$2`, tenantID, attempt, session.ID); err != nil {
+		s.internal(w, r, "store the Checkout session", err)
+		return
+	}
+	writeURL(w, session.URL)
+}
+
+// checkoutStop runs the test hook of a stage of step 5. It is nil outside tests.
+func (s *Service) checkoutStop(stage string) error {
+	if s.checkoutHook == nil {
+		return nil
+	}
+	return s.checkoutHook(stage)
+}
+
+// checkoutKey is the idempotency key of an attempt: checkout:<tenant id>:<attempt>.
+func checkoutKey(tenantID, attempt int64) string {
+	return "checkout:" + strconv.FormatInt(tenantID, 10) + ":" + strconv.FormatInt(attempt, 10)
+}
+
+// checkoutDigest is the SHA-256 of the form of a create request, with no end time.
+func checkoutDigest(p stripe.CheckoutParams) (string, error) {
+	p.ExpiresAt = time.Time{}
+	data, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// lockCheckout takes the session advisory lock of the Checkout sessions of the
+// tenant. It waits at most s.checkoutWait and returns false when the wait ends.
+// A session lock stays after the commit of the transaction that took it.
+func (s *Service) lockCheckout(ctx context.Context, conn *pgxpool.Conn, tenantID int64) (bool, error) {
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, strconv.FormatInt(max(s.checkoutWait.Milliseconds(), 1), 10)+"ms"); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_lock(hashtext('billing-checkout:tenant:' || $1::bigint))`, tenantID); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+// unlockCheckout releases the lock and the connection. When the unlock fails,
+// it closes the connection, so that no pooled connection keeps the lock.
+func (s *Service) unlockCheckout(ctx context.Context, conn *pgxpool.Conn, tenantID int64) {
+	ctx = context.WithoutCancel(ctx)
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtext('billing-checkout:tenant:' || $1::bigint))`, tenantID); err != nil {
+		s.logger.WarnContext(ctx, "billing: cannot release the Checkout lock, so the connection closes", "tenant_id", tenantID, "error", err)
+		_ = conn.Hijack().Close(ctx)
+		return
+	}
+	conn.Release()
+}
+
+func writeURL(w http.ResponseWriter, url string) {
 	_ = httpx.WriteJSON(w, http.StatusOK, struct {
 		URL string `json:"url"`
-	}{session.URL})
+	}{url})
 }
 
 func (s *Service) portal(w http.ResponseWriter, r *http.Request, u auth.User) {
@@ -445,7 +732,7 @@ func (s *Service) catalog(ctx context.Context) (map[string]stripe.Price, error) 
 	if s.catalogPrices != nil && s.now().Sub(s.catalogAt) < catalogTTL {
 		return s.catalogPrices, nil
 	}
-	prices, err := s.listPrices(ctx, s.cfg.lookupKeys())
+	prices, err := s.listPrices(ctx, s.cfg.catalogKeys())
 	if err != nil {
 		if s.catalogPrices != nil {
 			s.logger.WarnContext(ctx, "billing: cannot refresh the Stripe prices, so the plans route uses the old prices", "error", err)

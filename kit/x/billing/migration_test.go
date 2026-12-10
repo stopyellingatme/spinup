@@ -78,6 +78,8 @@ func TestMigrationBillingTenant(t *testing.T) {
 			// Each KitDown below runs the Down part of 00017, so the kit stops before
 			// kit migration 00018 of the auth pack.
 			delete(kit, "00018_invitations.sql")
+			// The same holds for the kit migration 00023 of the billing pack (ADR 0052 section 10.1).
+			delete(kit, "00023_billing_usage.sql")
 			if _, ok := kit["00017_billing_tenant.sql"]; !ok {
 				t.Fatal("the billing pack has no kit migration 00017_billing_tenant.sql")
 			}
@@ -251,5 +253,58 @@ func TestMigrationBillingTenant(t *testing.T) {
 				t.Fatalf("up again: %v", err)
 			}
 		})
+	}
+}
+
+// usageTables are the four tables of the kit migration 00023 (ADR 0052 section 10.1).
+var usageTables = []string{"billing_usage_keys", "billing_usage_totals", "billing_hook_events", "billing_checkout_sessions"}
+
+// TestMigrationBillingUsage checks the kit migration 00023: no table has a
+// trigger, a write adds no audit event, and a delete of a tenant deletes its rows
+// (ADR 0052 section 10.1, finding 4 of the review).
+func TestMigrationBillingUsage(t *testing.T) {
+	pool := billingDB(t, true)
+	if _, ok := packsql.Kit(t, "billing")["00023_billing_usage.sql"]; !ok {
+		t.Fatal("the billing pack has no kit migration 00023_billing_usage.sql")
+	}
+	for _, table := range usageTables {
+		if n := mInt(t, pool, `SELECT count(*) FROM pg_trigger WHERE tgrelid = to_regclass($1) AND NOT tgisinternal`, table); n != 0 {
+			t.Errorf("%s has %d triggers, want 0", table, n)
+		}
+	}
+	// The audit module is in the database: the tables of ADR 0032 have their triggers.
+	if mTrigger(t, pool, "billing_customers", "billing_customers_audit") == "" {
+		t.Fatal("the audit trigger of billing_customers is missing, so the database has no audit module")
+	}
+	tenants := [2]int64{}
+	for i, name := range []string{"Tenant A", "Tenant B"} {
+		tenants[i] = mInt(t, pool, `INSERT INTO tenants (name) VALUES ($1) RETURNING id`, name)
+	}
+	before := mInt(t, pool, `SELECT count(*) FROM audit_events`)
+	for _, tenant := range tenants {
+		mExec(t, pool, `INSERT INTO billing_usage_keys (tenant_id, meter, key, quantity, billable, used_at) VALUES ($1, 'report_pages', 'work:1', 3, true, now())`, tenant)
+		mExec(t, pool, `INSERT INTO billing_usage_totals (tenant_id, meter, total) VALUES ($1, 'report_pages', 3)`, tenant)
+		mExec(t, pool, `INSERT INTO billing_hook_events (event_id, type, tenant_id, created_at, api_version, object) VALUES ('evt_' || $1::bigint, 'invoice.paid', $1::bigint, now(), '2026-10-28.endive', '{}')`, tenant)
+		mExec(t, pool, `INSERT INTO billing_checkout_sessions (tenant_id, attempt, request_digest, session_id, expires_at) VALUES ($1, 1, 'digest', 'cs_test_1', now())`, tenant)
+	}
+	mExec(t, pool, `UPDATE billing_usage_totals SET pending = 3, reported = 3`)
+	mExec(t, pool, `UPDATE billing_checkout_sessions SET setup_paid_at = now(), setup_paid_session = 'cs_test_1'`)
+	mExec(t, pool, `UPDATE billing_hook_events SET object = NULL, delivered_at = now()`)
+	mExec(t, pool, `DELETE FROM billing_usage_keys WHERE tenant_id = $1`, tenants[1])
+	if after := mInt(t, pool, `SELECT count(*) FROM audit_events`); after != before {
+		t.Errorf("the writes added %d audit events, want 0", after-before)
+	}
+	mExec(t, pool, `DELETE FROM tenants WHERE id = $1`, tenants[0])
+	for _, table := range usageTables {
+		if n := mInt(t, pool, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1`, tenants[0]); n != 0 {
+			t.Errorf("%s keeps %d rows of a deleted tenant", table, n)
+		}
+	}
+	if n := mInt(t, pool, `SELECT count(*) FROM billing_checkout_sessions WHERE tenant_id = $1`, tenants[1]); n != 1 {
+		t.Errorf("the delete of one tenant removed the row of the other tenant")
+	}
+	// The table of the sessions has no column for a URL (section 8.6).
+	if n := mInt(t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'billing_checkout_sessions' AND column_name LIKE '%url%'`); n != 0 {
+		t.Error("billing_checkout_sessions has a URL column")
 	}
 }

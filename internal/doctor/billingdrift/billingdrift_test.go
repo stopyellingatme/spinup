@@ -108,3 +108,63 @@ role = "team"
 		t.Fatalf("result = %+v", got)
 	}
 }
+
+// TestDriftSetupPriceAndMeters checks that a changed setup_price or meters list
+// with no new render fails the check (ADR 0052 section 7.3).
+func TestDriftSetupPriceAndMeters(t *testing.T) {
+	root := t.TempDir()
+	c := &doctor.Context{Root: root}
+	lock := manifest.New()
+	lock.Packs = []string{"billing"}
+	if err := lock.Save(filepath.Join(root, project.LockFile)); err != nil {
+		t.Fatal(err)
+	}
+	const base = "[billing]\nmeters = [\"report_pages\"]\n[[billing.plans]]\nname = \"free\"\n[[billing.plans]]\nname = \"pro\"\nprices = [\"pro_monthly\"]\nsetup_price = \"pro_setup\"\n"
+	write := func(doc string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, project.ConfigFile), []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	render := func() {
+		t.Helper()
+		config, err := project.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := config.BillingConfig()
+		for _, f := range []struct {
+			path string
+			data []byte
+		}{{project.BillingFilePath, project.RenderBillingFile(d)}, {project.BillingTSFilePath, project.RenderBillingTSFile(d)}} {
+			p := filepath.Join(root, f.path)
+			if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, f.data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, changed := range map[string]string{
+		"setup_price": strings.Replace(base, `setup_price = "pro_setup"`, `setup_price = "pro_onboarding"`, 1),
+		"meters":      strings.Replace(base, `meters = ["report_pages"]`, `meters = ["report_pages", "exports"]`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			write(base)
+			render()
+			if got := runCheck(context.Background(), c); got.Status != doctor.OK {
+				t.Fatalf("after the render: %+v", got)
+			}
+			write(changed)
+			got := runCheck(context.Background(), c)
+			if got.Status != doctor.Warn || got.Try != "run spinup g billing" || !strings.Contains(got.Message, project.BillingFilePath) {
+				t.Fatalf("a changed %s with no new render: %+v", name, got)
+			}
+			render()
+			if got := runCheck(context.Background(), c); got.Status != doctor.OK {
+				t.Fatalf("after a new render: %+v", got)
+			}
+		})
+	}
+}

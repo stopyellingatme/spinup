@@ -115,11 +115,16 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 		line(true, "Stripe key")
 	}
 	keys := s.cfg.lookupKeys()
-	if len(keys) > 0 {
-		prices, err := s.listPrices(ctx, keys)
+	// The plan prices and the setup prices come from one price list.
+	var prices []stripe.Price
+	pricesRead := false
+	if all := s.cfg.catalogKeys(); len(all) > 0 {
+		var err error
+		prices, err = s.listPrices(ctx, all)
 		if err != nil {
 			line(false, "prices: %s", firstLine(err))
 		} else {
+			pricesRead = true
 			for _, key := range keys {
 				i := slices.IndexFunc(prices, func(p stripe.Price) bool { return p.LookupKey == key })
 				switch {
@@ -166,6 +171,7 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 					_, _ = fmt.Fprintf(out, "warn  plan %s: has a metered price but no meter, so no usage is reported\n", p.Name)
 				}
 			}
+			s.checkSetupPrices(prices, line)
 		}
 	}
 	var meters []string
@@ -174,6 +180,7 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 			meters = append(meters, p.Meter)
 		}
 	}
+	meters = append(meters, s.cfg.Meters...)
 	if len(meters) > 0 {
 		list, err := s.client.ListMeters(ctx)
 		if err != nil {
@@ -188,6 +195,10 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 					line(false, "meter %s: the meter is %s, not active", name, list[i].Status)
 				default:
 					line(true, "meter %s (%s)", name, list[i].ID)
+					// A meter of the app with no metered price bills nothing (ADR 0052 section 7.5).
+					if pricesRead && slices.Contains(s.cfg.Meters, name) && !s.meterHasPrice(prices, list[i].ID) {
+						_, _ = fmt.Fprintf(out, "warn  meter %s: no plan has a metered price on this meter, so Stripe counts the usage and bills nothing\n", name)
+					}
 				}
 			}
 		}
@@ -201,6 +212,58 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 		return fmt.Errorf("billing check: %d checks failed.\nTry: fix the failed items in the Stripe Dashboard or the secrets, then run billing check again", failed)
 	}
 	return nil
+}
+
+// checkSetupPrices prints one line for each plan with a setup price (ADR 0052
+// section 7.5). The price must be active and one-time, and it must have the
+// currency of each price of the plan.
+func (s *Service) checkSetupPrices(prices []stripe.Price, line func(bool, string, ...any)) {
+	byKey := func(key string) (stripe.Price, bool) {
+		i := slices.IndexFunc(prices, func(p stripe.Price) bool { return p.LookupKey == key })
+		if i < 0 {
+			return stripe.Price{}, false
+		}
+		return prices[i], true
+	}
+	for _, p := range s.cfg.Plans {
+		if p.SetupPrice == "" {
+			continue
+		}
+		label := fmt.Sprintf("setup price %s of plan %s", p.SetupPrice, p.Name)
+		setup, ok := byKey(p.SetupPrice)
+		switch {
+		case !ok || !setup.Active:
+			line(false, "%s: no active price has this lookup key", label)
+			continue
+		case setup.Type != "one_time" || setup.Recurring != nil:
+			kind := setup.Type
+			if kind == "" {
+				kind = "recurring"
+			}
+			line(false, "%s: the price has the type %s, and a setup price must be one_time", label, kind)
+			continue
+		}
+		other := ""
+		for _, key := range p.Prices {
+			if price, ok := byKey(key); ok && price.Currency != setup.Currency {
+				other = fmt.Sprintf("the currency %s is not the currency %s of the price %s", setup.Currency, price.Currency, key)
+				break
+			}
+		}
+		if other != "" {
+			line(false, "%s: %s", label, other)
+			continue
+		}
+		line(true, "%s (%s, one_time, %s)", label, setup.ID, setup.Currency)
+	}
+}
+
+// meterHasPrice reports whether a declared plan price is a metered price on the meter.
+func (s *Service) meterHasPrice(prices []stripe.Price, meterID string) bool {
+	declared := s.cfg.lookupKeys()
+	return slices.ContainsFunc(prices, func(p stripe.Price) bool {
+		return isMetered(p) && p.Recurring.Meter == meterID && slices.Contains(declared, p.LookupKey)
+	})
 }
 
 func usageType(t string) string {
