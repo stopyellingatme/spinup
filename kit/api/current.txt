@@ -129,10 +129,21 @@ kit/auth const RegistrationClosed RegistrationMode = "closed"
 kit/auth const RegistrationFirstUser RegistrationMode = "first-user"
 kit/auth const RegistrationOpen RegistrationMode = "open"
 kit/auth const ResetLifetime = time.Hour
+kit/auth field Entry.ExpiresAt time.Time
+kit/auth field Entry.ID int64
+kit/auth field Entry.OperatorID int64
+kit/auth field Entry.TenantID int64
+kit/auth field Entry.WriteUntil time.Time
 kit/auth field Event.Actor string
+kit/auth field Event.Cause string
+kit/auth field Event.EntryID int64
+kit/auth field Event.HTTPMethod string
 kit/auth field Event.Method string
 kit/auth field Event.Name string
+kit/auth field Event.Path string
 kit/auth field Event.Reason string
+kit/auth field Event.TenantID int64
+kit/auth field Event.Until time.Time
 kit/auth field Event.User User
 kit/auth field InvitationData.InviterEmail string
 kit/auth field InvitationData.Role string
@@ -161,15 +172,19 @@ kit/auth field User.ID int64
 kit/auth field User.Operator bool
 kit/auth field User.Role string
 kit/auth field User.TenantID int64
+kit/auth func ContextWithEntry(context.Context, Entry) context.Context
 kit/auth func DefaultRoles() Roles
+kit/auth func EntryFrom(context.Context) (Entry, bool)
 kit/auth func New(*pgxpool.Pool, ...Option) (*Auth, error)
 kit/auth func ParseRegistration(string) (RegistrationMode, error)
+kit/auth func RefuseInEntry(http.Handler) http.Handler
 kit/auth func Required(http.Handler) http.Handler
 kit/auth func TenantFrom(context.Context) (int64, bool)
 kit/auth func UserCommand(*Auth) func(ctx context.Context, args []string) error
 kit/auth func UserFrom(context.Context) (User, bool)
 kit/auth func WithActorContext(func(ctx context.Context, u User) context.Context) Option
 kit/auth func WithBearer(Bearer) Option
+kit/auth func WithEntry() Option
 kit/auth func WithEvents(EventSink) Option
 kit/auth func WithHashLimits(int, int, time.Duration) Option
 kit/auth func WithIdleTimeout(time.Duration) Option
@@ -194,6 +209,7 @@ kit/auth func WithTrustedProxies(...string) Option
 kit/auth func WithUser(context.Context, User) context.Context
 kit/auth imethod Bearer.AuthenticateBearer(context.Context, string) (context.Context, User, error)
 kit/auth imethod Execer.Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+kit/auth method Entry.Write(time.Time) bool
 kit/auth method Roles.AtMost(string, string) bool
 kit/auth method Roles.Rank(string) int
 kit/auth method Roles.Valid(string) bool
@@ -206,6 +222,7 @@ kit/auth ptrmethod Auth.CreateUser(context.Context, string, string, string) (Use
 kit/auth ptrmethod Auth.ListUsers(context.Context) ([]User, error)
 kit/auth ptrmethod Auth.Memberships(context.Context, int64) ([]Membership, error)
 kit/auth ptrmethod Auth.Middleware() httpx.Middleware
+kit/auth ptrmethod Auth.Recheck(context.Context, *http.Request) error
 kit/auth ptrmethod Auth.RemoveMember(context.Context, int64, string) error
 kit/auth ptrmethod Auth.RequireOperator(http.Handler) http.Handler
 kit/auth ptrmethod Auth.RequireRole(...string) func(http.Handler) http.Handler
@@ -219,6 +236,7 @@ kit/auth ptrmethod Auth.SetRole(context.Context, string, string) error
 kit/auth ptrmethod Auth.TeamRoutes(*http.ServeMux, ...TeamOption) error
 kit/auth type Auth struct
 kit/auth type Bearer interface
+kit/auth type Entry struct
 kit/auth type Event struct
 kit/auth type EventSink func(ctx context.Context, q Execer, e Event) error
 kit/auth type Execer interface
@@ -240,6 +258,7 @@ kit/auth var ErrLastAdmin error
 kit/auth var ErrManyMemberships error
 kit/auth var ErrNotMember error
 kit/auth var ErrPersonalMember error
+kit/auth var ErrSessionChanged = errors.New("auth: the session changed")
 kit/auth var ErrUnknownRole error
 kit/auth var ErrUserNotFound error
 kit/auth/authtest field Fixture.AdminA auth.User
@@ -249,6 +268,7 @@ kit/auth/authtest field Fixture.TenantA int64
 kit/auth/authtest field Fixture.TenantB int64
 kit/auth/authtest func AddMember(testing.TB, *pgxpool.Pool, int64, int64, string)
 kit/auth/authtest func As(http.Handler, int64) http.Handler
+kit/auth/authtest func AsEntry(testing.TB, *Fixture, auth.User, int64, bool) *http.Cookie
 kit/auth/authtest func AsMember(http.Handler, int64, int64, string) http.Handler
 kit/auth/authtest func AsOperator(http.Handler, int64, int64) http.Handler
 kit/auth/authtest func AsRole(http.Handler, int64, string) http.Handler
