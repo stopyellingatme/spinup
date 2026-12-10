@@ -69,6 +69,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantRoutes, err := teamRoutes(authn)
+	if err != nil {
+		return err
+	}
 	var liveEnv struct {
 		MaxStreams        int `env:"LIVE_MAX_STREAMS" default:"2000"`
 		MaxStreamsPerUser int `env:"LIVE_MAX_STREAMS_PER_USER" default:"8"`
@@ -96,6 +100,7 @@ func run() (err error) {
 		app.WithMiddleware(authn.Middleware()),
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
+		app.WithRoutes(tenantRoutes),
 		app.WithRequestTimeoutExempt(kitlive.IsStream),
 		app.WithRoutes(applive.Routes(liveHub, applive.Deps{DB: pool})),
 		app.WithCommand("live", liveHub.Command()),

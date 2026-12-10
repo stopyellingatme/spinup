@@ -71,6 +71,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantRoutes, err := teamRoutes(authn)
+	if err != nil {
+		return err
+	}
 	a := app.New(
 		app.WithName("todo"),
 		app.WithVersion(version),
@@ -81,6 +85,7 @@ func run() (err error) {
 		app.WithMiddleware(authn.Middleware()),
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
+		app.WithRoutes(tenantRoutes),
 		app.WithCommand("audit", audit.Command(pool)),
 		app.WithReadiness("db", pool.Ping),
 		app.WithCommand("migrate", db.MigrateCommand(migrations.FS, db.WithDatabaseURL(cfg.DatabaseURL), db.WithKitMigrations(kitmigrations.FS))),

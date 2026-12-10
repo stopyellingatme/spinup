@@ -71,6 +71,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantRoutes, err := teamRoutes(authn)
+	if err != nil {
+		return err
+	}
 	var flagsEnv struct {
 		Refresh time.Duration `env:"FLAGS_REFRESH" default:"10s"`
 	}
@@ -96,6 +100,7 @@ func run() (err error) {
 		app.WithMiddleware(flagsProvider.Middleware()),
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
+		app.WithRoutes(tenantRoutes),
 		app.WithRoutes(flagStore.Routes(authn)),
 		app.WithCommand("flags", flagStore.Command()),
 		app.WithReadiness("flags", flagStore.Ready),

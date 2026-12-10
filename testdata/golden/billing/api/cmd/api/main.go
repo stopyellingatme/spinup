@@ -72,6 +72,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantRoutes, err := teamRoutes(authn)
+	if err != nil {
+		return err
+	}
 	// Without STRIPE_SECRET_KEY the app still starts (and migrates). Then the
 	// billing routes that need Stripe answer 503 (ADR 0032).
 	var billingEnv struct {
@@ -118,6 +122,7 @@ func run() (err error) {
 		app.WithMiddleware(authn.Middleware()),
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
+		app.WithRoutes(tenantRoutes),
 		app.WithRoutes(billingSvc.Routes(authn)),
 		app.WithCommand("billing", billingSvc.Command()),
 		app.WithReadiness("db", pool.Ping),

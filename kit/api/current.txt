@@ -118,6 +118,7 @@ kit/auth const EventSignIn = "sign_in"
 kit/auth const EventSignOut = "sign_out"
 kit/auth const EventTenantSwitch = "tenant_switched"
 kit/auth const EventUserCreate = "user_create"
+kit/auth const InvitationLifetime = 7 * 24 * time.Hour
 kit/auth const MaxPasswordLength = 512
 kit/auth const MinPasswordLength = 12
 kit/auth const RegistrationClosed RegistrationMode = "closed"
@@ -129,6 +130,10 @@ kit/auth field Event.Method string
 kit/auth field Event.Name string
 kit/auth field Event.Reason string
 kit/auth field Event.User User
+kit/auth field InvitationData.InviterEmail string
+kit/auth field InvitationData.Role string
+kit/auth field InvitationData.TenantName string
+kit/auth field InvitationData.URL string
 kit/auth field Limit.Burst int
 kit/auth field Limit.Every time.Duration
 kit/auth field Limit.Off bool
@@ -164,6 +169,8 @@ kit/auth func WithBearer(Bearer) Option
 kit/auth func WithEvents(EventSink) Option
 kit/auth func WithHashLimits(int, int, time.Duration) Option
 kit/auth func WithIdleTimeout(time.Duration) Option
+kit/auth func WithInviteTemplates(fs.FS) TeamOption
+kit/auth func WithInviteURL(string) TeamOption
 kit/auth func WithLifetime(time.Duration) Option
 kit/auth func WithLockout(int, time.Duration) Option
 kit/auth func WithLogger(*slog.Logger) Option
@@ -176,6 +183,8 @@ kit/auth func WithResetTemplates(fs.FS) ResetOption
 kit/auth func WithResetURL(string) ResetOption
 kit/auth func WithRoles(Roles) Option
 kit/auth func WithSecureCookie(bool) Option
+kit/auth func WithTeamFrom(string) TeamOption
+kit/auth func WithTeamMailer(mail.Mailer) TeamOption
 kit/auth func WithTrustedOrigins(...string) Option
 kit/auth func WithTrustedProxies(...string) Option
 kit/auth func WithUser(context.Context, User) context.Context
@@ -203,11 +212,13 @@ kit/auth ptrmethod Auth.Routes(*http.ServeMux)
 kit/auth ptrmethod Auth.SetMemberRole(context.Context, int64, string, string) error
 kit/auth ptrmethod Auth.SetOperator(context.Context, string, bool) error
 kit/auth ptrmethod Auth.SetRole(context.Context, string, string) error
+kit/auth ptrmethod Auth.TeamRoutes(*http.ServeMux, ...TeamOption) error
 kit/auth type Auth struct
 kit/auth type Bearer interface
 kit/auth type Event struct
 kit/auth type EventSink func(ctx context.Context, q Execer, e Event) error
 kit/auth type Execer interface
+kit/auth type InvitationData struct
 kit/auth type Limit struct
 kit/auth type Membership struct
 kit/auth type Option func(*options)
@@ -216,6 +227,7 @@ kit/auth type RegistrationMode string
 kit/auth type ResetData struct
 kit/auth type ResetOption func(*resetOptions)
 kit/auth type Roles struct
+kit/auth type TeamOption func(*teamOptions)
 kit/auth type Tenant struct
 kit/auth type User struct
 kit/auth var ErrAlreadyMember error
