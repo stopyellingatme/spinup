@@ -37,12 +37,13 @@ const (
 
 // The end reasons of the metric live.stream.duration.
 const (
-	endAge    = "age"
-	endDrain  = "drain"
-	endClient = "client"
-	endSync   = "sync"
-	endWrite  = "write"
-	endError  = "error"
+	endSession = "session"
+	endAge     = "age"
+	endDrain   = "drain"
+	endClient  = "client"
+	endSync    = "sync"
+	endWrite   = "write"
+	endError   = "error"
 )
 
 // The reasons of the sync event (ADR 0033 section 7.7).
@@ -59,8 +60,9 @@ const streamBatch = 64
 
 // The bye frames are the same for each stream, so the hub encodes them once.
 var (
-	byeAgeFrame   = byeFrame(endAge)
-	byeDrainFrame = byeFrame(endDrain)
+	byeSessionFrame = byeFrame(endSession)
+	byeAgeFrame     = byeFrame(endAge)
+	byeDrainFrame   = byeFrame(endDrain)
 )
 
 // Stream returns the handler of the stream route of a feed (ADR 0033 section 7).
@@ -68,11 +70,9 @@ var (
 // end a sync or a bye event. Pass IsStream to app.WithRequestTimeoutExempt, so
 // the request deadline does not end the stream. A nil key panics.
 //
-// The handler calls key once, when the stream connects (ADR 0043 section 11.3).
-// So the kit checks the user and builds the key of the tenant at the connect.
-// It does not watch a role or a membership while the stream is open. A stream
-// lives at most WithMaxStreamAge, 15 minutes by default. A member that an
-// admin removes can read the live changes of the tenant for that time at most.
+// The handler calls key once, when the stream connects. WithStreamCheck adds
+// a periodic session check. An error ends the stream with the reason "session".
+// Without the option, a removed member can read until WithMaxStreamAge ends.
 func (h *Hub) Stream(key KeyFunc) http.Handler {
 	if key == nil {
 		panic("live: Stream requires a KeyFunc.\nTry: pass a function that authorizes the request and returns the key of its feed.")
@@ -285,6 +285,12 @@ func (h *Hub) runStream(w http.ResponseWriter, r *http.Request, f *feed, since C
 	defer heartbeat.Stop()
 	age := time.NewTimer(streamAge(h.opts.maxStreamAge))
 	defer age.Stop()
+	var checkTick <-chan time.Time
+	if h.opts.streamCheck != nil {
+		check := time.NewTicker(h.opts.streamCheckEvery)
+		defer check.Stop()
+		checkTick = check.C
+	}
 	done := r.Context().Done()
 	for {
 		select {
@@ -318,6 +324,11 @@ func (h *Hub) runStream(w http.ResponseWriter, r *http.Request, f *feed, since C
 		case <-heartbeat.C:
 			if err := out.send(pingFrame); err != nil {
 				return writeEnd(r)
+			}
+		case <-checkTick:
+			if err := h.opts.streamCheck(r.Context(), r); err != nil {
+				out.final(byeSessionFrame)
+				return endSession
 			}
 		case <-age.C:
 			out.final(byeAgeFrame)

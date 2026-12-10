@@ -74,7 +74,8 @@ func TestMigrationConnect(t *testing.T) {
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Skip("DATABASE_URL is empty")
 	}
-	kit := packsql.Kit(t, "auth", "connect")
+	// Stop at 00020 so KitDown tests its Down part.
+	kit := packsql.Before(packsql.Kit(t, "auth", "connect"), "00021")
 	pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(packsql.Before(kit, "00020")))
 	ctx := t.Context()
 	if n := countSQL(t, pool, `SELECT count(*) FROM pg_class WHERE relname IN ('connect_connections', 'connect_states')`); n != 0 {

@@ -53,9 +53,14 @@ func (s *Service) Routes(a *auth.Auth) func(*http.ServeMux) {
 				}
 				h(w, r, u)
 			})
+			var handler http.Handler = inner
+			if manage {
+				handler = auth.RefuseInEntry(handler)
+			}
+			handler = a.RequireUser(sessionOnly(handler))
 			m.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
-				a.RequireUser(sessionOnly(inner)).ServeHTTP(w, r)
+				handler.ServeHTTP(w, r)
 			}))
 		}
 		session("GET "+SessionPrefix, false, func(w http.ResponseWriter, r *http.Request, u auth.User) {

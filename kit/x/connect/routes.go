@@ -29,7 +29,7 @@ func (s *Service) Routes(a *auth.Auth) func(*http.ServeMux) {
 	}
 	guard := a.RequireRole(admin)
 	return func(m *http.ServeMux) {
-		route := func(pattern string, h http.HandlerFunc) {
+		route := func(pattern string, h http.HandlerFunc, refuseEntry bool) {
 			inner := guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if s.keys == nil {
 					problem(w, r, http.StatusServiceUnavailable, noKeyDetail)
@@ -42,6 +42,9 @@ func (s *Service) Routes(a *auth.Auth) func(*http.ServeMux) {
 				}
 				h(w, r.WithContext(withUserActor(r.Context(), u, httpx.RequestIDFrom(r.Context()))))
 			}))
+			if refuseEntry {
+				inner = auth.RefuseInEntry(inner)
+			}
 			m.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
 				if _, ok := apikeys.KeyFrom(r.Context()); ok {
@@ -51,13 +54,13 @@ func (s *Service) Routes(a *auth.Auth) func(*http.ServeMux) {
 				inner.ServeHTTP(w, r)
 			}))
 		}
-		route("GET "+SessionPrefix+"connections", s.listRoute)
-		route("POST "+SessionPrefix+"{provider}/start", s.startRoute)
-		route("DELETE "+SessionPrefix+"connections/{id}", s.deleteRoute)
-		m.HandleFunc("GET "+SessionPrefix+"{provider}/callback", func(w http.ResponseWriter, r *http.Request) {
+		route("GET "+SessionPrefix+"connections", s.listRoute, false)
+		route("POST "+SessionPrefix+"{provider}/start", s.startRoute, true)
+		route("DELETE "+SessionPrefix+"connections/{id}", s.deleteRoute, true)
+		m.Handle("GET "+SessionPrefix+"{provider}/callback", auth.RefuseInEntry(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			s.callbackRoute(w, r, admin)
-		})
+		})))
 	}
 }
 
