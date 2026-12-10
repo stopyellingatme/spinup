@@ -49,6 +49,7 @@ type App struct {
 	routePatterns   map[string]struct{}
 	requestTimeout  time.Duration
 	timeoutExempt   []func(*http.Request) bool
+	public          []*publicRoute
 }
 
 // New constructs an API with the default middleware and built-in routes.
@@ -100,6 +101,11 @@ func New(opts ...Option) *App {
 	for _, routes := range a.routes {
 		routes(mux)
 	}
+	for _, route := range a.public {
+		route.check()
+		mux.Handle(route.pattern, route.handler)
+		a.addRoute(route.pattern)
+	}
 	// Apply deadlines before devtools wraps the writer without deadline control.
 	middleware := []httpx.Middleware{httpx.RequestID(), httpx.Recover(a.logger), httpx.AccessLog(a.logger), httpx.SecurityHeaders(), httpx.DefaultCacheControl, a.requestDeadline()}
 	docsMounted := a.apiDocs && (a.config.Env == "dev" || a.config.APIDocs)
@@ -122,8 +128,35 @@ func New(opts ...Option) *App {
 		a.addRoute("/_dev/")
 		middleware = append(middleware, dev.Middleware(), a.recordRoute())
 	}
-	a.handler = a.telemetryHandler(httpx.Chain(mux, append(middleware, a.middleware...)...), mux)
+	inner := httpx.Chain(mux, a.middleware...)
+	if len(a.public) > 0 {
+		middleware = append(middleware, a.publicStep(mux))
+	}
+	a.handler = a.telemetryHandler(httpx.Chain(inner, middleware...), mux)
 	return a
+}
+
+// publicStep sends a request of a public route to the mux with a body limit.
+// The request skips the middleware of WithMiddleware. Each other request goes to next.
+func (a *App) publicStep(mux *http.ServeMux) httpx.Middleware {
+	limits := make(map[string]int64, len(a.public))
+	for _, route := range a.public {
+		limits[route.pattern] = route.maxBody
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, pattern := mux.Handler(r)
+			limit, ok := limits[pattern]
+			if !ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.Body != nil {
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
+			}
+			mux.ServeHTTP(w, r)
+		})
+	}
 }
 
 // Handler returns the complete HTTP handler, including the default middleware.
