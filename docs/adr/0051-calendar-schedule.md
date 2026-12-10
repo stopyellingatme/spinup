@@ -1,6 +1,7 @@
 # ADR 0051: A schedule by the calendar in the jobs package
 
 Status: proposed (lane ARCH4, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Revised: 2026-12-10, after the review REV-ADR4 (findings 6, 7, and 8: sections 4.2, 4.9, 4.10, 5.3, 5.4, 5.10, 6.3, and 7.5).
 Date: 2026-12-10
 Extends: ADR 0047 (tenant jobs and the fan-out, sections 1 to 3)
 Related: ADR 0028 (the kit migration space, section 1.4), ADR 0043 (tenancy)
@@ -29,7 +30,8 @@ The pinned River version is 0.49.0. Each River fact of this ADR was read in that
 1.2 An occurrence that no worker inserted at its time is inserted later, one time, when it is not older than `CatchUpLimit` (23 hours). An older occurrence is lost.
 Reason: the guard against a second insert is the unique key of the job row (section 4). River deletes a finished row after 24 hours. A catch-up over a longer time could insert an occurrence that ran before.
 
-1.3 After a stop of each worker, only the last occurrence runs. An hourly schedule that missed five hours runs one job, not five.
+1.3 After a stop of each worker, only the last due occurrence runs. An hourly schedule that missed five hours runs one job, not five.
+The occurrence that is still ahead is not a missed occurrence. It runs at its time.
 Reason: the owner asked for one run. A job that must cover the missed time reads its own data. The occurrence in its arguments tells it where it is.
 
 1.4 The promise is about the insert. The run of a job follows the rules of River: a job that fails is tried again, so the function of a job must be safe to run twice.
@@ -137,6 +139,7 @@ river.InsertOpts{
 ```
 
 4.2 How River uses them. River builds a key from the kind, the encoded arguments, and the scheduled time cut to the period, in UTC. It stores a hash of the key in the column `unique_key` of the job row. The partial unique index `river_job_unique_idx` covers each row whose state is in the list. A second insert with the same key finds the row. River then inserts nothing and marks the result as a skipped duplicate.
+River uses the full encoded arguments only when no field of the arguments type has the struct tag `river:"unique"`. With such a tag on a field at any depth, River uses only the tagged fields. Rule 4.9 closes that case.
 
 4.3 The period of one minute makes the occurrence a part of the key. So the arguments do not need a date, and the rule of ADR 0047 section 3.7 about fixed arguments is met by the period.
 Reason: an occurrence has no part below one minute (2.1), and two occurrences of one schedule are at least one hour apart.
@@ -153,6 +156,13 @@ Reason: two schedules with one kind and equal arguments would share keys, and on
 Reason: the catch-up is safe only while each finished row of an occurrence still exists. A job does not run before its occurrence, so its row exists until at least 24 hours after the occurrence. The limit of 23 hours is below that with one hour of margin. A new default of a later River version must not make that false in silence.
 
 4.8 A test compares the constants: `CatchUpLimit` plus one hour is not more than the smallest of the three retention times. A person who changes one of them sees the test fail.
+
+4.9 No selective key. `CalendarJob` and `CalendarTenants` panic at registration when the arguments type `T` has a field with the struct tag `river:"unique"`. The check reads the type with the package `reflect`. It follows each struct field, each embedded struct, each pointer, and the element type of each slice, array, and map, and it visits each type one time. The panic text names the kind and the field.
+Reason: with such a tag River builds the key from the tagged fields only (4.2). A tag that leaves out the tenant, or a field of the occurrence, gives two different jobs one key. The second job is then lost in silence. A panic at registration shows the defect at the first start, before a job is lost.
+The check is the code of the kit. It does not import the tag package of River, because `kit/go.mod` has that module only as an indirect requirement.
+
+4.10 The key of a tenant job always holds the tenant. For each insert, the fan-out of section 5 encodes the arguments as River does, decodes the result into a new value of `T`, and compares `Tenant()` of that value with the tenant ID of the insert. When they are not equal, the fan-out job fails with an error that names the kind, and its transaction inserts nothing.
+Reason: with rule 4.9 the key holds the full encoded arguments. A type that keeps its tenant out of the encoded form, for example with the tag `json:"-"`, would still give two tenants one key. The check proves that the encoded form holds the tenant, and that the job worker reads the tenant that the fan-out meant. The cost is one encode and one decode for each insert.
 
 ### 5. The schedule of each tenant
 
@@ -181,17 +191,19 @@ Reason: a zone is a setting of the product. An app with one zone for each tenant
 5.2 The tick. The schedule is a River periodic job that fires at each quarter of an hour in UTC, with `RunOnStart: true` and the ID `calendar_tenants:<kind>`. It inserts one fan-out job of the kit kind `jobs_calendar_fanout` with the arguments `{"kind": "<kind of T>", "to": "<tick plus 15 minutes, RFC 3339, UTC>"}`. The tick is the last quarter at or before `now + 1 second`. The insert carries the options of section 4 with the tick as the occurrence.
 Reason: each zone offset in use is a multiple of 15 minutes, and the fan-out looks one tick ahead (5.3). So each tenant job is in the table before its time, and River runs it at its time.
 
-5.3 The fan-out job. Its worker opens a transaction and does these steps in it.
+5.3 The fan-out job. Its worker reads the clock of the worker (section 7) one time, as `now`. This is the time of the run. It is not the tick, and it is not `to`. The worker then opens a transaction and does these steps in it.
 
 1. It reads the lower limit (section 6): the `to` value of the newest completed fan-out job of the same kind `T`. With no such job, the lower limit is the zero time.
 2. It reads the source.
-3. For each tenant it loads the zone, takes `occurrence = cal.In(zone).Prev(to)`, and keeps the tenant when `occurrence` is after the lower limit and `now - occurrence` is not more than `CatchUpLimit`.
-4. It inserts one job for each kept tenant, with `args(tenantID, occurrence)` and the options of section 4.
-5. It marks the fan-out job as completed with `river.JobCompleteTx`, and commits.
+3. For each tenant it loads the zone and takes two values. `due = cal.In(zone).Prev(now)` is the last due occurrence. `ahead = cal.In(zone).Prev(to)` is the occurrence of the window.
+4. It keeps `due` when `due` is after the lower limit and `now - due` is not more than `CatchUpLimit`. It keeps `ahead` when `ahead` is after `now`.
+5. It inserts one job for each kept value, with `args(tenantID, occurrence)` and the options of section 4, after the check of 4.10.
+6. It marks the fan-out job as completed with `river.JobCompleteTx`, and commits.
 
 Reason for one transaction: ADR 0047 section 3.2. The tenant jobs and the completion exist together or not at all, so the lower limit of the next fan-out is always true.
+Reason for two values: one value cannot be the last due occurrence and the next occurrence. At 07:50 an hourly rule has the due occurrence 07:00 and the window occurrence 08:00. A fan-out that takes only `Prev(to)` inserts 08:00 and never inserts the missed 07:00. That breaks rule 1.2.
 
-5.4 A tenant gets at most one job from one fan-out job: its last occurrence in the window. This is rule 1.3 for a tenant.
+5.4 A tenant gets at most two jobs from one fan-out job: its last due occurrence, and its occurrence ahead. Each older occurrence is not inserted. This is rule 1.3 for a tenant.
 
 5.5 Two fan-out jobs can overlap, for example when one waits for a new try and the next tick runs. Both can name the same occurrence of a tenant. The key of section 4 lets one row exist. The fan-out counts only the jobs that it inserted.
 
@@ -205,6 +217,9 @@ Reason: one bad row must not stop each tenant. An empty name must not mean UTC i
 5.9 The cost. Each schedule writes 96 small job rows for each day, and River deletes each one after 24 hours. Each fan-out job reads the source one time.
 Reason for no smaller tick count: a schedule that fires only at the occurrences of each zone would need the zone list in the leader. The fixed tick keeps the leader free of database reads.
 
+5.10 An overdue fan-out job. A fan-out job is overdue when its `to` is not after `now`. This occurs when the leader inserted the ticks and no worker ran them for some time. An overdue fan-out job has no occurrence ahead, because `Prev(to)` is not after `now`. It inserts only `due`, and it reads `due` against the time of its run. So each fan-out job that waited in the queue names the same last due occurrence of a tenant, and the key of section 4 lets one row exist.
+Reason: fan-out jobs with different old `to` values that each take `Prev(to)` insert one job for each missed occurrence. The keys do not join them, because the occurrences are different. That breaks rule 1.3.
+
 ### 6. Where the last occurrence is stored
 
 6.1 The store is the job table of River. There is no other store.
@@ -217,7 +232,7 @@ Reason for no smaller tick count: a schedule that fires only at the occurrences 
 6.2 The fan-out reads the second answer with `JobListTx` of River in its transaction: the kind `jobs_calendar_fanout`, the state `completed`, a `Where` clause on the argument `kind`, the order by ID from high to low, and one row.
 Reason: this is the public read function of River. The kit reads no River table with its own SQL.
 
-6.3 Each completed row gives a correct lower limit, also when it is not the newest. A lower limit that is too old makes the window larger, and the keys of section 4 remove each repeat. So the read needs no lock.
+6.3 Each completed row gives a correct lower limit, also when it is not the newest. A completed fan-out job with the value `to` handled each occurrence that is not after `to`: it inserted the last due occurrence and the occurrence ahead, and rule 1.3 drops each older one. A lower limit that is too old makes the window larger, and the keys of section 4 remove each repeat. So the read needs no lock.
 
 6.4 When the row is gone, the worker was down for more than 24 hours. The lower limit is then the zero time, and the limit of 23 hours bounds the window.
 
@@ -261,6 +276,11 @@ Reason: River compares the scheduled time of a row with the clock of the databas
 - An occurrence that is 24 hours old is not inserted (1.2).
 - A job in the state `discarded` and a job in the state `cancelled` stop a second insert (4.4).
 - A tenant fan-out with the fixture `TwoTenants` of ADR 0043 and two zones: each tenant gets a job with its own occurrence, and a second fan-out job with the same `to` inserts none.
+- A restart in the last quarter of an hour: an `Hourly(0)` tenant schedule, the newest completed fan-out job has the `to` value 06:45, and the clock is 07:50. The tenant gets the job of 07:00 and the job of 08:00, and no other job (5.3).
+- Several fan-out jobs in the queue: fan-out jobs with the `to` values 05:15 to 07:45 run with the clock at 07:50. Each tenant gets one job, the job of 07:00 (5.10).
+- A tenant that the source returns for the first time after its occurrence gets no late job, because the lower limit is after that occurrence (5.3).
+- An arguments type with the tag `river:"unique"` on a field, and one with the tag on a field of an embedded struct: `CalendarJob` and `CalendarTenants` panic, and the text names the kind and the field (4.9).
+- An arguments type whose encoded form holds no tenant: the fan-out job fails, no tenant job exists, and the error names the kind (4.10).
 - A fan-out job that fails, then the next tick: the tenant of the failed window gets its job (6.5).
 - A test hook makes the fan-out worker return an error after its commit: the fan-out job is `completed` and each tenant has one job (ADR 0047 section 4.2).
 - A tenant with a bad zone name is skipped, the other tenant gets its job, and the log holds no zone text (5.6).
@@ -300,6 +320,8 @@ Reason: River compares the scheduled time of a row with the clock of the databas
 | The leader calls each `RunOnStart` constructor at its start, and it keeps no state between starts | River, the file `periodic_job_enqueuer.go` of the maintenance package |
 | River sets the scheduled time only when the options hold none | the same file |
 | The key holds the kind, the arguments, and the scheduled time cut to the period in UTC | River, the file `db_unique.go` of the package `dbunique` |
+| With a field tag `river:"unique"`, the key holds only the tagged fields, and the walk follows fields at each depth | the same file (`buildUniqueKeyString`), and the file `struct_tag.go` of the package `structtag` of the River shared module |
+| The River shared module is an indirect requirement of the kit | `kit/go.mod` |
 | The default state list does not hold `cancelled` and `discarded`, and a custom list must hold the four required states | River `insert_opts.go` |
 | The retention defaults are 24 hours, 24 hours, and 7 days | River `client.go` (`CompletedJobRetentionPeriod` and the two others) |
 | `JobListTx` filters by kind, state, and a `Where` clause, and orders by ID | River `client.go`, `job_list_params.go` |

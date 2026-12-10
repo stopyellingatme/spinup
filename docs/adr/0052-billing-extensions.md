@@ -1,6 +1,7 @@
 # ADR 0052: Billing extensions: a better fake, a one-time item, usage of the app, and hooks
 
 Status: proposed (lane ARCH4, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Revised: 2026-12-10, after the review REV-ADR4 (finding 1: sections 1.5, 3.5 to 3.7, and 8. Finding 4: section 10.1. Finding 5: sections 12 and 13. Finding 9: section 11.4. Finding 10: sections 10.2 and 11.6).
 Date: 2026-12-10
 Extends: ADR 0032 (billing), in the tenant form of ADR 0043 section 12
 Related: ADR 0046 section 6.4 and ADR 0049 section 13 (the provenance of a fake), ADR 0047 (tenant jobs), ADR 0051 (the schedule by the calendar)
@@ -93,7 +94,12 @@ func (e Event) Invoice() (Invoice, error)
 1.4 `Event.Invoice` returns an error when the object is not an invoice, and when `api_version` of the event is not `stripe.APIVersion`. The second error names both versions and ends with `Try: set the API version of the webhook endpoint at the vendor to the version of the kit.` No error holds text of the object.
 Reason: the places of 1.3 changed between API versions of the vendor. A parser that reads the wrong place would return an invoice with no subscription and no error.
 
-1.5 The client gets one change: `CheckoutParams.OneTimePrices []string`. Each entry is the ID of a one-time price. The request sends each one as a line item with the quantity 1.
+1.5 The client gets these changes. Section 8 uses each one.
+
+- `CheckoutParams.OneTimePrices []string`. Each entry is the ID of a one-time price. The request sends each one as a line item with the quantity 1.
+- `CheckoutParams.ExpiresAt time.Time`. A value that is not zero goes into the request as `expires_at`, in seconds of Unix time.
+- `CheckoutSession.ExpiresAt int64`, with the JSON name `expires_at`, in seconds of Unix time.
+- `func (c *Client) ExpireCheckoutSession(ctx context.Context, id string) (*CheckoutSession, error)`. It sends `POST /v1/checkout/sessions/{id}/expire` and returns the session of the answer.
 
 ### 2. Tiers in the fake
 
@@ -115,6 +121,13 @@ Reason for no volume mode: the first user needs included units, which the gradua
 3.3 With trial days, the first invoice holds only the one-time lines. With no one-time item its total is zero, and the fake still sends `invoice.paid`.
 
 3.4 A one-time item is on no later invoice.
+
+3.5 The end time of a session. The fake accepts `expires_at` in the create request. It refuses a value that is less than 30 minutes or more than 24 hours after its clock. With no value, the session ends 24 hours after the clock. A session whose end time passed has the status `expired` and an empty `url` in each read.
+
+3.6 The fake gets the route `POST /v1/checkout/sessions/{id}/expire`. A session with the status `open` gets the status `expired`, and the answer is the session. A session with another status gives an error. The fake sends no event for it.
+Reason for no event: no code of the kit reads the event of an expired session.
+
+3.7 `CompleteCheckout` returns an error for a session that is not `open`. The session object of each event holds the metadata of the create request.
 
 ### 4. The clock and the period change
 
@@ -165,8 +178,8 @@ Reason: at the vendor, both are settings of the account. The kit reads neither. 
 
 ### 6. The provenance of the new behaviors
 
-6.1 The fake gets `var Provenance []devfakes.Fact` with the entries of 6.3. The test `TestProvenance` calls `devfakes.CheckFacts` with the list and with no route.
-Reason for no route: this step adds no route. Each new behavior is on a route of ADR 0032 or is a method of the fake.
+6.1 The fake gets `var Provenance []devfakes.Fact` with the entries of 6.3. The test `TestProvenance` calls `devfakes.CheckFacts` with the list and with the one new route of 3.6.
+Reason for one route: each other new behavior is on a route of ADR 0032 or is a method of the fake.
 
 6.2 The routes of ADR 0032 get no entries in this step. Reason: that is a review of the full fake against the pages, and it is not a need of the first user. The notes of the lane name it as open work.
 
@@ -196,6 +209,11 @@ Reason for no route: this step adds no route. Each new behavior is on a route of
 | S20 | The period moves ahead also when the payment fails. | none | assumed. Reason: the pages do not state it in one sentence. The status `past_due` of a running subscription implies it. |
 | S21 | A meter event is refused when its timestamp is more than 35 days in the past or more than 5 minutes ahead of the clock of the fake. | `api/billing/meter-event/create` | verified. The status and the error code of the refusal are a guess. |
 | S22 | `Advance`, `Invoices`, and `FailPayments` are methods of the fake. | none | control. Reason: a test needs a clock, the result, and a failure. They are no HTTP routes. |
+| S23 | `expires_at` of a Checkout session is from 30 minutes to 24 hours after the creation, and the default is 24 hours. | `api/checkout/sessions/create` | verified. The status and the error code of the refusal are a guess. |
+| S24 | `POST /v1/checkout/sessions/{id}/expire` ends a session with the status `open` and returns it with the status `expired`. Each other status gives an error. | `api/checkout/sessions/expire` | verified. The status and the error code of the error are a guess. |
+| S25 | A person cannot complete a session that is expired. | `api/checkout/sessions/expire` | verified for a session that is expired before the person pays. What the vendor does with a payment that is in work at the instant of the expire request is not verified (8.9). |
+| S26 | A session that is not `open` has an empty `url`. | `api/checkout/sessions/expire` | partly: the example answer of the page shows `"url": null` for an expired session. No sentence states it for a complete session. |
+| S27 | The session object of an event holds the metadata of the create request. | `api/checkout/sessions/create` | partly: the page states that the metadata is on the object. That each event carries it is a guess. |
 
 6.4 Not verified, and so open in the design:
 
@@ -240,16 +258,76 @@ Reason for the last rule: the `meter` of a plan counts API key calls. Two writer
 
 ### 8. The Checkout rule
 
-8.1 The route `POST /api/me/billing/checkout` adds the one-time item of the plan when the table `billing_subscriptions` holds no row of the tenant, in each status. If the table holds a row, the session has no one-time item.
-Reason: a tenant that comes back after a cancel is not a new tenant. The rule needs no new column, and a Checkout that a person left gives no row.
+8.1 The route `POST /api/me/billing/checkout` adds the one-time item of the plan when two conditions hold. The table `billing_subscriptions` holds no row of the tenant, in each status. The column `setup_paid_at` of the tenant in the table of 8.6 is empty. In each other case the session has no one-time item.
+Reason: a tenant that comes back after a cancel is not a new tenant, and a Checkout that a person left gives no row. The second condition closes the time between a complete Checkout and the sync that writes the subscription row.
+A session with the item holds the metadata key `setup_price` with the lookup key of the price. Rule 8.10 reads it.
 
 8.2 The item is on the first invoice only. That is a rule of the vendor (entry S7), not of the kit.
 
 8.3 Before the request, the route reads the price with the price list of ADR 0032. A price that is not active, not `one_time`, or in another currency than the chosen price gives 503 with a `Try:` line, and the route sends no session. This is the pattern of ADR 0032 section 21.8.
 
-8.4 Two Checkout sessions of one new tenant that are open at one time both hold the item. The guard of ADR 0032 against a second live subscription stops the second one after the first is complete. The kit adds no lock for the short time before that.
+8.4 One open session for each tenant. A tenant has at most one open Checkout session at one time. The route stores the session in the table of 8.6. It gives the same session to a second request for the same items. It ends the old session at the vendor before it makes a session for other items. Rules 8.6 to 8.10 hold the steps.
+Reason: the guard of ADR 0032 against a second live subscription runs before the route makes a session. It cannot stop a payment through a session that exists. Two open sessions of one new tenant would each hold the one-time item, and a person could pay both.
+This changes ADR 0032 section 10.1 for the tenant form of ADR 0043 section 12. The route of that ADR gave the create request no stated idempotency key, so each request made a new session.
 
 8.5 The pricing page does not show the one-time item. Reason: the Checkout page of the vendor shows each line before the payment. An app that wants the text on its own page writes it there.
+
+8.6 The table of the sessions. It is in the kit migration of 10.1.
+
+```sql
+CREATE TABLE billing_checkout_sessions (
+    tenant_id bigint PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+    attempt bigint NOT NULL DEFAULT 0,
+    request_digest text NOT NULL DEFAULT '',
+    session_id text,
+    expires_at timestamptz,
+    setup_paid_at timestamptz,
+    setup_paid_session text,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+```
+
+`attempt` counts the create requests of the tenant. `request_digest` is the SHA-256 of the form of the newest create request, with no `expires_at`. `session_id` is empty while the answer of the newest attempt is not known. `expires_at` is the end time that the newest attempt sent. The table holds no URL of a session.
+Reason for no URL: the URL lets each person who has it pay. The vendor returns it in each read of an open session.
+
+8.7 The steps of the route. The checks of ADR 0032 and of 8.3 come first, as before.
+
+1. The route takes a connection and gets the advisory lock of the session with the key `hashtext('billing-checkout:tenant:' || <tenant id>)`. It waits at most 10 seconds. With no lock it answers 409 with `Try: wait some seconds, then send the request again.` It holds the lock until it has an answer.
+2. It runs the guard of ADR 0032 against a live subscription again, now under the lock.
+3. It builds the form of the create request, with the item rule of 8.1, and the digest of the form.
+4. It reads the row of the tenant and the session of the row at the vendor, and it does the first case of this list that applies.
+   - The row has a `session_id`, and the vendor gives the status `open`, and the digest is equal: the answer is the URL of that session. The route makes no session.
+   - The row has a `session_id`, and the vendor gives the status `open`, and the digest is not equal: the route calls `ExpireCheckoutSession`. When the vendor refuses, the route reads the session again and applies this list to the new status. After the expire it goes to step 5.
+   - The row has a `session_id`, and the vendor gives the status `complete`, and `billing_subscriptions` holds no row with the subscription of the session: the payment is complete and its sync did not run yet. The answer is 409 with `Try: open the billing page.` The route makes no session.
+   - The row has no `session_id`, and its `expires_at` is not in the past: rule 8.8.
+   - Each other case (no row, a session that is expired, a complete session whose subscription the kit knows, an attempt whose end time passed): step 5.
+5. In one transaction it adds 1 to `attempt`, writes the digest, clears `session_id`, and writes `expires_at` as the clock plus 1 hour. After the commit it sends the create request with the idempotency key `checkout:<tenant id>:<attempt>` and that `expires_at`. Then it writes `session_id` and answers with the URL.
+
+Reason for the lock: two requests of one tenant must not read the row at one time. The lock has its own key, so the usage pass and the sync do not wait for a person. The wait of 10 seconds lets a second click get the session of the first click.
+Reason for the commit before the request: after a stop of the process, the row still names the attempt, so the key of the attempt is not lost.
+Reason for 1 hour: an open session that nobody uses must not stay open for a day. The vendor allows 30 minutes to 24 hours (entry S23).
+A failed request to the vendor gives 503 with a `Try:` line, as ADR 0032 has it.
+
+8.8 An attempt whose answer is not known. The process stopped, or the request failed, after the commit of step 5 and before the write of `session_id`. The vendor can hold an open session of that attempt.
+
+- A request with the same digest sends the create request again with the key and the `expires_at` of the attempt. The vendor returns the first answer for a known key. The route writes `session_id` and goes on with the list of step 4.
+- A request with another digest, and a request that the vendor refuses for the key, get 409. The `Try:` line tells the person to select the first price again, or to wait until the time in `expires_at`.
+- After `expires_at` passed, the session of the attempt cannot take a payment, and step 5 starts a new attempt.
+
+Reason: the route must not make a second session while a first one can be open. The wait is at most 1 hour, and it occurs only after a stop of the process in a window of some milliseconds.
+
+8.9 What the kit trusts. An expired session takes no payment (entry S25), and a key that the vendor knows returns the first answer (ADR 0032 section 5.1 has that rule in the fake). The time for which the vendor keeps a key was not read in this lane, so it is not verified. The attempt needs the key for 1 hour. What the vendor does with a payment that is in work at the instant of the expire request is not verified. Rule 8.10 covers that case.
+
+8.10 The second payment of the item. For an event `checkout.session.completed` whose session holds the metadata key `setup_price`, the webhook does one more step in its transaction (13.1).
+
+- When `setup_paid_at` of the tenant is empty, it writes `setup_paid_at` and `setup_paid_session`. It inserts the row when the tenant has none.
+- When `setup_paid_session` holds another session, the tenant paid the item two times. The webhook writes one error with the tenant ID, the two session IDs, and the event ID. When a handler of `OnSetupPaidTwice` is registered (section 12), it also stores a hook event of the kit type `billing.setup_paid_twice` with the ID `<event ID>:setup_paid_twice` and the session object. Section 13 delivers it.
+- A repeat of the event adds nothing, because the row of `billing_events` exists.
+
+The kit makes no refund.
+Reason: a refund is a decision about money, and the owner makes it. The error line and the hook tell the owner. The docs page tells the owner to refund the second payment in the dashboard of the vendor.
+The mark is set at the completion of the session, also when the payment of the session is not final yet.
+Reason: a mark that comes late can let a second session hold the item. A mark that comes early can only lose the item for a tenant whose payment fails later. The first harm is a second charge, so the early mark is the safe side.
 
 ### Part 3: Usage of the app
 
@@ -338,6 +416,7 @@ CREATE TABLE billing_hook_events (
     created_at timestamptz NOT NULL,
     received_at timestamptz NOT NULL DEFAULT now(),
     queued_at timestamptz NOT NULL DEFAULT now(),
+    api_version text NOT NULL,
     object jsonb,
     delivered_at timestamptz,
     failed_at timestamptz
@@ -345,9 +424,19 @@ CREATE TABLE billing_hook_events (
 CREATE INDEX billing_hook_events_open_idx ON billing_hook_events (received_at) WHERE delivered_at IS NULL AND failed_at IS NULL;
 ```
 
-The three tables follow the trigger rule and the column rule of ADR 0043 for a tenant table. The table of section 13 is in this file so that the step has one migration.
+The file also holds the table `billing_checkout_sessions` of 8.6. The four tables are in one file so that the step has one migration. The unit of part 2 writes the file, because the Checkout rule is the first user.
 
-10.2 One record is one transaction with two statements. The first inserts the key row with `ON CONFLICT DO NOTHING`. When it inserted a row, the second adds the quantity to `total` of the totals row when the tenant has a row in `billing_customers`, and to `unbilled` when it has none. When it inserted no row, the function reads the row that exists and applies 9.3.
+Each of the four tables has the column `tenant_id` with a foreign key to `tenants` and `ON DELETE CASCADE`. The file carries the lint marker and the audit actor line of ADR 0043 section 3.7.
+
+None of the four tables gets an audit trigger, and none gets a truncate trigger. This is an exception to the practice of ADR 0043 section 3.4, in which each new kit table of that ADR gets the row trigger and the truncate trigger. It is the practice of ADR 0050 section 8.9. The reasons:
+
+- `billing_hook_events.object` can hold the name and the email address of the payer (13.7). A row trigger copies each row into `audit_events`, and that table refuses each change. The copy would stay after the delivery clears `object`, so the data of the payer would pass the limit of 9 days.
+- `billing_usage_keys.key` is data of the app and can name a person or a piece of work (9.4). A copy would stay after the delete of 10.4.
+- `billing_usage_totals` and `billing_checkout_sessions` hold counters and IDs of the vendor that change at each use. The tables `billing_events` and `billing_usage_reports` of ADR 0032 have no trigger for the same reason.
+
+A test of the migration reads `pg_trigger` and proves that none of the four tables has a trigger. A second test writes one row into each table in a database with the `audit` module and proves that `audit_events` gets no row.
+
+10.2 One record is one transaction with two statements. The first inserts the key row with `ON CONFLICT DO NOTHING`. When it inserted a row, the second adds the quantity to `total` of the totals row when the tenant is billable (11.6), and to `unbilled` when it is not. The transaction reads `billing_subscriptions` for that. When it inserted no row, the function reads the row that exists and applies 9.3.
 
 10.3 `total` counts only billable use. `unbilled` counts the rest and is never sent. Both numbers only go up.
 
@@ -365,7 +454,7 @@ This section adds to ADR 0032 section 13. Statement 13.1 of that ADR is replaced
 
 11.1 For each tenant, the pass first does the API key part of ADR 0032 with no change. Then it does the meters of the app. Both parts run under the advisory lock of the tenant of ADR 0032 section 13.4. A pass with no `WithAPIKeys` skips the first part and does the second.
 
-11.2 The checkpoint for one tenant and one meter, for a tenant with a customer.
+11.2 The checkpoint for one tenant and one meter. A totals row with `total` above zero belongs to a tenant with a customer, because a subscription row needs a customer row.
 
 1. When `pending > reported` and `pending_at` is not older than 23 hours, the pass sends the event of that target again (step 3) and commits `reported = pending`.
 2. When `total > reported`, the pass commits `pending = total` and `pending_at = now`.
@@ -377,16 +466,19 @@ When the pass stops between step 3 and step 4, the next pass sends the same even
 11.3 A pending target that is older than 23 hours is not sent again. The pass adds `pending - reported` to `unconfirmed`, commits `reported = pending`, and writes one error with the tenant ID, the meter, and the number.
 Reason: the vendor promises to drop a repeat for 24 hours only. A later repeat can bill the use two times. The kit cannot know if the first send arrived, and an amount that is perhaps not billed is the smaller harm. The row does not stay open, and `unconfirmed` shows an operator what to compare with the vendor.
 
-11.4 The identifier is `usage:<tenant id>:<target>:<first 8 hex characters of the SHA-256 of the meter name>`. It has at most 60 bytes of ASCII. It holds no key and no text of the app.
-Reason: the target only goes up, so one identifier never names two deltas. The key of 9.4 can hold data of a person, and an identifier is visible at the vendor. The maximum length of an identifier at the vendor is not verified.
+11.4 The identifier is `usage:<tenant id>:<target>:<meter name>`. When that text is longer than 100 bytes, the last part is `sha256:` and the first 32 hex characters of the SHA-256 of the meter name. The identifier holds no key and no text of the app.
+Reason: the target only goes up, so one identifier never names two deltas of one meter. The full meter name keeps two meters apart with no chance of a collision. A short digest does not: the names `meter_31026` and `meter_31761` have the same first 8 hex characters, so two meters of one tenant with equal targets got one identifier, and the vendor dropped the second event. Those two names are a case in the tests.
+The vendor allows 100 characters for an identifier (appendix A). A meter name has no colon, so the two forms never match. The digest form has at most 85 bytes. With 32 hex characters, a collision of two meter names is not a practical risk.
+The key of 9.4 can hold data of a person, and an identifier is visible at the vendor. So the key stays out.
 
 11.5 The timestamp of each event is the clock of the service at the send. It is never the time of the use.
 Reason: the period boundary. The vendor adds an event to the open invoice of the period of its timestamp. After the vendor closed that invoice, it can accept the event and bill it on no invoice. With the send time, each use is billed, in the period in which the kit sent it.
 The cost: a use in the last minutes of a period is billed in the next period, and a use in the last minutes before the end of a subscription is not billed. The pass interval of 15 minutes and each stop of the worker set how many minutes that is.
 
-11.6 A tenant with no customer. The use is recorded with `Billable: false`, it adds to `unbilled`, and the kit never sends it, also when the tenant gets a customer later.
-Reason: Checkout is the place where a tenant accepts a price. Use from before that moment was free by the terms that the tenant saw. An app that must not give free use checks `Entitlement` before the work.
-A tenant with a customer and no live subscription has `Billable: true`. The vendor counts the events and bills them on no invoice.
+11.6 When use is billable. A use is billable when, at the time of the record, `billing_subscriptions` holds a row of the tenant with the status `active`, `trialing`, or `past_due`. These are the live statuses of ADR 0032. In each other case the use is recorded with `Billable: false`, it adds to `unbilled`, and the kit never sends it, also when the tenant gets a subscription later.
+Reason: the complete Checkout is the place where a tenant accepts a price, and the subscription row is the proof of it that the kit has. A customer row is no proof. The route makes the customer before the person sees the Checkout page, so a person who leaves the page has a customer and accepted nothing. Use from before the subscription was free by the terms that the tenant saw. An app that must not give free use checks `Entitlement` before the work.
+The cost: use in the time between the complete Checkout and the sync that writes the row is not billed. That time is usually some seconds. Use after the end of a subscription is not billed.
+Billable use that waits for the pass is sent also when the subscription ended in that time. The vendor then counts it, and it can be on no invoice (11.5).
 
 11.7 A failed send stops the pass for that tenant and fails the job, as ADR 0032 section 13.5 says. The error holds the tenant ID and the meter, and no key.
 
@@ -406,6 +498,8 @@ type Event struct {
 	TenantID int64
 	// CreatedAt is the time that the vendor gave the event.
 	CreatedAt time.Time
+	// APIVersion is the API version of the vendor in which the object is written.
+	APIVersion string
 	// Object is the object of the event, as the vendor sent it.
 	Object json.RawMessage
 }
@@ -428,6 +522,10 @@ func (s *Service) OnInvoicePaid(h func(ctx context.Context, e InvoiceEvent) erro
 
 // OnPaymentFailed registers h for "invoice.payment_failed".
 func (s *Service) OnPaymentFailed(h func(ctx context.Context, e InvoiceEvent) error)
+
+// OnSetupPaidTwice registers h for the kit event "billing.setup_paid_twice" (section 8.10).
+// The object of the event is the Checkout session of the second payment.
+func (s *Service) OnSetupPaidTwice(h EventHandler)
 ```
 
 12.1 This section replaces one statement of ADR 0032 section 8.3: the webhook no longer ignores each type outside its list. It accepts the nine types of that list and each type with a registered handler. It still answers 200 and stores nothing for each other type.
@@ -441,11 +539,16 @@ func (s *Service) OnPaymentFailed(h func(ctx context.Context, e InvoiceEvent) er
 12.5 An event with no customer, or with a customer that `billing_customers` does not hold, is not delivered. The webhook writes one warning with the event ID and the type.
 Reason: a handler with no tenant would have to guess one.
 
-12.6 The typed forms parse the object with `Event.Invoice`. A parse error fails the job, and the error holds the event ID and no text of the object (1.4).
+12.6 The typed forms parse the object with `Event.Invoice` of the client package. The job builds the client event from the ID, the type, the `APIVersion`, and the object of the row, so the check of 1.4 reads the version that the vendor sent. A parse error fails the job, and the error holds the event ID and no text of the object (1.4).
+A version that is not `stripe.APIVersion` ends the delivery as rule 13.4 does: the handler is not called, the job makes no more tries, and the error holds the two versions and the `Try:` line of 1.4.
+Reason for no more tries: the stored object does not change, so each new try gives the same error.
+`OnEvent` does no version check. Its handler reads `Event.APIVersion` when the form of the object matters to it.
+
+12.7 A type that starts with `billing.` is a type of the kit. `OnEvent` panics on such a type. The vendor has no type with that start, so the webhook never gets one.
 
 ### 13. The delivery
 
-13.1 The webhook does three things in the one transaction of ADR 0032 section 8: the insert into `billing_events`, the sync job when the type is in the list, and, for a type with a handler, the insert into `billing_hook_events` with a job of the kind `billing.deliver_event` and the arguments `{"event_id": "..."}`. The job has 20 tries, as the sync job has.
+13.1 The webhook does three things in the one transaction of ADR 0032 section 8: the insert into `billing_events`, the sync job when the type is in the list, and, for a type with a handler, the insert into `billing_hook_events` with a job of the kind `billing.deliver_event` and the arguments `{"event_id": "..."}`. The row holds `api_version` of the event, as the vendor sent it. The job has 20 tries, as the sync job has. The step of 8.10 is in the same transaction.
 Reason: the event row, the object, and the job exist together or not at all. An event that the vendor sends again finds its row and adds nothing.
 
 13.2 The job does these steps.
@@ -517,7 +620,10 @@ This ADR adds no variable. The module reads the variables of ADR 0032 section 15
 - the same key two times adds one quantity, and another quantity under one key gives `ErrUsageKeyReused`,
 - a record in a transaction that rolls back adds nothing,
 - each refusal of 9.2, and no key text in an error or a log line,
-- a tenant with no customer: `Billable` is false, `unbilled` goes up, and no pass sends an event, also after the tenant got a customer,
+- a tenant with no subscription: `Billable` is false, `unbilled` goes up, and no pass sends an event, also after the tenant got a subscription,
+- a Checkout that the person left: the tenant has a customer row and no subscription row. Its use is not billable. Then the tenant completes a Checkout: the pass sends nothing for the old use, and a new use is billable (11.6),
+- two meters with the names `meter_31026` and `meter_31761` and equal totals of one tenant: the identifiers are different, and the fake counts both events. One meter name of 100 characters gives an identifier of at most 100 bytes (11.4),
+- none of the four tables has a trigger, and a write into each one adds no row to `audit_events` (10.1),
 - a stop between the send and the second commit: the next pass sends the same identifier, and the fake counts the value one time,
 - a pending target of 24 hours: no send, `unconfirmed` goes up, and one error (11.3),
 - the key delete of 10.4, then a retry with the old `At`: refused,
@@ -536,9 +642,19 @@ This ADR adds no variable. The module reads the variables of ADR 0032 section 15
 - each line of the sweep (13.5) with `WithClock`,
 - `jobs.Cancel` from a handler (13.4),
 - a failed payment of the fake calls `OnPaymentFailed` with `AttemptCount` 1 and a `NextPaymentAttempt`, and the entitlement of the tenant is not changed by the kit,
-- `invoice.paid` before `checkout.session.completed`: both the sync and the handler end with no error.
+- `invoice.paid` before `checkout.session.completed`: both the sync and the handler end with no error,
+- an event with another `api_version`, through the full path: the webhook stores the row with that version, the job does not call the handler of `OnInvoicePaid`, the row gets `failed_at`, the job makes no second try, and the error holds both versions and a `Try:` line (12.6). A handler of `OnEvent` for the same type gets the event with that `APIVersion`.
 
-18.5 The tests of the Checkout rule need PostgreSQL: the item is in the first session, it is not in a session of a tenant with a cancelled subscription, and each refusal of 8.3 sends no request.
+18.5 The tests of the Checkout rule need PostgreSQL and use the fake through `Fake.Transport`:
+
+- the item is in the first session, it is not in a session of a tenant with a cancelled subscription, and each refusal of 8.3 sends no request,
+- two requests of one tenant at one time, for the same price: both answers hold the same URL, the fake holds one session, and `attempt` is 1 (8.7),
+- a second request for another price: the fake shows the first session as `expired`, `CompleteCheckout` of it fails, and the second session is open,
+- a request while the first session is complete and no sync ran: 409, and the fake holds one session,
+- a test hook stops the route after the commit of step 5: a request with the same digest returns the session of the same key, and a request with another digest gets 409 until the clock passes `expires_at` (8.8),
+- a lock that another connection holds for more than 10 seconds: 409 with a `Try:` line, and no request to the vendor,
+- two completions: a test makes two sessions with the item in the fake and completes both. The first writes `setup_paid_at`. The second writes one error, calls the handler of `OnSetupPaidTwice` one time with the second session, and makes no refund request (8.10),
+- a tenant with `setup_paid_at` and no subscription row gets a session with no item (8.1).
 
 18.6 `docs/build/billing.md` gets three sections: "Bill a one-time item", "Bill what a tenant uses", and "Run code when a payment fails". The third states 13.3, 13.6, 13.7, 14.2, and 14.3. The second states 11.5 and 11.6 in plain words, because both change what a tenant pays.
 
@@ -549,7 +665,9 @@ This ADR adds no variable. The module reads the variables of ADR 0032 section 15
 - No control route of the fake for the clock in dev. Reason: the dev program of ADR 0046 section 5.2 does not serve this fake today. A person who wants a period change in dev uses a test.
 - No provenance entries for the routes of ADR 0032 (6.2).
 - No one-time item for a tenant that comes back (8.1), and none on the pricing page (8.5).
-- No send of use from before the first Checkout (11.6).
+- No refund by the kit after a second payment of the item (8.10).
+- No audit trigger on the four new tables (10.1).
+- No send of use from before the first subscription (11.6).
 - No usage time at the vendor (11.5). Reason: a use that the vendor accepts and bills on no invoice is lost income with no error.
 - No grace timer and no dunning mail in the kit (section 14).
 - No order between events (13.6).
@@ -561,7 +679,9 @@ This ADR adds no variable. The module reads the variables of ADR 0032 section 15
 - A test proves a tiered amount, a one-time item, and a failed payment with no vendor account. Each assumed behavior of the fake is marked, so the owner knows what a live check must cover.
 - An app bills use with one call in the transaction of its work.
 - Use is billed in the period of the send, not of the use. The docs say so.
-- A tenant with no customer uses the app for free until Checkout. The app must gate the work if that is wrong for it.
+- A tenant with no live subscription uses the app for free. The app must gate the work if that is wrong for it.
+- A tenant has one open Checkout session. A person who selects another price ends the first session, and a person who waits more than 1 hour on the Checkout page starts again.
+- The Checkout route now holds one database connection and one advisory lock for the time of its requests to the vendor.
 - The app gets payment events at least one time, in a job, with the tenant.
 - The webhook now stores the object of an event for a short time. Before this ADR it stored no payload.
 - The usage pass has three duties: API key calls, meters of the app, and the sweep of the hook events.
@@ -582,7 +702,14 @@ This ADR adds no variable. The module reads the variables of ADR 0032 section 15
 | `[billing]` refuses an unknown key | ADR 0032 section 3.4, `internal/project/billing.go` |
 | `billing-drift` compares the generated files with a new render | `internal/doctor/billingdrift/` |
 | The pinned version | `kit/x/billing/stripe/types.go` (`APIVersion`) |
-| A meter event identifier is unique for at least 24 hours, and the timestamp limits are 35 days and 5 minutes | `https://docs.stripe.com/api/billing/meter-event/create` |
+| A meter event identifier is unique for at least 24 hours, its maximum length is 100 characters, and the timestamp limits are 35 days and 5 minutes | `https://docs.stripe.com/api/billing/meter-event/create` |
+| The Checkout route sends the create request with an empty key, and the guard against a live subscription runs before it | `kit/x/billing/routes.go` (`checkout`, `hasLiveSubscription`) |
+| The route makes the customer before the session | `kit/x/billing/routes.go` (`ensureCustomer`) |
+| A session can be ended only in the status `open`, and a person cannot complete it after that | `https://docs.stripe.com/api/checkout/sessions/expire` |
+| `expires_at` is from 30 minutes to 24 hours after the creation | `https://docs.stripe.com/api/checkout/sessions/create` |
+| Only `billing_customers`, `billing_subscriptions`, and `billing_entitlements` have audit triggers today | the kit migrations 00010 and 00017 of the pack `billing` |
+| The row trigger copies the row into `audit_events`, and that table refuses each update | the kit migration 00006 of the pack `audit`, ADR 0043 section 3 |
+| The names `meter_31026` and `meter_31761` have the same first 8 hex characters of the SHA-256 | computed in this lane on 2026-12-10: both digests start with `22cb515c` |
 | The vendor can accept late usage and bill it on no invoice | `https://docs.stripe.com/billing/subscriptions/usage-based/configure-grace-period` |
 | Events can arrive in each order | `https://docs.stripe.com/billing/subscriptions/webhooks` |
 
@@ -590,6 +717,6 @@ This ADR adds no variable. The module reads the variables of ADR 0032 section 15
 
 - M6c-1 is the unit of ADR 0051. It does not depend on this ADR.
 - M6c-2: the client types of section 1 and the fake (sections 2 to 6). It depends on no other unit of this step. It needs the check `devfakes.CheckFacts` of ADR 0049 (the unit M3c-2).
-- M6c-3: the two keys in the kit (`Plan.SetupPrice`, `Config.Meters`), the Checkout rule, `billing check`, the generator, and the drift test (part 2). After M6c-2 and after the shared-file change of 7.4.
-- M6c-4: the migration, `RecordUsage`, and the usage pass (part 3). After M6c-3.
-- M6c-5: the hooks, the delivery, the sweep, the scaffold file, the two program templates, and the docs sections (part 4, section 17, 18.6). After M6c-4, and after the unit M5c-3 of ADR 0054, which edits the same two program templates.
+- M6c-3: the migration of 10.1, the two keys in the kit (`Plan.SetupPrice`, `Config.Meters`), the Checkout rule with the one open session (section 8), `billing check`, the generator, and the drift test (part 2). After M6c-2 and after the shared-file change of 7.4.
+- M6c-4: `RecordUsage` and the usage pass (part 3). After M6c-3.
+- M6c-5: the hooks, the delivery, the sweep, the hook event of 8.10, the scaffold file, the two program templates, and the docs sections (part 4, section 17, 18.6). After M6c-4, and after the unit M5c-3 of ADR 0054, which edits the same two program templates.
