@@ -9,6 +9,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
+	import { canManageConnections } from '#lib/connect-role.js';
 	import { nav } from '#lib/nav.gen.js';
 	import { session } from '#lib/session.svelte.js';
 	import { flushSessionCheck, recheckSession, watchSession } from '#lib/session-watch.js';
@@ -37,6 +38,7 @@
 		if (data.user?.operator) links.push({ href: '/admin/apikeys', label: 'API plans' });
 		if (data.user?.operator) links.push({ href: '/admin/webhooks', label: 'Webhooks' });
 		links.push({ href: '/settings/billing', label: 'Billing' });
+		if (canManageConnections(data.user)) links.push({ href: '/settings/connections', label: 'Connections' });
 		return links;
 	});
 </script>
