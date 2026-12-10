@@ -35,6 +35,7 @@
 		links.push({ href: '/settings/api-keys', label: 'API keys' });
 		if (data.user?.operator) links.push({ href: '/admin/flags', label: 'Feature flags' });
 		if (data.user?.operator) links.push({ href: '/admin/apikeys', label: 'API plans' });
+		if (data.user?.operator) links.push({ href: '/admin/webhooks', label: 'Webhooks' });
 		links.push({ href: '/settings/billing', label: 'Billing' });
 		return links;
 	});

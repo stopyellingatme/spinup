@@ -103,6 +103,10 @@ Find the row that matches your task. Run its command. Read the page when the com
 | List the live feeds | `cd api && go run ./cmd/api live feeds` | [Live data](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/live.md) |
 | Add a typed MCP tool | `spinup g mcp tool <name>` | [generate mcp](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-mcp.md) |
 | Add MCP tools for a new resource | `spinup g resource <name> <field:type>... --mcp` | [MCP server](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/mcp.md) |
+| Bind a vendor webhook source to a resolver and handlers. Edit `Bindings` in `api/internal/webhooks/webhooks.go`. Mount a vendor route only with `app.WithPublicRoute`, never with `app.WithRoutes`. | `spinup doctor --quick`, then read `webhooks-wired` | [Signed webhooks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/webhooks.md) |
+| Find the tenant of a vendor event in a resolver query. The query needs the annotation `-- spinup:tenant-scope resolver: <reason>`. | `spinup doctor`, then read `tenant-filter` | [Signed webhooks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/webhooks.md) |
+| List the stored vendor events | `cd api && go run ./cmd/api webhooks list` | [Signed webhooks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/webhooks.md) |
+| Run a failed vendor event again | `cd api && go run ./cmd/api webhooks replay <id>` | [Signed webhooks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/webhooks.md) |
 
 ## Finish checklist
 
