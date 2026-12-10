@@ -2,7 +2,6 @@ package resource
 
 import (
 	"io/fs"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -232,33 +231,41 @@ func TestParentInsertsTenant(t *testing.T) {
 
 func TestHasTenantKey(t *testing.T) {
 	t.Parallel()
+	const create = "CREATE TABLE projects (id bigint PRIMARY KEY, tenant_id bigint, user_id bigint);\n"
 	for _, tc := range []struct {
-		name, body, migration string
-		tenant, owner         bool
+		name, migration string
+		tenant, owner   bool
 	}{
-		{"inline unique", "id bigint, tenant_id bigint, UNIQUE (tenant_id, id)", "", true, false},
-		{"unique index", "id bigint", "CREATE UNIQUE INDEX IF NOT EXISTS p_key ON public.projects (tenant_id, id);", true, false},
-		{"other column order", "id bigint, UNIQUE (id, tenant_id)", "", false, false},
-		{"plain index", "id bigint", "CREATE INDEX projects_tenant_id_id_idx ON projects (tenant_id, id);", false, false},
-		{"other table", "id bigint", "CREATE UNIQUE INDEX x ON tasks (tenant_id, id);", false, false},
-		{"in Down only", "id bigint", "-- +goose Down\nCREATE UNIQUE INDEX x ON projects (tenant_id, id);", false, false},
-		{"owner key", "id bigint", "CREATE UNIQUE INDEX projects_user_id_id_idx ON projects (user_id, id);", false, true},
-		{"inline owner key", "id bigint, user_id bigint, UNIQUE (id, user_id)", "", false, true},
+		{"inline unique", "CREATE TABLE projects (id bigint, tenant_id bigint, UNIQUE (tenant_id, id));", true, false},
+		{"unique index", create + "CREATE UNIQUE INDEX IF NOT EXISTS p_key ON public.projects (tenant_id, id);", true, false},
+		{"other column order", "CREATE TABLE projects (id bigint, tenant_id bigint, UNIQUE (id, tenant_id));", false, false},
+		{"plain index", create + "CREATE INDEX projects_tenant_id_id_idx ON projects (tenant_id, id);", false, false},
+		{"partial index", create + "CREATE UNIQUE INDEX p_key ON projects (tenant_id, id) WHERE tenant_id > 0;", false, false},
+		{"other table", create + "CREATE UNIQUE INDEX x ON tasks (tenant_id, id);", false, false},
+		{"in Down only", create + "-- +goose Down\nCREATE UNIQUE INDEX x ON projects (tenant_id, id);", false, false},
+		{"owner key", create + "CREATE UNIQUE INDEX projects_user_id_id_idx ON projects (user_id, id);", false, true},
+		{"inline owner key", "CREATE TABLE projects (id bigint, user_id bigint, UNIQUE (id, user_id));", false, true},
+		{"added column and index", "CREATE TABLE projects (id bigint PRIMARY KEY, user_id bigint);\nALTER TABLE projects ADD COLUMN tenant_id bigint REFERENCES tenants(id) ON DELETE CASCADE;\nCREATE UNIQUE INDEX projects_tenant_id_id_idx ON projects (tenant_id, id);", true, false},
+		{"added constraint", create + "ALTER TABLE projects ADD CONSTRAINT projects_tenant_key UNIQUE (tenant_id, id);", true, false},
+		{"added unnamed constraint", create + "ALTER TABLE ONLY public.projects ADD UNIQUE (tenant_id, id);", true, false},
+		{"dropped index", create + "CREATE UNIQUE INDEX projects_tenant_id_id_idx ON projects (tenant_id, id);\nDROP INDEX IF EXISTS projects_tenant_id_id_idx;", false, false},
+		{"dropped constraint", create + "ALTER TABLE projects ADD CONSTRAINT k UNIQUE (tenant_id, id);\nALTER TABLE projects DROP CONSTRAINT k;", false, false},
+		{"dropped column", "CREATE TABLE projects (id bigint, tenant_id bigint, UNIQUE (tenant_id, id));\nALTER TABLE projects DROP COLUMN tenant_id;", false, false},
+		{"moved owner key", create + "CREATE UNIQUE INDEX projects_user_id_id_idx ON projects (user_id, id);\nCREATE UNIQUE INDEX projects_tenant_id_id_idx ON projects (tenant_id, id);\nDROP INDEX projects_user_id_id_idx;", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			if err := os.MkdirAll(migrationsDir(root), 0o755); err != nil {
-				t.Fatal(err)
-			}
 			write(t, root, map[string]string{"api/db/migrations/00009_key.sql": "-- +goose Up\n" + tc.migration + "\n"})
-			tenant, err := hasTenantKey(root, "projects", tc.body)
-			if err != nil || tenant != tc.tenant {
-				t.Fatalf("hasTenantKey = %v, %v, want %v", tenant, err, tc.tenant)
+			def, ok, err := findTable(root, "projects")
+			if err != nil || !ok {
+				t.Fatalf("findTable = %v, %v", ok, err)
 			}
-			owner, err := hasOwnerKey(root, "projects", tc.body)
-			if err != nil || owner != tc.owner {
-				t.Fatalf("hasOwnerKey = %v, %v, want %v", owner, err, tc.owner)
+			if got := def.tenantKey(); got != tc.tenant {
+				t.Fatalf("tenantKey = %v, want %v (keys %+v)", got, tc.tenant, def.keys)
+			}
+			if got := def.ownerKey(); got != tc.owner {
+				t.Fatalf("ownerKey = %v, want %v (keys %+v)", got, tc.owner, def.keys)
 			}
 		})
 	}

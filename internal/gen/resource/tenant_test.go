@@ -151,6 +151,11 @@ func TestTenantRefs(t *testing.T) {
 	const oldProjects = "-- +goose Up\nCREATE TABLE boards (\n    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n    name text NOT NULL\n);\nCREATE UNIQUE INDEX boards_user_id_id_idx ON boards (user_id, id);\n\n-- +goose Down\nDROP TABLE boards;\n"
 	const indexKey = "-- +goose Up\nCREATE TABLE folders (\n    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    tenant_id bigint NOT NULL REFERENCES tenants(id),\n    name text NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS folders_key ON public.folders (tenant_id, id);\n-- +goose Down\nDROP TABLE folders;\n"
 	const inlineKey = "-- +goose Up\nCREATE TABLE labels (\n    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    tenant_id bigint NOT NULL REFERENCES tenants(id),\n    name text NOT NULL,\n    UNIQUE (tenant_id, id)\n);\n-- +goose Down\nDROP TABLE labels;\n"
+	// The old owner form of boards, then one moved form: the column and a
+	// unique index, or the column and a table constraint (section 5.4).
+	const movedIndex = "-- +goose Up\nALTER TABLE boards ADD COLUMN tenant_id bigint REFERENCES tenants(id) ON DELETE CASCADE;\nCREATE UNIQUE INDEX boards_tenant_id_id_idx ON boards (tenant_id, id);\n-- +goose Down\nDROP INDEX boards_tenant_id_id_idx;\nALTER TABLE boards DROP COLUMN tenant_id;\n"
+	const movedConstraint = "-- +goose Up\nALTER TABLE boards ADD COLUMN IF NOT EXISTS tenant_id bigint;\nALTER TABLE ONLY public.boards ADD CONSTRAINT boards_tenant_key UNIQUE (tenant_id, id);\n-- +goose Down\nALTER TABLE boards DROP COLUMN tenant_id;\n"
+	const droppedKey = "-- +goose Up\nDROP INDEX IF EXISTS boards_tenant_id_id_idx;\n-- +goose Down\nCREATE UNIQUE INDEX boards_tenant_id_id_idx ON boards (tenant_id, id);\n"
 	withFiles := func(files map[string]string) func(t *testing.T) string {
 		return func(t *testing.T) string {
 			root := tenantApp(t)
@@ -212,6 +217,28 @@ func TestTenantRefs(t *testing.T) {
 			setup:   withFiles(map[string]string{"api/db/migrations/00090_create_boards.sql": oldProjects}),
 			args:    []string{"note", "title:string", "board:ref:board"},
 			wantErr: []string{"cannot reference boards: the table has no tenant key (tenant_id, id).", "\nTry: run spinup upgrade, or add the column and the unique index in a migration"},
+		},
+		{
+			name:  "moved parent with a unique index",
+			setup: withFiles(map[string]string{"api/db/migrations/00090_create_boards.sql": oldProjects, "api/db/migrations/00091_boards_tenant.sql": movedIndex}),
+			args:  []string{"note", "title:string", "board:ref:board"},
+			want:  []string{"CONSTRAINT notes_board_id_fkey FOREIGN KEY (board_id, tenant_id) REFERENCES boards (id, tenant_id)"},
+		},
+		{
+			name:  "moved parent with a unique constraint",
+			setup: withFiles(map[string]string{"api/db/migrations/00090_create_boards.sql": oldProjects, "api/db/migrations/00091_boards_tenant.sql": movedConstraint}),
+			args:  []string{"note", "title:string", "board:ref:board"},
+			want:  []string{"CONSTRAINT notes_board_id_fkey FOREIGN KEY (board_id, tenant_id) REFERENCES boards (id, tenant_id)"},
+		},
+		{
+			name: "moved parent with a dropped tenant key",
+			setup: withFiles(map[string]string{
+				"api/db/migrations/00090_create_boards.sql": oldProjects,
+				"api/db/migrations/00091_boards_tenant.sql": movedIndex,
+				"api/db/migrations/00092_boards_drop.sql":   droppedKey,
+			}),
+			args:    []string{"note", "title:string", "board:ref:board"},
+			wantErr: []string{"cannot reference boards: the table has no tenant key (tenant_id, id).\nTry: run spinup upgrade, or add the column and the unique index in a migration"},
 		},
 		{
 			name:    "shared resource with a reference to a tenant table",

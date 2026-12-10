@@ -256,6 +256,10 @@ $ spinup g resource task title:string project:ref:project --api-only --dry-run -
 
 The foreign key needs the tenant key of the referenced table: a unique index on `(tenant_id, id)`.
 Each new tenant table has this index.
+The generator reads the key from all the migrations in order.
+A table that a later migration moves to tenants is also a parent.
+The move adds the column `tenant_id` and a unique index or a `UNIQUE` constraint on `(tenant_id, id)`.
+If a later migration drops the key, the generator stops with the error `cannot reference <table>: the table has no tenant key (tenant_id, id).`
 If the referenced table has only the old key `(user_id, id)`, the generator stops.
 Run `spinup upgrade` to move the table, or add the column and the unique index in a migration.
 
@@ -301,6 +305,7 @@ The scope `shared` needs a `reason`.
 Use `--shared` for a table that every tenant reads.
 A shared table has no tenant column, but its routes still need a signed-in user.
 A shared table cannot refer to a tenant table. The generator stops with a `Try:` line.
+Only an operator changes a shared table.
 
 ```console
 $ spinup g resource announcement title:string --shared --api-only --dry-run --diff | grep -A5 'CREATE TABLE'
@@ -311,6 +316,20 @@ $ spinup g resource announcement title:string --shared --api-only --dry-run --di
 +    updated_at timestamptz NOT NULL DEFAULT now()
 +);
 ```
+
+Each signed-in user can list and read the rows of a shared resource.
+The create, update, and delete routes need an operator.
+Another user gets 403 with the detail `Only an operator can change <plural>. Try: ask an operator of this app.`
+
+```console
+$ spinup g resource announcement title:string --shared --api-only --dry-run --diff | grep -m 1 'user.Operator'
++	if !user.Operator {
+```
+
+The OpenAPI file lists the 403 answer for each write route.
+Each write query has the line `-- spinup:tenant-scope operator: shared table, written by operators only`.
+The CRUD test calls the routes as an operator.
+The test `Test<Plural>WritesNeedOperator` proves that an admin of a tenant gets 403 for each write.
 
 Without the `auth` module, `--shared` fails with `Try: drop --shared`.
 Without `auth`, the output of the resource does not change.
@@ -334,6 +353,7 @@ The OpenAPI files list the 403 answer, and the generated tests send a request fr
 Two rules matter:
 
 - A role does not change the tenant filter. With `--role`, each member with an allowed role sees all the rows of the active tenant, and no row of another tenant.
+- On a shared resource, the role guard covers only the list and read routes. The write routes need an operator.
 - A caller with the wrong role who sends bad input gets 400 or 422 before 403. The caller learns only the shape of the schema.
 
 If a role is not declared, the generator stops and lists the roles that exist.
@@ -363,6 +383,9 @@ $ spinup g resource note body:text --audit-redact body --role manager --api-only
 ```
 
 The history roles default to the resource roles.
+The history of a tenant resource shows only the events of the active tenant.
+A member of another tenant gets 404 for the history of the row.
+Only an operator reads the history of a shared resource.
 The create, update, and delete handlers use `audit.InTx`, so the trail records who made each change.
 The history route has the limits and the paging that [generate audit](generate-audit.md#read-the-history) describes.
 For a table that already exists, use [`spinup g audit`](generate-audit.md).
@@ -379,9 +402,25 @@ $ spinup g resource note body:text --mcp
 ```
 
 Each tool calls the same handler as the REST route, so the tenant filter, validation, and the audit trail stay the same.
+Each tool of a tenant resource first checks the tenant of the request.
+A request with no tenant gets the tool error `The request has no tenant. Try: use an API key of a tenant.`
 The tools get the `--role` list of the resource.
 Without the `mcp` module, the generator fails and tells you to run `spinup module add mcp`.
 See [generate mcp](generate-mcp.md) and [MCP server](../build/mcp.md).
+
+## Options and tenants
+
+This table gives the tenant rules of each option.
+A tenant resource is the default in an app with the `auth` module.
+
+| Option | Tenant resource | Shared resource (`--shared`) |
+| --- | --- | --- |
+| none | Each route needs a user with an active tenant. A member sees only the rows of the active tenant. | Each signed-in user reads. Only an operator writes. |
+| `--role` | The guard covers all five routes. | The guard covers only the list and read routes. |
+| `--audit` | The history shows the events of the active tenant. Another tenant gets 404. | Only an operator reads the history. |
+| `--live` | The members of one tenant read one feed: `live.TenantKey("<plural>", user.TenantID)`. | All signed-in users read one feed: `live.SharedKey`. |
+| `--mcp` | Each tool needs a request with a tenant. | The write tools give the 403 of the write routes. |
+| `ref:<model>` | The parent must be in the same tenant, or be a shared table or `users`. | The parent cannot be a tenant table. |
 
 ## Reserved names
 
@@ -432,7 +471,8 @@ $ cd api && go test ./...
 
 Add `--live` to generate a feed and publish each write in its transaction.
 The app needs the `auth` and `live` modules.
-The feed uses the owner scope and the roles of the resource.
+The feed of a tenant resource uses the tenant scope and the roles of the resource.
+The members of one tenant read one feed. A member of another tenant never gets its changes.
 With `--shared`, all signed-in users with an allowed role read the same feed.
 
 The generated list page calls `liveRefresh` when the app has the web module.

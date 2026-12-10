@@ -92,12 +92,28 @@ To change the list later, write a new migration.
 Use `--history-role manager,staff` to let only these roles read the history.
 The roles must be declared in `[auth]`.
 By default, the history uses the roles of the generated `Get` handler.
-A role never bypasses the owner filter: a user sees the history of their own rows only.
+A role never bypasses the tenant filter of the next section.
 
 ```console
 $ spinup g audit part --history-role manager --api-only --dry-run --diff | grep HasRole
 +	if !user.HasRole(roles.Manager) {
 ```
+
+## The tenant filter
+
+The table decides who reads the history:
+
+- If the table has the column `tenant_id`, each member of the active tenant reads the history of the rows of that tenant. A request without an active tenant gets 401. A request for a row of another tenant gets 404.
+- If the table has no `tenant_id`, only an operator reads the history. Another user gets 403.
+
+```console
+$ spinup g audit part --api-only --dry-run --diff | grep 'filter.TenantID'
++	filter.TenantID = user.TenantID
+```
+
+The trigger stays the same for each table.
+The column `user_id` gives the owner of the event when the table has it.
+The trail reads the tenant of the event from the `tenant_id` of the row.
 
 ## Read the history
 

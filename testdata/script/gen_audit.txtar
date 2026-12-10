@@ -11,6 +11,10 @@ exists $NOTES
 grep 'audit_row_change.*user_id.*id.*api_token' $NOTES
 grep 'audit.InTx' api/internal/handlers/notes.go
 exists api/internal/handlers/notes_history.go api/openapi/schemas/audit_event.yaml
+# The History of a tenant resource shows the events of the active tenant.
+grep 'filter.TenantID = user.TenantID' api/internal/handlers/notes_history.go
+grep 'SELECT EXISTS \(SELECT 1 FROM notes WHERE id = \$1 AND tenant_id = \$2\)' api/internal/handlers/notes_history.go
+! grep 'filter.OwnerID' api/internal/handlers/notes_history.go
 ! exec spinup g audit note
 stderr 'already attaches its audit trigger'
 
@@ -23,15 +27,18 @@ stdout 'entries_history.go'
 exec spinup g audit entry --api-only
 exists api/internal/handlers/entries_history.go
 stdout 'Next: wrap Create, Update, and Delete writes in audit.InTx'
+grep 'filter.TenantID = user.TenantID' api/internal/handlers/entries_history.go
 cmp api/internal/handlers/entries.go original.go
 rm original.go
 
 # Opting out does not generate history or transactions.
 ! grep audit.InTx api/internal/handlers/entries.go
 
-# Shared resources use transactions without an owner filter.
+# Only an operator reads the History of a shared resource.
 exec spinup g resource bulletin title:string --shared --api-only
 ! grep 'filter.OwnerID' api/internal/handlers/bulletins_history.go
+! grep 'TenantID' api/internal/handlers/bulletins_history.go
+grep 'Only an operator can read the history of bulletins\.' api/internal/handlers/bulletins_history.go
 
 # The OIDC migration attaches the identity triggers itself in both orders.
 cp $SPINUP_REPO/internal/templates/packs/auth/files/api/db/kit/00004_oidc_identities.sql api/db/kit/00004_oidc_identities.sql
@@ -51,7 +58,7 @@ stderr 'already attaches its audit trigger'
 cd api
 exec go build ./...
 exec go test -race ./internal/handlers -run 'HistoryGuards|RejectsBadInput|RequiresFields|RequiresUser|RejectsForbiddenRoles'
-[env:DATABASE_URL] exec go test -race ./internal/handlers
+[env:DATABASE_URL] exec go test -race ./...
 cd ..
 
 # Explicit auditing without the module fails without a prompt.

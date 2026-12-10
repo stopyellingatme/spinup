@@ -1,7 +1,6 @@
 package resource
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,14 +40,6 @@ func TenantTestFile(root, table string) (path string, data []byte, err error) {
 	if !hasTenantColumn(def.Body) {
 		return "", nil, fmt.Errorf("cannot render the tenant test of %s: the table has no column tenant_id\nTry: add the column and the tenant key in a migration, or give the table the scope shared in %s", name.Table(), tenancy.ListPath)
 	}
-	dir := ops.MigrationsDir
-	if def.Kit {
-		dir = "api/db/kit"
-	}
-	migration, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(dir), def.File))
-	if err != nil {
-		return "", nil, fmt.Errorf("read %s/%s: %w\nTry: check the file permissions", dir, def.File, err)
-	}
 	module, err := apiModule(root)
 	if err != nil {
 		return "", nil, err
@@ -65,7 +56,7 @@ func TenantTestFile(root, table string) (path string, data []byte, err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	data, err = tenantIsolationTest(root, module, name, string(migration), roles)
+	data, err = tenantIsolationTest(root, module, name, def, roles)
 	if err != nil {
 		return "", nil, err
 	}
@@ -88,29 +79,27 @@ type isolationRef struct {
 	self          bool
 }
 
-// tenantRefsIn returns the composite tenant references of table in the Up
-// section of its migration: the constraints in the CREATE TABLE body, then
-// the constraints that ALTER TABLE adds.
-func tenantRefsIn(up, body, table string) []isolationRef {
-	key := `FOREIGN\s+KEY\s*\(\s*"?(\w+)"?\s*,\s*"?tenant_id"?\s*\)\s*REFERENCES\s+(?:"?public"?\.)?"?(\w+)"?\s*\(\s*"?id"?\s*,\s*"?tenant_id"?\s*\)`
+// tenantRefsIn returns the composite tenant references of a table, in the
+// order of their columns. body is the table after each migration, so a
+// reference that ALTER TABLE adds also counts (ADR 0043 section 15.5).
+func tenantRefsIn(body, table string) []isolationRef {
 	var refs []isolationRef
-	add := func(column, target string) {
-		for _, r := range refs {
-			if r.column == column {
-				return
-			}
+	for _, m := range compositeTenantKeyRE.FindAllStringSubmatch(body, -1) {
+		if !slices.ContainsFunc(refs, func(r isolationRef) bool { return r.column == m[1] }) {
+			refs = append(refs, isolationRef{column: m[1], table: m[2], self: m[2] == table})
 		}
-		refs = append(refs, isolationRef{column: column, table: target, self: target == table})
 	}
-	for _, m := range regexp.MustCompile(`(?i)`+key).FindAllStringSubmatch(body, -1) {
-		add(m[1], m[2])
+	cols := tableColumns(body)
+	position := func(column string) int {
+		return slices.IndexFunc(cols, func(c tableColumn) bool { return c.Name == column })
 	}
-	alter := regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:ONLY\s+)?(?:"?public"?\.)?"?` + regexp.QuoteMeta(table) + `"?\s+ADD\s+(?:CONSTRAINT\s+"?\w+"?\s+)?` + key)
-	for _, m := range alter.FindAllStringSubmatch(up, -1) {
-		add(m[1], m[2])
-	}
+	slices.SortStableFunc(refs, func(a, b isolationRef) int { return position(a.column) - position(b.column) })
 	return refs
 }
+
+// compositeTenantKeyRE matches the composite foreign key of a tenant
+// reference: FOREIGN KEY (<ref>_id, tenant_id) REFERENCES <parent> (id, tenant_id).
+var compositeTenantKeyRE = regexp.MustCompile(`(?i)FOREIGN\s+KEY\s*\(\s*"?(\w+)"?\s*,\s*"?tenant_id"?\s*\)\s*REFERENCES\s+(?:"?public"?\.)?"?(\w+)"?\s*\(\s*"?id"?\s*,\s*"?tenant_id"?\s*\)`)
 
 // tableVar returns the Go variable of the test row of a parent table.
 func tableVar(table string) string {
@@ -151,24 +140,18 @@ func jsonSample(col tableColumn) string {
 }
 
 // tenantIsolationTest renders the isolation test of a tenant resource (ADR
-// 0043 section 5.8) from the migration that creates its table and from the
-// roles that its guard allows. The generator and TenantTestFile both call
-// it, so both give the same bytes. The other tables come from the
-// migrations under root.
-func tenantIsolationTest(root, module string, name fields.Name, migration string, roles []string) ([]byte, error) {
+// 0043 section 5.8) from its table after the migrations and from the roles
+// that its guard allows. The generator and TenantTestFile both call it, so
+// both give the same bytes. The other tables come from the migrations under
+// root.
+func tenantIsolationTest(root, module string, name fields.Name, def tableDef, roles []string) ([]byte, error) {
 	table := name.Table()
-	up := upSection(migration)
-	create := regexp.MustCompile(`(?is)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?public"?\.)?"?` + regexp.QuoteMeta(table) + `"?\s*\(`)
-	loc := create.FindStringIndex(up)
-	if loc == nil {
-		return nil, fmt.Errorf("cannot render the tenant test of %s: its migration has no CREATE TABLE statement\nTry: check the migration of the table", table)
-	}
-	body := parenBody(up[loc[1]:])
+	body := def.Body
 	cols := tableColumns(body)
 	if !hasTenantColumn(body) {
 		return nil, fmt.Errorf("cannot render the tenant test of %s: the table has no column tenant_id\nTry: add the column and the tenant key in a migration", table)
 	}
-	refs := tenantRefsIn(up, body, table)
+	refs := tenantRefsIn(body, table)
 
 	// The direct parents: the targets of the required references and of the
 	// tenant references. Each gets a row and a variable.
@@ -510,11 +493,11 @@ func planTenancy(spec Spec, plan vfs.Plan, tests bool) (vfs.Plan, []string, erro
 		}
 		files = append(files, vfs.File{Path: tenantSchemaTestPath, Data: schema, Class: string(manifest.Managed)})
 		if spec.Owned {
-			migration, err := tableMigration(spec, plan)
+			def, err := tableOf(spec, plan)
 			if err != nil {
 				return vfs.Plan{}, nil, err
 			}
-			isolation, err := tenantIsolationTest(spec.Root, module, spec.Name, migration, spec.Roles)
+			isolation, err := tenantIsolationTest(spec.Root, module, spec.Name, def, spec.Roles)
 			if err != nil {
 				return vfs.Plan{}, nil, err
 			}
@@ -529,33 +512,23 @@ func planTenancy(spec Spec, plan vfs.Plan, tests bool) (vfs.Plan, []string, erro
 	return plan, []string{tenancy.ListPath}, nil
 }
 
-// tableMigration returns the text of the migration that creates the table of
-// spec: the planned migration, or the migration on disk when the plan has
-// none.
-func tableMigration(spec Spec, plan vfs.Plan) (string, error) {
+// tableOf returns the table of spec: from the planned migration that
+// creates it, or from the migrations on disk when the plan has none.
+func tableOf(spec Spec, plan vfs.Plan) (tableDef, error) {
 	suffix := "_create_" + spec.Name.Table() + ".sql"
 	for _, f := range plan.Files {
 		if strings.HasPrefix(f.Path, ops.MigrationsDir+"/") && strings.HasSuffix(f.Path, suffix) {
-			return string(f.Data), nil
+			if def, ok := tableIn(f.Path, string(f.Data), spec.Name.Table()); ok {
+				return def, nil
+			}
 		}
 	}
 	def, ok, err := findTable(spec.Root, spec.Name.Table())
 	if err != nil {
-		return "", err
+		return tableDef{}, err
 	}
 	if !ok {
-		return "", fmt.Errorf("cannot render the tenant test of %s: no migration creates the table\nTry: report this generator bug", spec.Name.Table())
+		return tableDef{}, fmt.Errorf("cannot render the tenant test of %s: no migration creates the table\nTry: report this generator bug", spec.Name.Table())
 	}
-	dir := ops.MigrationsDir
-	if def.Kit {
-		dir = "api/db/kit"
-	}
-	data, err := os.ReadFile(filepath.Join(spec.Root, filepath.FromSlash(dir), def.File))
-	if errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("cannot render the tenant test of %s: %s/%s is missing\nTry: restore the migration", spec.Name.Table(), dir, def.File)
-	}
-	if err != nil {
-		return "", fmt.Errorf("read %s/%s: %w\nTry: check the file permissions", dir, def.File, err)
-	}
-	return string(data), nil
+	return def, nil
 }

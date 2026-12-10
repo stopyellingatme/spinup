@@ -37,10 +37,12 @@ func ExistingSpec(root, target string) (Spec, error) {
 	if err != nil {
 		return Spec{}, fmt.Errorf("cannot read resource handler: %w\nTry: check the file permissions", err)
 	}
-	owned, valid := tableOwner(def)
-	if !valid {
+	if _, valid := tableOwner(def); !valid {
 		return Spec{}, fmt.Errorf("cannot generate a live feed for %s because user_id is not an integer owner column\nTry: use an integer owner column", target)
 	}
+	// A table with the column tenant_id has a feed for each tenant (ADR
+	// 0043 sections 5.10 and 11.1).
+	owned := def.hasColumn("tenant_id")
 	spec := Spec{Root: root, Name: name, Owned: owned, Shared: !owned}
 	cfg, err := loadResourceConfig(root)
 	if err != nil {
@@ -99,7 +101,7 @@ func addLive(spec Spec, in gen.Input, out *gen.Output) (*gen.Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := livegen.FeedSource(livegen.FeedSpec{Module: module, Name: spec.Name, Owned: spec.Owned, Shared: spec.Shared, Roles: spec.Roles})
+	data, err := feedSource(module, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -164,9 +166,25 @@ func liveRefreshAdvice(spec Spec) string {
 	return "import { liveRefresh } from '#lib/live.svelte.js';\nimport { RESOURCE_DEP } from './form';\nliveRefresh('" + spec.Name.PluralSnake() + "', { invalidate: RESOURCE_DEP });"
 }
 
+// feedSource renders the live feed file of spec. The feed of a tenant
+// resource has one key for each tenant, and a request with no active tenant
+// has no feed (ADR 0043 section 11.1). FeedSource of internal/gen/live
+// writes the key of one user today, so the tenant form replaces it. Each
+// replacement does nothing when FeedSource already writes the tenant form.
+func feedSource(module string, spec Spec) ([]byte, error) {
+	data, err := livegen.FeedSource(livegen.FeedSpec{Module: module, Name: spec.Name, Owned: spec.Owned, Shared: spec.Shared, Roles: spec.Roles})
+	if err != nil || !spec.Owned {
+		return data, err
+	}
+	source := strings.Replace(string(data), "if !ok {\n\t\t\treturn \"\", kitlive.ErrUnauthorized", "if !ok || user.TenantID == 0 {\n\t\t\treturn \"\", kitlive.ErrUnauthorized", 1)
+	feed := spec.Name.PluralCamel() + "Feed"
+	source = strings.Replace(source, "kitlive.OwnedKey("+feed+", user.ID)", "kitlive.TenantKey("+feed+", user.TenantID)", 1)
+	return []byte(source), nil
+}
+
 func liveKey(spec Spec) string {
 	if spec.Owned {
-		return fmt.Sprintf("live.OwnedKey(%q, user.ID)", spec.Name.PluralSnake())
+		return fmt.Sprintf("live.TenantKey(%q, user.TenantID)", spec.Name.PluralSnake())
 	}
 	return fmt.Sprintf("live.SharedKey(%q)", spec.Name.PluralSnake())
 }

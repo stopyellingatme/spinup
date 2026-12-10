@@ -6,10 +6,16 @@ import (
 	"strings"
 
 	"github.com/stopyellingatme/spinup/internal/gen"
+	"github.com/stopyellingatme/spinup/internal/gen/fields"
 	mcpgenerator "github.com/stopyellingatme/spinup/internal/gen/mcp"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/vfs"
 )
+
+// mcpToolsPath returns the MCP tool file of a resource.
+func mcpToolsPath(name fields.Name) string {
+	return "api/internal/mcp/" + name.PluralSnake() + "_tools.go"
+}
 
 func addMCP(spec Spec, in gen.Input, out *gen.Output) (*gen.Output, error) {
 	if err := mcpgenerator.RequirePack(in.Lock); err != nil {
@@ -23,7 +29,7 @@ func addMCP(spec Spec, in gen.Input, out *gen.Output) (*gen.Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	file := vfs.File{Path: "api/internal/mcp/" + spec.Name.PluralSnake() + "_tools.go", Data: data, Class: string(manifest.Scaffold)}
+	file := vfs.File{Path: mcpToolsPath(spec.Name), Data: data, Class: string(manifest.Scaffold)}
 	generated, err := mcpgenerator.RenderGenerated(spec.Root, []vfs.File{file})
 	if err != nil {
 		return nil, err
@@ -41,7 +47,11 @@ func mcpTools(spec Spec, module string) ([]byte, error) {
 	p := func(format string, args ...any) { fmt.Fprintf(&src, format+"\n", args...) }
 	singular, plural := spec.Name.Pascal(), spec.Name.PluralPascal()
 	prefix := spec.Name.PluralCamel()
-	p("package mcp\n\nimport (\n\"context\"\n\"errors\"\n\"fmt\"\n\n\"github.com/jackc/pgx/v5\"\n\"github.com/stopyellingatme/spinup/kit/httpx\"\nkitmcp \"github.com/stopyellingatme/spinup/kit/x/mcp\"\n%q\n%q\n)", module+"/internal/gen", module+"/internal/handlers")
+	auth := ""
+	if spec.Owned {
+		auth = "\"github.com/stopyellingatme/spinup/kit/auth\"\n"
+	}
+	p("package mcp\n\nimport (\n\"context\"\n\"errors\"\n\"fmt\"\n\n\"github.com/jackc/pgx/v5\"\n%s\"github.com/stopyellingatme/spinup/kit/httpx\"\nkitmcp \"github.com/stopyellingatme/spinup/kit/x/mcp\"\n%q\n%q\n)", auth, module+"/internal/gen", module+"/internal/handlers")
 	p("type %sListIn struct {", prefix)
 	p("Limit int32 `json:\"limit,omitempty\" jsonschema:\"Page size, default 50, maximum 200\"`")
 	p("Offset int32 `json:\"offset,omitempty\" jsonschema:\"Number of records to skip\"`\n}")
@@ -76,6 +86,11 @@ func mcpTools(spec Spec, module string) ([]byte, error) {
 		p("ReadOnly: %t, Destructive: %t, Idempotent: %t, Roles: %#v,", op == "List" || op == "Get", op == "Delete", op == "Update" || op == "Delete", spec.Roles)
 		p("}, func(ctx context.Context, in %s) (%s, error) {", input, output)
 		zero := output + "{}"
+		if spec.Owned {
+			// The tool reads the tenant as a handler does (ADR 0043 section 5.10).
+			p("if user, ok := auth.UserFrom(ctx); !ok || user.TenantID == 0 {")
+			p("return %s, kitmcp.ToolError(\"The request has no tenant. Try: use an API key of a tenant.\")\n}", zero)
+		}
 		if op == "List" {
 			p("limit := in.Limit\nif limit == 0 { limit = 50 }")
 			p("if in.Limit < 0 || in.Limit > 200 || in.Offset < 0 || in.Offset > 10000 { return %s, kitmcp.ToolError(\"The page is invalid. Try: use limit from 1 to 200 and offset from 0 to 10000.\") }", zero)
@@ -111,6 +126,11 @@ func mcpTools(spec Spec, module string) ([]byte, error) {
 		}
 		if op == "List" || op == "Create" || op == "Update" {
 			p("case gen.%s422ApplicationProblemPlusJSONResponse:\nreturn %s, %sToolDetail(result.Detail)", method, zero, prefix)
+		}
+		// A write of a shared resource needs an operator, and a role guard
+		// answers 403 (ADR 0043 section 5.7).
+		if write := op == "Create" || op == "Update" || op == "Delete"; (spec.Shared && write) || len(spec.Roles) > 0 {
+			p("case gen.%s403ApplicationProblemPlusJSONResponse:\nreturn %s, %sToolDetail(result.Detail)", method, zero, prefix)
 		}
 		p("default:\nreturn %s, fmt.Errorf(\"unexpected %s response %%T\", response)\n}\n})", zero, method)
 	}
