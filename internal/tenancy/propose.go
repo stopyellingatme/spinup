@@ -58,7 +58,7 @@ func Propose(root string, lock *manifest.Lock) (List, error) {
 			entry.Scope = ScopeTenant
 		case tenant:
 			entry.Reason = "no unique key (tenant_id, id)"
-		case hasUser && proposalOldUser.MatchString(user) && table.key("user_id"):
+		case hasUser && proposalOldUser.MatchString(user) && (table.key("user_id") || slices.Equal(table.keys[table.primaryKey], []string{"id"})):
 			entry.Scope = ScopeTenant
 		case !hasUser && generated:
 			entry.Scope, entry.Reason = ScopeShared, "generated with --shared"
@@ -67,7 +67,7 @@ func Propose(root string, lock *manifest.Lock) (List, error) {
 		case !proposalOldUser.MatchString(user):
 			entry.Reason = "no user_id bigint NOT NULL REFERENCES users column"
 		default:
-			entry.Reason = "no unique key (user_id, id)"
+			entry.Reason = "no primary key on id alone or unique key (user_id, id)"
 		}
 		list.Tables = append(list.Tables, entry)
 	}
@@ -78,9 +78,10 @@ func Propose(root string, lock *manifest.Lock) (List, error) {
 // This reader covers the proposal forms only. The resource reader imports this
 // package. The doctor reader belongs to a higher layer (ADR 0043 section 7.5).
 type proposalTable struct {
-	columns map[string]string
-	keys    map[string][]string
-	unknown bool
+	columns    map[string]string
+	keys       map[string][]string
+	primaryKey string
+	unknown    bool
 	// reason names the first alteration that the reader cannot apply.
 	reason string
 }
@@ -103,8 +104,8 @@ func proposalRuleColumn(name string) bool {
 }
 
 func (t *proposalTable) key(scope string) bool {
-	for _, cols := range t.keys {
-		if slices.Equal(cols, []string{scope, "id"}) {
+	for name, cols := range t.keys {
+		if name != t.primaryKey && slices.Equal(cols, []string{scope, "id"}) {
 			return true
 		}
 	}
@@ -123,6 +124,8 @@ var (
 	proposalIndex      = regexp.MustCompile(`(?is)^CREATE\s+UNIQUE\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?` + proposalName + `\s+ON\s+(?:ONLY\s+)?` + proposalName + `\s*(?:USING\s+btree\s*)?\(([^()]*)\)\s*$`)
 	proposalDropIndex  = regexp.MustCompile(`(?is)^DROP\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+EXISTS\s+)?(.*)$`)
 	proposalUnique     = regexp.MustCompile(`(?is)^(?:CONSTRAINT\s+(` + proposalID + `)\s+)?UNIQUE\s*\(([^()]*)\)\s*$`)
+	proposalPrimary    = regexp.MustCompile(`(?is)^(?:CONSTRAINT\s+(` + proposalID + `)\s+)?PRIMARY\s+KEY\s*\(([^()]*)\)\s*$`)
+	proposalColumnPK   = regexp.MustCompile(`(?is)(?:^|\s)(?:CONSTRAINT\s+(` + proposalID + `)\s+)?PRIMARY\s+KEY\s*$`)
 	proposalColumn     = regexp.MustCompile(`(?is)^(` + proposalID + `)\s+(.*)$`)
 	proposalAdd        = regexp.MustCompile(`(?is)^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(.*)$`)
 	proposalRemove     = regexp.MustCompile(`(?is)^DROP\s+(COLUMN|CONSTRAINT)\s+(?:IF\s+EXISTS\s+)?(` + proposalID + `)`)
@@ -153,8 +156,12 @@ func proposalColumns(s string) []string {
 	}
 	return parts
 }
-func (t *proposalTable) define(def string) {
+func (t *proposalTable) define(def, table string) {
 	def = strings.TrimSpace(def)
+	if m := proposalPrimary.FindStringSubmatch(def); m != nil {
+		t.setPrimaryKey(table, m[1], proposalColumns(m[2]))
+		return
+	}
 	if m := proposalUnique.FindStringSubmatch(def); m != nil {
 		key := proposalIdent(m[1])
 		if key == "" {
@@ -170,13 +177,26 @@ func (t *proposalTable) define(def string) {
 			return
 		}
 		t.columns[col] = m[2]
+		if p := proposalColumnPK.FindStringSubmatch(m[2]); p != nil {
+			t.setPrimaryKey(table, p[1], []string{col})
+		}
 	}
 }
+
+func (t *proposalTable) setPrimaryKey(table, name string, columns []string) {
+	key := proposalIdent(name)
+	if key == "" {
+		key = table + "_pkey"
+	}
+	t.primaryKey = key
+	t.keys[key] = columns
+}
+
 func applyProposal(tables map[string]*proposalTable, stmt string) {
 	if m := proposalCreate.FindStringSubmatch(stmt); m != nil {
 		t := &proposalTable{columns: map[string]string{}, keys: map[string][]string{}}
 		for _, def := range proposalParts(m[2], ',') {
-			t.define(def)
+			t.define(def, proposalIdent(m[1]))
 		}
 		tables[proposalIdent(m[1])] = t
 	} else if m := proposalCreateName.FindStringSubmatch(stmt); m != nil {
@@ -218,16 +238,22 @@ func applyProposal(tables map[string]*proposalTable, stmt string) {
 		for _, action := range proposalParts(m[2], ',') {
 			action = strings.TrimSpace(action)
 			if a := proposalAdd.FindStringSubmatch(action); a != nil {
-				t.define(a[1])
+				t.define(a[1], name)
 			} else if a := proposalRemove.FindStringSubmatch(action); a != nil {
 				name := proposalIdent(a[2])
 				if strings.EqualFold(a[1], "CONSTRAINT") {
 					delete(t.keys, name)
+					if t.primaryKey == name {
+						t.primaryKey = ""
+					}
 				} else {
 					delete(t.columns, name)
 					for key, cols := range t.keys {
 						if slices.Contains(cols, name) {
 							delete(t.keys, key)
+							if t.primaryKey == key {
+								t.primaryKey = ""
+							}
 						}
 					}
 				}

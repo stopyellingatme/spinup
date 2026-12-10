@@ -36,7 +36,7 @@ generated = true
 
 | Scope | Meaning |
 | --- | --- |
-| `tenant` | The table has `tenant_id` and a unique key on `(tenant_id, id)`. The command also recognizes the old generated form with `user_id`. |
+| `tenant` | The table has `tenant_id` and a unique key on `(tenant_id, id)`. For an older table, the command requires `user_id bigint NOT NULL REFERENCES users(id)`. It accepts a primary key on `id` alone or a unique key on `(user_id, id)`. |
 | `shared` | The table has no tenant. A generated table without `user_id` or `tenant_id` gets the reason `generated with --shared`. |
 | `manual` | The proposal rules cannot determine the scope. The reason names the missing column or key. Review the table and choose its scope. |
 
