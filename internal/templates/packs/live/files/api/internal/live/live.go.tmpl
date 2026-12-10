@@ -1,6 +1,11 @@
 // Package live registers the live data feeds of the app (ADR 0033).
 //
 // Add your own feeds in this package. A feed file has the marker `// spinup:live-feed <feed> register<Name>Feed`.
+//
+// The feed of a tenant table uses kitlive.TenantKey with the active tenant of
+// the user, and a shared feed uses kitlive.SharedKey (ADR 0043 section 11.1).
+// One feed name has one scope. Do not use kitlive.OwnedKey and
+// kitlive.TenantKey with the same feed name.
 package live
 
 import (

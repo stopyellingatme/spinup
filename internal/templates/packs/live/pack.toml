@@ -7,6 +7,12 @@ path = "api/db/kit/00011_live.sql"
 source = "files/api/db/kit/00011_live.sql"
 class = "seed"
 
+# This migration removes the feeds of the old user scope (ADR 0043 section 11.2).
+[[files]]
+path = "api/db/kit/00016_live_tenant.sql"
+source = "files/api/db/kit/00016_live_tenant.sql"
+class = "seed"
+
 [[files]]
 path = "api/internal/live/live.go"
 source = "files/api/internal/live/live.go.tmpl"

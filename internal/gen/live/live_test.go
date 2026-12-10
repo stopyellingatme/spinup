@@ -138,3 +138,43 @@ func TestFeedSource(t *testing.T) {
 		}
 	}
 }
+
+// TestFeedSourceTenant checks the key of a tenant feed (ADR 0043 section
+// 5.11): the feed of the active tenant, and 401 for a user with no tenant.
+// A shared feed keeps the form that it had before the tenant model.
+func TestFeedSourceTenant(t *testing.T) {
+	t.Parallel()
+	name, err := fields.ParseName("note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		guard     = "user, ok := auth.UserFrom(r.Context())\n\t\tif !ok || user.TenantID == 0 {\n\t\t\treturn \"\", kitlive.ErrUnauthorized\n\t\t}"
+		tenantKey = "return kitlive.TenantKey(notesFeed, user.TenantID), nil"
+	)
+	for _, roles := range [][]string{nil, {"manager"}} {
+		source, err := FeedSource(FeedSpec{Module: "example.com/demo/api", Name: name, Owned: true, Roles: roles})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(source)
+		if !strings.Contains(text, guard) || !strings.Contains(text, tenantKey) {
+			t.Errorf("the tenant feed with the roles %v lacks the tenant guard or key:\n%s", roles, text)
+		}
+		if strings.Contains(text, "OwnedKey") || strings.Contains(text, "user.ID") {
+			t.Errorf("the tenant feed with the roles %v uses the key of one user:\n%s", roles, text)
+		}
+		if roles != nil && !strings.Contains(text, guard+"\n\t\tif !user.HasRole(roles.Manager) {") {
+			t.Errorf("the role check does not follow the tenant guard:\n%s", text)
+		}
+	}
+	// --shared: the guard and the key have the form of a shared feed.
+	shared, err := FeedSource(FeedSpec{Module: "example.com/demo/api", Name: name, Shared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "_, ok := auth.UserFrom(r.Context())\n\t\tif !ok {\n\t\t\treturn \"\", kitlive.ErrUnauthorized\n\t\t}\n\t\treturn kitlive.SharedKey(notesFeed), nil"
+	if text := string(shared); !strings.Contains(text, want) || strings.Contains(text, "TenantID") {
+		t.Errorf("the shared feed changed:\n%s", text)
+	}
+}

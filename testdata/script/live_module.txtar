@@ -3,6 +3,8 @@ env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec spinup new demo --modules auth,live --module example.com/demo --no-git --non-interactive
 cd demo
 exists api/db/kit/00011_live.sql
+exists api/db/kit/00016_live_tenant.sql
+grep '^DELETE FROM live_feeds WHERE key ~ ' api/db/kit/00016_live_tenant.sql
 exists api/internal/live/live.go
 exists api/internal/live/feeds_gen.go
 exists web/src/lib/live.core.ts
@@ -43,6 +45,7 @@ cd $WORK
 exec spinup new plain --modules auth --module example.com/plain --no-git --non-interactive
 cd plain
 ! exists api/db/kit/00011_live.sql
+! exists api/db/kit/00016_live_tenant.sql
 ! exists api/internal/live/live.go
 ! exists api/internal/live/feeds_gen.go
 ! exists web/src/lib/live.core.ts
@@ -62,7 +65,7 @@ stderr 'Try: select the required module with --modules'
 # Embed mode with auth and live has the Go wiring and the browser helper (ADR 0039).
 exec spinup new embedded --modules auth,live --module example.com/embedded --no-git --non-interactive
 cd embedded
-exists api/db/kit/00011_live.sql api/internal/live/live.go api/internal/live/feeds_gen.go
+exists api/db/kit/00011_live.sql api/db/kit/00016_live_tenant.sql api/internal/live/live.go api/internal/live/feeds_gen.go
 exists web/src/lib/live.core.ts web/src/lib/live.svelte.ts web/src/lib/live.core.test.ts web/src/lib/live-session.test.ts
 ! exists web/src/hooks.server.ts web/src/lib/server/auth.ts
 grep 'applive "example.com/embedded/api/internal/live"' api/cmd/api/main.go
