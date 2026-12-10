@@ -18,9 +18,9 @@ import (
 	"github.com/stopyellingatme/spinup/internal/ui"
 )
 
-// agentGuidancePacks are the 18 built-in packs, in the order of TestGoldenAgents (unit AG3).
+// agentGuidancePacks are the 19 built-in packs, in the order of TestGoldenAgents (unit AG3).
 var agentGuidancePacks = []string{
-	"base", "api", "ci", "deploy", "backups", "jobs", "mail", "monitoring", "secrets", "tofu", "web", "auth", "apikeys", "audit", "billing", "flags", "live", "mcp",
+	"base", "api", "ci", "deploy", "backups", "jobs", "mail", "monitoring", "secrets", "tofu", "web", "auth", "apikeys", "audit", "billing", "flags", "live", "mcp", "teams",
 }
 
 // agentGuidanceFiles are the four files of ADR 0035 section 1.
@@ -44,7 +44,7 @@ func agentGuidanceText(t *testing.T) map[string]string {
 	fsys := testutil.RenderPack(t, agentGuidancePacks, map[string]any{
 		"app_name": "todo",
 		"module":   "example.com/todo",
-		"modules":  "apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,tofu",
+		"modules":  "apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,teams,tofu",
 	})
 	texts := make(map[string]string, len(agentGuidanceFiles))
 	for _, name := range agentGuidanceFiles {

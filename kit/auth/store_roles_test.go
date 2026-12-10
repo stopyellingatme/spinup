@@ -35,7 +35,9 @@ func TestSessionIncludesRole(t *testing.T) {
 	t.Parallel()
 	a := &Auth{}
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/session", nil)
-	req = req.WithContext(context.WithValue(req.Context(), userContextKey, User{ID: 7, Email: "cook@example.com", Role: "cook"}))
+	// A bearer request with no tenant reads no row, so the test needs no pool.
+	ctx := context.WithValue(req.Context(), bearerContextKey, true)
+	req = req.WithContext(context.WithValue(ctx, userContextKey, User{ID: 7, Email: "cook@example.com", Role: "cook"}))
 	rec := httptest.NewRecorder()
 	a.session(rec, req)
 	if got := testkit.DecodeJSON[userResponse](t, rec); got.User.Role != "cook" || !strings.Contains(rec.Body.String(), `"role":"cook"`) {
@@ -47,8 +49,8 @@ func TestRoleStoreReads(t *testing.T) {
 	t.Parallel()
 	roles := Roles{Names: []string{"owner", "cook"}, Admin: "owner", Default: "cook"}
 	f := newFixture(t, WithRoles(roles))
-	// credentialsByEmail returns the stored users.role. The session takes the
-	// role of the membership (ADR 0043 section 4.14).
+	// credentialsByEmail does not read users.role. The session takes the role
+	// of the membership (ADR 0043 section 4.14).
 	for _, stored := range []string{"", "cook", "owner", "retired"} {
 		email := "user" + stored + "@example.com"
 		var id int64
@@ -56,7 +58,7 @@ func TestRoleStoreReads(t *testing.T) {
 			t.Fatal(err)
 		}
 		credential, _, hash, found, err := f.auth.credentialsByEmail(t.Context(), email)
-		want := User{ID: id, Email: email, Role: stored, Operator: stored == "owner"}
+		want := User{ID: id, Email: email, Operator: stored == "owner"}
 		if err != nil || !found || credential != want || hash != "test hash" {
 			t.Fatalf("credentialsByEmail: user=%+v hash=%q found=%v error=%v", credential, hash, found, err)
 		}
@@ -75,7 +77,7 @@ func TestOIDCCustomRoles(t *testing.T) {
 				t.Fatalf("create=%+v, %v", user, err)
 			}
 			var stored, member string
-			if err := f.pool.QueryRow(t.Context(), `SELECT u.role, m.role FROM users u JOIN memberships m ON m.user_id = u.id WHERE u.id=$1`, user.ID).Scan(&stored, &member); err != nil || stored != roles.Admin || member != roles.Admin {
+			if err := f.pool.QueryRow(t.Context(), `SELECT u.role, m.role FROM users u JOIN memberships m ON m.user_id = u.id WHERE u.id=$1`, user.ID).Scan(&stored, &member); err != nil || stored != "" || member != roles.Admin {
 				t.Fatalf("stored role=%q, membership role=%q, %v", stored, member, err)
 			}
 			// The identity and users tables both have email columns.

@@ -75,6 +75,9 @@ func TestMigrationBillingTenant(t *testing.T) {
 				packs = append(packs, "audit")
 			}
 			kit := packsql.Kit(t, packs...)
+			// Each KitDown below runs the Down part of 00017, so the kit stops before
+			// kit migration 00018 of the auth pack.
+			delete(kit, "00018_invitations.sql")
 			if _, ok := kit["00017_billing_tenant.sql"]; !ok {
 				t.Fatal("the billing pack has no kit migration 00017_billing_tenant.sql")
 			}

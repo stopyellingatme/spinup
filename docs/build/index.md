@@ -44,6 +44,7 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | --- | --- |
 | Let users register and sign in | [Accounts and sign-in](../auth.md) |
 | Limit routes to admins or other roles | [Roles](roles.md) |
+| Add members to a team and invite people by email | [Teams](teams.md) |
 | Change the rate limits and the proxy settings | [Sign-in security](auth-security.md) |
 | Sign in with Google, Okta, or another provider | [Sign in with an identity provider](oidc.md) |
 | Record who changed what | [Audit trail](../audit.md) |

@@ -145,6 +145,8 @@ func run() (err error) {
  resetRoutes, err := passwordResetRoutes(authn, mailers, web.PublicOrigin)
  if err != nil { return err }
 [[- end ]]
+ tenantRoutes, err := teamRoutes(authn[[ if and (has "mail" .modules) (has "teams" .modules) ]], mailers, web.PublicOrigin[[ end ]])
+ if err != nil { return err }
 [[- end ]]
 [[- if has "flags" .modules ]]
  var flagsEnv struct {
@@ -234,6 +236,7 @@ func run() (err error) {
 [[- if has "mail" .modules ]]
   app.WithRoutes(resetRoutes),
 [[- end ]]
+  app.WithRoutes(tenantRoutes),
 [[- end ]]
 [[- if has "flags" .modules ]]
   app.WithRoutes(flagStore.Routes(authn)),

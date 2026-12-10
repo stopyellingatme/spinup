@@ -39,7 +39,9 @@ type Limit struct {
 //	Login         burst 20,  every 3s    POST /api/auth/login
 //	Register      burst 20,  every 20s   POST /api/auth/register
 //	ResetRequest  burst 10,  every 30s   POST /api/auth/reset/request
-//	ResetConfirm  burst 10,  every 30s   POST /api/auth/reset/confirm
+//	ResetConfirm  burst 10,  every 30s   POST /api/auth/reset/confirm, and the
+//	                                     invitation routes POST /api/auth/invitations/lookup
+//	                                     and POST /api/auth/invitations/accept
 //	OIDCCallback  burst 100, every 1s    GET /api/auth/oidc/{provider}/callback
 //
 // Clients is the number of client entries that the API keeps in memory, for all
@@ -91,13 +93,15 @@ var classes = [numClasses]classInfo{
 	classOIDCCallback: {"oidc_callback", "OIDC_CALLBACK", "sign-in attempts", Limit{100, time.Second, false}, Limit{200, 50 * time.Millisecond, false}},
 }
 
-// The limited routes. Routes, ResetRoutes, and the middleware read these names, so the
+// The limited routes. Routes, ResetRoutes, TeamRoutes, and the middleware read these names, so the
 // patterns of the mux and the check cannot drift apart.
 const (
 	pathRegister     = "/api/auth/register"
 	pathLogin        = "/api/auth/login"
 	pathResetRequest = "/api/auth/reset/request"
 	pathResetConfirm = "/api/auth/reset/confirm"
+	pathInviteLookup = "/api/auth/invitations/lookup"
+	pathInviteAccept = "/api/auth/invitations/accept"
 
 	patternOIDCCallback = "GET /api/auth/oidc/{provider}/callback"
 )
@@ -113,6 +117,9 @@ var limitedRoutes = [...]struct {
 	{classLogin, false, routeSegments(pathLogin)},
 	{classResetRequest, false, routeSegments(pathResetRequest)},
 	{classResetConfirm, false, routeSegments(pathResetConfirm)},
+	// The two public invitation routes check a token, as the reset confirm does (ADR 0043 section 13.6).
+	{classResetConfirm, false, routeSegments(pathInviteLookup)},
+	{classResetConfirm, false, routeSegments(pathInviteAccept)},
 	{classOIDCCallback, true, routeSegments(strings.TrimPrefix(patternOIDCCallback, "GET "))},
 }
 

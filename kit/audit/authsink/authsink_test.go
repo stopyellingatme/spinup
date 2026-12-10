@@ -291,7 +291,7 @@ func TestAuthEvents(t *testing.T) {
 	want(t, got[0], "auth.lockout", "users", audit.Actor{Kind: "system", Source: "api", Reason: "lockout", RequestID: "req-api-auth-login"})
 
 	// The operator command: role_change with the operator actor and the reason.
-	// It writes the membership and its mirror users.role (ADR 0043 section 4.14).
+	// It writes only the membership (ADR 0043 section 4.14).
 	if _, err := a.auth.CreateUser(ctx, "bo@example.com", password, "staff"); err != nil {
 		t.Fatal(err)
 	}
@@ -307,12 +307,12 @@ func TestAuthEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = eventsAfter(t, a.pool, start)
-	if len(got) != 2 {
+	// The role lives in the membership. users.role does not change (ADR 0043 section 4.14).
+	if len(got) != 1 {
 		t.Fatalf("set-role events = %+v", got)
 	}
 	operator := audit.Actor{Kind: "operator", Email: "operator:kim", Source: "cli", Reason: "TICKET-7"}
 	wantRecord(t, got[0], "update", "memberships", "2:2", operator)
-	wantRecord(t, got[1], "update", "users", "2", operator)
 	for _, e := range got {
 		if c := changes(t, e); c["role"]["old"] != "staff" || c["role"]["new"] != "manager" {
 			t.Errorf("set-role changes of %s = %s", e.Table, e.Changes)

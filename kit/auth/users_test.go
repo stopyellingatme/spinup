@@ -152,7 +152,6 @@ func TestBackfillRoles(t *testing.T) {
 				}
 			}
 			exec(t, f.pool, `UPDATE memberships AS m SET role = CASE u.email WHEN 'old@example.com' THEN '' ELSE 'retired' END FROM users AS u WHERE u.id = m.user_id`)
-			exec(t, f.pool, `UPDATE users SET role = CASE email WHEN 'old@example.com' THEN '' ELSE 'retired' END`)
 			n, err := f.auth.BackfillRoles(t.Context())
 			if err != nil || n != 1 {
 				t.Fatalf("BackfillRoles=%d, %v", n, err)
@@ -169,9 +168,9 @@ func TestBackfillRoles(t *testing.T) {
 					t.Fatalf("undeclared user=%+v", user)
 				}
 			}
-			var mirror string
-			if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE email = 'old@example.com'`).Scan(&mirror); err != nil || mirror != roles.Admin {
-				t.Fatalf("users.role = %q, %v", mirror, err)
+			var stored string
+			if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE email = 'old@example.com'`).Scan(&stored); err != nil || stored != "" {
+				t.Fatalf("users.role = %q, %v, want an empty role", stored, err)
 			}
 			if n, err := f.auth.BackfillRoles(t.Context()); err != nil || n != 0 {
 				t.Fatalf("second backfill=%d, %v", n, err)

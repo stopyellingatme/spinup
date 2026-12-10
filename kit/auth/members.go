@@ -42,6 +42,13 @@ func (a *Auth) memberTx(ctx context.Context, action, email string, f func(tx pgx
 	if !valid {
 		return fmt.Errorf("%s: the email address is invalid.\nTry: supply a valid email address", action)
 	}
+	return a.accountTx(ctx, action, `email = $1`, email, f)
+}
+
+// accountTx is memberTx for the account that matches where with the one
+// argument arg, such as `id = $1`. It returns ErrUserNotFound when no account
+// matches.
+func (a *Auth) accountTx(ctx context.Context, action, where string, arg any, f func(tx pgx.Tx, user User) error) error {
 	tx, err := a.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return fmt.Errorf("%s: cannot start the transaction: %w\nTry: check the database connection", action, err)
@@ -51,7 +58,7 @@ func (a *Auth) memberTx(ctx context.Context, action, email string, f func(tx pgx
 		return fmt.Errorf("%s: cannot lock the accounts: %w\nTry: check the database connection and retry", action, err)
 	}
 	var user User
-	err = tx.QueryRow(ctx, `SELECT id, email, operator FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Operator)
+	err = tx.QueryRow(ctx, `SELECT id, email, operator FROM users WHERE `+where+` FOR UPDATE`, arg).Scan(&user.ID, &user.Email, &user.Operator)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrUserNotFound
 	}
@@ -75,16 +82,15 @@ func dbError(action, what string, err error) error {
 // AddMember adds the account with email to the tenant with role. The account
 // must exist. A second add fails with ErrAlreadyMember. A role other than the
 // admin role fails with ErrLastAdmin when the tenant has no member with the
-// admin role. In the personal tenant of the account it also writes users.role
-// (ADR 0043 section 4.14).
+// admin role.
 func (a *Auth) AddMember(ctx context.Context, tenantID int64, email, role string) error {
 	const action = "add member"
 	if err := a.checkRole(role); err != nil {
 		return err
 	}
 	return a.memberTx(ctx, action, email, func(tx pgx.Tx, user User) error {
-		var personalUser *int64
-		err := tx.QueryRow(ctx, `SELECT personal_user_id FROM tenants WHERE id = $1 FOR SHARE`, tenantID).Scan(&personalUser)
+		var found int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM tenants WHERE id = $1 FOR SHARE`, tenantID).Scan(&found)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return &userError{message: fmt.Sprintf("%s: tenant %d does not exist.\nTry: run \"user list\" to see the tenant IDs.", action, tenantID)}
 		}
@@ -112,11 +118,6 @@ func (a *Auth) AddMember(ctx context.Context, tenantID int64, email, role string
 		if _, err := tx.Exec(ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, $3)`, tenantID, user.ID, role); err != nil {
 			return dbError(action, "insert the membership", err)
 		}
-		if personalUser != nil && *personalUser == user.ID {
-			if _, err := tx.Exec(ctx, `UPDATE users SET role = $2, updated_at = now() WHERE id = $1`, user.ID, role); err != nil {
-				return dbError(action, "update the account", err)
-			}
-		}
 		return nil
 	})
 }
@@ -124,36 +125,14 @@ func (a *Auth) AddMember(ctx context.Context, tenantID int64, email, role string
 // SetMemberRole changes the role of the membership of the account with email
 // in the tenant. It fails with ErrNotMember when the membership does not exist,
 // and with ErrLastAdmin when the change leaves the tenant with no member with
-// the admin role. In the personal tenant of the account it also writes
-// users.role (ADR 0043 section 4.14).
+// the admin role.
 func (a *Auth) SetMemberRole(ctx context.Context, tenantID int64, email, role string) error {
 	const action = "set member role"
 	if err := a.checkRole(role); err != nil {
 		return err
 	}
 	return a.memberTx(ctx, action, email, func(tx pgx.Tx, user User) error {
-		m, err := a.membership(ctx, tx, action, tenantID, user.ID)
-		if err != nil {
-			return err
-		}
-		user.TenantID, user.Role = tenantID, a.memberRole(m.role, m.personal)
-		if user.Role == a.roles.Admin && role != a.roles.Admin {
-			if err := a.checkLastAdmin(ctx, tx, user, false); err != nil {
-				return err
-			}
-		}
-		if err := a.rowEvent(ctx, tx, withOperatorOf(ctx, Event{Name: EventMemberRoleChange, User: user})); err != nil {
-			return fmt.Errorf("%s: %w", action, err)
-		}
-		if _, err := tx.Exec(ctx, `UPDATE memberships SET role = $3, updated_at = now() WHERE tenant_id = $1 AND user_id = $2`, tenantID, user.ID, role); err != nil {
-			return dbError(action, "update the membership", err)
-		}
-		if m.personal {
-			if _, err := tx.Exec(ctx, `UPDATE users SET role = $2, updated_at = now() WHERE id = $1`, user.ID, role); err != nil {
-				return dbError(action, "update the account", err)
-			}
-		}
-		return nil
+		return a.setMemberRoleTx(ctx, tx, action, tenantID, user, role)
 	})
 }
 
@@ -166,27 +145,55 @@ func (a *Auth) SetMemberRole(ctx context.Context, tenantID int64, email, role st
 func (a *Auth) RemoveMember(ctx context.Context, tenantID int64, email string) error {
 	const action = "remove member"
 	return a.memberTx(ctx, action, email, func(tx pgx.Tx, user User) error {
-		m, err := a.membership(ctx, tx, action, tenantID, user.ID)
-		if err != nil {
+		return a.removeMemberTx(ctx, tx, action, tenantID, user)
+	})
+}
+
+// setMemberRoleTx changes the role of the membership of user in the tenant,
+// in the transaction of accountTx.
+func (a *Auth) setMemberRoleTx(ctx context.Context, tx pgx.Tx, action string, tenantID int64, user User, role string) error {
+	m, err := a.membership(ctx, tx, action, tenantID, user.ID)
+	if err != nil {
+		return err
+	}
+	user.TenantID, user.Role = tenantID, a.memberRole(m.role, m.personal)
+	if user.Role == a.roles.Admin && role != a.roles.Admin {
+		if err := a.checkLastAdmin(ctx, tx, user, false); err != nil {
 			return err
 		}
-		if m.personal {
-			return ErrPersonalMember
+	}
+	if err := a.rowEvent(ctx, tx, withOperatorOf(ctx, Event{Name: EventMemberRoleChange, User: user})); err != nil {
+		return fmt.Errorf("%s: %w", action, err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE memberships SET role = $3, updated_at = now() WHERE tenant_id = $1 AND user_id = $2`, tenantID, user.ID, role); err != nil {
+		return dbError(action, "update the membership", err)
+	}
+	return nil
+}
+
+// removeMemberTx ends the membership of user in the tenant, in the
+// transaction of accountTx.
+func (a *Auth) removeMemberTx(ctx context.Context, tx pgx.Tx, action string, tenantID int64, user User) error {
+	m, err := a.membership(ctx, tx, action, tenantID, user.ID)
+	if err != nil {
+		return err
+	}
+	if m.personal {
+		return ErrPersonalMember
+	}
+	user.TenantID, user.Role = tenantID, a.memberRole(m.role, m.personal)
+	if user.Role == a.roles.Admin {
+		if err := a.checkLastAdmin(ctx, tx, user, true); err != nil {
+			return err
 		}
-		user.TenantID, user.Role = tenantID, a.memberRole(m.role, m.personal)
-		if user.Role == a.roles.Admin {
-			if err := a.checkLastAdmin(ctx, tx, user, true); err != nil {
-				return err
-			}
-		}
-		if err := a.rowEvent(ctx, tx, withOperatorOf(ctx, Event{Name: EventMemberRemove, User: user})); err != nil {
-			return fmt.Errorf("%s: %w", action, err)
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM memberships WHERE tenant_id = $1 AND user_id = $2`, tenantID, user.ID); err != nil {
-			return dbError(action, "delete the membership", err)
-		}
-		return nil
-	})
+	}
+	if err := a.rowEvent(ctx, tx, withOperatorOf(ctx, Event{Name: EventMemberRemove, User: user})); err != nil {
+		return fmt.Errorf("%s: %w", action, err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM memberships WHERE tenant_id = $1 AND user_id = $2`, tenantID, user.ID); err != nil {
+		return dbError(action, "delete the membership", err)
+	}
+	return nil
 }
 
 // membership reads and locks the membership of the user in the tenant. It

@@ -7,6 +7,9 @@ cd todo
 # The browser auth files of ADR 0039 and their classes.
 exists api/db/kit/00002_create_auth.sql
 exists api/db/kit/00012_tenants.sql
+exists api/db/kit/00018_invitations.sql
+exists api/cmd/api/teams.go
+! exists api/internal/mail/templates/invitation.txt.tmpl
 exists web/src/lib/auth.ts web/src/lib/auth.test.ts web/src/lib/session.svelte.ts web/src/lib/sign-out.ts
 exists web/src/routes/login/+page.svelte web/src/routes/login/+page.ts
 exists web/src/routes/register/+page.svelte web/src/routes/register/+page.ts
@@ -26,6 +29,9 @@ grep 'auth.WithTrustedOrigins\(web.PublicOrigin\),' api/cmd/api/main.go
 grep 'app.WithCommand\("user", auth.UserCommand\(authn\)\)' api/cmd/api/main.go
 grep 'app.WithMiddleware\(authn.Middleware\(\)\)' api/cmd/api/main.go
 grep 'app.WithRoutes\(authn.Routes\)' api/cmd/api/main.go
+grep 'tenantRoutes, err := teamRoutes\(authn\)' api/cmd/api/main.go
+grep 'app.WithRoutes\(tenantRoutes\)' api/cmd/api/main.go
+grep 'a.TeamRoutes\(teams\)' api/cmd/api/teams.go
 grep 'export async function postAuth\(' web/src/lib/auth.ts
 grep '''/api/auth/login''' web/src/routes/login/+page.svelte
 
@@ -47,6 +53,7 @@ cd todo
 # and signs out a user. The real environment wins over .env.
 [env:DATABASE_URL] exec spinup db migrate up
 [env:DATABASE_URL] stdout 'applied  kit 00002_create_auth\.sql'
+[env:DATABASE_URL] stdout 'applied  kit 00018_invitations\.sql'
 [env:DATABASE_URL] cd api
 [env:DATABASE_URL] exec go test -count=1 ./...
 [env:DATABASE_URL] exec go build -o bin/api ./cmd/api
@@ -64,6 +71,10 @@ cd todo
 [env:DATABASE_URL] exec curl -sS -b jar -o session.json -w '%{http_code}' http://127.0.0.1:38437/api/session
 [env:DATABASE_URL] stdout '^200$'
 [env:DATABASE_URL] grep '"email":"script@example.com"' session.json
+[env:DATABASE_URL] grep '"tenants":\[\{' session.json
+[env:DATABASE_URL] exec curl -sS -b jar -o members.json -w '%{http_code}' http://127.0.0.1:38437/api/tenant/members
+[env:DATABASE_URL] stdout '^200$'
+[env:DATABASE_URL] grep '"can_invite":false' members.json
 [env:DATABASE_URL] exec curl -sS -b jar -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: cross-site' -X POST http://127.0.0.1:38437/api/auth/logout
 [env:DATABASE_URL] stdout '^403$'
 [env:DATABASE_URL] exec curl -sS -b jar -c jar -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:38437/api/auth/logout

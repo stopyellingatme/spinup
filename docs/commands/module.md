@@ -43,6 +43,7 @@ Add `--json` for a structured list.
 | `flags` | Feature flags for a feature, a role, a user, or a percentage of users | [Feature flags](../build/flags.md) |
 | `jobs` | Background jobs with a worker process | [Background jobs](../build/jobs.md) |
 | `mail` | Email templates and SMTP delivery | [Mail](../mail.md) |
+| `teams` | Team pages: members, roles, invitations, and a tenant switcher | [Teams](../build/teams.md) |
 | `secrets` | Encrypted secrets for each environment | [Secrets](../deploy/secrets.md) |
 | `monitoring` | Grafana, Prometheus, and Loki next to the app | [Monitoring](../monitoring.md) |
 | `backups` | Scheduled PostgreSQL backups (pg_dump, WAL-G, or pgBackRest) | [Backups with pg_dump](../backups-pgdump.md) |
@@ -81,7 +82,7 @@ If you pass a flag for a module that is already on, the command fails with `it d
 The web app and the Go module are core parts of every app, so they are never "added".
 These flags are listed in `module add --help`, but they only work in `spinup new`:
 `--api-client`, `--shadcn-registry`, and `--module`.
-Every web app can add every web module: `auth`, `flags`, `live`, `apikeys`, `billing`, `audit`, and `mcp`.
+Every web app can add every web module: `auth`, `flags`, `live`, `apikeys`, `billing`, `audit`, `mcp`, and `teams`.
 Each module renders browser pages, and the Go binary serves them.
 An old locked template version without these browser pages stops the command with `Try: run spinup upgrade`.
 See [The web app](../web.md#modules-with-browser-pages) for the pages of each module.
