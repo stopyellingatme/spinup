@@ -28,6 +28,10 @@ import (
 	_ "github.com/stopyellingatme/spinup/internal/doctor/rolesdrift"
 	_ "github.com/stopyellingatme/spinup/internal/doctor/services"
 	_ "github.com/stopyellingatme/spinup/internal/doctor/webbundle"
+
+	// Tenancy (ADR 0043)
+	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantfilter"
+	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantschema"
 	_ "github.com/stopyellingatme/spinup/internal/gen/alert"
 	_ "github.com/stopyellingatme/spinup/internal/gen/apikeys"
 	_ "github.com/stopyellingatme/spinup/internal/gen/audit"

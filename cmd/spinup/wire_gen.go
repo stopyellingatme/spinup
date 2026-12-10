@@ -91,4 +91,8 @@ import (
 	// Web performance and quality gates (ADR 0034, ADR 0036)
 	_ "github.com/stopyellingatme/spinup/internal/doctor/gendrift"
 	_ "github.com/stopyellingatme/spinup/internal/doctor/webbundle"
+
+	// Tenancy (ADR 0043)
+	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantfilter"
+	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantschema"
 )
