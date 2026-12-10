@@ -76,6 +76,7 @@ mail        off    api           Typed email templates, SMTP delivery, Mailpit, 
 mcp         off    auth,apikeys  A stateless Model Context Protocol server for typed API tools.
 monitoring  off    deploy        Production monitoring next to the app: Alloy, Prometheus, Loki, and Grafana (lite), plus Tempo and exporters (full).
 secrets     off    api           Encrypted secrets for each environment with sops and age.
+teams       off    auth          Team pages in the web app: members, roles, invitations, and a tenant switcher.
 tofu        off    deploy        OpenTofu infrastructure for a Hetzner Cloud VM.
 ```
 

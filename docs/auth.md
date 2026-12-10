@@ -36,6 +36,8 @@ $ ls api/db/kit
 00002_create_auth.sql
 00005_users_role.sql
 00007_users_auth_version.sql
+00012_tenants.sql
+00018_invitations.sql
 embed.go
 ```
 
@@ -283,6 +285,7 @@ The API main file wires in the module with these lines:
 ```console
 $ grep authn api/cmd/api/main.go
 	authn, err := auth.New(pool,
+	tenantRoutes, err := teamRoutes(authn)
 		app.WithMiddleware(authn.Middleware()),
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),

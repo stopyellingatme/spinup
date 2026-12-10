@@ -23,6 +23,8 @@ api/db/kit:
 00004_oidc_identities.sql
 00005_users_role.sql
 00007_users_auth_version.sql
+00012_tenants.sql
+00018_invitations.sql
 embed.go
 
 api/db/migrations:

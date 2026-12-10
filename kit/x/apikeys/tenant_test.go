@@ -350,6 +350,9 @@ func TestCreateLimitIsSerial(t *testing.T) {
 
 // TestWrappersMakeThePersonalTenant checks a user row with no personal tenant,
 // as a test inserts it. The user wrappers make the tenant and the membership.
+// The membership has an empty role, and users.role is not read (ADR 0043
+// section 4.14): the key gets the role that an empty role resolves to in a
+// personal tenant.
 func TestWrappersMakeThePersonalTenant(t *testing.T) {
 	pool := keyDB(t, false)
 	cfg := testConfig()
@@ -364,11 +367,11 @@ func TestWrappersMakeThePersonalTenant(t *testing.T) {
 		t.Fatalf("plan of a user with no tenant = %s %v", name, err)
 	}
 	k, token, err := s.Create(ctx, id, CreateInput{Name: "bare", Scope: ScopeRead})
-	if err != nil || k.Role != "staff" {
+	if err != nil || k.Role != "manager" {
 		t.Fatalf("create = %+v %v", k, err)
 	}
 	tenant := personalTenant(t, pool, id)
-	if _, u, err := s.AuthenticateBearer(ctx, token); err != nil || u != (auth.User{ID: id, Role: "staff", TenantID: tenant}) {
+	if _, u, err := s.AuthenticateBearer(ctx, token); err != nil || u != (auth.User{ID: id, Role: "manager", TenantID: tenant}) {
 		t.Fatalf("user = %+v %v", u, err)
 	}
 }
