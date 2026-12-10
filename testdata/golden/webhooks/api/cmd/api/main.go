@@ -80,8 +80,10 @@ func run() (err error) {
 	if err := config.Load(&hooksEnv); err != nil {
 		return err
 	}
+	// Only the server and the command webhooks need the external origin of the vendors.
+	// A migration and each other command run with no valid origin (ADR 0044 section 8).
 	hooksOptions, err := hooksEnv.Options(cfg, web.PublicOrigin)
-	if err != nil {
+	if err != nil && (len(os.Args) < 2 || os.Args[1] == "webhooks") {
 		return err
 	}
 	jobsClient, err := jobs.New(pool)
