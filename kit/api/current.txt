@@ -335,6 +335,42 @@ kit/deployx func New(Options) http.Handler
 kit/deployx type Info struct
 kit/deployx type Options struct
 kit/deprecation func Warn(*slog.Logger, string, string) bool
+kit/httpc field Backoff.Base time.Duration
+kit/httpc field Backoff.Max time.Duration
+kit/httpc field Backoff.Rand func() float64
+kit/httpc field Options.BaseURL string
+kit/httpc field Options.Header http.Header
+kit/httpc field Options.MaxResponseBytes int64
+kit/httpc field Options.Name string
+kit/httpc field Options.Timeout time.Duration
+kit/httpc field Options.Transport http.RoundTripper
+kit/httpc field Request.Body []byte
+kit/httpc field Request.Header http.Header
+kit/httpc field Request.Method string
+kit/httpc field Request.Path string
+kit/httpc field Request.Query url.Values
+kit/httpc field Response.Body []byte
+kit/httpc field Response.Header http.Header
+kit/httpc field Response.Status int
+kit/httpc field StatusError.Body []byte
+kit/httpc field StatusError.Header http.Header
+kit/httpc field StatusError.Status int
+kit/httpc func APIBase(string, string, string, string) (string, error)
+kit/httpc func New(Options) (*Client, error)
+kit/httpc func Retry(context.Context, int, Backoff, func(ctx context.Context, attempt int) (again bool, err error)) error
+kit/httpc func RetryAfter(http.Header, time.Time) (time.Duration, bool)
+kit/httpc func Sleep(context.Context, time.Duration) error
+kit/httpc method Backoff.Wait(int) time.Duration
+kit/httpc ptrmethod Client.Do(context.Context, Request) (*Response, error)
+kit/httpc ptrmethod Client.JSON(context.Context, string, string, any, any) error
+kit/httpc ptrmethod StatusError.Error() string
+kit/httpc type Backoff struct
+kit/httpc type Client struct
+kit/httpc type Options struct
+kit/httpc type Request struct
+kit/httpc type Response struct
+kit/httpc type StatusError struct
+kit/httpc var ErrResponseTooLarge = errors.New("httpc: the response body is over the limit")
 kit/httpx field BodyRules.Known []string
 kit/httpx field BodyRules.Required []string
 kit/httpx field Error.Problem Problem
