@@ -448,13 +448,16 @@ On a VM, set the token with `spinup secrets`. Put a production value of each oth
 ## Vendor fakes and the voice adapter
 
 The [voice adapter](../build/voice.md) and the [vendor fakes](../build/vendor-fakes.md) have no table in `spinup.toml`.
-They read five environment variables:
+They read eight environment variables:
 
 | Variable | Secret | Default | What it does |
 | --- | --- | --- | --- |
 | `RETELL_API_KEY` | yes | none | The key for each API call and for the signature check of each event. |
 | `RETELL_API_BASE` | no | empty | The base URL of a fake. Empty means the real API. A value in production stops the start. |
 | `RETELL_VOICE_ID` | no | none | The voice of an agent whose spec names no voice. |
+| `RETELL_SIP_TERMINATION_URI` | no | empty | The termination address of the phone trunk, as a host name. Empty means no trunk: `ImportNumber` returns `voice.ErrTrunkNotConfigured`. A value that is not a host name stops the start. |
+| `RETELL_SIP_USERNAME` | no | empty | The user name of the credential list of the trunk. Empty with an allowlist. It needs `RETELL_SIP_PASSWORD`. |
+| `RETELL_SIP_PASSWORD` | yes | none | The password of the credential list of the trunk. It needs `RETELL_SIP_USERNAME`. |
 | `SPINUP_DEV_FAKES` | no | none | The address of the dev server for fakes. `spinup dev` sets it. An adapter reads it only in dev. |
 | `SPINUP_DEV_FAKES_ADDR` | no | none | The listen address of the process `fakes`. `spinup dev` sets it. |
 

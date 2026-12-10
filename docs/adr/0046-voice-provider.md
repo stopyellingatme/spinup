@@ -458,7 +458,7 @@ var Provenance []Fact
 - No second adapter. Reason: no user needs one.
 - No storage mode that removes personal data from what the vendor keeps. Reason: the two modes cover the first app, and the detection of a vendor is not a promise that the neutral interface can make.
 - No pack (1.4).
-- No purchase and no import of a phone number. Reason: the owner does both in the dashboard of the vendor.
+- No purchase of a phone number at the voice vendor. Reason: the owner does that in the dashboard of the vendor. ADR 0054 section 11 has the import.
 - No state file for the fake (5.4).
 
 ## Consequences
