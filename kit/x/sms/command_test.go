@@ -236,7 +236,7 @@ var numberNames = []string{"NumberSearch", "AvailableNumber", "OwnedNumber", "Er
 	"ReleaseNumber", "NumberOrders", "ReleaseTenantNumbers", "FailNumberOrder", "ErrOrderKeyReused", "ErrPurchaseRefused",
 	"ErrNumberHasOrder", "MaxNumbers",
 	// ADR 0054 sections 11.4 and 11.6.
-	"CallRouter", "RouteCalls", "ErrCallsNotConfigured", "BeforeRelease"}
+	"CallRouter", "CheckTrunk", "RouteCalls", "ErrCallsNotConfigured", "BeforeRelease"}
 
 // TestPackageRule checks that the package sms imports no adapter package and no
 // voice package, and that no exported name and no file name holds a vendor word (ADR 0050 section 1.5).

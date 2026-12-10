@@ -11,6 +11,19 @@ import (
 	"github.com/stopyellingatme/spinup/kit/x/sms"
 )
 
+// CheckTrunk returns nil when TWILIO_TRUNK_SID has a value. With no trunk it
+// returns an error that wraps sms.ErrCallsNotConfigured. It sends no request.
+// It implements sms.CallRouter (ADR 0054 section 11.4).
+func (p *Provider) CheckTrunk() error {
+	if p.trunkSID == "" {
+		return errNoTrunk
+	}
+	return nil
+}
+
+// errNoTrunk is the error of CheckTrunk and RouteCalls with no trunk.
+var errNoTrunk = fmt.Errorf("twilio: route the calls of a number: %w: TWILIO_TRUNK_SID is empty.\nTry: make the phone trunk in the console of the vendor one time, and set TWILIO_TRUNK_SID to its ID", sms.ErrCallsNotConfigured)
+
 // RouteCalls sends each inbound call of the number with providerID to the phone
 // trunk of TWILIO_TRUNK_SID (ADR 0054 section 11.4). It implements sms.CallRouter.
 //
@@ -20,8 +33,8 @@ import (
 // request sets one value, so a repeat is safe. With no trunk it returns an error
 // that wraps sms.ErrCallsNotConfigured, before a request.
 func (p *Provider) RouteCalls(ctx context.Context, providerID string) error {
-	if p.trunkSID == "" {
-		return fmt.Errorf("twilio: route the calls of a number: %w: TWILIO_TRUNK_SID is empty.\nTry: make the phone trunk in the console of the vendor one time, and set TWILIO_TRUNK_SID to its ID", sms.ErrCallsNotConfigured)
+	if err := p.CheckTrunk(); err != nil {
+		return err
 	}
 	if !sidPattern.MatchString(providerID) {
 		return errors.New("twilio: route the calls of a number: the number ID is empty or has a character that is not a letter or a digit.\nTry: pass the provider ID of the bought order")

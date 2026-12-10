@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -27,19 +28,49 @@ type routerFake struct {
 	*numbersFake
 	mu     sync.Mutex
 	routes []string
+	checks int
+	// noTrunk makes the fake an adapter with no trunk: CheckTrunk and RouteCalls
+	// return ErrCallsNotConfigured, and RouteCalls sends no request.
+	noTrunk bool
 	// routeErrs are the next errors of RouteCalls.
 	routeErrs []error
-	// onRoute runs at the start of RouteCalls, and onRelease runs at the start of ReleaseNumber.
+	// onCheck runs at the start of CheckTrunk, onRoute at the start of RouteCalls,
+	// and onRelease at the start of ReleaseNumber.
+	onCheck   func()
 	onRoute   func(providerID string)
 	onRelease func(providerID string)
 }
 
 func newRouterFake() *routerFake { return &routerFake{numbersFake: newNumbersFake()} }
 
+// errNoTrunk is the error of an adapter with no trunk.
+var errNoTrunk = fmt.Errorf("adapter: %w.\nTry: set the trunk", sms.ErrCallsNotConfigured)
+
+func (r *routerFake) CheckTrunk() error {
+	r.mu.Lock()
+	r.checks++
+	hook, none := r.onCheck, r.noTrunk
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if none {
+		return errNoTrunk
+	}
+	return nil
+}
+
 func (r *routerFake) RouteCalls(_ context.Context, providerID string) error {
 	r.mu.Lock()
-	r.routes = append(r.routes, providerID)
 	hook := r.onRoute
+	if r.noTrunk {
+		r.mu.Unlock()
+		if hook != nil {
+			hook(providerID)
+		}
+		return errNoTrunk
+	}
+	r.routes = append(r.routes, providerID)
 	var err error
 	if len(r.routeErrs) > 0 {
 		err, r.routeErrs = r.routeErrs[0], r.routeErrs[1:]
@@ -229,26 +260,239 @@ func TestRouteCallsNotConfigured(t *testing.T) {
 		t.Parallel()
 		f := newCalls(t)
 		o := f.buy(f.A, ord1, "setup-1")
+		// The clock moves, so a write of updated_at or of calls_routed_at shows in the row.
+		f.clock.Add(time.Minute)
+		before := f.row(o.ID)
+		var (
+			mu     sync.Mutex
+			inside []*time.Time
+		)
+		look := func() {
+			at := f.routedAt(o.ID)
+			mu.Lock()
+			defer mu.Unlock()
+			inside = append(inside, at)
+		}
 		f.router.setRouter(func(r *routerFake) {
-			r.routeErrs = []error{fmt.Errorf("adapter: %w.\nTry: set the trunk", sms.ErrCallsNotConfigured)}
+			r.noTrunk = true
+			r.onCheck = look
+			r.onRoute = func(string) { look() }
 		})
 		err := f.svc.RouteCalls(t.Context(), f.A, ord1)
 		wantIs(t, err, sms.ErrCallsNotConfigured)
-		if got := f.router.routeCalls(); len(got) != 1 {
-			t.Fatalf("RouteCalls calls = %v, want one", got)
+		if got := f.router.routeCalls(); len(got) != 0 {
+			t.Fatalf("RouteCalls calls = %v, want none", got)
 		}
-		// No request reached the vendor, so the order shows no routed calls.
-		if at := f.routedAt(o.ID); at != nil {
-			t.Fatalf("calls_routed_at = %s, want none after a provider with no trunk", at)
+		mu.Lock()
+		if len(inside) == 0 {
+			t.Fatal("the service did not ask the adapter for its trunk")
 		}
+		for _, at := range inside {
+			if at != nil {
+				t.Fatalf("calls_routed_at = %s inside the adapter, want none: an adapter with no trunk makes no write", at)
+			}
+		}
+		mu.Unlock()
+		// No request reached the vendor, so the row is the same as before.
+		f.sameRow(o.ID, before, "RouteCalls with no trunk")
+
 		// A routed order keeps its value after a later call with no trunk.
+		f.router.setRouter(func(r *routerFake) { r.noTrunk, r.onCheck, r.onRoute = false, nil, nil })
 		f.route(f.A, ord1)
-		f.router.setRouter(func(r *routerFake) { r.routeErrs = []error{sms.ErrCallsNotConfigured} })
+		routed := f.row(o.ID)
+		f.clock.Add(time.Minute)
+		f.router.setRouter(func(r *routerFake) { r.noTrunk = true })
 		wantIs(t, f.svc.RouteCalls(t.Context(), f.A, ord1), sms.ErrCallsNotConfigured)
-		if at := f.routedAt(o.ID); at == nil {
-			t.Fatal("the call with no trunk removed the value of an order with routed calls")
-		}
+		f.sameRow(o.ID, routed, "RouteCalls with no trunk on a routed order")
 	})
+}
+
+// TestRouteCallsNoTrunkKeepsMarker checks finding 2 of the review of M5c-5: a
+// service with no trunk writes nothing, so it cannot remove the value that a
+// service with a trunk stored for its successful route.
+func TestRouteCallsNoTrunkKeepsMarker(t *testing.T) {
+	t.Parallel()
+	f := newCalls(t)
+	o := f.buy(f.A, ord1, "setup-1")
+	none := newRouterFake()
+	other, err := sms.New(f.pool, f.sender, sms.WithNumbers(none), sms.WithClock(f.clock.Now),
+		sms.WithLogger(slog.New(slog.NewTextHandler(f.logs, nil))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// While the service with no trunk works, the service with a trunk routes the calls.
+	var once sync.Once
+	routeOther := func() { once.Do(func() { f.route(f.A, ord1) }) }
+	none.setRouter(func(r *routerFake) {
+		r.noTrunk = true
+		r.onCheck = routeOther
+		r.onRoute = func(string) { routeOther() }
+	})
+	wantIs(t, other.RouteCalls(t.Context(), f.A, ord1), sms.ErrCallsNotConfigured)
+	if got := f.router.routeCalls(); len(got) != 1 || got[0] != o.ProviderID {
+		t.Fatalf("RouteCalls calls of the service with a trunk = %v, want one with %s", got, o.ProviderID)
+	}
+	if at := f.routedAt(o.ID); at == nil || !at.Equal(testStart) {
+		t.Fatalf("calls_routed_at = %v, want %s: the service with no trunk removed the value of a successful route", at, testStart)
+	}
+	// So the release runs the function of BeforeRelease.
+	runs := 0
+	f.svc.BeforeRelease(func(context.Context, int64, string) error { runs++; return nil })
+	if err := f.svc.ReleaseNumber(t.Context(), f.A, ord1); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 1 {
+		t.Fatalf("the function of BeforeRelease ran %d times, want 1", runs)
+	}
+}
+
+// lockWaits returns the number of sessions of the test database that wait for a lock.
+func (f *orders) lockWaits() int {
+	f.t.Helper()
+	return count(f.t, f.pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+}
+
+// awaitLockWaits waits until n sessions wait for a lock. It fails the test when
+// done gets a value first: the call that must wait did not wait.
+func (f *orders) awaitLockWaits(n int, done <-chan error, what string) {
+	f.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for f.lockWaits() < n {
+		select {
+		case err := <-done:
+			f.t.Fatalf("%s did not wait for the lock of the order row: it returned %v", what, err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("%s did not wait for a lock in 10 seconds", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestReleaseWaitsForRoute checks finding 1 of the review of M5c-5: a release
+// that starts during the route request waits for the request, and then it runs
+// the function of BeforeRelease before the release at the vendor.
+func TestReleaseWaitsForRoute(t *testing.T) {
+	t.Parallel()
+	f := newCalls(t)
+	ctx := t.Context()
+	o := f.buy(f.A, ord1, "setup-1")
+	var (
+		mu     sync.Mutex
+		events []string
+	)
+	record := func(what string) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, what)
+	}
+	f.svc.BeforeRelease(func(context.Context, int64, string) error {
+		record("before release " + f.row(o.ID).Status)
+		return nil
+	})
+	g := newGate()
+	var opened sync.Once
+	open := func() { opened.Do(g.release) }
+	t.Cleanup(open)
+	f.router.setRouter(func(r *routerFake) {
+		r.onRoute = func(string) { record("route"); g.wait(); record("route answered") }
+		r.onRelease = func(string) { record("vendor release") }
+	})
+	routed := make(chan error, 1)
+	go func() { routed <- f.svc.RouteCalls(ctx, f.A, ord1) }()
+	g.await(t)
+	released := make(chan error, 1)
+	go func() { released <- f.svc.ReleaseNumber(ctx, f.A, ord1) }()
+	f.awaitLockWaits(1, released, "ReleaseNumber")
+	record("release waits")
+	open()
+	if err := <-routed; err != nil {
+		t.Fatalf("RouteCalls: %v", err)
+	}
+	if err := <-released; err != nil {
+		t.Fatalf("ReleaseNumber: %v", err)
+	}
+	want := []string{"route", "release waits", "route answered", "before release releasing", "vendor release"}
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(events) != fmt.Sprint(want) {
+		t.Fatalf("events = %q, want %q", events, want)
+	}
+	f.wantStatus(o.ID, "released", "")
+}
+
+// TestRouteWaitsForRelease checks finding 1 of the review of M5c-5 the other
+// way: a route that starts while the first transaction of a release holds the
+// order row waits for it, and then it is refused with no write and no request.
+func TestRouteWaitsForRelease(t *testing.T) {
+	t.Parallel()
+	f := newCalls(t)
+	ctx := t.Context()
+	o := f.buy(f.A, ord1, "setup-1")
+	runs := 0
+	f.svc.BeforeRelease(func(context.Context, int64, string) error { runs++; return nil })
+	// The test holds the row of sms_numbers. The first transaction of the release
+	// sets releasing, and then it waits at its delete of that row.
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM sms_numbers WHERE number = $1 FOR UPDATE`, ord1); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() { released <- f.svc.ReleaseNumber(ctx, f.A, ord1) }()
+	f.awaitLockWaits(1, released, "ReleaseNumber")
+	routed := make(chan error, 1)
+	go func() { routed <- f.svc.RouteCalls(ctx, f.A, ord1) }()
+	f.awaitLockWaits(2, routed, "RouteCalls")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-released; err != nil {
+		t.Fatalf("ReleaseNumber: %v", err)
+	}
+	err = <-routed
+	wantTry(t, err)
+	if errors.Is(err, sms.ErrCallsNotConfigured) || !strings.Contains(err.Error(), "releasing") {
+		t.Fatalf("RouteCalls error %q, want a refusal of the releasing order", err)
+	}
+	if got := f.router.routeCalls(); len(got) != 0 {
+		t.Fatalf("RouteCalls calls = %v, want none", got)
+	}
+	if at := f.routedAt(o.ID); at != nil {
+		t.Fatalf("calls_routed_at = %s, want none after a refused route", at)
+	}
+	if runs != 0 {
+		t.Fatalf("the function of BeforeRelease ran %d times, want none", runs)
+	}
+	f.wantStatus(o.ID, "released", "")
+}
+
+// TestRouteDuringBeforeRelease checks that a route inside the function of
+// BeforeRelease is refused: the order is releasing.
+func TestRouteDuringBeforeRelease(t *testing.T) {
+	t.Parallel()
+	f := newCalls(t)
+	f.buy(f.A, ord1, "setup-1")
+	f.route(f.A, ord1)
+	var inside error
+	f.svc.BeforeRelease(func(ctx context.Context, tenantID int64, number string) error {
+		inside = f.svc.RouteCalls(ctx, tenantID, number)
+		return nil
+	})
+	if err := f.svc.ReleaseNumber(t.Context(), f.A, ord1); err != nil {
+		t.Fatal(err)
+	}
+	wantTry(t, inside)
+	if !strings.Contains(inside.Error(), "releasing") {
+		t.Fatalf("RouteCalls error %q, want a refusal of the releasing order", inside)
+	}
+	if got := f.router.routeCalls(); len(got) != 1 {
+		t.Fatalf("RouteCalls calls = %v, want the first one only", got)
+	}
 }
 
 // TestRouteCallsStoresFirst checks ADR 0054 section 11.4: the column has its value

@@ -273,16 +273,18 @@ type orderRow struct {
 	InboundURL string
 	SentAt     *time.Time
 	AlertedAt  *time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// RoutedAt is calls_routed_at.
+	RoutedAt  *time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 func (f *orders) row(id int64) orderRow {
 	f.t.Helper()
 	var r orderRow
-	if err := f.pool.QueryRow(f.t.Context(), `SELECT id, tenant_id, number, status, code, provider_id, claim_tag, inbound_url, sent_at, alerted_at, created_at, updated_at
+	if err := f.pool.QueryRow(f.t.Context(), `SELECT id, tenant_id, number, status, code, provider_id, claim_tag, inbound_url, sent_at, alerted_at, calls_routed_at, created_at, updated_at
 FROM sms_number_orders WHERE id = $1`, id).Scan(&r.ID, &r.TenantID, &r.Number, &r.Status, &r.Code, &r.ProviderID, &r.ClaimTag,
-		&r.InboundURL, &r.SentAt, &r.AlertedAt, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		&r.InboundURL, &r.SentAt, &r.AlertedAt, &r.RoutedAt, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		f.t.Fatalf("read order %d: %v", id, err)
 	}
 	return r
@@ -296,8 +298,8 @@ func (r orderRow) text() string {
 		}
 		return t.UTC().Format(time.RFC3339Nano)
 	}
-	return fmt.Sprintf("%d %d %s %s %q %q %s %s %s %s %s %s", r.ID, r.TenantID, r.Number, r.Status, r.Code, r.ProviderID, r.ClaimTag,
-		r.InboundURL, at(r.SentAt), at(r.AlertedAt), at(&r.CreatedAt), at(&r.UpdatedAt))
+	return fmt.Sprintf("%d %d %s %s %q %q %s %s %s %s %s %s %s", r.ID, r.TenantID, r.Number, r.Status, r.Code, r.ProviderID, r.ClaimTag,
+		r.InboundURL, at(r.SentAt), at(r.AlertedAt), at(r.RoutedAt), at(&r.CreatedAt), at(&r.UpdatedAt))
 }
 
 // sameRow fails the test when the order row differs from before.
