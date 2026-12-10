@@ -51,8 +51,8 @@ func TestSyncSubscribeAndCancel(t *testing.T) {
 	if plan, _, _ := f.keys.PlanOfTenant(t.Context(), f.tenant(uid)); plan != "pro" {
 		t.Fatalf("apikeys plan = %q, want pro", plan)
 	}
-	if n := f.count(`SELECT count(*) FROM billing_events WHERE processed_at IS NOT NULL AND error=''`); n != 2 {
-		t.Fatalf("%d processed events, want 2", n)
+	if n := f.count(`SELECT count(*) FROM billing_events WHERE processed_at IS NOT NULL AND error=''`); n != 3 {
+		t.Fatalf("%d processed events, want 3", n)
 	}
 	var lookup, plan string
 	var tenant int64
@@ -191,8 +191,8 @@ func TestSyncEventOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		list := f.queuedSyncs()
-		if len(list) != 3 {
-			t.Fatalf("%d queued syncs, want 3", len(list))
+		if len(list) != 4 {
+			t.Fatalf("%d queued syncs, want 4", len(list))
 		}
 		if reverse {
 			slices.Reverse(list)
@@ -205,8 +205,8 @@ func TestSyncEventOrder(t *testing.T) {
 		if n := f.count(`SELECT count(*) FROM billing_entitlements WHERE tenant_id=$1 AND plan<>'free'`, f.tenant(uid)); n != 0 {
 			t.Errorf("reverse=%t: the plan changed", reverse)
 		}
-		if n := f.count(`SELECT count(*) FROM billing_events WHERE customer_id=$1 AND processed_at IS NOT NULL`, list[0].args.CustomerID); n != 3 {
-			t.Errorf("reverse=%t: %d processed events, want 3", reverse, n)
+		if n := f.count(`SELECT count(*) FROM billing_events WHERE customer_id=$1 AND processed_at IS NOT NULL`, list[0].args.CustomerID); n != 4 {
+			t.Errorf("reverse=%t: %d processed events, want 4", reverse, n)
 		}
 	}
 }
