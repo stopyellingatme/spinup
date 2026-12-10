@@ -29,6 +29,11 @@ import (
 	appwebhooks "[[ .module ]]/api/internal/webhooks"
 	kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"
 [[- end ]]
+[[- if has "sms" .modules ]]
+	appsms "[[ .module ]]/api/internal/sms"
+	kitsms "github.com/stopyellingatme/spinup/kit/x/sms"
+	"github.com/stopyellingatme/spinup/kit/x/sms/twilio"
+[[- end ]]
 	"github.com/stopyellingatme/spinup/kit/config"
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
@@ -162,7 +167,49 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if has "webhooks" .modu
 	if err != nil {
 		return nil, err
 	}
-	hooks, err := kitwebhooks.New(pool, appwebhooks.Bindings(), append(hooksOptions, kitwebhooks.WithLogger(logger))...)
+	// A module that adds a vendor source appends its binding to this list (ADR 0050 section 11.3).
+	hookBindings := appwebhooks.Bindings()
+[[- if has "sms" .modules ]]
+	// The texts module runs the handler of each reply and the hourly upkeep
+	// (ADR 0050). With no credential the worker still starts.
+	var twilioEnv twilio.Env
+	if err := config.Load(&twilioEnv); err != nil {
+		return nil, err
+	}
+	var smsEnv kitsms.Env
+	if err := config.Load(&smsEnv); err != nil {
+		return nil, err
+	}
+	smsOptions, err := smsEnv.Options()
+	if err != nil {
+		return nil, err
+	}
+	var smsSender kitsms.Sender
+	smsProvider, err := twilio.New(cfg, twilioEnv)
+	switch {
+	case errors.Is(err, kitsms.ErrNotConfigured):
+		logger.Warn("sms: TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are not set, so no text goes out and no reply arrives. Try: set both variables, then restart the API and the worker. Read [[ docurl "build/texts.md" ]]")
+	case err != nil:
+		return nil, err
+	default:
+		smsSender = smsProvider
+		smsOptions = append(smsOptions, kitsms.WithReceiver(smsProvider))
+	}
+	smsSvc, err := kitsms.New(pool, smsSender, append(smsOptions, kitsms.WithLogger(logger))...)
+	if err != nil {
+		return nil, err
+	}
+	if smsSender != nil {
+		// The API adds the same binding (ADR 0044 section 4.7).
+		smsBinding, err := smsSvc.Binding(appsms.HandleInbound)
+		if err != nil {
+			return nil, err
+		}
+		hookBindings = append(hookBindings, smsBinding)
+	}
+	smsSvc.Work(w)
+[[- end ]]
+	hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithLogger(logger))...)
 	if err != nil {
 		return nil, err
 	}

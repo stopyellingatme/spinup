@@ -18,9 +18,9 @@ var shellEmbedFiles = []string{
 }
 
 // shellEmbedModulesPacks is the pack list of the golden row web-embed-modules (ADR 0039, section 11.12).
-var shellEmbedModulesPacks = []string{"base", "api", "web", "ci", "auth", "flags", "live", "jobs", "apikeys", "billing", "audit", "mcp", "webhooks", "connect", "deploy"}
+var shellEmbedModulesPacks = []string{"base", "api", "web", "ci", "auth", "flags", "live", "jobs", "apikeys", "billing", "audit", "mcp", "webhooks", "connect", "sms", "deploy"}
 
-const shellEmbedModules = "ci,auth,flags,live,jobs,apikeys,billing,audit,mcp,webhooks,connect"
+const shellEmbedModules = "ci,auth,flags,live,jobs,apikeys,billing,audit,mcp,webhooks,connect,sms"
 
 func shellEmbedRead(t *testing.T, fsys fs.FS, name string) string {
 	t.Helper()

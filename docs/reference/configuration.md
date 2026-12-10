@@ -421,6 +421,27 @@ In dev, with both empty and with `SPINUP_DEV_FAKES` set, a provider uses the OAu
 The module also reads `DATA_KEYS` (see [Encryption at rest](#encryption-at-rest)) and `PUBLIC_ORIGIN`, the origin of the redirect URL.
 Outside dev, an empty `DATA_KEYS` does not stop the app. The API logs one warning, and the connect routes answer 503.
 
+## Texts
+
+The [sms](../build/texts.md) module has no table in `spinup.toml`.
+It reads six variables of its own:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `TWILIO_ACCOUNT_SID` | no | none | The account ID at the vendor. |
+| `TWILIO_AUTH_TOKEN` | yes | none | The token for each send and for the signature check of each reply. |
+| `TWILIO_API_BASE` | no | empty | The base URL of a fake. Empty means the real API. A value in production stops the start. |
+| `SMS_VENDOR_STORAGE` | no | none. With no value no text goes out. | `keep` or `remove`: what happens to the body of a sent text at the vendor. |
+| `SMS_MAX_PER_DAY` | no | `100` | The send limit of each tenant for 24 hours. The range is 1 to 100000. |
+| `SMS_RETENTION_DAYS` | no | `30` | The age in days at which the worker removes the body and the number of a finished text. `0` keeps them. The range is 0 to 3650. |
+
+A value outside its range stops the start of the API and of the worker. The error ends with a `Try:` line.
+An account SID with no token stops the start, and a token with no account SID stops the start.
+When both are empty, the app starts, logs one warning, and sends no text.
+In dev, with both empty and with `SPINUP_DEV_FAKES` set, the adapter uses the fake under `<SPINUP_DEV_FAKES>/twilio`.
+The module also reads `WEBHOOK_ORIGIN` (see [The webhooks module](#the-webhooks-module)).
+On a VM, set the token with `spinup secrets`. Put a production value of each other name into a file of the secrets directory.
+
 ## Vendor fakes and the voice adapter
 
 The [voice adapter](../build/voice.md) and the [vendor fakes](../build/vendor-fakes.md) have no table in `spinup.toml`.

@@ -22,7 +22,8 @@ Next: api/cmd/api/main.go builds the module after authn and web.PublicOrigin exi
  // With the billing module, use the jobs client of billing and leave out the next two lines.
  jobsClient, err := jobs.New(pool)
  if err != nil { return err }
- hooks, err := kitwebhooks.New(pool, appwebhooks.Bindings(), append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
+ hookBindings := appwebhooks.Bindings()
+ hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
  if err != nil { return err }
 Next: app.New in api/cmd/api/main.go has these options. The vendor route mounts only with app.WithPublicRoute:
  app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),
@@ -37,7 +38,8 @@ Next: api/cmd/worker/main.go imports the same two packages, passes cfg to newWor
  if err := config.Load(&hooksWeb); err != nil { return nil, err }
  hooksOptions, err := hooksEnv.Options(cfg, hooksWeb.PublicOrigin)
  if err != nil { return nil, err }
- hooks, err := kitwebhooks.New(pool, appwebhooks.Bindings(), append(hooksOptions, kitwebhooks.WithLogger(logger))...)
+ hookBindings := appwebhooks.Bindings()
+ hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithLogger(logger))...)
  if err != nil { return nil, err }
  hooks.Work(w)
 Next: run spinup db migrate. It applies the kit migration 00019_webhook_events.sql.

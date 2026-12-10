@@ -42,7 +42,8 @@ var webhooksAPILines = []string{
 	"var hooksEnv kitwebhooks.Env",
 	"config.Load(&hooksEnv)",
 	"hooksEnv.Options(cfg, web.PublicOrigin)",
-	"kitwebhooks.New(pool, appwebhooks.Bindings(),",
+	"hookBindings := appwebhooks.Bindings()",
+	"kitwebhooks.New(pool, hookBindings,",
 	"kitwebhooks.WithJobs(jobsClient)",
 	"app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),",
 	"app.WithRoutes(hooks.Routes(authn)),",
@@ -55,7 +56,8 @@ var webhooksWorkerLines = []string{
 	`kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"`,
 	"var hooksEnv kitwebhooks.Env",
 	"hooksEnv.Options(cfg, hooksWeb.PublicOrigin)",
-	"kitwebhooks.New(pool, appwebhooks.Bindings(),",
+	"hookBindings := appwebhooks.Bindings()",
+	"kitwebhooks.New(pool, hookBindings,",
 	"hooks.Work(w)",
 }
 

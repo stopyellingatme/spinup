@@ -74,6 +74,7 @@ If your app uses an [executable plugin](../plugins-exec.md), the plugin can add 
 | [`audit-wired`](#audit-wired) | yes | The audit module is wired into the API. | `main.go` or a migration lacks the wiring. |
 | [`connect-wired`](#connect-wired) | yes | The connect module is wired into the API. | A route, the keyring, the session prefix, or a module file is missing (fails). `Providers` returns no provider, or the `crypt` command is missing (warns). |
 | [`webhooks-wired`](#webhooks-wired) | yes | The webhooks module is wired into the API and the worker. | The public route, the worker call, or a module file is missing (fails). `Bindings` returns no binding (warns). |
+| [`sms-wired`](#sms-wired) | yes | The sms module is wired into the API and the worker. | A `Binding` call in the API or the worker, the worker call `Work`, or a module file is missing (fails). |
 | [`lock-valid`](#lock-valid) | no | `spinup.lock` is valid. | The file is damaged. |
 | [`cli-version`](#cli-version) | yes | The CLI version fits the version that wrote `spinup.lock`. | The CLI is older, or much newer. |
 | [`managed-missing`](#managed-missing) | no | Every managed file exists. | You deleted a managed file. |
@@ -363,6 +364,20 @@ It warns when `Providers` in `api/internal/connect/connect.go` returns no provid
 It also warns when no Go file mounts the app command `crypt`.
 
 **Fix:** add the line that `Try:` shows. To end the warning, declare a provider. See [Connected accounts](../build/connected-accounts.md).
+
+### sms-wired
+
+The sms module needs wiring in the API and in the worker. The check reads each Go file under `api/cmd/` and `api/internal/`, so a wiring in a helper package counts.
+It skips an app without the sms module. It reads no variable and no secret. It fails when:
+
+- No Go file under `api/cmd/api/` or `api/internal/` calls the method `Binding` of the kit service. Then no reply reaches the ledger, and a `STOP` does nothing.
+- No Go file under `api/cmd/worker/` or `api/internal/` calls the method `Binding`. The worker runs the handler of a reply, so it needs the same binding.
+- No Go file under `api/cmd/worker/` or `api/internal/` calls the method `Work` of the kit service. Then no text is pruned.
+- The file `api/internal/sms/sms.go` or the file `api/db/kit/00021_sms.sql` is missing.
+
+The binding of the texts is in `main.go`, not in `Bindings` of `api/internal/webhooks/webhooks.go`. So `webhooks-wired` can still warn that `Bindings` returns no binding.
+
+**Fix:** add the line that `Try:` shows. See [Texts](../build/texts.md).
 
 ### lock-valid
 
