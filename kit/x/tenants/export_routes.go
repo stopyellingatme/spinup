@@ -42,6 +42,10 @@ func (s *Service) exportRoute(w http.ResponseWriter, r *http.Request) {
 		s.exportError(w, r, errExportRemoving)
 		return
 	}
+	if err := s.reconcileExports(ctx, u.TenantID); err != nil {
+		s.exportError(w, r, err)
+		return
+	}
 	if r.PathValue("id") != "" {
 		s.downloadExport(w, r, u.TenantID)
 		return
@@ -118,7 +122,8 @@ func (s *Service) downloadExport(w http.ResponseWriter, r *http.Request, tenantI
 	started := false
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		var size int64
-		if err := tx.QueryRow(r.Context(), `SELECT size FROM public.tenant_exports WHERE tenant_id=$1 AND id=$2 AND state='ready' FOR SHARE`, tenantID, id).Scan(&size); err != nil {
+		cut := s.now().UTC().Add(-time.Duration(s.exportDays) * 24 * time.Hour)
+		if err := tx.QueryRow(r.Context(), `SELECT size FROM public.tenant_exports WHERE tenant_id=$1 AND id=$2 AND state='ready' AND created_at>$3 FOR SHARE`, tenantID, id, cut).Scan(&size); err != nil {
 			return err
 		}
 		if r.Method != http.MethodHead {
