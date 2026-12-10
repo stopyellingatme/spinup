@@ -52,6 +52,7 @@ spinup generate <kind> [args...]
 - [`spinup generate resource`](generate-resource.md) — Generate a CRUD API resource: migration, queries, OpenAPI, handlers, and tests
 - [`spinup generate roles`](generate-roles.md) — Generate the app role set
 - [`spinup generate service`](generate-service.md) — Add a sidecar service
+- [`spinup generate tenancy`](generate-tenancy.md) — Propose the tenant scope of each app table
 
 ## Examples
 
