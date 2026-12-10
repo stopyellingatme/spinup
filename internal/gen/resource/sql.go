@@ -12,6 +12,7 @@ import (
 
 	"github.com/stopyellingatme/spinup/internal/db/ops"
 	"github.com/stopyellingatme/spinup/internal/gen/fields"
+	"github.com/stopyellingatme/spinup/internal/tenancy"
 )
 
 // sqlType returns the column type and constraints of f, without the name.
@@ -225,8 +226,8 @@ type tableDef struct {
 	auditArgs    []string
 }
 
-// migrationPaths lists SQL files in kit order, then app order.
-// Missing directories are empty. os.ReadDir sorts each directory by name.
+// migrationPaths lists SQL files in kit order, then app order. Each directory is in the
+// order of goose: by the numeric prefix of the file name. Missing directories are empty.
 func migrationPaths(root string) ([]string, error) {
 	var paths []string
 	for _, dir := range []string{"api/db/kit", ops.MigrationsDir} {
@@ -237,10 +238,15 @@ func migrationPaths(root string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w\nTry: check the directory permissions", dir, err)
 		}
+		var names []string
 		for _, entry := range entries {
 			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sql") {
-				paths = append(paths, filepath.Join(dir, entry.Name()))
+				names = append(names, entry.Name())
 			}
+		}
+		slices.SortFunc(names, tenancy.CompareMigrationNames)
+		for _, name := range names {
+			paths = append(paths, filepath.Join(dir, name))
 		}
 	}
 	return paths, nil
