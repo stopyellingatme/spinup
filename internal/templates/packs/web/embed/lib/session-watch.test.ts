@@ -12,7 +12,14 @@ vi.mock('#lib/nav.gen.js', () => ({ home: '/workspace' }));
 const hasFlags = Object.keys(import.meta.glob('./flags.gen.ts')).length > 0;
 
 type Fetch = typeof globalThis.fetch;
-const ada = { id: 1, email: 'ada@example.com', role: 'staff' };
+const ada: App.User = { id: 1, email: 'ada@example.com', role: 'staff', tenant_id: 3, operator: false };
+const acme: App.Tenant = { id: 3, name: 'Acme', personal: false };
+const choices: App.TenantChoice[] = [
+	{ id: 2, name: 'ada@example.com', role: 'manager', personal: true },
+	{ ...acme, role: 'staff' }
+];
+// The session data after a departure, and before the first read.
+const empty = { user: null, tenant: null, tenants: [], flags: {} };
 const origin = 'https://app.example.com';
 
 class FakeChannel {
@@ -72,9 +79,14 @@ afterEach(() => {
 
 /** serve answers the session read with user (401 for null) and the flags read with flags. */
 function serve(user: App.User | null, flags: Record<string, boolean> = {}): Fetch {
+	return serveBody(user ? { user } : null, flags);
+}
+
+/** serveBody answers the session read with body (401 for null) and the flags read with flags. */
+function serveBody(body: object | null, flags: Record<string, boolean> = {}): Fetch {
 	return vi.fn(async (input: RequestInfo | URL) => {
 		if (String(input) === '/api/flags') return Response.json({ flags });
-		return user ? Response.json({ user }) : Response.json({ detail: 'No user is signed in.' }, { status: 401 });
+		return body ? Response.json(body) : Response.json({ detail: 'No user is signed in.' }, { status: 401 });
 	}) as unknown as Fetch;
 }
 
@@ -119,9 +131,25 @@ describe('readSession', () => {
 		const read = state.readSession(fetch);
 		expect(calls.map((c) => c.url)).toEqual(hasFlags ? ['/api/session', '/api/flags'] : ['/api/session']);
 		answer(calls, ada, { beta: true });
-		const expected = { user: ada, flags: hasFlags ? { beta: true } : {} };
+		const expected = { user: ada, tenant: null, tenants: [], flags: hasFlags ? { beta: true } : {} };
 		expect(await read).toEqual(expected);
 		expect(state.session.data).toEqual(expected);
+	});
+
+	it('publishes the active tenant and the memberships of the session answer', async () => {
+		const read = await state.readSession(serveBody({ user: ada, tenant: acme, tenants: choices }));
+		expect(read).toEqual({ user: ada, tenant: acme, tenants: choices, flags: {} });
+		expect(state.session.data.tenant).toEqual(acme);
+		expect(state.session.data.tenants).toEqual(choices);
+	});
+
+	it('keeps the identity when only the tenant name or the membership list changes', async () => {
+		await state.readSession(serveBody({ user: ada, tenant: acme, tenants: choices }));
+		const renamed = { ...acme, name: 'Acme Two' };
+		const read = await state.readSession(serveBody({ user: ada, tenant: renamed, tenants: [{ ...renamed, role: 'staff' }] }));
+		expect(replace).not.toHaveBeenCalled();
+		expect(read.tenant).toEqual(renamed);
+		expect(state.session.data.tenants).toEqual([{ ...renamed, role: 'staff' }]);
 	});
 
 	it('reads the flags again on each root load, for example after a flag save', async () => {
@@ -136,7 +164,7 @@ describe('readSession', () => {
 		const fetch = vi.fn(async (input: RequestInfo | URL) =>
 			String(input) === '/api/flags' ? new Response(null, { status: 500 }) : Response.json({ user: ada })
 		) as unknown as Fetch;
-		expect(await state.readSession(fetch)).toEqual({ user: ada, flags: {} });
+		expect(await state.readSession(fetch)).toEqual({ user: ada, tenant: null, tenants: [], flags: {} });
 	});
 
 	it('keeps the last accepted identity when a read fails', async () => {
@@ -173,6 +201,9 @@ describe('readSession', () => {
 		['another id', { ...ada, id: 2 }, '/workspace'],
 		['another role', { ...ada, role: 'manager' }, '/workspace'],
 		['another email', { ...ada, email: 'bob@example.com' }, '/workspace'],
+		// A tenant switch in another tab, and a change of the operator mark (ADR 0043 section 11.4).
+		['another tenant', { ...ada, tenant_id: 4 }, '/workspace'],
+		['another operator mark', { ...ada, operator: true }, '/workspace'],
 		['no user', null, '/login']
 	])('replaces the document for %s', async (_name, next, target) => {
 		await state.readSession(serve(ada, { beta: true }));
@@ -183,7 +214,7 @@ describe('readSession', () => {
 		expect(await pending(read)).toBe(true);
 		expect(replace).toHaveBeenCalledExactlyOnceWith(target);
 		expect(state.session.changingUser).toBe(true);
-		expect(state.session.data).toEqual({ user: null, flags: {} });
+		expect(state.session.data).toEqual(empty);
 		expect(state.session.generation).toBe(generation + 1);
 		expect(stop).toHaveBeenCalledOnce();
 		// A later read gets no data either: the document is going away.
@@ -207,7 +238,7 @@ describe('readSession', () => {
 		expect(await pending(read)).toBe(true);
 		expect(replace).toHaveBeenCalledExactlyOnceWith('/workspace');
 		expect(state.session.changingUser).toBe(true);
-		expect(state.session.data).toEqual({ user: null, flags: {} });
+		expect(state.session.data).toEqual(empty);
 	});
 
 	it('does not change the document for another user in a superseded read', async () => {

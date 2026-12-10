@@ -1,11 +1,11 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
 // The browser auth helpers of embed mode (ADR 0039): the page guards, the return path, the calls
-// to the Go auth endpoints, and the session and flags reads of the root load. The Go API sets and
-// clears the HttpOnly session cookie. No code here reads or writes a cookie.
+// to the Go auth endpoints, the tenant switch, and the session and flags reads of the root load.
+// The Go API sets and clears the HttpOnly session cookie. No code here reads or writes a cookie.
 import { error, redirect } from '@sveltejs/kit';
 import { home } from '#lib/nav.gen.js';
 // The two modules import each other. Each one uses the other only inside function bodies.
-import { requireVerified } from '#lib/session.svelte.js';
+import { leaveSession, requireVerified } from '#lib/session.svelte.js';
 
 /** The dependency key of the session read. The session watch invalidates it. */
 export const SESSION_DEP = 'app:session';
@@ -22,6 +22,15 @@ export interface AuthErrors {
 
 /** The result of postAuth: ok, or the HTTP status and the messages to show. */
 export type AuthResult = { ok: true } | { ok: false; status: number; errors: AuthErrors };
+
+/** The result of switchTenant: ok, or the HTTP status and the message to show. */
+export type SwitchResult = { ok: true } | { ok: false; status: number; message: string };
+
+/**
+ * The verified answer of `GET /api/session` (ADR 0043 section 4.11): the user, the active tenant,
+ * and the memberships of the user in the order of the API.
+ */
+export type SessionBody = { user: App.User; tenant: App.Tenant | null; tenants: App.TenantChoice[] };
 
 interface Problem {
 	detail?: string;
@@ -65,11 +74,27 @@ export function requireUser(user: App.User | null, url: URL): App.User {
 	return user;
 }
 
-/** Require a signed-in user with a listed role, or show the access error. It checks like requireUser. */
+/**
+ * Require a signed-in user with a listed role, or show the access error. It checks like requireUser.
+ * The role is the role of the membership in the active tenant.
+ */
 export function requireRole(user: App.User | null, url: URL, ...roles: string[]): App.User {
 	const signedIn = requireUser(user, url);
 	if (!roles.includes(signedIn.role)) {
 		error(403, 'Your role cannot open this page. Try: sign in with an account that has a required role.');
+	}
+	return signedIn;
+}
+
+/**
+ * Require a signed-in operator of this app, or show the access error. It checks like requireUser.
+ * Each page under /admin/ uses it. The role does not count. The Go API checks the operator mark
+ * again on every call.
+ */
+export function requireOperator(user: App.User | null, url: URL): App.User {
+	const signedIn = requireUser(user, url);
+	if (!signedIn.operator) {
+		error(403, 'Only an operator can open this page. Try: ask an operator of this app.');
 	}
 	return signedIn;
 }
@@ -113,6 +138,34 @@ export async function postAuth(
 	return { ok: false, status, errors: await problemErrors(res, status, path) };
 }
 
+/**
+ * switchTenant makes another tenant of the user the active tenant of the session. On success it
+ * leaves the session for home: the document loads again, so no page, draft, or stream of the old
+ * tenant stays. Otherwise it returns the message to show and keeps the session. It never throws.
+ */
+export async function switchTenant(fetch: typeof globalThis.fetch, tenantID: number): Promise<SwitchResult> {
+	const path = '/api/session/tenant';
+	let res: Response;
+	try {
+		res = await fetch(path, {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { accept: 'application/json', 'content-type': 'application/json' },
+			body: JSON.stringify({ tenant_id: tenantID })
+		});
+	} catch (err) {
+		console.error(`auth: cannot reach the API for POST ${path}:`, err);
+		return { ok: false, status: 503, message: 'The server is not available. Try again later.' };
+	}
+	if (res.ok) {
+		leaveSession(home);
+		return { ok: true };
+	}
+	const status = res.status >= 400 && res.status <= 599 ? res.status : 502;
+	const errors = await problemErrors(res, status, path);
+	return { ok: false, status, message: errors.form ?? errors.email ?? errors.password ?? `The request failed (${status}).` };
+}
+
 async function problemErrors(res: Response, status: number, path: string): Promise<AuthErrors> {
 	// A 503 is a busy API (every password hash slot is taken). Its detail tells the user to retry.
 	if (status >= 500 && status !== 503) {
@@ -139,10 +192,11 @@ async function problemErrors(res: Response, status: number, path: string): Promi
 }
 
 /**
- * loadSession asks the Go API who owns the session cookie. Only a 401 means signed out. Any other
- * failure throws a 503 error, so the root load fails closed and shows no protected content.
+ * loadSession asks the Go API who owns the session cookie, and which tenants the user can use. Only
+ * a 401 means signed out. Any other failure throws a 503 error, so the root load fails closed and
+ * shows no protected content.
  */
-export async function loadSession(fetch: typeof globalThis.fetch): Promise<App.User | null> {
+export async function loadSession(fetch: typeof globalThis.fetch): Promise<SessionBody | null> {
 	let res: Response;
 	try {
 		res = await fetch('/api/session', { credentials: 'same-origin', headers: { accept: 'application/json' } });
@@ -156,21 +210,49 @@ export async function loadSession(fetch: typeof globalThis.fetch): Promise<App.U
 		console.error(`session: GET /api/session returned ${res.status}`);
 		error(503, 'The session cannot be verified. Try again later.');
 	}
-	const user = sessionUser(await res.json().catch(() => undefined));
-	if (!user) {
+	const body = sessionBody(await res.json().catch(() => undefined));
+	if (!body) {
 		console.error('session: GET /api/session returned an answer without a user');
 		error(503, 'The session cannot be verified. Try again later.');
 	}
-	return user;
+	return body;
 }
 
-// sessionUser copies the three known fields of {user:{id,email,role}}, or returns null.
-function sessionUser(body: unknown): App.User | null {
-	const user = (body as { user?: Partial<App.User> } | null | undefined)?.user;
+// sessionBody copies the known fields of {user, tenant, tenants}, or returns null with no valid
+// user. An answer with no tenant and no tenants gives null and an empty list. A missing operator
+// mark reads as false, and a missing tenant ID reads as 0.
+function sessionBody(body: unknown): SessionBody | null {
+	const raw = body as { user?: Partial<App.User>; tenant?: unknown; tenants?: unknown } | null | undefined;
+	const user = raw?.user;
 	if (!user || typeof user.id !== 'number' || typeof user.email !== 'string' || typeof user.role !== 'string') {
 		return null;
 	}
-	return { id: user.id, email: user.email, role: user.role };
+	return {
+		user: {
+			id: user.id,
+			email: user.email,
+			role: user.role,
+			tenant_id: typeof user.tenant_id === 'number' ? user.tenant_id : 0,
+			operator: user.operator === true
+		},
+		tenant: sessionTenant(raw?.tenant),
+		tenants: Array.isArray(raw?.tenants) ? raw.tenants.flatMap((value) => tenantChoice(value) ?? []) : []
+	};
+}
+
+function sessionTenant(value: unknown): App.Tenant | null {
+	const tenant = value as Partial<App.Tenant> | null | undefined;
+	if (!tenant || typeof tenant.id !== 'number' || typeof tenant.name !== 'string' || typeof tenant.personal !== 'boolean') {
+		return null;
+	}
+	return { id: tenant.id, name: tenant.name, personal: tenant.personal };
+}
+
+function tenantChoice(value: unknown): App.TenantChoice | null {
+	const tenant = sessionTenant(value);
+	const role = (value as Partial<App.TenantChoice> | null | undefined)?.role;
+	if (!tenant || typeof role !== 'string') return null;
+	return { ...tenant, role };
 }
 
 /**

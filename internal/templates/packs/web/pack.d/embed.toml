@@ -27,6 +27,6 @@ when = "modules contains 'auth'"
 # The user menu signs out through the Go API.
 [[files]]
 path = "web/src/lib/components/app/user-menu.svelte"
-source = "embed/components/app/user-menu.svelte"
+source = "embed/components/app/user-menu.svelte.tmpl"
 class = "scaffold"
 when = "modules contains 'auth'"

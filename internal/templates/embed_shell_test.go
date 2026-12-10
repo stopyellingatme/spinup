@@ -81,13 +81,19 @@ func TestEmbedShell(t *testing.T) {
 			}
 			last = at
 		}
+		// Only an operator gets the admin links (ADR 0043 section 14.3).
 		for _, want := range []string{
-			"import { adminRole as apikeysAdminRole } from '#lib/apikeys.gen.js';",
-			"data.user?.role === apikeysAdminRole",
+			"if (data.user?.operator) links.push({ href: '/admin/flags', label: 'Feature flags' });",
+			"if (data.user?.operator) links.push({ href: '/admin/apikeys', label: 'API plans' });",
 			"links={menuLinks}",
 		} {
 			if !strings.Contains(layout, want) {
 				t.Errorf("+layout.svelte has no %q", want)
+			}
+		}
+		for _, unwanted := range []string{"adminRole", "flags.gen.js", "apikeys.gen.js", "data.user?.role"} {
+			if strings.Contains(layout, unwanted) {
+				t.Errorf("+layout.svelte has %q", unwanted)
 			}
 		}
 		load := shellEmbedRead(t, all, "web/src/routes/+layout.ts")
@@ -107,7 +113,7 @@ func TestEmbedShell(t *testing.T) {
 		t.Parallel()
 		all := shellEmbedRender(t, []string{"base", "api", "web", "auth", "apikeys", "billing"}, "auth,billing")
 		layout := shellEmbedRead(t, all, "web/src/routes/+layout.svelte")
-		if !strings.Contains(layout, "'Billing'") || strings.Contains(layout, "'API keys'") || strings.Contains(layout, "apikeysAdminRole") {
+		if !strings.Contains(layout, "'Billing'") || strings.Contains(layout, "'API keys'") || strings.Contains(layout, "'API plans'") {
 			t.Error("a billing render without apikeys must link only Billing")
 		}
 	})
@@ -122,6 +128,35 @@ func TestEmbedShell(t *testing.T) {
 		}
 		if strings.Contains(shellEmbedRead(t, all, "web/src/routes/+layout.svelte"), "'Billing'") {
 			t.Error("+layout.svelte links Billing without the billing module")
+		}
+	})
+
+	// Each page under /admin/ uses the operator guard, and no page there uses the role guard
+	// (ADR 0043 section 14.3).
+	t.Run("admin-operator-guard", func(t *testing.T) {
+		t.Parallel()
+		all := shellEmbedRender(t, shellEmbedModulesPacks, shellEmbedModules)
+		loads := 0
+		if err := fs.WalkDir(all, "web/src/routes/admin", func(name string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			data := shellEmbedRead(t, all, name)
+			if strings.Contains(data, "requireRole") {
+				t.Errorf("%s calls requireRole", name)
+			}
+			if strings.HasSuffix(name, "/+page.ts") {
+				loads++
+				if !strings.Contains(data, "requireOperator(user, url);") || !strings.Contains(data, "import { requireOperator } from '#lib/auth.js';") {
+					t.Errorf("%s does not call requireOperator(user, url)", name)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if loads != 2 {
+			t.Errorf("found %d admin page loads, want 2 (flags and apikeys)", loads)
 		}
 	})
 

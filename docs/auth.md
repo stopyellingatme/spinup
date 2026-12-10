@@ -117,6 +117,26 @@ The encoded path in `redirectTo` includes the query string.
 The login and register pages keep `redirectTo` when the user moves between them.
 To guard a page by role, read [Roles](build/roles.md).
 
+### Guard an admin page
+
+Each page under `/admin/` calls `requireOperator(user, url)` in its `load` function.
+It checks like `requireUser`. For a user without the operator mark, it shows the 403 error `Only an operator can open this page. Try: ask an operator of this app.`
+The pages `/admin/flags` and `/admin/apikeys` use it. Use it in each admin page that you add.
+
+<!-- doctest: skip -->
+```ts
+import { requireOperator } from '#lib/auth.js';
+import type { PageLoad } from './$types';
+
+export const load: PageLoad = async ({ parent, url }) => {
+	const { user } = await parent();
+	return { user: requireOperator(user, url) };
+};
+```
+
+The layout shows the admin links in the user menu only to an operator.
+The Go API checks the operator mark again on each admin call.
+
 ### Read the current user
 
 In a Go handler, call `auth.UserFrom(r.Context())`.
@@ -124,7 +144,9 @@ It returns the user with the fields `ID`, `Email`, and `Role`.
 
 In a Svelte page, the user comes from the `load` function above.
 The root load in the browser reads the user from `GET /api/session`.
-The user is then `data.user`, with the fields `id`, `email`, and `role`.
+The user is then `data.user`, with the fields `id`, `email`, `role`, `tenant_id`, and `operator`.
+`role` is the role of the user in the active tenant. `operator` is true for an operator of the app.
+The root load also gives `data.tenant`, the active tenant, and `data.tenants`, the tenants of the user with the role in each one.
 
 ### Send the user to a safe path
 
@@ -273,7 +295,7 @@ $ bun --bun run test
 | `api/db/kit/00007_users_auth_version.sql` | seed | The `auth_version` column of `users` and the `user_id` column of `sessions`. See [Sign-in security](build/auth-security.md#sessions). |
 | `api/cmd/api/main.go` | scaffold | Your API main file. The module adds the auth middleware, the routes, and the `user` command. |
 | `api/internal/roles/roles.gen.go` | managed | The role set of the app. See [Roles](build/roles.md). |
-| `web/src/lib/auth.ts` | managed | The page guards `requireUser`, `requireRole`, and `requireGuest`, and the redirect check. |
+| `web/src/lib/auth.ts` | managed | The page guards `requireUser`, `requireRole`, `requireOperator`, and `requireGuest`, the tenant switch `switchTenant`, and the redirect check. |
 | `web/src/lib/session.svelte.ts`, `session-watch.ts`, `sign-out.ts` | managed | The browser session, the watch across tabs, and the sign-out. |
 | `web/src/lib/auth.test.ts`, `session-watch.test.ts`, `sign-out.test.ts` | managed | The vitest tests of the helpers. |
 | `web/src/routes/login/` | scaffold | The sign-in page. It posts JSON to the API. |

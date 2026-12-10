@@ -10,7 +10,7 @@ vi.mock('svelte-sonner', () => ({ toast: { error: mocks.toast } }));
 vi.mock('#lib/nav.gen.js', () => ({ home: '/workspace' }));
 
 type Fetch = typeof globalThis.fetch;
-const ada = { id: 1, email: 'ada@example.com', role: 'staff' };
+const ada: App.User = { id: 1, email: 'ada@example.com', role: 'staff', tenant_id: 3, operator: false };
 const origin = 'https://app.example.com';
 
 let log: string[];
@@ -119,7 +119,7 @@ describe('signOut', () => {
 			'announce {"type":"session-changed"}',
 			'replace /login'
 		]);
-		expect(state.session.data).toEqual({ user: null, flags: {} });
+		expect(state.session.data).toEqual({ user: null, tenant: null, tenants: [], flags: {} });
 	});
 
 	it('sends the request after a stop callback that throws, and stops the others', async () => {

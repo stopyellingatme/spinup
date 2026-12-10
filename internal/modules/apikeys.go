@@ -32,7 +32,7 @@ Next: add these options to app.New after the auth and flags middleware:
  app.WithReadiness("apikeys", keyStore.Ready),
  app.WithShutdown(keyStore.Close),
 Next: in the user menu, link every user to /settings/api-keys.
- Link the admin role from apikeys.gen.ts to /admin/apikeys.
+ Link /admin/apikeys for an operator (data.user.operator).
 Next: run spinup db migrate before starting the new binary.
 Next: run spinup doctor and inspect the apikeys-drift and apikeys-wired checks.
 `

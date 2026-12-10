@@ -165,6 +165,9 @@ The full `spinup doctor` also finds a client that is out of date. It compares th
 
 The root load in the browser asks the API who the user is (`GET /api/session`), and the page waits for the answer.
 The result is `data.user` in every page, or `null` for a visitor.
+`data.user` has the fields `id`, `email`, `role`, `tenant_id`, and `operator`.
+`role` is the role in the active tenant. `operator` marks an operator of the app.
+`data.tenant` is the active tenant, and `data.tenants` lists the tenants of the user with the role in each one.
 Only a 401 means that nobody is signed in.
 Any other failure hides the pages and shows a card with a retry button.
 Without the `auth` module, the app has no root load, and `data` has no `user`.
@@ -185,7 +188,10 @@ export const load: PageLoad = async ({ parent, url }) => {
 };
 ```
 
-The module `#lib/auth` has `requireUser`, `requireRole`, and `requireGuest`.
+The module `#lib/auth` has `requireUser`, `requireRole`, `requireOperator`, and `requireGuest`.
+`requireRole` reads the role of the user in the active tenant.
+Each page under `/admin/` uses `requireOperator(user, url)`. It shows a 403 error to a user that is not an operator.
+The layout shows the admin links only to an operator.
 The Go API is the authority.
 It checks the session, the CSRF check, the input, the role, and the owner of each request.
 A guard in a page load controls navigation only, so protect the data in the Go handler.
@@ -199,7 +205,7 @@ Put server logic, API keys of other services, and private checks in the Go API, 
 The session layer is in `web/src/lib/session.svelte.ts`, `session-watch.ts`, and `sign-out.ts`.
 It works as follows:
 
-- **Several tabs.** A sign-in, a sign-out, or a password reset in one tab makes the other tabs read the session again. A tab that sees another user replaces its document.
+- **Several tabs.** A sign-in, a sign-out, a password reset, or a tenant switch in one tab makes the other tabs read the session again. A tab that sees another user, another tenant, or another operator mark replaces its document.
 - **Sign-out.** Sign-out stops every live stream of the tab. Then it sends `POST /api/auth/logout`. After a 2xx answer, the page goes to `/login`. If the call fails, the user stays signed in and sees `Sign-out failed.` with the reason.
 - **Flags.** The root reads the public flags at the start, after a session refresh, and after a successful save on `/admin/flags`. A page navigation reuses the result. See [Feature flags](build/flags.md).
 - **Live data.** The helper `web/src/lib/live.svelte.ts` talks to the API. A resource made with `--live` calls `liveRefresh` with a scoped `invalidate` key, so a patch reloads only the data of that resource. See [Live data](build/live.md).
@@ -217,11 +223,12 @@ See [Mail](mail.md).
 
 ## Modules with browser pages
 
-The modules `apikeys`, `billing`, `audit`, and `mcp` have browser pages that call the Go API, as the sign-in pages do.
+The modules `apikeys`, `billing`, `audit`, `teams`, and `mcp` have browser pages that call the Go API, as the sign-in pages do.
 
 - **API keys.** The module adds `/settings/api-keys` and `/admin/apikeys`. The settings page keeps the one-time token of a new key in component state only, and clears it when you leave the page or the session changes. See [API keys and plans](build/api-keys.md).
 - **Billing.** The module adds the public page `/pricing` and the page `/settings/billing`. After Checkout, the billing page syncs the session, keeps the URL after a 5xx or a network failure, and otherwise removes `session_id` from the URL. See [Billing with Stripe](build/billing.md).
 - **Audit history.** `spinup g resource --audit` and `spinup g audit` write the page `/<resources>/[id]/history`. `spinup destroy resource` removes it. See [Audit trail](audit.md).
+- **Teams.** The module adds the tenant switcher in the user menu, the page `/settings/team`, and the public page `/invite`. See [Teams](build/teams.md).
 - **MCP.** The module adds no page. It requires `apikeys`, so the API keys page is its browser surface, with a "Connect an AI client" card. See [MCP server](build/mcp.md).
 
 ## What a browser app does differently

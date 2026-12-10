@@ -109,10 +109,10 @@ func TestEmbedApikeys(t *testing.T) {
 			},
 			"web/src/routes/admin/apikeys/+page.ts": {
 				"depends(ADMIN_APIKEYS_DEP);",
-				// M1g-2 changes this guard to the operator mark.
+				// Only an operator opens a page under /admin/ (ADR 0043 section 14.3).
 				"const { user } = await parent();",
-				"requireRole(user, url, adminRole);",
-				"import { adminRole } from '#lib/apikeys.gen.js';",
+				"requireOperator(user, url);",
+				"import { requireOperator } from '#lib/auth.js';",
 			},
 			apikeysEmbedSettings: {
 				"onDestroy(",

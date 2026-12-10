@@ -49,6 +49,11 @@ grep 'handle /api/mcp' a5/deploy/Caddyfile
 exec spinup new full --modules auth,flags,live --module example.com/full --no-git --non-interactive
 exists full/web/src/routes/login/+page.ts full/web/src/routes/admin/flags/+page.ts full/web/src/lib/live.svelte.ts
 ! exists full/web/src/hooks.server.ts full/web/src/lib/server/auth.ts full/web/src/routes/login/+page.server.ts full/web/src/routes/admin/flags/+page.server.ts
+# The flags admin page uses the operator guard. The layout shows its link only to an operator (ADR 0043 section 14.3).
+grep 'requireOperator\(user, url\)' full/web/src/routes/admin/flags/+page.ts
+! grep 'adminRole' full/web/src/routes/admin/flags/+page.ts
+! grep 'adminRole' full/web/src/routes/+layout.svelte
+grep 'data\.user\??\.operator' full/web/src/routes/+layout.svelte
 
 # spinup module add renders the browser pages of each module on a review branch.
 # Each addition runs in its own copy of the demo app.
