@@ -35,21 +35,10 @@ A removal that loses an ID before the vendor cleanup leaves a paid object or an 
 
 ### 2. The states of a tenant
 
-2.1 A new kit migration of the `auth` pack: new: `internal/templates/packs/auth/files/api/db/kit/00027_tenant_lifecycle.sql`.
+2.1 The columns. Kit migration `00025_operator_entries.sql` of ADR 0055 section 3.1 adds the state columns to `tenants`: `state` (`active`, `marked`, or `removing`, default `active`), `delete_requested_at`, `delete_after`, `delete_requested_by`, `delete_reason`, and `removing_at`, with two checks: `delete_after` is set exactly when the state is not `active`, and `removing_at` is set exactly when the state is `removing`.
+Reason: the operator list and the enter route of ADR 0055 read the state, and their unit comes first.
 
-```sql
-ALTER TABLE tenants
-    ADD COLUMN state text NOT NULL DEFAULT 'active'
-        CONSTRAINT tenants_state_check CHECK (state IN ('active', 'marked', 'removing')),
-    ADD COLUMN delete_requested_at timestamptz,
-    ADD COLUMN delete_after timestamptz,
-    ADD COLUMN delete_requested_by text,
-    ADD COLUMN delete_reason text,
-    ADD CONSTRAINT tenants_delete_check CHECK ((state = 'active') = (delete_after IS NULL));
-CREATE INDEX tenants_delete_after_idx ON tenants (delete_after) WHERE state <> 'active';
-```
-
-The same migration makes the tables of section 9 (`tenant_exports`, `tenant_export_parts`) and the table of section 4.8 (`tenant_removal_skips`). These are kit tables, and the schema assertion skips them with `SkipTablesOf`.
+A new kit migration of the `auth` pack makes the tables of this ADR: new: `internal/templates/packs/auth/files/api/db/kit/00027_tenant_lifecycle.sql`. It holds the tables of section 9 (`tenant_exports`, `tenant_export_parts`), the table of section 4.8 (`tenant_removal_skips`), and the table of section 4.10 (`tenant_removals`). These are kit tables, and the schema assertion skips them with `SkipTablesOf`.
 `delete_requested_by` is text: `user:<id>`, `operator:<id>`, `command:<login>`, or `retention:<rule>`. Reason: a user can be gone when the removal runs.
 
 2.2 The states:
@@ -57,17 +46,38 @@ The same migration makes the tables of section 9 (`tenant_exports`, `tenant_expo
 | State | Set by | What the tenant can do | Next state |
 |---|---|---|---|
 | `active` | the start, and a cancel | each thing | `marked` |
-| `marked` | a mark (section 3) | Members sign in and read. Each write gets 403 (2.3), apart from the cancel, the export routes, sign-out, and the tenant switch. Vendor events are handled as before. A job that is in the queue runs. The fan-out of each tenant schedule skips the tenant (2.4). | `active` (cancel) or `removing` (the due scan, section 4.1) |
-| `removing` | the due scan | Nothing. No session and no API key works (4.2). | the row is gone |
+| `marked` | a mark (section 3) | Members sign in and read. Each write gets 403 (2.3), with a session and with an API key, apart from the cancel, the export routes, sign-out, and the tenant switch. No invitation is accepted, and no new grant of a connected account is stored (2.5). Vendor events are handled as before. A job that is in the queue runs, but each send of a text, each purchase of a number, and each call of a model is refused (2.6). The fan-out of each tenant schedule skips the tenant (2.4). | `active` (cancel) or `removing` (the due scan, section 4.1) |
+| `removing` | the due scan | Nothing. No session and no API key works (4.2). A tenant job is cancelled before it runs, apart from the removal job (2.6). | the row is gone |
 
 Reason for reads in `marked`: the members can check the data and export it before it is gone. Reason for no writes: new data after the mark would be lost in silence.
 
-2.3 The write rule of `marked` is in `Auth.Middleware` of `kit/auth`, at the place of the rule of ADR 0055 section 4.2. The answer is problem JSON with the type suffix `tenant_marked` and the detail "This tenant is marked for removal on <date>. Try: cancel the removal in the settings, or export the data.". The date is `delete_after` in UTC, as `YYYY-MM-DD`.
+2.3 The write rule of `marked` is in `Auth.Middleware` of `kit/auth`, at the place of the rule of ADR 0055 section 4.2. It applies to the session path and to the bearer path of ADR 0030. The session join reads the state with the tenant. The bearer path reads the state of the tenant of the key with one query, only for a method other than `GET`, `HEAD`, and `OPTIONS`.
+Reason: an API key must not write when the session cannot, and a read with a key needs no extra query. The answer is problem JSON with the type suffix `tenant_marked` and the detail "This tenant is marked for removal on <date>. Try: cancel the removal in the settings, or export the data.". The date is `delete_after` in UTC, as `YYYY-MM-DD`.
 
 2.4 `jobs.AllTenants` of ADR 0047 and `jobs.AllTenantsIn` of ADR 0051 list only tenants with the state `active`.
 Reason: a scheduled job for a tenant that will go makes data that the removal deletes again.
 
 2.5 `findSessionSQL` and `pickTenantSQL` of `kit/auth` skip a tenant with the state `removing`. So a session of such a tenant has no member, and ADR 0043 section 4.3 destroys it. An invitation of such a tenant gets 404 at the lookup and at the accept.
+The accept of an invitation also refuses a `marked` tenant, in each of the four cases of ADR 0043 section 13.6, also with no session. The accept locks the tenant row with `FOR SHARE` in its transaction and reads the state. The answer is 409 with the detail "This team is marked for removal. Try: ask an admin of the team to cancel the removal, then open the link again.".
+The callback of a connected account (ADR 0049 section 6.5) refuses a tenant that is not `active` in the transaction of its step 8, with the check of 2.6 and the code `session`. It stores no grant, and it drops the tokens, as for each failure of step 8.
+Reason: a membership or a grant that starts during the wait is lost at the removal, and a grant is an open access at a vendor.
+
+2.6 The admission check. new: `kit/db/tenant_state.go` holds the one check:
+
+```go
+// ErrTenantNotActive is the error of TenantActive.
+var ErrTenantNotActive = errors.New("db: the tenant is not active")
+
+// TenantActive locks the row of the tenant with FOR SHARE in the transaction of q and
+// returns ErrTenantNotActive when the row is gone or its state is not active (ADR 0056).
+func TenantActive(ctx context.Context, q pgx.Tx, tenantID int64) error
+```
+
+- `jobs.RegisterTenant` reads the state before it calls the function of the job. For `removing` and for a tenant that is gone, it cancels the job with `jobs.Cancel` and the error of `TenantActive`, and the function does not run. For `marked` the job runs. A registration with the new option `jobs.AnyTenantState()` skips the read. Only the removal job uses it.
+- These kit paths call `TenantActive` in the transaction that admits the side effect, before the call of the vendor: the send of a text (ADR 0050), the purchase of a number (ADR 0054), the admission of a model call (ADR 0053 section 7.1 step 2), and step 8 of the callback of ADR 0049 section 6.5. The error wraps `ErrTenantNotActive` and ends with "Try: cancel the removal of the tenant first.".
+- The cleanup functions that the hooks of 4.5 call never call `TenantActive`: `ReleaseTenantNumbers`, `PurgeTenant`, `RemoveTenantStrict`, `RemoveTenant` of billing, and the app hooks. The handling of a vendor event, the billing sync, and the reconcile jobs also skip it.
+Reason: the lock `FOR SHARE` makes the update of the due scan wait for each open admission. After the update, no new side effect starts. The cleanup must still reach the vendor, and the vendor state must stay in step with the rows until the rows go.
+- An app adds the check to its own sender with one call.
 
 ### 3. The mark and the cancel
 
@@ -126,7 +136,7 @@ Reason: a tenant admin must not be charged again during the wait. The operator r
 | `tenants export --tenant <id> --out <file> --reason <text>` | Section 9.9 |
 | `tenants replay-deletions --file <path>` | Section 8.4 |
 
-The actor of a command is `command:<login>`, with the login rule of ADR 0025 decision 4.7.
+The actor of a command is `command:<login>`, with the login rule of ADR 0025 section 4, item 7.
 
 3.5 The audit events, with `WithAudit` of the package (the form of ADR 0049 section 10): `tenant.delete_marked` (the reason, `delete_after`, `by`), `tenant.delete_cancelled`, `tenant.removing`, `tenant.hook_failed` (the hook name, no error text), `tenant.hook_skipped`, and `tenant.removed`. The last one has no tenant column, so the prune of section 7 keeps it: its `record_id` is the tenant ID, and its `changes` hold the count of pruned events and the SHA-256 of the audit file.
 
@@ -134,9 +144,9 @@ The actor of a command is `command:<login>`, with the login rule of ADR 0025 dec
 
 4.1 The due scan. The calendar job `tenants.due` runs at `jobs.Hourly(7)` (ADR 0051 section 3). In one transaction it does these steps:
 
-1. `UPDATE tenants SET state = 'removing' WHERE state = 'marked' AND delete_after <= $now RETURNING id`, where `$now` is the clock of the worker (ADR 0051 section 7).
+1. `UPDATE tenants SET state = 'removing', removing_at = $now WHERE state = 'marked' AND delete_after <= $now RETURNING id`, where `$now` is the clock of the worker (ADR 0051 section 7).
 2. For each tenant of step 1, the steps of 4.2.
-3. For each tenant with the state `removing`, insert the job `tenants.remove` with `UniqueByArgs` for the states `available`, `pending`, `retryable`, `running`, and `scheduled`.
+3. For each tenant with the state `removing`, and for each row of `tenant_removals` (4.10), insert the job `tenants.remove` with `UniqueByArgs` for the states `available`, `pending`, `retryable`, `running`, and `scheduled`.
 
 Reason for the unique states: a discarded removal job must get a new job at the next scan. A live job must not get a second one.
 
@@ -145,14 +155,16 @@ This is the stop of the requests that ADR 0054 section 6.5 states as a condition
 
 4.3 The removal job `tenants.remove` has the arguments `{"tenant_id": <id>}` and implements `jobs.TenantArgs`. Its time limit is 30 minutes, and its `MaxAttempts` is 10. It does these steps in this order:
 
-1. Read the tenant row. With no row, go to step 6. With a state that is not `removing`, return `jobs.Cancel` with the error "the tenant is not in the state removing".
-2. Run each hook of section 4.5 in order. Skip a hook that has a row in `tenant_removal_skips`.
-3. Delete the River rows of the tenant (section 6).
-4. Append the line of the tenant to the delete list (section 8).
-5. In one transaction: `SET LOCAL spinup.audit_values = 'off'` (section 7.3), then `DELETE FROM tenants WHERE id = $1 AND state = 'removing'`. The foreign keys of ADR 0043 section 5.2 delete each row of the tenant.
-6. When the audit module is on and `audit_events` holds events of the tenant: write the audit file (section 7), then prune the events. Write `tenant.removed`.
+1. Read the tenant row. With no row and a row in `tenant_removals` (4.10), go to step 7. With no row in either table, return with no error: the removal is complete. With a state that is not `removing`, return `jobs.Cancel` with the error "the tenant is not in the state removing".
+2. The drain. When the clock is before `removing_at` plus the drain time, snooze the job until that time. Then, when a River row of the tenant other than this job has the state `running`, snooze the job for 1 minute. The drain time is 5 minutes, or two times `REQUEST_TIMEOUT` of `kit/app` when that is longer. A snooze is not a failed try. `kit/jobs` gets `func Snooze(d time.Duration) error`, a wrapper of River `JobSnooze`.
+Reason: a request or a job that passed the admission of 2.6 before the state change can still make a vendor object, such as a number that a purchase buys. A request ends at its deadline (`REQUEST_TIMEOUT`, default 30 seconds). The hooks must run after such work ends, so that they find each object.
+3. Run each hook of section 4.5 in order. Skip a hook that has a row in `tenant_removal_skips`.
+4. Delete the River rows of the tenant (section 6).
+5. Append the line of the tenant to the delete list (section 8).
+6. In one transaction: `SET LOCAL spinup.audit_values = 'off'` (section 7.3), insert the row of 4.10, then `DELETE FROM tenants WHERE id = $1 AND state = 'removing'`. The foreign keys of ADR 0043 section 5.2 delete each row of the tenant.
+7. When the audit module is on and `audit_events` holds events of the tenant: write the audit file (section 7), then prune the events. Write `tenant.removed`. Then delete the row of 4.10.
 
-A table that references `tenants` with no `ON DELETE CASCADE` blocks step 5. `sms_number_orders` of ADR 0054 is such a table on purpose: "the foreign key blocks a delete with no call" (ADR 0054 section 6.6). The hook `sms.numbers` deletes its rows after the vendor release. When such a row is still there, step 5 fails with "tenants: the table <table> still holds rows of tenant <id>\nTry: run the cleanup of that table, then the job tries again". The job reads the table name from the catalog. Nothing is deleted.
+A table that references `tenants` with no `ON DELETE CASCADE` blocks step 6. `sms_number_orders` of ADR 0054 is such a table on purpose: "the foreign key blocks a delete with no call" (ADR 0054 section 6.6). The hook `sms.numbers` deletes its rows after the vendor release. When such a row is still there, step 6 fails with "tenants: the table <table> still holds rows of tenant <id>\nTry: run the cleanup of that table, then the job tries again". The job reads the table name from the catalog. Nothing is deleted.
 Reason: a row in such a table is a record of a paid object or of a duty at a vendor. A delete of it with no cleanup would lose that record in silence.
 
 4.4 Retry and delivery:
@@ -160,8 +172,10 @@ Reason: a row in such a table is a record of a paid object or of a duty at a ven
 - A failed hook stops the job at that hook. The job returns the error, and River tries again with its backoff. Each try runs the hooks from the first. No later step runs, and no row is deleted.
 Reason: the rows hold the IDs that a hook needs, such as a customer ID, a number, or an agent reference.
 - A hook runs at least once. It can run more than once. A hook must be safe to run again after a success and after a failure at any point. It must treat an object that the vendor does not have as a success.
-- After 10 failed tries River discards the job. The next due scan inserts a new one (4.1).
-- Each failure writes one `Error` line with the tenant ID and the hook name, adds 1 to the counter `tenants.removal.failures` with the attribute `hook`, and writes the event `tenant.hook_failed`. The text of the vendor error is in the log line only, through the redaction of ADR 0045.
+- After 10 failed tries River discards the job. The next due scan inserts a new one (4.1). This is also true after step 6, because the row of 4.10 stays until step 7 ends.
+- Each failure writes one `Error` line with the tenant ID, the hook name or the step, and a fixed code, adds 1 to the counter `tenants.removal.failures` with the attribute `hook`, and writes the event `tenant.hook_failed`. The job returns the error "tenants: the step <name> of the removal of tenant <id> failed (<code>)". River stores only this text.
+- The code is the value of `Code() string` of the error when the error chain has such a method and the value matches `^[a-z][a-z0-9_]{0,31}$`. Otherwise the code is `unknown`. The text of the error of a hook or of a vendor is never in a log line, a River row, an answer, or an event.
+Reason: ADR 0045 gives no redaction of free error text, and `logx` keeps the text of an error apart from the URLs in it. A vendor error can hold a number, a name, or a key.
 
 4.5 The hooks:
 
@@ -184,7 +198,7 @@ func (s *Service) AddHook(h Hook)
 | Order | Name | Run | Where |
 |---|---|---|---|
 | 100 | `billing.customer` | new: `billing.Service.RemoveTenant(ctx, tenantID) error`: it deletes the customer of the tenant at the vendor | the api and worker templates, with the billing module |
-| 200 | `connect.accounts` | `connect.Service.RemoveTenant` (ADR 0049 section 9.6) | the templates, with the connect module |
+| 200 | `connect.accounts` | new: `connect.Service.RemoveTenantStrict` (4.11) | the templates, with the connect module |
 | 300 | `voice.agent` | a function of the app that calls new: `voice.Provider.DeleteAgent` for each stored agent of the tenant | the app (a recipe of the docs page) |
 | 400 | `sms.numbers` | `sms.Service.ReleaseTenantNumbers` (ADR 0054 section 6.5) | the templates, with the sms module |
 | 410 | `sms.vendor` | `sms.Service.PurgeTenant` (ADR 0050 section 8.10) | the templates, with the sms module |
@@ -200,17 +214,35 @@ What the vendor does with the stored calls of a deleted agent is not verified. T
 
 4.8 A hook that fails for ever. An operator can skip one hook of one tenant: `tenants skip-hook --tenant <id> --hook <name> --reason <text> --i-know`. It writes a row of `tenant_removal_skips (tenant_id, hook, reason, skipped_by, skipped_at)` with the foreign key `ON DELETE CASCADE`, and the event `tenant.hook_skipped`.
 Reason: a closed vendor account can make a hook fail for ever. The operator then cleans up at the vendor by hand, and the trail records it.
-A skipped hook of a table with no cascade leaves its rows, and step 5 stays blocked (4.3). No command deletes those rows. The operator cleans up at the vendor, deletes the rows with SQL in the database console, and the next try passes. The docs page shows the two statements for `sms_number_orders`.
+A skipped hook of a table with no cascade leaves its rows, and step 6 stays blocked (4.3). No command deletes those rows. The operator cleans up at the vendor, deletes the rows with SQL in the database console, and the next try passes. The docs page shows the two statements for `sms_number_orders`.
 Reason: such a row is a record of a paid object. A delete of it needs a person who checked the vendor.
 
 4.9 Tests with fakes. The kit test of the package uses plain function hooks with a switch that makes a hook fail once, or always. The flow test of the wiring unit builds each module with its fake (`stripefake`, `oauthfake`, `twiliofake`, `retellfake`) and checks that each fake got its delete or release call once for tenant A and none for tenant B.
+
+4.10 The record of a removal. The table `tenant_removals` of 00027 holds `tenant_id bigint PRIMARY KEY` (no foreign key), `removed_at timestamptz NOT NULL`, and `job_id bigint`. Step 6 inserts the row in the transaction of the delete. Step 7 deletes it at its end. The due scan inserts a job for each row (4.1).
+Reason: after step 6 the tenant row is gone, so the due scan cannot find the tenant from `tenants`. A discarded job must still get a new one until the audit export and the prune end.
+
+4.11 The cleanup of connected accounts. `connect.Service.Remove` of ADR 0049 clears the tokens before the revoke call, and it deletes the row also when the revoke fails. That is right for the act of an admin, but a removal must not lose the only means to revoke. `kit/x/connect` gets:
+
+```go
+// RemoveTenantStrict removes each connection of a tenant for a tenant removal (ADR 0056).
+// For each connection it opens the tokens into memory and calls the revoke while the row
+// still holds the sealed tokens. It deletes the row only after a revoke that succeeded, an
+// ErrNoRevoke of the provider, a connection with no token, or a shared account (ADR 0049
+// section 9.3). A failed revoke returns an error and keeps the row and its tokens, so the
+// next try can revoke again. It returns the number of rows that it deleted.
+func (s *Service) RemoveTenantStrict(ctx context.Context, tenantID int64) (int, error)
+```
+
+- The shared-account rule of ADR 0049 section 9.3 stays: a shared account gets no revoke call, and its row is deleted.
+- A provider that refuses the revoke for ever makes the hook fail for ever. The operator then revokes at the provider by hand and uses `skip-hook` (4.8). The cascade of step 6 then deletes the rows with their sealed tokens.
 
 ### 5. Each surface of a tenant
 
 | Surface | Removal | Note |
 |---|---|---|
-| Each table with `tenant_id` and the foreign key of ADR 0043 section 5.2 | The cascade of step 5 | generated tables, `memberships`, `invitations`, the tables of flags, live, apikeys, billing, connect, sms, llm, and `operator_entries` |
-| A table with a foreign key to `tenants` and no cascade | Its hook deletes the rows. A row that stays stops step 5 (4.3). | `sms_number_orders`, by the hook `sms.numbers` |
+| Each table with `tenant_id` and the foreign key of ADR 0043 section 5.2 | The cascade of step 6 | generated tables, `memberships`, `invitations`, the tables of flags, live, apikeys, billing, connect, sms, llm, and `operator_entries` |
+| A table with a foreign key to `tenants` and no cascade | Its hook deletes the rows. A row that stays stops step 6 (4.3). | `sms_number_orders`, by the hook `sms.numbers` |
 | `sessions` (no foreign key) | 4.2 | |
 | `api_keys` and their use counters | 4.2, then the cascade | |
 | River rows of the tenant, queued and finished | Section 6 | |
@@ -225,13 +257,28 @@ Reason: such a row is a record of a paid object. A delete of it needs a person w
 | `sms_inbound_keys` | Stays. It holds no tenant, no number, and no body. | It stops a second handling of a late vendor retry (ADR 0050 section 7.5). |
 | `sms_number_orders`, and the numbers at the vendor | Hook `sms.numbers` | |
 | The texts at the vendor | Hook `sms.vendor`, with the policy `remove` | With `keep`, the vendor keeps them by its own rule (ADR 0050 section 8.3). |
-| Connected accounts | Hook `connect.accounts` revokes and deletes | |
+| Connected accounts | Hook `connect.accounts` revokes, then deletes (4.11) | A failed revoke keeps the row for the next try. |
+| `live_feeds` of the tenant, and their patches in `live_outbox` | The cascade of the new column `live_feeds.tenant_id` (5.1), then the cascade of ADR 0033 to `live_outbox` | A shared feed and a feed of one user have no tenant and stay. |
+| `tenant_removals` | Step 7 deletes the row (4.10). | It holds no data apart from the ID. |
 | The voice agent | Hook `voice.agent` of the app | |
 | The stored calls at the voice vendor | The storage days of the agent (ADR 0046 section 3.13) | |
 | `audit_events` of the tenant | Section 7 | |
 | `tenant_exports`, `tenant_export_parts` | The cascade | |
 | Backups | Section 8 | |
 | Logs and traces | No step. The ADRs of each module keep personal data out of them. Loki deletes lines after its retention (ADR 0010). | |
+
+5.1 The live feeds of a tenant. The key of a tenant feed (`live.TenantKey`) has the form of a user feed (`live.OwnedKey`): `<name>:<number>` (ADR 0043 section 11.1). So the key alone does not tell the tenant. Released kit migrations never change, so a new kit migration of the `live` pack adds the tenant: new: `internal/templates/packs/live/files/api/db/kit/00028_live_feed_tenant.sql`.
+
+```sql
+ALTER TABLE live_feeds ADD COLUMN tenant_id bigint REFERENCES tenants(id) ON DELETE CASCADE;
+CREATE INDEX live_feeds_tenant_idx ON live_feeds (tenant_id) WHERE tenant_id IS NOT NULL;
+```
+
+- `live.TenantKey` adds the feed name to a set of tenant feed names in the process. `Publish` sets `tenant_id` to the number of the key when the name of the key is in that set, in the insert and in the update of the feed row. A shared key and a key of `OwnedKey` get `NULL`.
+Reason: each generated publish of a tenant feed builds its key with `TenantKey` in the same call, and ADR 0043 section 11.1 gives one scope to each feed name. The type `Key` and the wire form do not change.
+- A feed row from before 00028 has `NULL` until its next publish. Its patches are older than one hour, so the prune of ADR 0033 already deleted them. The feed row holds no data apart from the key, and the prune of idle feeds deletes it after 30 days.
+- The cascade of step 6 deletes the feeds of the tenant, and the cascade of ADR 0033 deletes their patches. `AssertTenantRemoved` (section 12) reads `live_feeds` from the catalog, because the table now has the column `tenant_id`.
+- The live pack requires the `auth` pack, so the table `tenants` exists.
 
 ### 6. The River rows of a tenant
 
@@ -252,11 +299,11 @@ func (c *Client) DeleteTenantJobs(ctx context.Context, tx pgx.Tx, tenantID, keep
 It lists the rows with `JobListTx` of River (the filters `Metadata` and `Where`), in pages of 1,000, and deletes them with `JobDeleteManyTx` by ID.
 Reason: these are public functions of River. The argument test covers rows of a release before 6.1.
 
-6.3 Step 3 of 4.3 calls it with the ID of the removal job as `keep`. `ErrTenantJobRunning` is a failure of the step, and the job tries again (4.4).
+6.3 Step 4 of 4.3 calls it with the ID of the removal job as `keep`. `ErrTenantJobRunning` is a failure of the step, and the job tries again (4.4). Step 2 of 4.3 makes this case rare.
 
 ### 7. The audit data of a removed tenant (Q21)
 
-7.1 The answer: export, then prune. Step 6 of 4.3 writes the events of the tenant to a file, and then deletes them from the database.
+7.1 The answer: export, then prune. Step 7 of 4.3 writes the events of the tenant to a file, and then deletes them from the database.
 Reason: the trail of a removed tenant can be needed in a dispute, but the database and its backups must not hold the data of a removed tenant past the promise.
 
 7.2 The file is `<dir>/audit/tenant-<id>.jsonl.gz`, where `<dir>` is the directory of `TENANT_DELETE_LIST` (section 8). One line is one event in the JSON form of `audit.Event`, ordered by ID. The worker writes a temporary file, syncs it, renames it, and syncs the directory. The mode is 0600. With no audit module, no file is written.
@@ -282,7 +329,8 @@ func ExportTenant(ctx context.Context, q Querier, tenantID int64, w io.Writer) (
 
 ### 8. The delete list for backups
 
-8.1 The place. `TENANT_DELETE_LIST` names the file. In production the deploy pack sets `/run/deletions/tenants.jsonl` and mounts the host directory `/opt/<app>/deletions` at `/run/deletions` in the services `worker` (read and write) and `migrate` (read only). See ADR 0058 section 5.
+8.1 The place. `TENANT_DELETE_LIST` names the file. In production the deploy pack sets `/run/deletions/tenants.jsonl` and mounts the host directory `/opt/<app>/deletions` at `/run/deletions` with read and write in the services `worker` and `migrate`. See ADR 0058 section 5.
+Reason for write in `migrate`: the replay of 8.4 runs there, and it writes the audit file of 7.2 into the same directory.
 The directory is on the disk of the VM and outside the volume of the database. A restore of the database does not touch it.
 
 8.2 The format is JSON Lines in UTF-8 with `\n`. One line for each removal:
@@ -291,19 +339,34 @@ The directory is on the disk of the VM and outside the volume of the database. A
 {"v":1,"tenant_id":41,"removed_at":"2026-12-10T10:00:00Z"}
 ```
 
-The worker opens the file with append, writes the line, and syncs the file before step 5 of 4.3. A line whose delete fails later is harmless: the tenant is in the state `removing`, and it goes in any case.
+The worker opens the file with append, writes the line, and syncs the file before step 6 of 4.3. A line whose delete fails later is harmless: the tenant is in the state `removing`, and it goes in any case.
 The file holds tenant IDs only. A tenant ID is not personal data.
 
-8.3 With an empty `TENANT_DELETE_LIST`, a removal in `dev` writes one `Warn` line and no list. In each other environment the removal job fails at step 4 with "tenants: the delete list has no path\nTry: set TENANT_DELETE_LIST, or run spinup upgrade to get the deploy pack that sets it".
+8.3 With an empty `TENANT_DELETE_LIST`, a removal in `dev` writes one `Warn` line and no list. In each other environment the removal job fails at step 5 with "tenants: the delete list has no path\nTry: set TENANT_DELETE_LIST, or run spinup upgrade to get the deploy pack that sets it".
 Reason: a removal with no list breaks the promise after a restore.
 
-8.4 The replay. The app command `tenants replay-deletions --file <path>` reads each line. For each tenant ID whose row exists, it does steps 3, 5, and 6 of 4.3 with no hook. Before step 5 it deletes the rows of the tenant in each table that references `tenants` with no cascade, read from the catalog. Reason: the first removal already did the vendor cleanup of those rows, so the restored rows are stale copies. It prints `replayed <n> removals, <m> already gone`. A line that does not parse stops the command before any delete, with the line number and a `Try:` line.
+8.4 The replay. The app command `tenants replay-deletions --file <path>` reads each line. A line that does not parse stops the command before any change, with the line number and a `Try:` line. Then it does these steps:
+
+1. The sequence. It sets the identity sequence of `tenants.id` to the largest tenant ID of the list, when that ID is larger than the current value: `SELECT setval(pg_get_serial_sequence('tenants', 'id'), $1, true) WHERE $1 > (SELECT last_value FROM <the sequence>)`. It never lowers the value.
+Reason: a restored database has an older sequence. Without the step, a new tenant could get the ID of a removed tenant, and a later replay would delete the new tenant.
+2. For each tenant ID of the list whose row exists: when `created_at` of the row is after `removed_at` of the line, the row is a new tenant with a reused ID. The replay skips it and prints one warning line with the ID.
+3. For each other tenant ID whose row exists, in one transaction: set the state `removing`, `removing_at`, and `delete_after` when it is empty, with `delete_requested_by` `command:replay`. Then do the steps of 4.2: delete the sessions and the API keys of the tenant, and end its open entries.
+Reason: the backup can be from before the mark, so the row can be `active`. The delete of step 6 of 4.3 needs the state `removing`, and no session of the tenant must work after the replay.
+4. Then steps 4, 6, and 7 of 4.3 with no hook and no drain. Before step 6 it deletes the rows of the tenant in each table that references `tenants` with no cascade, read from the catalog. Reason: the first removal already did the vendor cleanup of those rows, so the restored rows are stale copies.
+
+It prints `replayed <n> removals, <m> already gone, <k> skipped`.
 Reason for no hook: the vendor objects were removed at the first removal. A second vendor call can only fail.
 
 8.5 `spinup backup restore --into in-place` (ADR 0011 section 3) runs the replay after the step `migrate` and before the start of the live color, with the binary of the live release in the service `migrate`. A failed replay stops the restore with the error, and the live color does not start.
 `spinup backup restore --into new` prints the replay command for the new container. It does not run it.
 
-8.6 The copy outside the VM. new: `spinup backup deletions pull --env <name>` copies the file of the VM to `~/.config/spinup/deletions/<app>-<env>.jsonl` (mode 0600). `spinup backup deletions push --env <name>` writes the local copy to a new VM, and it refuses to replace a longer file. `spinup deploy` runs `pull` after a successful release, and a failed pull writes a warning and does not fail the deploy.
+8.6 The copy outside the VM. new: `spinup backup deletions pull --env <name>` and `spinup backup deletions push --env <name>` keep a copy at `~/.config/spinup/deletions/<app>-<env>.jsonl` (mode 0600). Neither command ever drops a line.
+
+- Both commands parse each line of both files first. A line that does not parse stops the command with the file, the line number, and a `Try:` line, and nothing is written.
+- `pull` merges. The local file becomes the union of the two lists: one line for each tenant ID, with the earliest `removed_at`, in the order of `removed_at` and then of the tenant ID. It writes a temporary file, syncs it, and renames it.
+- `push` appends. It appends to the file of the VM each line of the local copy whose tenant ID the VM file does not hold, with append mode and a sync. It never replaces the file. Reason: the worker can append to the file at the same time, and a rename would lose its line.
+- `spinup deploy` runs `pull` after a successful release. A failed pull writes a warning and does not fail the deploy.
+- The length of a file is not a test of its content. Two lists with the same length can hold other IDs, and the merge keeps both.
 Reason: a lost VM loses the file. The copy on the machine of the owner is the second place.
 
 8.7 What the list does not cover:
@@ -372,14 +435,15 @@ Reason for a stable order: two exports of the same data give the same files, so 
 | `connect_states` | Short-lived flow state with a sealed verifier |
 | `webhook_events` | Raw payloads of a vendor, with the data of other parties and signatures |
 | `billing_checkout_sessions`, `billing_hook_events` | Short-lived vendor objects |
-| `live_outbox` | A queue, not data |
+| `live_outbox`, `live_feeds` | A queue and its positions, not data |
 | `llm_reservations` | A short-lived counter |
-| `tenant_exports`, `tenant_export_parts`, `tenant_removal_skips` | The export itself and the removal state |
+| `tenant_exports`, `tenant_export_parts`, `tenant_removal_skips`, `tenant_removals` | The export itself and the removal state |
 | `invitations` | Each row holds a token digest, and an open invitation is not data of the tenant |
 
 The kit keeps this list in one place in the package. A test fails when a kit migration adds a table with `tenant_id` that is neither in the list nor in a test list of exported kit tables.
 
-9.6 The columns. In each table of the archive, the job omits a column of the type `bytea`, and a column whose name matches `(?i)(token|secret|password|hash|digest|cipher|sealed|verifier)`. The manifest lists each omitted column.
+9.6 The columns. In each table of the archive, the job omits a column of the type `bytea`, and a column whose name matches `(?i)(password|passwd|secret|token|api_?key|hash|credential|digest|cipher|sealed|verifier)`. The manifest lists each omitted column.
+The pattern holds each word of the redaction rule of ADR 0025 section 4, item 11 (`password`, `passwd`, `secret`, `token`, `api_?key`, `hash`, `credential`), plus four words of the sealed values of ADRs 0048 and 0049. A test keeps the two patterns in step: each word of the audit pattern must be in the export pattern.
 The app changes the set with two options:
 
 ```go
@@ -563,7 +627,7 @@ func SnapshotTenant(t testing.TB, pool *pgxpool.Pool, tenantID int64) TenantRows
 func AssertTenantRemoved(t testing.TB, pool *pgxpool.Pool, removed int64, kept TenantRows)
 ```
 
-12.2 The tables come from the catalog. The app keeps no list. The digest is `md5(coalesce(string_agg(t::text, E'\n' ORDER BY t::text), ''))`. Each failure names the table and the count, and ends with a `Try:` line.
+12.2 The tables come from the catalog. The app keeps no list. From 00028 (5.1), the catalog holds `live_feeds`, so the assertion covers the feeds of the tenant. A shared feed and a feed of one user have no tenant, so the assertion does not count them, and the removal keeps them. The digest is `md5(coalesce(string_agg(t::text, E'\n' ORDER BY t::text), ''))`. Each failure names the table and the count, and ends with a `Try:` line.
 
 12.3 The docs page shows the test of an app: make tenants A and B with `authtest.TwoTenants`, fill rows, take the snapshot of B, mark A with `MarkNow`, run the due scan with `InsertDue` (ADR 0051 section 7) and the removal job, and call `AssertTenantRemoved`.
 
@@ -580,11 +644,21 @@ func AssertTenantRemoved(t testing.TB, pool *pgxpool.Pool, removed int64, kept T
 
 13.4 The page shows each error of the API with its text, which ends with the `Try:` line.
 
+13.5 The `jobs` module. The removal, the due scan, and the export are jobs. So the lifecycle needs the `jobs` module.
+
+- The routes of 3.1 and 9.1, the page `/settings/data`, the banner of 13.2, the buttons of 13.3, the hooks, and the app command `tenants` are in an app only when both the `auth` module and the `jobs` module are on. The template files of these parts have `when = "modules contains 'jobs'"`. The `auth` pack does not require the `jobs` pack.
+- With no `jobs` module, `spinup new` and `spinup module add auth` render none of these parts. They print no prompt and no warning. `GET /api/session` then has `tenant_state` `active` and `delete_after` `null` for each tenant, and the state rules of 2.3 and 2.5 never apply. The operator list of ADR 0055 works.
+- `spinup module add jobs` in an app with `auth` renders the pages and the template files of the lifecycle. The api and worker `main.go` files are scaffold files, so the docs page gives the lines to add.
+- The docs page states the rule in its first section.
+Reason: a mark with no worker would never end, and an export would stay `queued` for ever. A promise that the app cannot keep must not show.
+
 ### 14. Docs
 
 new: `docs/build/tenant-lifecycle.md` (the states, the mark, the removal with its hooks, the surface table, the delete list, the export, the replay, and the test of 12.3) and new: `docs/build/retention.md` (the rules, the example of 10.11, the list command, and the table of 10.9). `docs/commands/backup-restore.md` gets the replay step and the `deletions` commands.
 
 ## Not done, with the reason
+
+- No lifecycle in an app with no `jobs` module (13.5). Reason: each removal step is a job.
 
 - No user delete. Reason: a user can be a member of other tenants. It is a later decision.
 - No undo of a removal. Reason: the removal is the promise.
@@ -601,6 +675,8 @@ new: `docs/build/tenant-lifecycle.md` (the states, the mark, the removal with it
 - A restore needs the delete list. A lost VM with no copy of the list can bring back a removed tenant.
 - The trail of a removed tenant leaves the database. Its copy is a file on the VM for one year by default.
 - Each insert of a tenant job carries the tenant in the River metadata.
+- A marked tenant sends no text, buys no number, and calls no model (2.6). Its members see the reason in the error.
+- A removal waits at least 5 minutes after the state change before the first hook (4.3 step 2).
 
 ## Appendix A: Verification of the claims
 
@@ -623,9 +699,10 @@ new: `docs/build/tenant-lifecycle.md` (the states, the mark, the removal with it
 
 ## Appendix B: Units
 
+- The state columns of `tenants` are in the migration of M8c-1 (ADR 0055 section 3.1).
 - M9c-1: the audit migration, `PruneTenant`, `ExportTenant`, and the rule `spinup.audit_values` (section 7.3 and 7.4). It needs PostgreSQL.
-- M9c-2: the lifecycle migration, the state rules in `kit/auth`, and the session fields of 13.2 (sections 2.1 to 2.3, 2.5, and 13.2 for the API). It needs PostgreSQL. After M8c-1.
-- M9c-3: the River metadata, the state filter of `AllTenants`, and `DeleteTenantJobs` in `kit/jobs` (sections 2.4 and 6). It needs PostgreSQL. After M9c-2.
+- M9c-2: the lifecycle tables (00027), the state rules in `kit/auth` for the session path and the bearer path, the refusal of an invitation accept, and the session fields of 13.2 (sections 2.1 to 2.3, 2.5 for `kit/auth`, 4.10 for the table, and 13.2 for the API). It needs PostgreSQL. After M8c-1.
+- M9c-3: `db.TenantActive`, the state read of `RegisterTenant` with `AnyTenantState`, `Snooze`, the River metadata, the state filter of `AllTenants`, and `DeleteTenantJobs` in `kit/jobs` (sections 2.4, 2.6 for `kit/db` and `kit/jobs`, 4.3 step 2, and 6). It needs PostgreSQL. After M9c-2.
 - M9c-4: the retention engine (section 10). It needs PostgreSQL. After M9c-1.
 - M9c-5: the test helpers of `kit/testkit` (section 12). It needs PostgreSQL. After M9c-3.
 - M9c-6: the mark, the cancel, the due scan, the removal, the hooks, the delete list, the replay, and the command in new: `kit/x/tenants` (sections 3, 4, 8.2 to 8.4). It needs PostgreSQL. After M8c-2, M9c-4, and M9c-5.
@@ -633,4 +710,6 @@ new: `docs/build/tenant-lifecycle.md` (the states, the mark, the removal with it
 - M9c-8: `DeleteCheck`, `RemoveTenant`, and `DeleteCustomer` with the fake (sections 3.3 and 4.6). After M8c-3.
 - M9c-9: `DeleteAgent` in the voice interface, the adapter, and the fake (section 4.7).
 - M9c-14: the delete list commands of the CLI and the replay step of the restore (sections 8.5 and 8.6). After M9c-13 of ADR 0058.
+- M9c-16: the column `live_feeds.tenant_id` (00028) and the tenant feed names in `kit/x/live` (section 5.1). It needs PostgreSQL. After M8c-3, because both units edit `kit/x/live`, and after M9c-5.
+- M9c-17: `TenantActive` in the senders of new: `kit/x/sms` and new: `kit/x/llm`, the callback check, and `RemoveTenantStrict` in `kit/x/connect` (sections 2.5 for the callback, 2.6, and 4.11). It needs PostgreSQL. After M9c-3 and M8c-3.
 - M9c-15: the wiring in the templates, the pages, the flow test with each fake, and the docs (sections 4.9, 12.3, 13, and 14). Last.

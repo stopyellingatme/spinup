@@ -118,7 +118,20 @@ CREATE TABLE operator_entries (
 );
 CREATE INDEX operator_entries_operator_idx ON operator_entries (operator_id) WHERE ended_at IS NULL;
 ALTER TABLE sessions ADD COLUMN entry_id bigint REFERENCES operator_entries(id) ON DELETE SET NULL;
+ALTER TABLE tenants
+    ADD COLUMN state text NOT NULL DEFAULT 'active'
+        CONSTRAINT tenants_state_check CHECK (state IN ('active', 'marked', 'removing')),
+    ADD COLUMN delete_requested_at timestamptz,
+    ADD COLUMN delete_after timestamptz,
+    ADD COLUMN delete_requested_by text,
+    ADD COLUMN delete_reason text,
+    ADD COLUMN removing_at timestamptz,
+    ADD CONSTRAINT tenants_delete_check CHECK ((state = 'active') = (delete_after IS NULL)),
+    ADD CONSTRAINT tenants_removing_check CHECK ((state = 'removing') = (removing_at IS NOT NULL));
+CREATE INDEX tenants_delete_after_idx ON tenants (delete_after) WHERE state <> 'active';
 ```
+
+- The state columns of the tenant belong to ADR 0056 section 2. They are in this migration because the list (2.2) and the enter route (3.6) read the state, and this migration comes first. ADR 0056 adds no column to `tenants`.
 
 - The table is a kit table. The schema assertion of ADR 0043 section 8.6 skips it with `SkipTablesOf`. It gets no audit trigger. Reason: the events of section 6 record each change of a row.
 - `home_tenant_id` has no foreign key. The exit reads it, and a tenant that is gone gives the rule of 3.6.
@@ -134,7 +147,8 @@ LEFT JOIN operator_entries AS e ON e.id = s.entry_id AND e.operator_id = s.user_
     AND e.tenant_id = s.tenant_id AND e.ended_at IS NULL AND current_timestamp < e.expires_at
 ```
 
-For a session with a value in `entry_id`, the lookup has a member only when all of these are true: the join finds the row, `users.operator` is true, and the tenant exists. Then the user has the entered tenant as `TenantID`, the admin role of `auth.Roles` as `Role`, and `Operator` true. The membership join gives nothing to such a session.
+For a session with a value in `entry_id`, the lookup has a member only when all of these are true: the join finds the row, `users.operator` is true, and the tenant exists. Then the user has the entered tenant as `TenantID`, the admin role of `auth.Roles` as `Role`, and `Operator` false. `EntryFrom` gives the entry (3.5). The membership join gives nothing to such a session.
+Reason for `Operator` false: each guard that reads the flag then refuses the request. Such guards are `RequireOperator` and the guard that `spinup g resource` writes for a write to a shared table (`if !user.Operator` in `internal/gen/resource/handlers.go`). So an entry cannot change shared data or data of other tenants, also in the write mode. The generator needs no change, and an app guard that reads the flag gets the same rule.
 In each other case the lookup has no member. The rule of ADR 0043 section 4.3 then destroys the session, and the next request gets 401.
 Reason: an entry that is over must not fall back to a tenant in silence. One rule, a new sign-in, is clear to the operator.
 
@@ -162,8 +176,8 @@ func (e Entry) Write(now time.Time) bool
 // EntryFrom returns the entry of the request. ok is false outside an entry and for each request with an API key.
 func EntryFrom(ctx context.Context) (e Entry, ok bool)
 
-// WithEntry stores e in ctx. Use it only in tests.
-func WithEntry(ctx context.Context, e Entry) context.Context
+// ContextWithEntry stores e in ctx. Use it only in tests.
+func ContextWithEntry(ctx context.Context, e Entry) context.Context
 ```
 
 3.6 The routes of the entry. Each one is in `kit/auth`, needs the browser session, and answers 403 for a request with an API key.
@@ -194,7 +208,8 @@ Reason for the token renewal: it is the rule of ADR 0043 section 4.10 for each c
 3.8 `POST /api/session/tenant` of ADR 0043 section 4.10 answers 409 in an entry, with the detail "This session is in a tenant as an operator. Try: exit the tenant first.".
 Reason: a switch would leave the entry row open with a session in another tenant.
 
-3.9 `GET /api/session` adds the field `entry`. It is `null` outside an entry. In an entry it is `{"id", "tenant_id", "tenant_name", "expires_at", "write_until"}`, with `write_until` as `null` when the write mode is off.
+3.9 `GET /api/session` adds the field `entry`. In an entry, the field `operator` is false (3.3).
+The field `entry` is `null` outside an entry. In an entry it is `{"id", "tenant_id", "tenant_name", "expires_at", "write_until"}`, with `write_until` as `null` when the write mode is off.
 
 ### 4. Where a write is refused
 
@@ -211,18 +226,48 @@ Reason: one check at one layer covers each generated handler and each kit module
 | A generated handler | A `GET` runs as for an admin member. A write gets 403 from the middleware. | It runs as for an admin member. The audit triggers record the operator as the actor (6.4). |
 | A kit module route | The same as a generated handler, apart from the routes of section 7. | The same, apart from section 7. |
 | A job | A read inserts no job. | A handler that runs in the write mode can insert a job. The job runs as each job runs, with the tenant of its arguments. The job holds no entry. |
-| A live stream (ADR 0033) | A `GET` stream works. It ends at `expires_at` or after the 15 minutes of ADR 0043 section 11.3, at the first of the two. | The same |
+| A live stream (ADR 0033) | A `GET` stream works. It ends within 15 seconds after the entry or the session ends (4.6), and at the latest at `expires_at`. | The same |
 | `/api/admin/*` | 403, apart from the routes of the entry (section 5.2) | 403, apart from the routes of the entry |
 
 4.4 A `GET` handler of an app must not write. The docs page states this rule. The rule is not new: a `GET` of the browser has no CSRF check in ADR 0008. An app that writes in a `GET` breaks the read-only rule of an entry.
 
 4.5 A job is not tied to an entry. Reason: the entry can end before the job runs. The event `admin.tenant.write` of the request records the act, and the trigger events of the job record its row changes.
 
+4.6 The session check of a live stream. A stream reads its session again on a timer, and it ends when the session no longer gives the same user, tenant, and entry.
+
+```go
+package auth
+
+// ErrSessionChanged is the error of Recheck for a session that is gone, or whose user,
+// tenant, or entry differs from the user in the context of r.
+var ErrSessionChanged = errors.New("auth: the session changed")
+
+// Recheck reads the session of r again from the database, with the lookup of 3.3 and with
+// no cache. It returns ErrSessionChanged, or the error of the read.
+func (a *Auth) Recheck(ctx context.Context, r *http.Request) error
+```
+
+```go
+package live
+
+// WithStreamCheck sets a check that each open stream runs every interval. A check that
+// returns an error ends the stream with the frame bye and the reason "session".
+// The default interval is 15 seconds.
+func WithStreamCheck(check func(ctx context.Context, r *http.Request) error, every time.Duration) Option
+```
+
+- The check runs on its own timer. A patch or a ping does not move it.
+- An error of the read also ends the stream. Reason: a check that cannot run must take the safe side.
+- The bound: a stream ends at most one interval (15 seconds) plus the time of one query after an exit, a sign-out, the end of the operator mark, or the removal of a membership. This is also true when the change happens in another API process, because the check reads the database.
+- The cost: one query for each open stream every 15 seconds. 1,000 open streams make about 67 queries each second.
+- The client gets `bye`, connects again, and gets 401. The session layer of ADR 0043 section 11.4 then leaves the session.
+- The api template passes `a.Recheck` for each app with the `live` module. This also shortens the limit of ADR 0043 section 11.3 for a removed member from 15 minutes to 15 seconds.
+
 ### 5. The operator guard
 
-5.1 `RequireOperator` reads only `User.Operator`, which comes from `users.operator`. A membership role never sets it. The bearer path of ADR 0043 section 4.1 sets it to false.
+5.1 `RequireOperator` reads only `User.Operator`, which comes from `users.operator`. A membership role never sets it. The bearer path of ADR 0043 section 4.1 sets it to false. In an entry it is false (3.3).
 
-5.2 In an entry, `RequireOperator` answers 403 for each route apart from the routes of section 3.6 under `/api/admin/entry/`. The detail is "This route works outside a tenant. Try: exit the tenant first.".
+5.2 In an entry, `RequireOperator` answers 403. It reads `EntryFrom` before the flag, so the answer has this detail. The routes of section 3.6 under `/api/admin/entry/` do not use `RequireOperator`. They need an entry. The detail is "This route works outside a tenant. Try: exit the tenant first.".
 Reason: a route for all tenants in an entry would mix the two scopes in the trail.
 
 5.3 Tests prove the guard (section 10).
@@ -326,7 +371,7 @@ func WithEntry() Option
 
 9.3 `Routes` registers the routes of 3.6 only with `WithEntry`. Without it, `POST /api/admin/tenants/{id}/enter` does not exist, and the list answer has `"entry": false`.
 
-9.4 The api template of the `api` pack passes `auth.WithEntry()` when the `audit` module is on. It mounts `tenants.AdminRoutes` in each app with the `teams` module or the `auth` module, and `audit.AdminHandler` when the `audit` module is on.
+9.4 The api template of the `api` pack passes `auth.WithEntry()` when the `audit` module is on, and `live.WithStreamCheck(a.Recheck, 15*time.Second)` when the `live` module is on. It mounts `tenants.AdminRoutes` in each app with the `teams` module or the `auth` module, and `audit.AdminHandler` when the `audit` module is on.
 
 9.5 The web app:
 
@@ -342,11 +387,12 @@ func WithEntry() Option
 - A user with each role of `auth.Roles` and no mark gets 403. A loop over the declared roles proves it.
 - An API key of a user with the mark gets 403 on each route of section 3.6.
 - In an entry, a test route under `/api/admin/` with `RequireOperator` gets 403, and `POST /api/admin/entry/exit` passes.
+- In an entry, also in the write mode, a test handler with the guard that the generator writes for a write to a shared table (`if !user.Operator` with the 403 answer) answers 403.
 
 10.2 The end of an entry:
 - After `POST /api/auth/logout`, the old cookie gets 401, and the row has `end_cause` `sign_out`. A new sign-in of the operator has no entry.
 - After `SetOperator(ctx, email, false)`, the next request of the session gets 401, and the row has `end_cause` `operator_cleared`. A direct SQL update of `users.operator` to false also gives 401 at the next request.
-- The test writes a time in the past into `expires_at` with SQL. The next request of the session gets 401.
+- The test moves `started_at`, `expires_at`, and `write_until` of the row two hours back with one SQL update, so each check of 3.1 stays true. The next request of the session gets 401. A kit test with a test clock gives the same result.
 - After the delete of the tenant row, the next request gets 401.
 - After `exit`, the session has the home tenant and no entry, and the old token gets 401.
 
@@ -360,7 +406,9 @@ func WithEntry() Option
 
 10.7 Tenant isolation: an entry into tenant A gives no row of tenant B on each generated list route of the test app (`authtest.TwoTenants`).
 
-10.8 `authtest` gets `func AsEntry(t testing.TB, f *Fixture, operator User, tenantID int64, write bool) *http.Cookie`.
+10.8 `authtest` gets `func AsEntry(t testing.TB, f *Fixture, operator User, tenantID int64, write bool) *http.Cookie`. Tests of other packages use it. `ContextWithEntry` (3.5) is only for a test of a handler with no session.
+
+10.9 The live stream: with two `auth.Auth` values on one database and a check interval of 100 ms, a stream of an entry opened through the first one ends with `bye` and the reason `session` after an exit, a sign-out, and `SetOperator` false through the second one. A failed read of the check also ends the stream. A stream of a member ends after the delete of the membership.
 
 ### 11. Docs
 
@@ -379,6 +427,8 @@ new: `docs/build/operator-entry.md` explains the list, the entry, the banner, th
 - An operator can see each page of a tenant, as an admin of the tenant sees it, with a banner and a time limit.
 - The audit trail of a tenant shows each entry, each page that the operator opened, and each write with its reason.
 - A `GET` handler that writes breaks the read-only rule. The docs page states the rule.
+- An operator in an entry cannot change shared data. The operator exits first.
+- Each open live stream reads its session every 15 seconds (4.6).
 - The trail grows by one event for each read request in an entry. An entry has few requests, so the growth is small.
 
 ## Appendix A: Verification of the claims
@@ -398,7 +448,7 @@ new: `docs/build/operator-entry.md` explains the list, the entry, the banner, th
 
 ## Appendix B: Units
 
-- M8c-1: the migration, the session join, the entry routes, the middleware rule, `RefuseInEntry` in `kit/auth`, the guard change, the events, and the `authsink` map (sections 3 to 6, 7.1 for `kit/auth`, 8, 9.1 to 9.3, and 10). It needs PostgreSQL.
+- M8c-1: the migration with the state columns of the tenant, the session join, the entry routes, the middleware rule, `Recheck`, `RefuseInEntry` in `kit/auth`, the guard change, the events, and the `authsink` map (sections 3 to 6, 7.1 for `kit/auth`, 8, 9.1 to 9.3, and 10). It needs PostgreSQL.
 - M8c-2: the tenant list in new: `kit/x/tenants/`, `TenantPlans` in `kit/x/billing`, and `audit.AdminHandler` (sections 2 and 6.5). It needs PostgreSQL. After M8c-1.
-- M8c-3: `RefuseInEntry` in the routes of `kit/x/apikeys`, `kit/x/billing`, and `kit/x/connect`, and the stream end in `kit/x/live` (sections 4.3 and 7.1). It needs PostgreSQL. After M8c-2, because both units edit `kit/x/billing`.
+- M8c-3: `RefuseInEntry` in the routes of `kit/x/apikeys`, `kit/x/billing`, and `kit/x/connect`, and `WithStreamCheck` in `kit/x/live` (sections 4.3, 4.6, and 7.1). It needs PostgreSQL. After M8c-2, because both units edit `kit/x/billing`.
 - M8c-4: the wiring in the api template, the web pages, the banner, the session type, and the docs page (sections 2.6, 6.5, 9.4, 9.5, and 11). After M8c-3.

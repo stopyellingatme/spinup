@@ -58,12 +58,16 @@ Reason: Compose reads the file with its own rules for quotes, `$`, `#`, and spac
 |---|---|---|
 | A name that `deploy/compose.yml` sets on one of the three services: `SPINUP_ENV`, `SPINUP_BEHAVIOR_VERSION`, `SPINUP_COLOR`, `PUBLIC_ORIGIN`, `DATABASE_URL`, `SPINUP_API_REPLICAS`, `TENANT_DELETE_LIST`, `SECRETS_DIR`, and each name with the prefix `OTEL_` | The `environment:` of Compose wins over the file, so the value would have no effect. | "remove the variable: spinup deploy sets it" |
 | A name with the suffix `_FILE` | It points at a file, and the secrets path owns files. | "use spinup secrets set --env <env> <NAME> without the suffix" |
-| A name that holds `PASSWORD`, `SECRET`, `TOKEN`, `API_KEY`, `PRIVATE_KEY`, or `DATA_KEYS` | It is a secret by its name. This is the pattern of the doctor check `compose-security` plus `DATA_KEYS` of ADR 0048. | "spinup secrets set --env <env> <NAME>" |
+| A name that holds `PASSWORD`, `SECRET`, `TOKEN`, `API_KEY`, `PRIVATE_KEY`, or `DATA_KEYS`, apart from a name of the plain list of 3.5 | It is a secret by its name. This is the pattern of the doctor check `compose-security` plus `DATA_KEYS` of ADR 0048. | "spinup secrets set --env <env> <NAME>" |
 | A name that is also in `secrets/<env>.enc.yaml` | Two sources for one name are a conflict in `kit/config`. | "remove the variable from [env] or from the secrets" |
 | A name with the suffix `_API_BASE` in the environment `production` | The kit fails the start with such a value (ADR 0045 section 4). | "remove the variable: an API base is for tests only" |
 
 3.4 The list of names that Compose sets is one Go value in `internal/deploy`. A test reads `deploy/compose.yml` of the deploy pack, renders it for each module set of the golden tests, and fails when a name of an `environment:` of the three services is not in the list.
 Reason: a new name in the Compose file must not open a silent override.
+
+3.5 The plain list. One Go value in `internal/deploy` holds the names of plain variables of the kit that hold a word of the secret pattern: `LLM_MAX_TOKENS_PER_DAY` (ADR 0053). The secret rule does not refuse a name of this list. A name joins the list only through a change of the kit, with a test.
+Reason: `TOKENS` in a quota name is a count, not a secret. The pattern stays strict for each other name, so a list of exact names is the smallest change.
+A test reads each plain variable of the table of 6.1 and passes it through each rule of section 3. A name with a part in brackets, such as `CONNECT_<NAME>_CLIENT_ID`, gets the value `EXAMPLE` for that part. Each plain variable must pass, and each secret variable of the table must be refused.
 
 ### 4. The deploy
 
@@ -85,9 +89,9 @@ Reason: the values belong to the release in which they were deployed.
 
 - `env_file: [app.env]` on the services `api`, `worker`, and `migrate`. The path is next to `compose.yml` in the release directory.
 - `SPINUP_API_REPLICAS: ${API_REPLICAS:-1}` in the `environment:` of `api` (ADR 0057 section 1.2).
-- With the `auth` module: `TENANT_DELETE_LIST: /run/deletions/tenants.jsonl` in the `environment:` of `worker` and `migrate`, the volume `/opt/<app>/deletions:/run/deletions` on `worker`, and the same volume with `:ro` on `migrate` (ADR 0056 section 8.1).
+- With the `auth` module: `TENANT_DELETE_LIST: /run/deletions/tenants.jsonl` in the `environment:` of `worker` and `migrate`, and the volume `/opt/<app>/deletions:/run/deletions` with read and write on `worker` and on `migrate` (ADR 0056 section 8.1).
 
-Reason for the delete list on `worker` only with write: the worker removes tenants. The service `migrate` runs the replay in a restore, and it only reads.
+Reason for write on both: the worker removes tenants and appends to the list. The service `migrate` runs the replay of ADR 0056 section 8.4 in a restore, and the replay writes the audit file of a replayed tenant into the same directory. The `api` service does not mount the directory.
 
 5.2 The deploy creates `/opt/<app>/deletions` with the mode 0700 and the owner `DEPLOY_UID:DEPLOY_GID` before the first start of a color, when the directory does not exist.
 Reason: Docker creates a missing source directory of a bind mount as `root`, and the worker runs as the deploy user.
@@ -115,7 +119,7 @@ Reason: Docker creates a missing source directory of a bind mount as `root`, and
 | `LLM_MODEL`, `LLM_TIMEOUT`, `LLM_MAX_TOKENS_PER_DAY`, `LLM_USAGE_RETENTION_DAYS` | 0053 | plain | `[env]` |
 | `TENANT_DELETE_WAIT_DAYS`, `TENANT_EXPORT_MAX_BYTES`, `TENANT_EXPORT_DAYS`, `TENANT_AUDIT_FILE_DAYS` | 0056 | plain | `[env]` |
 | `TENANT_DELETE_LIST` | 0056 | plain | set by Compose (5.1) |
-| `PUBLIC_RATE_LIMIT`, `PUBLIC_RATE_LIMIT_<CLASS>`, `PUBLIC_RATE_LIMIT_CLIENTS` | 0057 | plain | `[env]` |
+| `PUBLIC_RATE_LIMIT`, `PUBLIC_RATE_LIMIT_<CLASS>`, `PUBLIC_RATE_LIMIT_CLIENTS`, `PUBLIC_MAX_IN_FLIGHT` | 0057 | plain | `[env]` |
 | `SPINUP_API_REPLICAS` | 0057 | plain | set by Compose (5.1) |
 | `AUTH_TRUSTED_PROXIES`, `AUTH_RATE_LIMIT*` | 0016 | plain | `[env]` |
 
@@ -145,9 +149,11 @@ Reason: Docker creates a missing source directory of a bind mount as `root`, and
 ### 9. Tests
 
 - `LoadEnvFile`: each type of 2.1, an unknown key, and each refusal of section 3 with its `Try:` line.
+- The test of 3.5: each plain variable of the table of 6.1 passes, and `LLM_MAX_TOKENS_PER_DAY` is one of them. Each secret variable of the table is refused. `LLM_API_TOKEN`, a name with a secret word and not in the list, is refused.
 - The deploy flow test with the fake transport: `app.env` holds the sorted lines, `release.json` holds its hash, and a rollback reads the old file. An old `compose.yml` with a non-empty `[env]` stops the deploy before any upload.
 - The list test of 3.4.
 - The golden trees of the deploy pack show `env_file`, `SPINUP_API_REPLICAS`, and the delete list lines.
+- A render test of `compose.yml` with the `auth` module: the delete list volume is on `worker` and on `migrate` with no `:ro`, and not on `api`.
 - `deploy-env`: one case for each rule of 7.1, and a case with a sops file whose names overlap.
 - The doctor check `compose-security` passes on the new Compose file.
 
