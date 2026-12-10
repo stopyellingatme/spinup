@@ -11,7 +11,7 @@ import (
  "os"
  "os/signal"
  "syscall"
-[[- if or (has "flags" .modules) (has "apikeys" .modules) ]]
+[[- if or (has "flags" .modules) (has "apikeys" .modules) (has "live" .modules) ]]
  "time"[[ "\n" ]]
 [[- end ]]
 [[- if has "flags" .modules ]]
@@ -72,6 +72,7 @@ import (
 [[- if has "auth" .modules ]]
  "[[ .module ]]/api/internal/roles"
  "github.com/stopyellingatme/spinup/kit/auth"
+ "github.com/stopyellingatme/spinup/kit/x/tenants"
 [[- end ]]
  "github.com/stopyellingatme/spinup/kit/config"
  "github.com/stopyellingatme/spinup/kit/db"
@@ -128,7 +129,12 @@ func run() (err error) {
  if err := config.Load(&apikeysEnv); err != nil {
   return err
  }
- keyStore, err := apikeys.NewStore(pool, appapikeys.Config[[ if or (has "billing" .modules) (has "connect" .modules) ]], apikeys.WithSessionOnly([[ if has "billing" .modules ]]kitbilling.SessionPrefix[[ end ]][[ if and (has "billing" .modules) (has "connect" .modules) ]], [[ end ]][[ if has "connect" .modules ]]kitconnect.SessionPrefix[[ end ]])[[ end ]][[ if has "mcp" .modules ]], apikeys.WithRPCPath(kitmcp.Path)[[ end ]])
+ keyStore, err := apikeys.NewStore(pool, appapikeys.Config,
+  apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/"[[ if has "billing" .modules ]], kitbilling.SessionPrefix[[ end ]][[ if has "connect" .modules ]], kitconnect.SessionPrefix[[ end ]]),
+[[- if has "mcp" .modules ]]
+  apikeys.WithRPCPath(kitmcp.Path),
+[[- end ]]
+ )
  if err != nil {
   return err
  }
@@ -149,6 +155,7 @@ func run() (err error) {
 [[- end ]]
 [[- if has "audit" .modules ]]
   auth.WithEvents(authsink.New(pool)),
+  auth.WithEntry(),
   auth.WithActorContext(authsink.ActorContext),
 [[- end ]]
   auth.WithRegistration(auth.RegistrationMode(os.Getenv("AUTH_REGISTRATION"))),
@@ -190,6 +197,7 @@ func run() (err error) {
   return err
  }
  liveHub, err := kitlive.New(pool,
+  kitlive.WithStreamCheck(authn.Recheck, 15*time.Second),
   kitlive.WithMaxStreams(liveEnv.MaxStreams),
   kitlive.WithMaxStreamsPerUser(liveEnv.MaxStreamsPerUser),
  )
@@ -328,6 +336,19 @@ func run() (err error) {
  if err != nil { return err }
  _ = llmSvc // Pass this service to the handlers of the app that call a model.
 [[- end ]]
+[[- if has "auth" .modules ]]
+ tenantAdmin, err := tenants.New(pool,
+[[- if has "audit" .modules ]]
+  tenants.WithEntry(),
+[[- end ]]
+[[- if has "billing" .modules ]]
+  tenants.WithPlans(func(ctx context.Context, q tenants.Querier, ids []int64) (map[int64]string, error) {
+   return billingSvc.TenantPlans(ctx, q, ids)
+  }),
+[[- end ]]
+ )
+ if err != nil { return err }
+[[- end ]]
  a := app.New(
   app.WithName([[ quote .app_name ]]),
   app.WithVersion(version),
@@ -351,6 +372,7 @@ func run() (err error) {
   app.WithRoutes(resetRoutes),
 [[- end ]]
   app.WithRoutes(tenantRoutes),
+  app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
 [[- end ]]
 [[- if has "flags" .modules ]]
   app.WithRoutes(flagStore.Routes(authn)),
@@ -398,6 +420,9 @@ func run() (err error) {
 [[- end ]]
 [[- if has "audit" .modules ]]
   app.WithCommand("audit", audit.Command(pool)),
+  app.WithRoutes(func(mux *http.ServeMux) {
+   mux.Handle("GET /api/admin/audit", authn.RequireOperator(audit.AdminHandler(pool)))
+  }),
 [[- end ]]
   app.WithReadiness("db", pool.Ping),
   app.WithCommand("migrate", db.MigrateCommand(migrations.FS, db.WithDatabaseURL(cfg.DatabaseURL)[[ if has "auth" .modules ]], db.WithKitMigrations(kitmigrations.FS)[[ end ]][[ if has "jobs" .modules ]], db.WithHook(jobs.MigrationHook())[[ end ]])),

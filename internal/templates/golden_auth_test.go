@@ -96,6 +96,8 @@ func TestAuthPackClasses(t *testing.T) {
 	for _, f := range p.Files {
 		want := "scaffold"
 		switch {
+		case f.Path == "web/src/lib/operator-entry.ts", f.Path == "web/src/lib/operator-entry.test.ts", f.Path == "web/src/lib/components/app/operator-banner.svelte":
+			want = "managed"
 		case f.Path == "api/db/kit/embed.go", f.Path == "web/src/lib/auth-form.ts", f.Path == "web/src/lib/reset-token.ts", f.Path == "web/src/lib/reset-token.test.ts":
 			want = "managed"
 		case strings.HasPrefix(f.Path, "api/db/kit/"), strings.HasPrefix(f.Path, "api/internal/mail/templates/"):

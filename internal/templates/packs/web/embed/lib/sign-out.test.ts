@@ -119,7 +119,7 @@ describe('signOut', () => {
 			'announce {"type":"session-changed"}',
 			'replace /login'
 		]);
-		expect(state.session.data).toEqual({ user: null, tenant: null, tenants: [], flags: {} });
+		expect(state.session.data).toEqual({ user: null, tenant: null, tenants: [], flags: {}, entry: null });
 	});
 
 	it('sends the request after a stop callback that throws, and stops the others', async () => {

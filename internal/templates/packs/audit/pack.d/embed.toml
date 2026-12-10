@@ -1,0 +1,9 @@
+[[files]]
+path = "web/src/routes/admin/audit/+page.ts"
+source = "embed/routes/admin/audit/+page.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/admin/audit/+page.svelte"
+source = "embed/routes/admin/audit/+page.svelte"
+class = "scaffold"

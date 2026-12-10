@@ -48,6 +48,7 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | Change the rate limits and the proxy settings | [Sign-in security](auth-security.md) |
 | Sign in with Google, Okta, or another provider | [Sign in with an identity provider](oidc.md) |
 | Record who changed what | [Audit trail](../audit.md) |
+| Inspect a tenant as an operator | [Operator entry](operator-entry.md) |
 
 ## More features
 

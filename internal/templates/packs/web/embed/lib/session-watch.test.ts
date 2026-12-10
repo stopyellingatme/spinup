@@ -19,7 +19,7 @@ const choices: App.TenantChoice[] = [
 	{ ...acme, role: 'staff' }
 ];
 // The session data after a departure, and before the first read.
-const empty = { user: null, tenant: null, tenants: [], flags: {} };
+const empty = { user: null, tenant: null, tenants: [], flags: {}, entry: null };
 const origin = 'https://app.example.com';
 
 class FakeChannel {
@@ -131,14 +131,14 @@ describe('readSession', () => {
 		const read = state.readSession(fetch);
 		expect(calls.map((c) => c.url)).toEqual(hasFlags ? ['/api/session', '/api/flags'] : ['/api/session']);
 		answer(calls, ada, { beta: true });
-		const expected = { user: ada, tenant: null, tenants: [], flags: hasFlags ? { beta: true } : {} };
+		const expected = { user: ada, tenant: null, tenants: [], flags: hasFlags ? { beta: true } : {}, entry: null };
 		expect(await read).toEqual(expected);
 		expect(state.session.data).toEqual(expected);
 	});
 
 	it('publishes the active tenant and the memberships of the session answer', async () => {
 		const read = await state.readSession(serveBody({ user: ada, tenant: acme, tenants: choices }));
-		expect(read).toEqual({ user: ada, tenant: acme, tenants: choices, flags: {} });
+		expect(read).toEqual({ user: ada, tenant: acme, tenants: choices, flags: {}, entry: null });
 		expect(state.session.data.tenant).toEqual(acme);
 		expect(state.session.data.tenants).toEqual(choices);
 	});
@@ -164,7 +164,7 @@ describe('readSession', () => {
 		const fetch = vi.fn(async (input: RequestInfo | URL) =>
 			String(input) === '/api/flags' ? new Response(null, { status: 500 }) : Response.json({ user: ada })
 		) as unknown as Fetch;
-		expect(await state.readSession(fetch)).toEqual({ user: ada, tenant: null, tenants: [], flags: {} });
+		expect(await state.readSession(fetch)).toEqual({ user: ada, tenant: null, tenants: [], flags: {}, entry: null });
 	});
 
 	it('keeps the last accepted identity when a read fails', async () => {
