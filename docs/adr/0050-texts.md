@@ -218,20 +218,22 @@ func (s *Service) Send(ctx context.Context, tenantID int64, m Message) (Result, 
 func Final(err error) bool
 
 // OptIn appends an opt-in row. source names where the consent came from, and ref names the proof (6.2).
+// A call with a source and a reference that the ledger already holds for the number adds no row and returns nil.
 func (s *Service) OptIn(ctx context.Context, q Execer, tenantID int64, number, source, ref string) error
-// OptOut appends a stop row for a person who said stop in another place than a text.
+// OptOut appends a stop row for a person who said stop in another place than a text. It always appends.
 func (s *Service) OptOut(ctx context.Context, q Execer, tenantID int64, number, source, ref string) error
 // Consent returns the consent state of a number in a tenant.
 func (s *Service) Consent(ctx context.Context, q Querier, tenantID int64, number string) (State, error)
 // Ledger returns each row of a number in a tenant, oldest first.
 func (s *Service) Ledger(ctx context.Context, q Querier, tenantID int64, number string) ([]Entry, error)
 
-// SetNumber gives a number to a tenant (section 7). RemoveNumber takes it away. Numbers lists them.
+// SetNumber gives a number to a tenant: it starts one allocation (7.4). RemoveNumber ends it. Numbers lists them.
 func (s *Service) SetNumber(ctx context.Context, q Execer, tenantID int64, number string) error
 func (s *Service) RemoveNumber(ctx context.Context, q Execer, tenantID int64, number string) error
 func (s *Service) Numbers(ctx context.Context, q Querier, tenantID int64) ([]string, error)
 
-// HandleInbound works one text of a person, after the service wrote the ledger row of a keyword.
+// HandleInbound works one text of a person. The service commits the ledger row of a keyword before the call,
+// and an error of the function does not remove that row (6.4).
 type HandleInbound func(ctx context.Context, tx pgx.Tx, tenantID int64, in Inbound) error
 
 // Binding returns the webhook binding of the receiver (section 6). It fails with no receiver. handle can be nil.
@@ -349,9 +351,13 @@ When the second transaction fails, the row stays `sending`, and the last row of 
 
 ### 6. The consent ledger and the replies
 
-6.1 The state of a number in a tenant is the kind of its last row, by the row ID, among the kinds `opt_in`, `stop`, and `start`. The state is allowed for `opt_in` and for `start`. It is not allowed for `stop` and for a number with no row. A `help` row does not change the state. Reason: with no row the answer is no, so a lost row can never make a send possible.
+6.1 The state of a number in a tenant is the kind of its last row, by the row ID, among the kinds `opt_in`, `stop`, and `start`. The order of the row IDs of one number in one tenant is the order of the commits (6.8). The state is allowed for `opt_in` and for `start`. It is not allowed for `stop` and for a number with no row. A `help` row does not change the state. Reason: with no row the answer is no, so a lost row can never make a send possible.
+
+One rule holds for each part of this section: when the order or the origin of a consent change is in doubt, the result is no consent. A `stop` never loses.
 
 6.2 The sources. `source` matches `^[a-z][a-z0-9_]{0,31}$`. The app names its own sources, for example `call` or `form`. Two names are reserved for the kit: `inbound` (a keyword in a text of the person, with the message ID of the vendor as the reference) and `provider` (the vendor refused a send as stopped, 5.4). `OptIn` and `OptOut` refuse a reserved name. `OptIn` refuses an empty reference. Reason: an opt-in with no reference is a claim with no proof. The reference is what the owner shows when someone asks where the consent came from, for example the ID of the call.
+
+One reference names one act of consent of the person. `OptIn` with a source and a reference that the ledger already holds for the tenant and the number adds no row, changes no state, and returns nil. The unique key `sms_consent_proof_key` (8.1) and `ON CONFLICT DO NOTHING` give this rule. Reason: a caller can run two times, for example a tool call that the vendor sends again (ADR 0049 section T2.5). A second copy that runs after a `stop` of the person is no new consent, so it must not open the number again. A new consent of the person is a new act, with a new reference. The app never builds a reference from the time of the write or from a random value. `OptOut` always appends. Reason: one more `stop` row can only keep a number closed.
 
 6.3 The keywords. The service reads the body of each inbound text itself. It removes the spaces at both ends and compares the whole text with these words, with no regard to letter case.
 
@@ -363,27 +369,55 @@ When the second transaction fails, the row stays `sending`, and the last row of 
 
 A text with a keyword and more words is not a keyword. When the adapter set `Inbound.Keyword` from a field of the vendor, that value wins. Reason: the stop words and the start words are the list of the vendor page, so the ledger of the kit and the block list of the vendor change together. `YES` is not a start word of the kit, though the vendor takes it as one for some number types. Reason: "yes" is a common answer to a question, and the kit must not read it as a new consent. The kit is then stricter than the vendor, and that is the safe side.
 
-6.4 The binding. `Binding` returns a `webhooks.Binding` with the source of the receiver, one handler for `Receiver.EventType`, and this resolver: parse the payload, find the tenant of `To` in `sms_numbers`, and return `webhooks.ErrUnresolved` for a number of no tenant. The handler does this in the transaction of the event:
+6.4 The binding. `Binding` returns a `webhooks.Binding` with the source of the receiver, one handler for `Receiver.EventType`, and the resolver of 7.4. The handler does these steps.
 
 1. Parse the payload, and set the keyword by 6.3.
-2. For `stop` and `start`: append a ledger row with that kind, the source `inbound`, and the message ID. For `help`: append a `help` row.
-3. Call `handle` when it is not nil.
+2. For a keyword: write the ledger row by the rules of 6.7, in a transaction of its own on the pool of the service. Commit it. When this transaction fails, the handler returns the error, and the event runs again.
+3. Call `handle` in the transaction of the event, when it is not nil.
 
-Reason: the event store gives the signature check, the deduplication by the message ID, and the retry. The commit of the handler also marks the event as done (ADR 0044), so one text of a person makes one ledger row.
+Step 2 does not use the transaction of the event. Reason: ADR 0044 section 7.3 rolls the transaction of the event back when a handler fails, and after the last try the event is `failed`. With the row in that transaction, a `handle` that fails each time would remove the `stop` of the person, and the next send would go out. A consent change must not depend on code of the app. With its own commit, the row holds for each result of `handle`.
+
+A second run of the event writes no second row. The row of step 2 has the source `inbound` and the message ID of the vendor as the reference, and the insert is `ON CONFLICT DO NOTHING` on the unique key `sms_consent_proof_key` (8.1). Reason: the event runs again after a failed `handle`, and an operator can replay it. The event store gives the signature check, the retry, and the refusal of a copy by the message ID.
 
 6.5 A `stop` of a person holds for each number of the tenant, not only for the number that got the text. Reason: the person told the business to stop. The vendor blocks only the one sender number, so the kit is stricter.
 
 6.6 What the vendor does by itself, and what the kit does not do. By its default setting the vendor adds a person who sends a stop word to its own block list for that sender number, refuses each later send to that person with an error code, removes the block for a start word, and still passes the text to the app. The vendor also answers a stop word, a start word, and a help word with a text of its own. The first part is partly verified, and the answer texts are not verified (10.6). The kit sends no answer to a keyword. Reason: two answers to one "stop" would be a text after a stop. If the first test with the real vendor shows that no answer goes out, a later ADR adds an answer that needs no consent. `Send` cannot carry it: the state of the person is `stop` at that time.
 
-6.7 The order of two texts of one person is the order in which their events commit. The vendor sends no time of the text in the webhook (not verified). Reason: a stop and a start within one second is not a case that the first user has.
+6.7 The order of the texts of one person. The vendor signs no time of a text: the page that lists the fields of a reply names no time field, and the signature covers only the address and the fields (not verified, 10.6). So the time of a reply is the time at which its request reached the app: `received_at` of its event (ADR 0044 section 5.1). The ledger stores that time in `event_at`. For each other row, `event_at` is the time of the insert.
+
+Events can run in an order that is not the order of arrival (ADR 0044 section 7.7), and a try can run hours after the request. So step 2 of 6.4 follows these rules, under the lock of 6.8.
+
+- A `stop` is always appended.
+- A `start` is appended only when the time of its event is later than `event_at` of each `stop` row of the tenant and the number. In each other case the service appends no row, and it logs one line with the event ID and the code `late_start`.
+- A `help` row is always appended.
+
+Reason: a `start` that the person sent before a `stop` must not open the number when its event runs late. The arrival order decides, and a `stop` wins when the two times are equal. The rule has one cost. When a person sends `stop` and then `start`, and the event of the `stop` runs last, its row is the last row, and the state is `stop`. The person must send `start` again. That is the safe side. `handle` gets the text in each case.
+
+6.8 The inserts of one number in one tenant run one after the other. The trigger `sms_consent_order` (8.1) takes a transaction lock for the tenant and the number before each insert, and it gives the row its ID only after it holds the lock. The lock stays until the transaction of the insert ends. So the order of the row IDs is the order of the commits, also for a row that SQL of the app inserts. Reason: a transaction can take an ID early and commit late. With no lock, a `stop` that commits last can have a lower ID than an opt-in that committed before it, and the state of 6.1 would be allowed.
+
+The service takes the same lock itself, with the same key, before it reads the `stop` rows for the rule of 6.7. `OptIn` and `OptOut` in a transaction of the caller hold the lock until the caller commits. The docs page says: keep that transaction short.
 
 ### 7. The numbers of a tenant
 
 7.1 The table `sms_numbers` holds each sender number with its tenant. A number belongs to one tenant. `SetNumber` for a number of another tenant fails with a `Try:` line. The app calls `SetNumber` when it gives a number to a tenant, for example in its setup flow.
 
-7.2 The table has two users. The resolver of 6.4 finds the tenant of a reply by the number that got it. Step 5 of `Send` refuses a `From` that is not a number of the tenant. Reason for the second: a bug that mixes two tenants must not send a text of tenant A from the number of tenant B.
+7.2 The table has two users. The resolver of 7.4 finds the tenant of a reply by the number that got it. Step 5 of `Send` refuses a `From` that is not a number of the tenant. Reason for the second: a bug that mixes two tenants must not send a text of tenant A from the number of tenant B.
 
 7.3 A tenant with no number can send no text and gets no reply. The kit buys no number. Reason: the owner gets the numbers in the console of the vendor.
+
+7.4 A row of `sms_numbers` is one allocation of a number to a tenant. Its `created_at` is the start of the allocation, and the delete of the row is the end. `SetNumber` for a number that the tenant already holds keeps the row and its start. `RemoveNumber`, and the removal of the tenant, end the allocation. A number that goes to a second tenant gets a new row with a new start.
+
+The resolver of the binding does these steps.
+
+1. Parse the payload.
+2. Record the key of the event by 7.5. When the key belongs to another event, return `webhooks.ErrUnresolved`.
+3. Find the row of `To` in `sms_numbers` whose `created_at` is not later than `received_at` of the event, and return its tenant. With no such row, return `webhooks.ErrUnresolved`.
+
+So a reply resolves only to the allocation that was active when the reply arrived. A reply that arrived before the start of the allocation of today belongs to an allocation that ended, or to none. Its event is stored with the status `unresolved`, no ledger row is written, and `handle` does not run. A replay of that event gives the same result. Reason: a number can leave one tenant and go to another. A `start` that a person sent to the first tenant is no consent for the second one. Both times are values of `now()` of the database, so the clocks of two processes do not matter. The app calls `SetNumber` before the owner gives the address to the vendor (9.9).
+
+7.5 The table `sms_inbound_keys` holds the key of each reply that reached the resolver: the source, the event key, and the ID of the event. It has no tenant, no number, no payload, and no foreign key. The module never deletes a row of it, and the removal of a tenant does not touch it. Step 2 of the resolver inserts the row with `ON CONFLICT DO NOTHING`, on the pool of the service and so outside the transaction of the event. Then it reads the event ID of the row. The same ID means a new try or a replay of the same event, and the resolver goes on. Another ID means a copy of a reply that the app already got, and the resolver returns `webhooks.ErrUnresolved`.
+
+Reason: the signature of the vendor holds no time, so a copy of a signed request passes the check for ever (9.6). The event store refuses a copy by its key, but the removal of a tenant deletes the events of that tenant with their keys (ADR 0044 section 5.3). With no table of this section, a copy of an old `start` that arrives after the number went to a second tenant would be a new event, and it would open the number of that person in the second tenant. The key is a message ID of the vendor. It names no person without the account of the owner at the vendor.
 
 ### 8. The store and the retention
 
@@ -404,14 +438,26 @@ CREATE TABLE sms_consent (
     kind text NOT NULL CONSTRAINT sms_consent_kind_check CHECK (kind IN ('opt_in', 'stop', 'start', 'help')),
     source text NOT NULL CONSTRAINT sms_consent_source_check CHECK (source ~ '^[a-z][a-z0-9_]{0,31}$'),
     source_ref text NOT NULL DEFAULT '' CONSTRAINT sms_consent_source_ref_check CHECK (octet_length(source_ref) <= 200),
+    event_at timestamptz NOT NULL DEFAULT now(),
     created_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT sms_consent_opt_in_ref_check CHECK (kind <> 'opt_in' OR source_ref <> '')
 );
 CREATE INDEX sms_consent_number_idx ON sms_consent (tenant_id, number, id DESC);
+CREATE UNIQUE INDEX sms_consent_proof_key ON sms_consent (tenant_id, number, kind, source, source_ref)
+    WHERE kind = 'opt_in' OR source = 'inbound';
+
+CREATE FUNCTION sms_consent_order() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('sms-consent:' || NEW.tenant_id || ':' || NEW.number, 0));
+    NEW.id := nextval(pg_get_serial_sequence('sms_consent', 'id'));
+    RETURN NEW;
+END $$;
+CREATE TRIGGER sms_consent_order BEFORE INSERT ON sms_consent
+    FOR EACH ROW EXECUTE FUNCTION sms_consent_order();
 
 CREATE FUNCTION sms_consent_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN
+    IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM tenants WHERE id = OLD.tenant_id) THEN
         RETURN OLD;
     END IF;
     RAISE EXCEPTION 'sms_consent is append-only' USING ERRCODE = 'restrict_violation';
@@ -420,6 +466,14 @@ CREATE TRIGGER sms_consent_guard BEFORE UPDATE OR DELETE ON sms_consent
     FOR EACH ROW EXECUTE FUNCTION sms_consent_guard();
 CREATE TRIGGER sms_consent_guard_truncate BEFORE TRUNCATE ON sms_consent
     FOR EACH STATEMENT EXECUTE FUNCTION sms_consent_guard();
+
+CREATE TABLE sms_inbound_keys (
+    source text NOT NULL CONSTRAINT sms_inbound_keys_source_check CHECK (source ~ '^[a-z][a-z0-9_]{0,31}$'),
+    event_key text NOT NULL CONSTRAINT sms_inbound_keys_event_key_check CHECK (octet_length(event_key) BETWEEN 1 AND 200),
+    event_id bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT sms_inbound_keys_pkey PRIMARY KEY (source, event_key)
+);
 
 CREATE TABLE sms_messages (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -446,7 +500,7 @@ CREATE INDEX sms_messages_open_idx ON sms_messages (claimed_at) WHERE status = '
 CREATE INDEX sms_messages_prune_idx ON sms_messages (finished_at) WHERE pruned_at IS NULL AND status <> 'sending';
 ```
 
-The `Down` part drops the three tables and the function.
+The `Down` part drops the four tables and the two functions.
 
 8.2 The retention of a text. Each status apart from `sending` is a terminal status: `sent`, `failed`, and `unknown`. Each one has the same retention: the value of `SMS_RETENTION_DAYS`, counted from `finished_at`. After it, the prune sets `body` and `to_number` to `NULL` and sets `pruned_at`. It keeps the row: the tenant, the key, the status, the code, the provider ID, and the times. It never deletes a row. A `sending` row never stays: after 2 minutes the upkeep job gives it the status `unknown` (5.3). Reason: the body and the number of a person are personal data, and the row of the kit is not the record of the app. The key must stay (5.6). A row with no body and no number is small and names no person.
 
@@ -465,6 +519,7 @@ What the policy does not cover, in both modes: the numbers of a text at the vend
 | `sms_consent` | The number of the person | For the life of the tenant. The ledger has no prune. | The foreign key deletes the rows. |
 | `sms_messages` | The number of the person and the body | The retention of 8.2. Then both are `NULL`. | The foreign key deletes the rows. |
 | `sms_numbers` | The number of the tenant | Until `RemoveNumber` | The foreign key deletes the rows. |
+| `sms_inbound_keys` | The message ID of the vendor and the ID of the event. No number, no body, and no tenant. | No end (7.5) | The rows stay. |
 | `webhook_events.payload` of the source | The number of the person and the body of a reply | `WEBHOOKS_RETENTION_DAYS` (ADR 0044 section 5.8). Then `NULL`. | The foreign key deletes the rows (ADR 0044 section 5.3). |
 | `webhook_events.event_key` of the source | The message ID of the vendor. No number and no body. | With the row | The same |
 | A log line, an error text, a trace span, an audit event | Nothing: 4.3, 9.6 | | |
@@ -472,13 +527,13 @@ What the policy does not cover, in both modes: the numbers of a text at the vend
 
 8.7 The ledger has no prune by age. Reason: a `stop` must hold for as long as the tenant can send, and an opt-in is the proof for each text that followed it. A later ADR on retention can add the erase of one number. With no row the state is "no" (6.1), so an erase is safe for the stop rule.
 
-8.8 The ledger is append-only in the database. The trigger refuses each `UPDATE`, each direct `DELETE`, and each `TRUNCATE`. It lets a `DELETE` pass only inside another trigger, which is how the foreign key of the tenant deletes rows. Reason: an app bug or a hand at the SQL prompt must not change a consent. The package has no function that updates or deletes a row.
+8.8 The ledger is append-only in the database. The trigger refuses each `UPDATE`, each `TRUNCATE`, and each `DELETE` of a row whose tenant still exists. A row leaves in one way only: the delete of its tenant. The foreign key then deletes the rows after the tenant row is gone, and the trigger lets that delete pass. Reason: an app bug, a trigger of another table, or a hand at the SQL prompt must not change a consent. The trigger does not use the trigger depth as the test. Reason: a delete from each trigger of the app has a depth above 1, so that test would let an unrelated trigger remove a `stop`. The package has no function that updates or deletes a row.
 
 8.9 The ledger gets no audit trigger, and the other two tables get none. Reason: the ledger is itself the record of each change, with the source and the reference. An audit copy of a text would hold the body and the number for longer than the retention of 8.2.
 
 8.10 `PurgeTenant` is the hook for the later ADR of tenant removal. With the policy `remove` it calls `Redact` for each text of the tenant that has a provider ID and no `vendor_redacted_at`. That ADR calls it before it deletes the tenant. With `keep` it does nothing and returns 0.
 
-8.11 The three tables are kit tables. The schema assertion of ADR 0043 section 8.6 skips them with `SkipTablesOf`.
+8.11 The four tables are kit tables. The schema assertion of ADR 0043 section 8.6 skips them with `SkipTablesOf`.
 
 ### 9. The Twilio adapter
 
@@ -545,7 +600,7 @@ Reason for the row of 401, 403, 404, and 429: the vendor refuses these before it
 - `Verify` needs `Request.URL` (section 2) and the header `X-Twilio-Signature`. It decodes the body with `webhooks.DecodeForm`. It builds one text: the URL, then for each name of the form in byte order, the name and then its value, with nothing between them. The expected value is the standard base64 of the HMAC-SHA1 of that text with the auth token. The check compares in constant time. A missing header, an empty URL, and a body that does not decode all return `webhooks.ErrSignature`.
 - A name that is present more than one time: the adapter appends, after the name, each different value of it in byte order. This is assumed (10.6).
 - `Meta` returns the type `message` and the key of the value `MessageSid`. A body with no `MessageSid` is an error.
-- The signature holds no time. A copy of a request passes the check for ever, and the row of the event store with its key stops it (ADR 0044 section 5.8).
+- The signature holds no time. A copy of a request passes the check for ever. The row of the event store with its key stops it (ADR 0044 section 5.8), and after the removal of a tenant the key table of 7.5 stops it.
 
 Reason for SHA-1: it is the rule of the vendor. An adapter cannot pick the hash.
 
@@ -553,7 +608,7 @@ Reason for SHA-1: it is the rule of the vendor. An adapter cannot pick the hash.
 
 9.8 `EventType()` returns `message`. A text with pictures arrives as a text: the adapter reads no media field.
 
-9.9 The address that the owner gives the vendor for each number is the URL that `webhooks urls` prints for `twilio_sms`. The signature covers that exact text. The docs page says: copy the printed line, add no slash and no query, and set the method of the address to `POST`. Reason for the method: the vendor lets the owner pick the method, and the public route of ADR 0044 takes only `POST`.
+9.9 The address that the owner gives the vendor for each number is the URL that `webhooks urls` prints for `twilio_sms`. The signature covers that exact text. The docs page says: copy the printed line, add no slash and no query, and set the method of the address to `POST`. Reason for the method: the vendor lets the owner pick the method, and the public route of ADR 0044 takes only `POST`. The app calls `SetNumber` for the number first. A reply that arrives before the allocation is `unresolved` and stays so (7.4).
 
 ### 10. The fake and its provenance
 
@@ -651,7 +706,7 @@ var Provenance []devfakes.Fact
 
 11.1 The pack new: `internal/templates/packs/sms/` holds: `pack.toml` (`requires = ["auth", "jobs", "webhooks"]`), the kit migration (`seed`), the file `api/internal/sms/sms.go` (`scaffold`), and the fragment `fragments/agents-rows.md.tmpl`. It has no page and no generator. Reason: the texts of an app show in the pages of the app, next to the thing that they are about, and no file of the module comes from `spinup.toml`.
 
-11.2 The scaffold file has the function `func HandleInbound(ctx context.Context, tx pgx.Tx, tenantID int64, in kitsms.Inbound) error`. It returns nil, and a comment shows how to store a reply in a table of the app.
+11.2 The scaffold file has the function `func HandleInbound(ctx context.Context, tx pgx.Tx, tenantID int64, in kitsms.Inbound) error`. It returns nil, and a comment shows how to store a reply in a table of the app. The comment says that an error makes the event run again, and that the ledger row of a keyword is stored before the call and stays (6.4).
 
 11.3 Both `main.go` templates get a branch for the module: `internal/templates/packs/api/files/api/cmd/api/main.go.tmpl` and `internal/templates/packs/jobs/files/api/cmd/worker/main.go.tmpl`. The branch:
 
@@ -722,13 +777,15 @@ One auth token signs each reply of the account. It is not for each tenant. The t
 
 15.1 The tests of the two helpers need no database. `PublicURL`: a request that the server sees as `http://127.0.0.1:8080/api/webhooks/x?a=1` gives the origin with that path and query, a `Host` header and an `X-Forwarded-Host` header change nothing, and an escaped path stays as it is. `DecodeForm`: a normal body, a name two times, a plus sign and a percent escape, a body that does not parse, and a body over the pair limit. The handler test of the module shows that a source gets the URL.
 
-15.2 The tests of the service need PostgreSQL. They use `smstest.Sender`, which records each request and returns a programmed result. The tests that guard a rule of this ADR are these: no consent gives `ErrNoConsent` and zero requests. One opt-in and five calls with one key, three of them at the same time, give one request. Each row of 5.3 and of 5.4. A claim that is older than 2 minutes becomes `unknown`, and a new call makes no request. A call with the key of a pruned text makes no request. A stop row blocks the next send, and a start row opens it. Consent in tenant A does not open tenant B. The limit refuses call 101, and a `failed` text does not count. A `From` of another tenant is refused. An `UPDATE`, a direct `DELETE`, and a `TRUNCATE` of the ledger fail, and the delete of the tenant removes its rows. A marker in a number and in a body is in no log line and no error text. The prune removes the body and the number, keeps the row, and with `remove` calls `Redact` one time.
+15.2 The tests of the service need PostgreSQL. They use `smstest.Sender`, which records each request and returns a programmed result. The tests that guard a rule of this ADR are these: no consent gives `ErrNoConsent` and zero requests. One opt-in and five calls with one key, three of them at the same time, give one request. Each row of 5.3 and of 5.4. A claim that is older than 2 minutes becomes `unknown`, and a new call makes no request. A call with the key of a pruned text makes no request. A stop row blocks the next send, and a start row opens it. Consent in tenant A does not open tenant B. `OptIn` two times with one reference makes one row, and a third call with that reference after a `stop` changes no state (6.2). Two inserts for one number from two transactions: the second one waits for the commit of the first one, and the state follows the order of the commits (6.8). The limit refuses call 101, and a `failed` text does not count. A `From` of another tenant is refused. An `UPDATE`, a direct `DELETE`, a `TRUNCATE`, and a `DELETE` from a trigger of another table fail, and the delete of the tenant removes its rows (8.8). A marker in a number and in a body is in no log line and no error text. The prune removes the body and the number, keeps the row, and with `remove` calls `Redact` one time.
 
 15.3 The tests of the adapter use `Fake.Transport` and bind no socket. They cover each row of 9.2 and of 9.4, the single request of a send with a transport that fails after the request left, the signature check with the vectors of the fake, a signature for the external URL that passes when the request has a local address, a changed value, a changed URL, a missing header, and an empty URL. One test of the fake uses a real listener for `Inbound`.
 
 15.4 The flow test needs PostgreSQL. It builds a webhooks module with the binding of the service, lets the fake send a signed `STOP`, runs the job with `webhookstest.Run`, and checks the ledger row with the source `inbound` and the message ID. The next `Send` to that person makes no request. A second copy of the reply makes no second row. A reply to a number of no tenant is `unresolved`.
 
-15.5 The page new: `docs/build/texts.md` covers: a send from a job with `Final`, the key rule, the four results with what the job does, the consent calls with a source and a reference, the keywords and what the vendor does by itself, the numbers of a tenant, the storage policy with what it does not cover, the table of 8.6, the variables, the dev flow with the fake and its control routes, a test with `smstest`, the limits of 1.3 and 1.4, the list of 10.6, and the install path as numbered steps. The page new: `docs/build/webhooks.md` of ADR 0044 gets a section on the two helpers.
+Four tests of the binding guard the consent rules. A `handle` that fails each time: after the last try the event is `failed`, the ledger holds one `stop` row, and the next `Send` makes no request (6.4). A `start` whose event arrived before a `stop` and runs after it adds no row, and the state stays `stop` (6.7). A number that moved to a second tenant after the removal of the first one: a copy of an old `start` of the first tenant is `unresolved` and writes no row in the second tenant (7.5). A reply that arrived before the start of the allocation is `unresolved`, also after a replay (7.4).
+
+15.5 The page new: `docs/build/texts.md` covers: a send from a job with `Final`, the key rule, the four results with what the job does, the consent calls with a source and a reference, the consent rules of 6.2, 6.4, 6.7, and 6.8, the keywords and what the vendor does by itself, the numbers of a tenant with the rules of 7.4 and 7.5, the storage policy with what it does not cover, the table of 8.6, the variables, the dev flow with the fake and its control routes, a test with `smstest`, the limits of 1.3 and 1.4, the list of 10.6, and the install path as numbered steps. The page new: `docs/build/webhooks.md` of ADR 0044 gets a section on the two helpers.
 
 ## Not done, with the reason
 
@@ -736,6 +793,7 @@ One auth token signs each reply of the account. It is not for each tenant. The t
 - No answer of the kit to a keyword (6.6).
 - No lookup of an `unknown` text at the vendor. Reason: the list call of the vendor filters by number and by day, and a match by those two is a guess, not a proof.
 - No erase of one number from the ledger (8.7). A later ADR on retention.
+- No binding of the signed address to one allocation of a number. The rules of 7.4 and 7.5 stop each copy of a reply that the app stored, and each reply that arrived before the allocation. They do not stop a signed request that never reached the app and that arrives after the number went to a second tenant. It resolves to the tenant that holds the number at that time. Such a request exists only for someone who can read the traffic between the vendor and the app, or who holds the auth token. Reason: the binding needs one address for each allocation and a path for the address to the resolver, and the event of ADR 0044 holds no address. A later ADR can add both.
 - No limit from a billing plan (5.9), and no send window by the hour of the day. Reason: both are rules of an app.
 - No page (11.1), and no audit events (8.9).
 - No second adapter, no picture, no messaging service of the vendor as the sender, and no purchase of a number.
@@ -746,7 +804,9 @@ One auth token signs each reply of the account. It is not for each tenant. The t
 
 - A text to a person with no consent in the tenant cannot go out: the check is in the one function that sends.
 - A job that runs ten times sends one text. In the one case where the kit cannot know, it sends nothing more and says so.
-- A `STOP` of a person stops each text of that tenant, with one row that names its source.
+- A `STOP` of a person stops each text of that tenant, with one row that names its source. The row holds when the code of the app fails, and an older `START` that runs late does not remove it.
+- A copy of a call that writes an opt-in adds no row. A new consent needs a new reference.
+- A number that goes to a second tenant brings no consent and no old reply with it.
 - The owner must choose what the vendor keeps before the first text goes out. No default exists.
 - A phone number of a person is in two kit tables and, for the retention time, in the event store. Each place has a stated end, apart from the ledger, which ends with the tenant.
 - A vendor that signs the public URL works behind a proxy and a tunnel, because the address comes from one setting.
@@ -764,7 +824,9 @@ One auth token signs each reply of the account. It is not for each tenant. The t
 | The fake rules and the dev program | `docs/adr/0046-voice-provider.md` sections 5 and 6 |
 | A job runs again, and a unique job is not a unique run | `kit/jobs/jobs.go`, `kit/jobs/worker.go` |
 | The small interfaces for a pool and a transaction | `kit/audit/audit.go` |
-| The trigger depth of a cascade delete | PostgreSQL 18.6, a test table on the test server of the run, 2026-12-10 |
+| The ledger triggers: the ID that the trigger gives after the lock, the wait of a second insert for the commit of the first one, the refusal of a delete from a trigger of another table, and the cascade delete of a tenant at the levels read committed and repeatable read | PostgreSQL 18.6, test tables on the test server of the run, 2026-12-10 |
+| The event holds its ID, its key, and its arrival time, and the removal of a tenant deletes its events | `docs/adr/0044-signed-webhooks.md` sections 4.1, 5.1, and 5.3 |
+| A failed handler rolls the transaction of the event back | `docs/adr/0044-signed-webhooks.md` section 7.3 |
 | The app wiring of a module with a worker part | `internal/templates/packs/jobs/files/api/cmd/worker/main.go.tmpl` (the billing branch) |
 | The vendor facts | section 10.5 |
 

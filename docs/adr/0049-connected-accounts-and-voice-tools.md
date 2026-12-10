@@ -68,6 +68,7 @@ CREATE TABLE connect_connections (
     status text NOT NULL DEFAULT 'active' CONSTRAINT connect_connections_status_check
         CHECK (status IN ('active', 'needs_reconnect', 'revoked')),
     reason text NOT NULL DEFAULT '' CONSTRAINT connect_connections_reason_check CHECK (reason ~ '^([a-z][a-z0-9_]{0,63})?$'),
+    generation bigint NOT NULL DEFAULT 1,
     access_token text,
     refresh_token text,
     expires_at timestamptz,
@@ -81,7 +82,7 @@ CREATE TABLE connect_connections (
     CONSTRAINT connect_connections_active_check CHECK (status <> 'active' OR access_token IS NOT NULL),
     CONSTRAINT connect_connections_tokens_check CHECK (status = 'active' OR (access_token IS NULL AND refresh_token IS NULL))
 );
-CREATE INDEX connect_connections_account_idx ON connect_connections (provider, account_id);
+CREATE INDEX connect_connections_account_idx ON connect_connections (account_id, provider);
 
 CREATE TABLE connect_states (
     state_digest bytea PRIMARY KEY CONSTRAINT connect_states_digest_check CHECK (octet_length(state_digest) = 32),
@@ -128,6 +129,8 @@ and the same with the column `refresh_token`. Reason: the provider name and the 
 
 2.11 Both tables are kit tables. The schema assertion of ADR 0043 section 8.6 skips them with `SkipTablesOf`. No query of the package is in an sqlc file of an app.
 
+2.12 `generation` counts the grants that the row held. A new row has 1. The callback adds 1 each time it stores a new grant in a row that exists (6.9). The removal reads the value when it marks the row, and it deletes the row only with that value (9.1). Reason: a removal must not delete a grant that a newer flow stored.
+
 ### 3. The provider interface
 
 ```go
@@ -153,6 +156,9 @@ type Provider interface {
 	Revoke(ctx context.Context, t Token) error
 	// Identity returns the external account of a new token.
 	Identity(ctx context.Context, t Token) (Account, error)
+	// RevokeScope names the set of grants that one revoke call can end (9.3). Two providers return the
+	// same text when a revoke call for one of them can end a grant of the other. It is never stored.
+	RevokeScope() string
 }
 
 // AuthParams holds the values of one authorize URL.
@@ -207,7 +213,7 @@ var ErrNeedsReconnect = errors.New("connect: the connection needs a new sign-in 
 var ErrRefreshFailed = errors.New("connect: the token refresh failed")
 ```
 
-3.1 The name of a provider is a name of the app, not of a vendor. An app with two grants at one vendor declares two providers, for example `calendar` and `reviews`, with the same endpoints and different scopes. Reason: the owner decided that two functions at one vendor use separate connections, so that the removal of one grant does not stop the other function.
+3.1 The name of a provider is a name of the app, not of a vendor. An app with two grants at one vendor declares two providers, for example `calendar` and `reviews`, with the same endpoints and different scopes. Reason: the owner decided that two functions at one vendor use separate connections, so that the removal of one grant does not stop the other function. Two such providers can use one client of the app at the vendor. A revoke call for one of them can then end the grant of the other, so the share rule of 9.3 works on the revocation scope and not on the provider name.
 
 3.2 `Token` has a method set that hides it: `fmt.Stringer`, `fmt.GoStringer`, and `slog.LogValuer` print `connect.Token(redacted)`. Reason: a token struct in a log line with `%v` is a common accident.
 
@@ -249,6 +255,8 @@ type GenericOptions struct {
 	TokenURL     string
 	// RevokeURL can be empty. Then Revoke returns ErrNoRevoke.
 	RevokeURL string
+	// RevokeScope is the revocation scope (9.3). Empty means TokenURL: each provider with that token endpoint.
+	RevokeScope string
 	// Scopes are sent in the authorize URL, and each one is required in the grant. At least one.
 	Scopes []string
 	// AuthParams holds more query parameters of the authorize URL.
@@ -308,8 +316,9 @@ func NewGeneric(cfg config.Base, o GenericOptions) (*Generic, error)
 // Service holds the connections of each tenant.
 type Service struct { /* no exported field */ }
 
-// New checks the providers and returns the service. It fails for two providers with one name
-// and for a name outside the pattern. keys can be nil: then each function that needs a key fails closed (5.2).
+// New checks the providers and returns the service. It fails for two providers with one name,
+// for a name outside the pattern, and for two generic providers of one revocation scope that read
+// the identity in different ways (9.3). keys can be nil: then each function that needs a key fails closed (5.2).
 func New(pool *pgxpool.Pool, keys *crypt.Keyring, providers []Provider, opts ...Option) (*Service, error)
 
 type Option func(*Service)
@@ -365,7 +374,7 @@ func (s *Service) Routes(a *auth.Auth) func(*http.ServeMux)
 func (s *Service) Rotator() crypt.Rotator
 ```
 
-5.1 Each function takes the tenant ID as a parameter, and each query has the tenant predicate. A connection ID of another tenant is `ErrNotFound`. Reason: the rule of ADR 0043. The tenant never comes from the connection ID alone.
+5.1 Each function takes the tenant ID as a parameter, and each query has the tenant predicate. A connection ID of another tenant is `ErrNotFound`. Reason: the rule of ADR 0043. The tenant never comes from the connection ID alone. The one query with no tenant predicate is the share check of 9.3, with the limits that 9.3 states.
 
 5.2 With a nil keyring the service is not configured. Each route answers 503 with a `Try:` line that names `DATA_KEYS`, and `Token`, `Header`, and `Renew` return an error that wraps `ErrNotConfigured`. `List` and `Get` still work. No token is stored as plaintext. Reason: ADR 0048 section 6.2.
 
@@ -388,19 +397,29 @@ func (s *Service) Rotator() crypt.Rotator
 
 The owner can change this choice. A preset is then a function in a new package that returns `GenericOptions`, and no type of this ADR changes.
 
-5.9 What the design takes from the two services that were read. Each fact is from the public pages of the vendor, read on 2026-12-10.
+5.9 What the design takes from the two services that were read. Each fact is from a public page of the vendor, read on 2026-12-10. The column "Page" names the page of the fact. A fact that no page states has the words "not verified".
 
-| Fact | Where the design covers it |
+| Page | Address |
 |---|---|
-| Service A sends a form body and answers with `expires_in` and `scope`. Service B takes a JSON body and answers with `expires_at` and an ID of the business account. | `TokenBody` (4.1), the two end fields (4.3), `IdentityID` with no `IdentityURL` (4.1) |
-| Service A gives a refresh token only for an offline request, and a new one only when the consent page shows again. | `AuthParams` (4.1), and the refusal of 6.6 for a grant with no refresh token |
-| Service A lets the user grant a part of the scopes. The app must check the granted scopes. | The scope check of 6.6 |
-| Service A answers a dead refresh token with `invalid_grant`. The code of service B for the same case is not verified. | `IsInvalidGrant` (4.1) |
-| Service B treats a flow with a code challenge as the flow of a public client: no client secret, and a refresh token for one use. | `NoPKCE` (4.4) |
-| The revoke call of service B takes the client secret in a header of its own form, and it ends each token of the business account for the app. | The embedded type of 4.6, and the share rule of 9.3 |
-| Service A ends each grant of an app in its test mode after seven days. | The docs page states it as a cause of `needs_reconnect`. |
+| P1 | `https://developers.google.com/identity/protocols/oauth2/web-server` |
+| P2 | `https://developers.google.com/identity/protocols/oauth2` |
+| P3 | `https://developer.squareup.com/reference/square/o-auth-api/obtain-token` |
+| P4 | `https://developer.squareup.com/reference/square/o-auth-api/revoke-token` |
 
-Not verified: whether service A accepts a code challenge from a web server client, the error code of service B for a dead refresh token, and whether a revoke at service A ends the other grants of the same account for the app. The rule of 9.3 is safe for both answers.
+Service A is the service of P1 and P2. Service B is the service of P3 and P4.
+
+| Fact | Page | Where the design covers it |
+|---|---|---|
+| Service A takes a form body and answers with `expires_in` and `scope`. The example of service B sends a JSON body, and its answer holds `expires_at` and an ID of the business account. | P1, P3 | `TokenBody` (4.1), the two end fields (4.3), `IdentityID` with no `IdentityURL` (4.1) |
+| Service A gives a refresh token only for an offline request. When the account already has one, a new one comes only with a request for the consent page. | P1 | `AuthParams` (4.1), and the refusal of 6.6 for a grant with no refresh token |
+| Service A lets the user grant a part of the scopes. The app must check the granted scopes. | P1 | The scope check of 6.6 |
+| Service A answers a refresh token that ended with `invalid_grant`. | P1 | `IsInvalidGrant` (4.1) |
+| Service B describes its flow with a code challenge with no client secret, and with a refresh token for one use that ends after 90 days. Its flow with a client secret gives a refresh token for many uses with no end. | P3 | `NoPKCE` (4.4) |
+| The revoke call of service B takes the client secret in a header of its own form. By default it ends each access token of the account for the app, whichever token the call names. | P4 | The embedded type of 4.6, and the share rule of 9.3 |
+| The revoke call of service A removes each scope that the user granted to the project of the app, and it ends the tokens of each client of that project. | P1 | The share rule of 9.3, with a revocation scope that is wider than one client |
+| Service A gives an app in its test mode a refresh token that ends after seven days. It ends a refresh token that was not used for six months. It limits the refresh tokens of one account for one client, and it ends the oldest one with no notice. | P2 | Each case shows as `needs_reconnect` (7.4). The docs page states them as causes. |
+
+Not verified, because no page above states it: whether service A accepts a code challenge from a web server client (P1 does not name the challenge), the error code of service B for a refresh token that ended, whether service B refuses a client secret in a flow with a challenge, and what the revoke call of service B does with the refresh token. The rules of 4.4, 6.6, and 9.3 are safe for each answer, and the real-vendor smoke of the app proves the first one.
 
 ### 6. The routes and the flow
 
@@ -448,19 +467,21 @@ Reason for the digest: a person who reads the table gets no state that works. Re
 | 3 | The row is not past its end, and its user, tenant, and provider are the user and the active tenant of the session and the provider of the path. | `state` |
 | 4 | The request has no parameter `error`, and it has a parameter `code`. | `denied` |
 | 5 | `Exchange`, with the verifier of the row. | `exchange` |
-| 6 | The checks of 6.6. | `scope`, `no_refresh` |
+| 6 | The scope check of 6.6. | `scope` |
 | 7 | `Identity`. | `identity` |
-| 8 | In one transaction: insert or update the connection by the key of 2.4, with the sealed tokens, the granted scopes, the status `active`, an empty reason, and the audit event. | `store` |
+| 8 | In one transaction: take the account lock of 9.2, and lock the row of the account when it exists. Do the refresh token check of 6.6. Then insert or update the connection by the key of 2.4, with the sealed tokens, the granted scopes, the status `active`, an empty reason, and the audit event. | `no_refresh`, `store` |
 
-6.6 The checks of a new grant. When the token answer states its scopes, each scope of `Provider.Scopes` must be in it. When the answer states none, the granted scopes are the scopes of the provider (RFC 6749 section 5.1). A token with an end, with no refresh token in the answer, and with no connection of the same account that is `active` and holds a refresh token, is refused with the code `no_refresh`. Reason: such a grant stops at the end of its first token, and a failure in the flow is a better time for the admin than a failure one hour later.
+6.6 The checks of a new grant. The scope check: when the token answer states its scopes, each scope of `Provider.Scopes` must be in it. When the answer states none, the granted scopes are the scopes of the provider (RFC 6749 section 5.1).
 
-A grant that fails a check of this section, or step 7, or step 8, is not stored, and the kit drops its tokens. The kit does not revoke it at the provider. Reason: before step 7 the account is not known, so the share rule of 9.3 cannot run, and a revoke at one of the services that were read ends each token of the account for the app. A grant with no holder of its tokens gives no access to anyone. The page tells the admin, for these codes, to try again or to remove the access in the account settings of the provider.
+The refresh token check runs in the transaction of step 8, after `Identity` gave the account. A token with an end and with no refresh token in the answer is refused with the code `no_refresh`, unless the row of that account is `active` and holds a refresh token. In that case the grant passes, and the row keeps its refresh token (6.9). Reason for the check: a grant with no refresh token stops at the end of its first token, and a failure in the flow is a better time for the admin than a failure one hour later. Reason for the place: the check needs the account, and only `Identity` gives it. A check before step 7 would refuse each reconnect at a service that sends a refresh token only one time.
+
+A grant that fails step 6, step 7, or step 8 is not stored, and the kit drops its tokens. The kit does not revoke it at the provider. Reason: a revoke call at each of the two services that were read ends more than the one token (5.9), so it can end a grant that a connection of this tenant or of another tenant uses. A grant with no holder of its tokens gives no access to anyone. The page tells the admin, for these codes, to try again or to remove the access in the account settings of the provider.
 
 6.7 The redirect of the callback goes to `<PUBLIC_ORIGIN><return path>` with one query parameter: `connected=<provider>` on success, or `connect_error=<code>` with one of the codes of 6.5. The page maps each code to a fixed text with a `Try:` line. The redirect never carries a text of the provider. Reason: `error_description` is free text from another site, and a query parameter ends in the browser history and in access logs.
 
 6.8 The state is bound to the session and the tenant by step 1 and step 3: the callback needs a session of the user who started the flow, with the same active tenant. It is single use by step 2: the row is gone before the code is used, also when a later step fails. It ends after 10 minutes. Reason: an attacker who sends a victim a callback URL with the attacker's own code and state fails at step 3, because the session of the victim has another user. An attacker who sends a victim an authorize URL of the attacker's flow fails in the same way when the browser of the victim comes back.
 
-6.9 A second flow for an account that has a row sets the row to `active` with the new tokens, from each status. When the answer holds no refresh token, a refresh token that the row holds stays. Reason: one of the services that were read sends a refresh token only with the first consent.
+6.9 A second flow for an account that has a row sets the row to `active` with the new tokens, from each status, and it adds 1 to `generation` (2.12). When the answer holds no refresh token, a refresh token that the row holds stays. The store waits for the account lock of 9.2, so a removal of the same account that runs at that time ends first. Reason: one of the services that were read sends a refresh token only with the first consent.
 
 ### 7. The token and the refresh
 
@@ -519,29 +540,39 @@ Reason: a client is shared by each tenant, and the token is of one tenant and on
 
 | Step | Action |
 |---|---|
-| 1 | In one transaction with a row lock: open the tokens into memory, set the status to `revoked`, set both token columns to `NULL`, write the audit event. Commit. |
-| 2 | Decide by the share rule of 9.3 if the grant is revoked at the provider. When it is, call `Provider.Revoke` one time. |
-| 3 | Delete the row. |
+| 1 | In one transaction with a row lock: open the tokens into memory, read `generation`, set the status to `revoked`, set both token columns to `NULL`, write the audit event. Commit. |
+| 2 | Start a second transaction. Take the account lock of 9.2, and lock the row. When the row is gone, or its status is not `revoked`, or its `generation` is not the value of step 1, stop here: a newer flow or another removal owns the row. |
+| 3 | Decide by the share rule of 9.3 if the grant is revoked at the provider. When it is, call `Provider.Revoke` one time, inside the transaction, with a time limit of 15 seconds. |
+| 4 | Delete the row. Commit. |
 
-9.2 The order is fixed: the tokens leave the database before the call to the provider, and the row is deleted after it. Reason: when the process stops after step 1, the app holds no token and cannot use the grant. That is the safe half. The grant can then stay open at the provider, and the admin ends it in the account settings of the provider. A second `Remove` of the row finishes step 3.
+9.2 The order is fixed: the tokens leave the database before the call to the provider, and the row is deleted after it. Reason: when the process stops after step 1, the app holds no token and cannot use the grant. That is the safe half. The grant can then stay open at the provider, and the admin ends it in the account settings of the provider. A second `Remove` of the row does steps 2 to 4.
 
-9.3 The share rule. The grant is not revoked at the provider when another row with the same provider and the same `account_id` is `active` in any tenant. The query has no tenant predicate, and it returns only a count. Reason: at one of the services that were read, a revoke ends each token of the account for the app. A removal in tenant A must not break the connection of tenant B to the same outside account.
+The account lock makes a removal and a reconnect serial. It is a transaction advisory lock. Its key comes from the revocation scope of the provider (9.3) and the account ID, with no tenant, through a stable hash. Step 8 of the callback takes it before it stores a grant (6.5), and steps 2 to 4 of the removal hold it. Both set `lock_timeout` to 20 seconds, which is longer than the time limit of the revoke call. Reason: with no lock, a callback can make the row `active` between step 1 and the delete, and the removal then revokes or deletes the new grant. With the lock, the store of a grant and the revoke and delete of a removal never run at the same time for one account in one scope, in each tenant. With the check of step 2, a removal ends only the generation that it marked.
 
-9.4 A failed `Revoke` does not stop the removal. Step 3 still runs. When a row of the app still references the connection, the delete fails with a foreign key error, and the row stays with the status `revoked` and no token. The app decides this with the rule of its own foreign key. The docs page shows the two usual forms: `ON DELETE CASCADE` for rows that have no use without the connection, and no action for rows that must stay. A new flow for the same account makes a `revoked` row `active` again (6.9). A later `Remove`, after the rows of the app are gone, deletes it.
+One case stays. A callback that got its tokens before the revoke call, and that stores them after it, can hold a grant that the provider ended. The row is then `active`, its first refresh or its first use gets the answer of an ended grant, and the row goes to `needs_reconnect` (7.4 and 7.7). Reason: the account is known only after the exchange, so no lock of the account can cover the exchange. The result is visible to the admin, and no access stays open.
+
+9.3 The share rule. The revocation scope of a provider is the text of `RevokeScope`. The providers of the service with the same text are in one scope. For `Generic` the default is `TokenURL` of the options, so each provider with one token endpoint is in one scope, and `GenericOptions.RevokeScope` sets another text. Reason: one revoke call can end more than one grant. At one of the services that were read it ends each access token of the account for the app. At the other one it ends the tokens of each client of the project of the app (5.9). The provider name is the wrong scope: two providers with one client, for example `calendar` and `reviews` (3.1), have two names and one grant at the vendor. The default is wide on purpose. A scope that is too wide makes the kit skip a revoke call and tell the admin (9.5). A scope that is too narrow ends a grant that another connection uses.
+
+The grant is not revoked at the provider when another row is `active`, in any tenant, with the same `account_id` and with a provider of the same scope. A row whose provider is not in the service counts as a row of each scope. `Remove` of such a row makes no revoke call (9.5), and its lock key uses the provider name as the scope. The check reads each such row at step 3, under the account lock, directly before the revoke call. `New` fails when two `Generic` providers of one scope differ in `IdentityURL` or in `IdentityID`. Reason: the check compares `account_id`, so each provider of one scope must give the same ID for the same account. A provider of another type must follow the same rule, and the docs page states it.
+
+The query of the check has no tenant predicate. ADR 0043 lets only an operator run a query across tenants, so this query is an exception, with these limits. It runs inside `Remove` and not in a handler. It returns one truth value. That value decides the revoke call, and it goes to one log line of the server. It is in no answer of a route, in no audit event, and in no error text. The answer of the delete route is the same for a grant that another tenant shares and for a revoke call that failed (9.5). Reason: a removal in tenant A must not break the connection of tenant B to the same outside account, and an admin of tenant A must not learn from the app that tenant B holds that account.
+
+9.4 A failed `Revoke` does not stop the removal. Step 4 still runs. When a row of the app still references the connection, the delete fails with a foreign key error, and the row stays with the status `revoked` and no token. The app decides this with the rule of its own foreign key. The docs page shows the two usual forms: `ON DELETE CASCADE` for rows that have no use without the connection, and no action for rows that must stay. A new flow for the same account makes a `revoked` row `active` again (6.9). A later `Remove`, after the rows of the app are gone, deletes it.
 
 9.5 The answer of the delete route and the result of `Remove`.
 
 ```go
 // RemoveResult says what Remove did.
 type RemoveResult struct {
-	// Deleted is false when a row of the app still references the connection (9.4).
+	// Deleted is false when a row of the app still references the connection (9.4),
+	// and when a newer flow owns the row (step 2 of 9.1).
 	Deleted bool `json:"deleted"`
-	// Revoke is "done", "failed", "shared" (9.3), or "none" (no revoke call, or no token).
+	// Revoke is "done" when the provider confirmed the revoke call, and "not_confirmed" in each other case.
 	Revoke string `json:"revoke"`
 }
 ```
 
-The page tells the admin, for `failed` and for `none`, to remove the access in the account settings of the provider. Reason: the app cannot prove that the grant is closed, so it must say so.
+`not_confirmed` covers each case with no confirmed revoke: the call failed, the provider has no revoke call, the row held no token, the share rule of 9.3 stopped the call, or step 2 of 9.1 stopped the removal. The result does not say which case it is. One log line of the server holds the case as a code (`failed`, `no_call`, `no_token`, `shared`, `superseded`) with the connection ID. It holds no account ID and no label. The page tells the admin, for `not_confirmed`, that the app holds no token of the connection, and that the account settings of the provider show the access and can remove it. Reason: the app cannot prove that the grant is closed, so it must say so. One value for each case keeps the result of the share check out of the answer (9.3).
 
 9.6 Tenant removal. The foreign key of `tenant_id` deletes the rows of a tenant with the tenant. That delete revokes nothing at the provider. `RemoveTenant` is the hook for the later ADR of tenant removal: it runs `Remove` for each connection of the tenant, and that ADR calls it before it deletes the tenant. Reason: a grant that stays open after its tenant is gone is access that no one can see or remove in the app.
 
@@ -623,9 +654,9 @@ The secret goes through `spinup secrets` on a VM and through `.env` in dev. Unti
 
 | Case | Endpoints | Credentials |
 |---|---|---|
-| `CONNECT_<NAME>_API_BASE` is set | `<base>/authorize`, `<base>/token`, `<base>/revoke`, and `<base>/userinfo`, by `httpc.APIBase` (ADR 0045 section 4). In production this fails the start. | The two variables, or the dev values when both are empty |
+| `CONNECT_<NAME>_API_BASE` is set | `<base>/authorize`, `<base>/token`, and `<base>/revoke`, by `httpc.APIBase` (ADR 0045 section 4), and the identity of 12.5. In production this fails the start. | The two variables, or the dev values when both are empty |
 | The client ID and the client secret are set | The URLs of the options | The two variables |
-| Each variable is empty, `cfg.Env` is `dev`, and `SPINUP_DEV_FAKES` is set | The same four paths under `<SPINUP_DEV_FAKES>/oauth` | The dev values |
+| Each variable is empty, `cfg.Env` is `dev`, and `SPINUP_DEV_FAKES` is set | The same paths under `<SPINUP_DEV_FAKES>/oauth`, and the identity of 12.5 | The dev values |
 | Each other case | none: `ErrNotConfigured` | none |
 
 A client ID with no client secret, and a secret with no ID, is an error with a `Try:` line. Outside dev the provider does not read `SPINUP_DEV_FAKES`. Reason: a fake must never serve a real tenant.
@@ -633,6 +664,15 @@ A client ID with no client secret, and a secret with no ID, is an error with a `
 12.3 A provider that is not configured is left out. The scaffold function logs one warning with a `Try:` line for `ErrNotConfigured` and does not add the provider. The app starts. Reason: the rule of ADR 0046 section 3.3.
 
 12.4 With a base URL, the browser of the developer opens `<base>/authorize` on the loopback address. The fake answers with its consent page (13.3). The redirect URL in dev is the address of the web dev server, which passes `/api/` on to the API.
+
+12.5 The identity with a base URL. A base URL of the first row or of the third row of 12.2 means that the fake of section 13 answers. `Generic` then keeps the identity mode of the options, and it reads the field names of the fake.
+
+| The options | The identity with a base URL |
+|---|---|
+| `IdentityURL` is set | `GET <base>/userinfo`. The ID is the field `sub`, and the label is the field `email`. |
+| `IdentityURL` is empty | No request. The ID is the field `account_id` of the token answer, and the label is the field `account_label`. |
+
+With a base URL, `Generic` does not read `IdentityID` and `IdentityLabel` of the options. `NewGeneric` still demands `IdentityID`. Reason: the fake is one generic server, and it cannot know the field names of each service. With one fixed pair of names, a valid declaration with another `IdentityID` would fail in dev. The mode (one call, or no call) changes the flow, so dev runs the mode of production. The field names are data of one service, and the real-vendor smoke of the app proves them. A test that passes `Transport` with the URLs of the options has no base URL, so it reads the fields of the options. The revocation scope does not change with a base URL: its default is `TokenURL` of the options (9.3).
 
 ### 13. The fake OAuth server
 
@@ -721,12 +761,12 @@ func CheckFacts(facts []Fact, routes []string) error
 | O8 | With `code_challenge` and `code_challenge_method=S256` in the authorize request, the token request needs a `code_verifier` whose SHA-256 digest in unpadded base64url is the challenge. A wrong one answers `invalid_grant`. | `rfc7636.txt` sections 4.2, 4.3, 4.5, and 4.6 | verified |
 | O9 | A request with no `code_challenge` needs no verifier. | `rfc7636.txt` section 4.3 | partly: the standard lets a server demand a challenge, and the fake does not |
 | O10 | `POST /revoke` takes a form body with `token` and the client credentials. It answers 200, also for an unknown token. A revoke of a refresh token or of an access token ends the whole grant. | `rfc7009.txt` sections 2.1 and 2.2 | partly: the standard leaves the effect on the other tokens to the server, and the fake ends each one |
-| O11 | `GET /userinfo` with a Bearer token answers with a JSON object: `sub` (the account ID) and `email` (the label). A token that is not valid answers 401. | none | assumed. Reason: an identity call differs for each service. The fake has the simple form that `IdentityURL`, `IdentityID`, and `IdentityLabel` can read. |
-| O12 | The token answer also holds `account_id`, the account ID. | none | assumed. Reason: a service with the identity in the token answer exists (5.9), and a test of that path needs a field. |
+| O11 | `GET /userinfo` with a Bearer token answers with a JSON object: `sub` (the account ID) and `email` (the label). A token that is not valid answers 401. | none | assumed. Reason: an identity call differs for each service. The fake has one fixed form, and `Generic` reads it by the first row of 12.5. |
+| O12 | The token answer also holds `account_id`, the account ID, and `account_label`, the label. | none | assumed. Reason: a service with the identity in the token answer exists (5.9), and `Generic` reads these two fields by the second row of 12.5. |
 | O13 | A scope that the consent did not grant is not in `scope` of the answer. With `OmitScope` the field is absent. | `rfc6749.txt` section 5.1 | verified: the field is required when the grant differs from the request |
 | O14 | `GET /authorize` from a browser shows the consent page of 13.3. | none | control. Reason: a developer needs a consent step in dev. At a real service the page is the page of the vendor. |
 
-13.6 Not verified, and so not in the fake: a provider that limits the number of refresh tokens of one account, a grant that ends by its age in a test mode, a consent page that returns no refresh token the second time, and each rule of a real service for a client that sends a challenge and a secret. A test of the app makes these cases with `EndGrant`, `FailNext`, and `ExpireAccess`.
+13.6 Not in the fake, because each one is a rule of one service and not of the standards (5.9): a provider that limits the number of refresh tokens of one account, a grant that ends by its age in a test mode, a consent page that returns no refresh token the second time, and each rule of a real service for a client that sends a challenge and a secret. A test of the app makes these cases with `EndGrant`, `FailNext`, and `ExpireAccess`.
 
 13.7 The dev program `api/cmd/fakes/main.go` of ADR 0046 section 5.2 gets one line from the docs page: `devfakes.Fake{Name: "oauth", Handler: oauthfake.New(oauthfake.Options{}).Handler()}`. The fake of an API of the app gets the same `*Fake` and calls `Lookup`, so that a token of the dev flow works at the API fake.
 
@@ -748,11 +788,13 @@ func CheckFacts(facts []Fact, routes []string) error
 
 ### 15. Tests and docs
 
-15.1 The tests of `Generic` use `Fake.Transport` and bind no socket. They cover each row of 4.2 in both body forms and both credential forms, the answer rules of 4.3, PKCE on and off, the error rule of 3.3 with a marker in `error_description` and in the token, and the table of 12.2.
+15.1 The tests of `Generic` use `Fake.Transport` and bind no socket. They cover each row of 4.2 in both body forms and both credential forms, the answer rules of 4.3, PKCE on and off, the error rule of 3.3 with a marker in `error_description` and in the token, the table of 12.2, and both rows of 12.5 with an `IdentityID` that the fake does not send.
 
-15.2 The tests of the service need PostgreSQL. The tests that guard a rule of this ADR are these: the tokens in the row are values of `crypt.Seal` and no column holds the plaintext. Two calls of `Token` at once, from two pools, give one call at `/token`. `invalid_grant` gives `needs_reconnect` with no token in the row, and a second `Token` makes no call. A second account connects and the first row stays. The flow of tenant A cannot finish in a session of tenant B. A state works one time. A row that is moved to another tenant with SQL does not open. A marker in a token is in no log line, no error text, no route answer, and no audit event.
+15.2 The tests of the service need PostgreSQL. The tests that guard a rule of this ADR are these: the tokens in the row are values of `crypt.Seal` and no column holds the plaintext. Two calls of `Token` at once, from two pools, give one call at `/token`. `invalid_grant` gives `needs_reconnect` with no token in the row, and a second `Token` makes no call. A second account connects and the first row stays. The flow of tenant A cannot finish in a session of tenant B. A state works one time. A row that is moved to another tenant with SQL does not open. A marker in a token is in no log line, no error text, no route answer, and no audit event. A marker in the state is in the authorize URL of the start answer and in no other place.
 
-15.3 The page new: `docs/build/connected-accounts.md` covers: the difference to sign-in, one provider declaration with neutral addresses, the redirect URL to register, the variables, the settings page, the adapter pattern of section 8 with `Renew`, the foreign key of an app table (2.2 and 9.4), the states, the removal with its limits, the dev flow with the fake, a test with `oauthfake`, the limits of 7.3 and 7.8, and the install path as numbered steps.
+Five tests guard the rules of the removal and of a reconnect. A reconnect whose token answer holds no refresh token passes for an account with an `active` row and a refresh token, and the row keeps that token (6.6). A callback that commits between step 1 and step 2 of a removal keeps its row and its tokens, and the removal makes no revoke call and deletes nothing (9.1). A removal deletes no row whose `generation` differs from the value that it marked (9.1). With two provider names of one revocation scope, the removal of one connection makes no revoke call while a connection of the other name is `active` for the same account, in the same tenant and in a second tenant (9.3). The answer of the delete route for a shared grant is byte for byte the answer for a failed revoke call, and no audit event names the share check (9.5).
+
+15.3 The page new: `docs/build/connected-accounts.md` covers: the difference to sign-in, one provider declaration with neutral addresses, the redirect URL to register, the variables, the settings page, the adapter pattern of section 8 with `Renew`, the foreign key of an app table (2.2 and 9.4), the states, the removal with its limits and its two results, the revocation scope with the rule that each provider of one scope gives the same account ID (9.3), the dev flow with the fake, a test with `oauthfake`, the limits of 7.3 and 7.8, and the install path as numbered steps.
 
 ### Part 2: Addition to ADR 0046, the tool call of a voice agent
 
@@ -848,7 +890,7 @@ T2.3 The tenant comes from the agent ID of the signed body, through the resolver
 
 T2.4 The route is synchronous, and the request is not stored in `webhook_events`. Reason: a person waits on the phone for the answer, and the answer is the result of the tool. The event store answers before the work runs, so it cannot carry a result.
 
-T2.5 The kit gives a tool call no deduplication. Reason: the vendor page states no ID of one tool call. A tool that writes must be safe for a second copy by a key of its own, for example the call ID with the values that name the thing, under a unique constraint. The docs page states this rule with an example.
+T2.5 The kit gives a tool call no deduplication. Reason: the vendor page states no ID of one tool call. A tool that writes must be safe for a second copy by a key of its own, for example the call ID with the values that name the thing, under a unique constraint. A tool that writes a consent to texts passes one reference for one act of the person, for example the ID of the call. The ledger then adds no row for a second copy, and a copy that runs after a `stop` of the person does not open the number again (ADR 0050 section 6.2). The docs page states this rule with an example.
 
 T2.6 A problem answer and a log line of the handler never hold the text of an error of a tool, a panic value, or a part of the body. The log line holds a code (`tool_error`, `panic`, `timeout`, `resolver_error`, `result_error`), the tool name, the request ID, and the Go type of the cause. Reason: the rule of ADR 0044 section 5.5. The arguments of a tool can hold what a caller said.
 
@@ -935,6 +977,7 @@ T5.2 The page new: `docs/build/voice.md` of ADR 0046 gets a section on tools: a 
 - No incremental grant: a flow that adds a scope to a connection. Reason: a change of the scopes of a provider is a new flow for the same account, and the row is updated (6.9).
 - No type in the package `httpc` (8.2).
 - No tenant removal beyond the hook of 9.6. A later ADR owns it.
+- No equal answer time of the delete route for each case of `not_confirmed`. The answer body is the same (9.5), and a shared grant answers with no call to the provider, so it can answer faster than a failed call. Reason: a fixed delay would slow each removal for a fact of low value, which a person can learn only about an outside account that the person controls.
 - No move of the OIDC sign-in onto this package, and no shared code with it. Reason: sign-in works, and the two have different promises.
 - For tools: no deduplication (T2.5), no tool result as a stream, and no tool that the kit ships. Reason: the first tools are functions of the app.
 
@@ -944,7 +987,8 @@ T5.2 The page new: `docs/build/voice.md` of ADR 0046 gets a section on tools: a 
 - A token is ciphertext in one table. No log line, no error, no route, and no audit event holds one.
 - Two processes that need a new token at the same time call the provider one time.
 - A grant that the provider ended shows as `needs_reconnect`, and the app stops calling.
-- The removal says what it could not prove. A grant can stay open at the provider after a crash or a failed revoke, and the admin is told.
+- The removal says what it could not prove. A grant can stay open at the provider after a crash or a failed revoke, and the admin is told. The answer never says that another tenant holds the same outside account.
+- A removal and a reconnect of one account run one after the other. A removal ends only the grant that it marked.
 - The owner of an app must read the OAuth pages of the service to write the declaration. Core does not hide those facts.
 - A voice agent can call the app during a call. The tenant of a tool comes from the signed agent ID. The signature form of a tool call is partly a guess until a real-vendor smoke proves it.
 
@@ -962,6 +1006,8 @@ T5.2 The page new: `docs/build/voice.md` of ADR 0046 gets a section on tools: a 
 | The web guard `requireRole` | `internal/templates/packs/web/embed/lib/auth.ts` |
 | The kit migrations of the packs for a kit test | `kit/internal/packsql` |
 | The standards | `https://www.rfc-editor.org/rfc/rfc6749.txt`, `rfc7636.txt`, `rfc7009.txt`, read on 2026-12-10 |
+| The facts of the two services | section 5.9: each fact names its page, and each open fact has the words "not verified" |
+| Only an operator runs a query across tenants | `docs/adr/0043-tenancy.md`, the list of the fixed decisions |
 | The tool call of the vendor | section T4.2 |
 
 ## Appendix B: Units

@@ -81,10 +81,10 @@ func (k *Keyring) Open(c Context, sealed string) ([]byte, error)
 // when the value already uses the primary key.
 func (k *Keyring) Reseal(c Context, sealed string) (out string, changed bool, err error)
 
-// Primary returns the ID of the key that Seal uses.
+// Primary returns the ID of the key that Seal uses. It returns the empty text for a nil keyring.
 func (k *Keyring) Primary() string
 
-// IDs returns each key ID of the keyring. The primary ID is first.
+// IDs returns each key ID of the keyring. The primary ID is first. It returns nil for a nil keyring.
 func (k *Keyring) IDs() []string
 
 // KeyID returns the key ID of a sealed value. It does not decrypt.
@@ -106,7 +106,7 @@ var ErrOpen = errors.New("crypt: the value does not open")
 
 2.3 `ErrOpen` has one meaning for three causes. Reason: an error that says "wrong tenant" or "wrong column" helps an attacker who moves values between rows.
 
-2.4 A nil `*Keyring` is valid as a parameter of a module. Each method of a nil keyring returns an error that wraps `ErrNoKeys`. Reason: an app with no key still starts (section 6), and a module must not check for nil before each call.
+2.4 A nil `*Keyring` is valid as a parameter of a module, and no method of a nil keyring panics. Each method with an error result (`Seal`, `Open`, and `Reseal`) returns an error that wraps `ErrNoKeys`. `Primary` returns the empty text, and `IDs` returns nil. Reason: an app with no key still starts (section 6), and a module must not check for nil before each call. `Primary` and `IDs` have no error result, so they cannot return `ErrNoKeys`. Their empty results are what the command `crypt status` reads to print that no key is set.
 
 ### 3. The stored format
 
