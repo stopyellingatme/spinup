@@ -552,6 +552,7 @@ func WithLogger(l *slog.Logger) Option
 3. Run batches. Each batch is one transaction with `SET LOCAL spinup.audit_values = 'off'` and the audit actor `{"kind": "system", "source": "job", "reason": "retention:<name>"}`. A batch of `Delete` is:
    `DELETE FROM <t> WHERE ctid = ANY (ARRAY(SELECT ctid FROM <t> WHERE <col> < $1 [AND <where>] [AND <tenant filter>] LIMIT $2 FOR UPDATE SKIP LOCKED))`.
    A batch of `Clear` adds `AND (<c1> IS NOT NULL OR ...)` and sets the columns to `NULL`. A batch of `MarkTenants` selects `DISTINCT tenant_id` and calls the marker for each tenant that is `active`.
+   Known limit: the marker owns its transaction (the signature of `WithMarker` holds no transaction). The engine commits the select of the batch before it calls the marker. So a tenant whose source row changes between the select and the mark can still be marked, and a failed marker leaves the marks of the earlier tenants. This is accepted: a mark only starts the wait of section 2, and an owner can cancel it.
 4. Stop when a batch has fewer rows than the batch size, or when the budget of the run is spent. The rest waits for the next run.
 5. Release the lock.
 

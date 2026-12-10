@@ -116,12 +116,13 @@ func TestAddPanics(t *testing.T) {
 func TestCatalog(t *testing.T) {
 	p := database(t)
 	execSQL(t, p, `CREATE TABLE samples (id bigint, created_at text, value text)`)
+	execSQL(t, p, `CREATE TABLE samples_ok (id bigint, created_at timestamptz, value text)`)
 	r := registry(p)
 	a, b, c, d := rule("missing_table"), rule("missing_column"), rule("wrong_type"), rule("clear_column")
-	a.Table, b.TimeColumn, d.Action, d.Columns = "absent", "absent", Clear, []string{"absent"}
+	a.Table, b.TimeColumn, d.Table, d.Action, d.Columns = "absent", "absent", "samples_ok", Clear, []string{"missing_clear"}
 	r.Add(a, b, c, d)
 	err := r.Check(t.Context())
-	for _, want := range []string{a.Name, b.Name, c.Name, d.Name, "Try:"} {
+	for _, want := range []string{a.Name, b.Name, c.Name, d.Name, "missing_clear", "Try:"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %s: %v", want, err)
 		}
