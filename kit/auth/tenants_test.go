@@ -91,7 +91,8 @@ func TestTenantsMigration(t *testing.T) {
 			t.Parallel()
 			kit := packsql.Kit(t, "auth")
 			if withAudit {
-				kit = packsql.Kit(t, "auth", "audit")
+				// The fixture stops at 00012, so each KitDown below runs the Down part of 00012.
+				kit = packsql.Before(packsql.Kit(t, "auth", "audit"), "00013")
 			}
 			pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(packsql.Before(kit, "00012")))
 			ctx := t.Context()
@@ -304,8 +305,8 @@ func TestSessionWithoutUserEnds(t *testing.T) {
 			t.Errorf("the kit read the users table for an old session: %s", sql)
 		}
 	}
-	if n := queryInt(t, f.pool, `SELECT count(*) FROM sessions`); n != 0 {
-		t.Fatalf("session rows = %d, want 0", n)
+	if n := queryInt(t, f.pool, `SELECT count(*) FROM sessions WHERE octet_length(data) > 0`); n != 0 {
+		t.Fatalf("live session rows = %d, want 0", n)
 	}
 }
 

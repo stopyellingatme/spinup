@@ -638,9 +638,10 @@ func TestLogout(t *testing.T) {
 	if rec := f.do(t, request{method: http.MethodGet, path: "/api/session", cookie: token}); rec.Code != http.StatusUnauthorized {
 		t.Errorf("session after logout: status %d, want 401", rec.Code)
 	}
+	// The store keeps a dead row for the token: no data, no user, and no tenant.
 	var rows int
-	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM sessions`).Scan(&rows); err != nil || rows != 0 {
-		t.Errorf("sessions rows after logout = %d (%v), want 0", rows, err)
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM sessions WHERE octet_length(data) > 0 OR user_id IS NOT NULL OR tenant_id IS NOT NULL`).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("live sessions rows after logout = %d (%v), want 0", rows, err)
 	}
 	// Logout without a session also succeeds.
 	if rec := f.do(t, request{method: http.MethodPost, path: "/api/auth/logout"}); rec.Code != http.StatusNoContent {

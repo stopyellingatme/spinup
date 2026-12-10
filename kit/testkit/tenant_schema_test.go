@@ -205,3 +205,58 @@ func TestSkipTablesOfBadFS(t *testing.T) {
 		t.Fatalf("errors = %q, want one SkipTablesOf failure", rec.errors)
 	}
 }
+
+// A required foreign key that is NOT VALID does not check the rows that exist,
+// so the assertion refuses it until VALIDATE CONSTRAINT runs (ADR 0043 sections 1.2 and 8.6).
+func TestAssertTenantSchemaNotValid(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("DATABASE_URL") == "" {
+		t.Skip("set DATABASE_URL to run the tenant schema tests")
+	}
+	ctx := context.Background()
+	pool := testkit.DB(t)
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	assert := func() string {
+		t.Helper()
+		rec := &recorder{TB: t}
+		testkit.AssertTenantSchema(rec, pool, testkit.SkipTablesOf(kitFS()))
+		return strings.Join(rec.errors, "\n")
+	}
+	exec(kitTables + projects + `
+CREATE TABLE notes (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id bigint NOT NULL,
+    project_id bigint NOT NULL
+);
+CREATE UNIQUE INDEX notes_tenant_id_id_idx ON notes (tenant_id, id);
+INSERT INTO users (email) VALUES ('a@example.com');
+INSERT INTO tenants (name) VALUES ('one'), ('two');
+INSERT INTO projects (tenant_id, user_id, title) VALUES (1, 1, 'p');
+INSERT INTO notes (tenant_id, project_id) VALUES (2, 1);
+ALTER TABLE notes ADD CONSTRAINT notes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) NOT VALID;
+ALTER TABLE notes ADD CONSTRAINT notes_project_id_fkey FOREIGN KEY (project_id, tenant_id) REFERENCES projects (id, tenant_id) NOT VALID;`)
+
+	all := assert()
+	for _, want := range []string{
+		"table notes", "notes_project_id_fkey", "notes_tenant_id_fkey", "NOT VALID",
+		"Try: ALTER TABLE notes VALIDATE CONSTRAINT notes_project_id_fkey",
+		"Try: ALTER TABLE notes VALIDATE CONSTRAINT notes_tenant_id_fkey",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("failures do not contain %q:\n%s", want, all)
+		}
+	}
+
+	// After a fix of the row and VALIDATE CONSTRAINT, the schema passes.
+	exec(`UPDATE notes SET tenant_id = 1;
+ALTER TABLE notes VALIDATE CONSTRAINT notes_tenant_id_fkey;
+ALTER TABLE notes VALIDATE CONSTRAINT notes_project_id_fkey;`)
+	if all := assert(); all != "" {
+		t.Fatalf("AssertTenantSchema failed after VALIDATE CONSTRAINT:\n%s", all)
+	}
+}

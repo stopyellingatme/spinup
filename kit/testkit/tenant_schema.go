@@ -75,7 +75,9 @@ func alwaysSkipped(table string) bool {
 // tenants(id), and a unique index or constraint on exactly (tenant_id, id). A
 // foreign key from a tenant table to another tenant table holds tenant_id on
 // both sides, such as FOREIGN KEY (project_id, tenant_id) REFERENCES projects
-// (id, tenant_id). A shared table has no column tenant_id.
+// (id, tenant_id). Each of these foreign keys must be validated: a key added
+// NOT VALID fails until ALTER TABLE ... VALIDATE CONSTRAINT runs. A shared table
+// has no column tenant_id.
 //
 // It always skips goose_db_version, spinup_kit_version, and each table with the
 // prefix river_. Use SkipTablesOf for the kit tables of the app. Each failure
@@ -140,18 +142,32 @@ func (s *tenantSchema) check(cat *catalog, table string, tenantTables map[string
 			"Try: ALTER TABLE %s ALTER COLUMN tenant_id SET NOT NULL", table, table))
 	}
 	fks := cat.foreignKeys[table]
-	if !slices.ContainsFunc(fks, func(fk foreignKey) bool {
+	tenantKey := func(fk foreignKey) bool {
 		return fk.target == "tenants" && slices.Equal(fk.columns, []string{"tenant_id"}) && slices.Equal(fk.targetColumns, []string{"id"})
-	}) {
+	}
+	switch {
+	case !slices.ContainsFunc(fks, tenantKey):
 		failures = append(failures, fmt.Sprintf("table %s: tenant_id has no foreign key to tenants(id).\n"+
 			"Try: ALTER TABLE %s ADD FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE", table, table))
+	case !slices.ContainsFunc(fks, func(fk foreignKey) bool { return tenantKey(fk) && fk.valid }):
+		for _, fk := range fks {
+			if tenantKey(fk) {
+				failures = append(failures, notValidFailure(table, fk))
+			}
+		}
 	}
 	if !slices.ContainsFunc(cat.uniqueKeys[table], func(cols []string) bool { return slices.Equal(cols, []string{"tenant_id", "id"}) }) {
 		failures = append(failures, fmt.Sprintf("table %s has no unique index or constraint on exactly (tenant_id, id), so no composite reference can point at it.\n"+
 			"Try: CREATE UNIQUE INDEX %s_tenant_id_id_idx ON %s (tenant_id, id)", table, table, table))
 	}
 	for _, fk := range fks {
-		if !tenantTables[fk.target] || compositeTenantKey(fk) {
+		if !tenantTables[fk.target] {
+			continue
+		}
+		if compositeTenantKey(fk) {
+			if !fk.valid {
+				failures = append(failures, notValidFailure(table, fk))
+			}
 			continue
 		}
 		local, remote := strings.Join(fk.columns, ", "), strings.Join(fk.targetColumns, ", ")
@@ -159,6 +175,14 @@ func (s *tenantSchema) check(cat *catalog, table string, tenantTables map[string
 			"Try: use FOREIGN KEY (%s, tenant_id) REFERENCES %s (%s, tenant_id)", table, fk.name, fk.target, local, fk.target, remote))
 	}
 	return failures
+}
+
+// notValidFailure is the failure of a required foreign key that is NOT VALID.
+// PostgreSQL checks such a key only for new rows, so a row that existed before
+// it can break the tenant boundary.
+func notValidFailure(table string, fk foreignKey) string {
+	return fmt.Sprintf("table %s: the foreign key %s is NOT VALID, so PostgreSQL did not check the rows that existed before it, and such a row can break the tenant boundary.\n"+
+		"Try: ALTER TABLE %s VALIDATE CONSTRAINT %s (correct the rows that break the key first)", table, fk.name, table, fk.name)
 }
 
 // compositeTenantKey reports whether fk pairs tenant_id with tenant_id.
@@ -179,6 +203,7 @@ type tenantColumn struct {
 type foreignKey struct {
 	name, target           string
 	columns, targetColumns []string
+	valid                  bool // false for a key added NOT VALID and not validated since
 }
 
 // catalog is the part of the schema public that the rules read.
@@ -192,6 +217,7 @@ type catalog struct {
 // The catalog queries. Each one reads the tables of the schema public that are
 // not a partition. A unique key is a unique index with no predicate and no
 // expression. A foreign key to a table in another schema has an empty target.
+// convalidated is false for a foreign key added NOT VALID.
 const (
 	tablesSQL = `SELECT c.relname::text FROM pg_class AS c
 		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND NOT c.relispartition
@@ -211,7 +237,8 @@ const (
 			ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
 				JOIN pg_attribute AS a ON a.attrelid = con.conrelid AND a.attnum = k.attnum ORDER BY k.ord),
 			ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
-				JOIN pg_attribute AS a ON a.attrelid = con.confrelid AND a.attnum = k.attnum ORDER BY k.ord)
+				JOIN pg_attribute AS a ON a.attrelid = con.confrelid AND a.attnum = k.attnum ORDER BY k.ord),
+			con.convalidated
 		FROM pg_constraint AS con
 		JOIN pg_class AS c ON c.oid = con.conrelid
 		JOIN pg_class AS f ON f.oid = con.confrelid
@@ -259,9 +286,9 @@ func readCatalog(ctx context.Context, pool *pgxpool.Pool) (*catalog, error) {
 		return nil, err
 	}
 	var fk foreignKey
-	if _, err := pgx.ForEachRow(rows, []any{&table, &fk.name, &fk.target, &fk.columns, &fk.targetColumns}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&table, &fk.name, &fk.target, &fk.columns, &fk.targetColumns, &fk.valid}, func() error {
 		cat.foreignKeys[table] = append(cat.foreignKeys[table], foreignKey{name: fk.name, target: fk.target,
-			columns: slices.Clone(fk.columns), targetColumns: slices.Clone(fk.targetColumns)})
+			columns: slices.Clone(fk.columns), targetColumns: slices.Clone(fk.targetColumns), valid: fk.valid})
 		return nil
 	}); err != nil {
 		return nil, err
