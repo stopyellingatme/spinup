@@ -56,6 +56,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Connected accounts](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/connected-accounts.md): The `connect` module lets an admin of a team connect an outside account of the team with OAuth 2.0.
 - [Texts](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/texts.md): The `sms` module lets your app send a text to a person and read the replies of that person.
 - [A flow with steps](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/multi-step-flows.md): A flow with steps is a task that a person finishes in order, such as the setup of a new workspace.
+- [Language models](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/llm.md): The `llm` module lets your app get one short text from a language model, for one tenant.
 
 ## Deploy
 
