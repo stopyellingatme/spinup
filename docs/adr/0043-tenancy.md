@@ -822,7 +822,7 @@ The source of the user menu becomes a template: `internal/templates/packs/web/em
 
 For a generated table with the scope `shared` it writes the same files in the form of 5.7: the operator check in the write operations, the 403 answer of each write operation in the OpenAPI file, and the annotation in the write statements.
 
-The codemod does not write `api/openapi/bundle.gen.yaml`, the generated Go types, the sqlc output, or the TypeScript client. The upgrade writes them again after the lock commit (15.13).
+The codemod does not write `api/openapi/bundle.gen.yaml`, the generated Go types, the sqlc output, or the TypeScript client. The upgrade writes them again before `go fix` and after the lock commit (15.13).
 
 15.5 The migration. For each table with the scope `tenant`, in the order of the list:
 
@@ -862,7 +862,7 @@ A sign-up on the new version does not block the rollback. But `users.role` is no
 
 15.12 The frozen files of an app in the form before this ADR are in new: `testdata/corpus/tenancy/old/` (M1h-2). The CLI of commit `c1632d14` makes them. No unit makes them again with a later CLI. The tests of the two codemods and the script start from these files. Reason: after M1b-2 no CLI of the branch can write the old form, and a codemod that is tested against a hand copy of the old form proves nothing.
 
-15.13 The OpenAPI step of the upgrade. The codemod changes OpenAPI files of the app (15.4). The upgrade has a step for the sqlc output today, and none for the OpenAPI bundle, the Go types, or the TypeScript client. Without one, the handlers of 5.7 do not compile in the upgrade worktree. new: `internal/upgrade/openapi.go` (M1h-1) adds `openapiPhase`. It runs in the status `sqlc` of an upgrade step, before the sqlc phase, and the state file gets no new status.
+15.13 The OpenAPI step of the upgrade. The codemod changes OpenAPI files of the app (15.4). The upgrade has a step for the sqlc output today, and none for the OpenAPI bundle, the Go types, or the TypeScript client. Without one, the handlers of 5.7 do not compile in the upgrade worktree. new: `internal/upgrade/openapi.go` (M1h-1) adds `openapiPhase`. It runs two times in an upgrade step, each time before the sqlc phase: first at the start of the status `gofix`, then in the status `sqlc`. The second run finds no change in most upgrades. Reason for the first run: `go fix` checks the types of the API, and the handlers that codemod `0009_tenancy` writes compile only against the new OpenAPI output and the new sqlc output. The state file gets no new status.
 
 - The phase acts only when the bundle of `openapi.Bundle` differs from `api/openapi/bundle.gen.yaml` in the worktree.
 - It then runs the post-step `gen.PostOpenAPI` (the bundle and the Go types) and, when the app has a web app, the post-step `gen.PostClient` (the TypeScript client). These are the steps that `spinup g client` runs for an OpenAPI change.
