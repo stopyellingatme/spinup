@@ -883,7 +883,7 @@ T2.2 The handler does these steps in this order.
 | 3 | `ParseTool`. The name of the body must be the `{name}` of the path, and a tool with that name must exist. | 400 for a body that does not parse or a name that differs, 404 for an unknown tool |
 | 4 | In a read transaction: `resolve(ctx, tx, call.Call.AgentID)`. | 404 for `webhooks.ErrUnresolved`, 500 for each other error |
 | 5 | Run the tool with the tenant of step 4, under the time limit. | 500 for an error, a panic, or a passed time limit |
-| 6 | `EncodeToolResult`. | 500 |
+| 6 | `EncodeToolResult`. It runs in the worker of step 5, under the same time limit and recover. | 500 |
 | 7 | Answer 200 with `Content-Type: application/json` and the body of step 6. | |
 
 T2.3 The tenant comes from the agent ID of the signed body, through the resolver of the app. It never comes from `Args`, and no tool reads a tenant from `Args`. Reason: the speech model writes the arguments from what a caller says. A caller must not be able to name another tenant. The agent ID is set by the vendor, and the app stored it for one tenant (ADR 0046 section 2.6).
