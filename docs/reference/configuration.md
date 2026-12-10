@@ -390,6 +390,20 @@ A value outside its range, or an origin that is not valid, stops the start. The 
 The generated deploy serves the web app and `/api/` on one host, so production needs no value.
 To set a value in production, put it in a file of the secrets directory.
 
+## Encryption at rest
+
+The [encryption](../build/encryption.md) package `kit/crypt` has no table in `spinup.toml`.
+It reads one environment variable:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `DATA_KEYS` | yes | none. In dev, a public dev key with the ID `dev`. | The data keys: `<id>:<key>` entries with a comma between them. The first entry seals, and each entry opens. |
+
+An ID has 1 to 16 lowercase letters and digits. A key is 32 random bytes in standard base64 with padding. `openssl rand -base64 32` prints one.
+On a VM, set the value with `spinup secrets`. In dev, put it in `.env`.
+A value that breaks a rule stops the start. The error names the entry and ends with a `Try:` line. It never shows a key.
+Outside dev, the start also fails for an entry with the ID `dev` or with the dev key.
+
 ## Vendor fakes and the voice adapter
 
 The [voice adapter](../build/voice.md) and the [vendor fakes](../build/vendor-fakes.md) have no table in `spinup.toml`.
