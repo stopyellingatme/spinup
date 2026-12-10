@@ -81,15 +81,21 @@ type tenancyTable struct {
 	name string
 	// dropKey is true when the codemod drops the index <name>_user_id_id_idx.
 	dropKey bool
+	// tenantIndex and userIndex are true when the Up part makes the index
+	// <name>_tenant_id_id_idx and the index <name>_user_id_idx. An earlier app migration can
+	// already have the index (tenancyRelations.claim).
+	tenantIndex, userIndex bool
 }
 
-// tenancyFile is one file that the codemod writes. A nil data means that Apply renders the
-// bytes after it wrote the migration.
+// tenancyFile is one file that the codemod writes. A nil data means that the plan renders
+// the bytes in a scratch copy of the app with the migration (renderTenantFiles).
 type tenancyFile struct {
 	path, table string
 	data        []byte
 	// isolation marks the isolation test of a table (resource.TenantTestFile).
 	isolation bool
+	// change is the index of the change of the file in tenancyWork.changes.
+	change int
 }
 
 // tenancyWork is the result of the plan. Plan and Apply compute it in the same way.
@@ -186,6 +192,9 @@ func (w *tenancyWork) planTables(c *Ctx) error {
 		return err
 	}
 	if len(w.moved) > 0 {
+		if err := w.planIndexes(c.Root, schema); err != nil {
+			return err
+		}
 		number, err := tenancyMigrationNumber(c)
 		if err != nil {
 			return err
@@ -218,6 +227,30 @@ func (w *tenancyWork) planTables(c *Ctx) error {
 	for _, entry := range list.Tables {
 		if entry.Scope == tenancy.ScopeManual {
 			w.changes = append(w.changes, Change{Path: tenancy.ListPath, Desc: fmt.Sprintf("%sthe table %s has the scope manual: the upgrade leaves it as it is. Move it to tenants by hand (%s)", tenancyManual, entry.Name, tenancyGuide)})
+		}
+	}
+	return w.renderTenantFiles(c)
+}
+
+// planIndexes decides which indexes the Up part makes. An index that an earlier app
+// migration already made, with the same name and columns, stays, and the Down part keeps it.
+// An earlier index of another name on (user_id) also makes the index <table>_user_id_idx
+// needless. A name that an object of another shape uses stops the codemod.
+func (w *tenancyWork) planIndexes(root string, schema tenantschema.Schema) error {
+	names, err := readTenancyRelations(root, schema)
+	if err != nil {
+		return err
+	}
+	for i, t := range w.moved {
+		if w.moved[i].tenantIndex, err = names.claim(t.name+"_tenant_id_id_idx", t.name, "tenant_id", "id"); err != nil {
+			return err
+		}
+		user := t.name + "_user_id_idx"
+		if _, exists := names[tenancyPGName(user)]; !exists && names.covered(t.name, "user_id") {
+			continue
+		}
+		if w.moved[i].userIndex, err = names.claim(user, t.name, "user_id"); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -398,7 +431,7 @@ func (w *tenancyWork) planTenantFiles(c *Ctx, table string) error {
 		case !pristine:
 			w.changes = append(w.changes, Change{Path: p, Desc: tenancyManual + p + " differs from the file that spinup wrote, so it keeps the form before tenants. Move it by hand (" + tenancyGuide + ")"})
 		default:
-			w.files = append(w.files, tenancyFile{path: p, table: table})
+			w.files = append(w.files, tenancyFile{path: p, table: table, change: len(w.changes)})
 			w.changes = append(w.changes, Change{Path: p, Desc: "replace the file with the tenant form of " + table})
 		}
 	}
@@ -410,7 +443,7 @@ func (w *tenancyWork) planTenantFiles(c *Ctx, table string) error {
 	if exists, err := tenancyExists(c.Root, isolation); err != nil {
 		return err
 	} else if !exists {
-		w.files = append(w.files, tenancyFile{path: isolation, table: table, isolation: true})
+		w.files = append(w.files, tenancyFile{path: isolation, table: table, isolation: true, change: len(w.changes)})
 		w.changes = append(w.changes, Change{Path: isolation, Desc: "add the tenant isolation test of " + table})
 	}
 	return nil
@@ -482,9 +515,120 @@ func (w *tenancyWork) planSchemaTest(c *Ctx) error {
 	return nil
 }
 
-// applyTenancyMove writes the migration first, because resource.ExistingFiles and
-// resource.TenantTestFile read the scope of a table from the schema after each migration.
-// It then renders each planned file, and writes the files last.
+// renderTenantFiles renders the files of the moved tables, which need the table after the
+// migration. It copies the inputs of the renderers to a scratch directory, adds the
+// migration there, and renders from that copy. So Plan stays pure and knows each file that
+// cannot render. Such a file stays as it is, and its change becomes a manual step with the
+// reason (ADR 0043 section 15.6).
+func (w *tenancyWork) renderTenantFiles(c *Ctx) error {
+	if !slices.ContainsFunc(w.files, func(f tenancyFile) bool { return f.data == nil }) {
+		return nil
+	}
+	scratch, err := os.MkdirTemp("", "spinup-tenancy-")
+	if err != nil {
+		return tenancyError(err)
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	if err := copyTenancyInputs(c.Root, scratch); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(scratch)
+	if err != nil {
+		return tenancyError(err)
+	}
+	defer root.Close()
+	if err := tenancyWrite(root, w.migration, w.migrationSQL()); err != nil {
+		return err
+	}
+	reason := func(err error) string {
+		line := tenancyFirstLine(err)
+		return strings.ReplaceAll(line, scratch+string(os.PathSeparator), "")
+	}
+	type output struct {
+		files map[string][]byte
+		err   error
+	}
+	rendered := map[string]output{}
+	kept := w.files[:0]
+	for _, f := range w.files {
+		switch {
+		case f.data != nil:
+		case f.isolation:
+			_, data, err := resource.TenantTestFile(scratch, f.table)
+			if err != nil {
+				w.changes[f.change].Desc = tenancyManual + "spinup cannot render the isolation test " + f.path + " of " + f.table + " (" + reason(err) + "). Write the test by hand " + tenancyReportSection("isolation tests")
+				continue
+			}
+			f.data = data
+		default:
+			out, ok := rendered[f.table]
+			if !ok {
+				out.files = map[string][]byte{}
+				files, err := resource.ExistingFiles(scratch, f.table)
+				out.err = err
+				for _, file := range files {
+					out.files[file.Path] = file.Data
+				}
+				rendered[f.table] = out
+			}
+			switch {
+			case out.err != nil:
+				w.changes[f.change].Desc = tenancyManual + "spinup cannot render the tenant form of " + f.table + " (" + reason(out.err) + "), so " + f.path + " keeps the form before tenants. Move it by hand (" + tenancyGuide + ")"
+				continue
+			case out.files[f.path] == nil:
+				w.changes[f.change].Desc = tenancyManual + "spinup gives no tenant form of " + f.path + ", so it keeps the form before tenants. Move it by hand (" + tenancyGuide + ")"
+				continue
+			}
+			f.data = out.files[f.path]
+		}
+		kept = append(kept, f)
+	}
+	w.files = kept
+	return nil
+}
+
+// tenancyInputs are the paths that resource.ExistingFiles and resource.TenantTestFile read.
+// A directory counts with each regular file under it.
+var tenancyInputs = []string{
+	"spinup.toml", "spinup.lock", tenancy.ListPath, "api/go.mod",
+	"api/db", "api/openapi", "api/internal/handlers", "api/internal/live", "api/internal/mcp",
+}
+
+// copyTenancyInputs copies the regular files of tenancyInputs from root to target. It skips
+// a path that is missing and each file that is not a regular file.
+func copyTenancyInputs(root, target string) error {
+	source, err := os.OpenRoot(root)
+	if err != nil {
+		return tenancyError(err)
+	}
+	defer source.Close()
+	dest, err := os.OpenRoot(target)
+	if err != nil {
+		return tenancyError(err)
+	}
+	defer dest.Close()
+	for _, input := range tenancyInputs {
+		err := fs.WalkDir(source.FS(), input, func(p string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil || !d.Type().IsRegular() {
+				return err
+			}
+			data, err := source.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			return tenancyWrite(dest, p, data)
+		})
+		if err != nil {
+			return tenancyError(err)
+		}
+	}
+	return nil
+}
+
+// applyTenancyMove writes the migration and each file that the plan rendered.
 func applyTenancyMove(c *Ctx) error {
 	w, err := planTenancyMove(c)
 	if err != nil {
@@ -503,38 +647,7 @@ func applyTenancyMove(c *Ctx) error {
 			return err
 		}
 	}
-	rendered := map[string]map[string][]byte{}
-	var writes []tenancyFile
 	for _, f := range w.files {
-		switch {
-		case f.data != nil:
-		case f.isolation:
-			_, data, err := resource.TenantTestFile(c.Root, f.table)
-			if err != nil {
-				// The plan named the file. The owner writes the test by hand.
-				continue
-			}
-			f.data = data
-		default:
-			files, ok := rendered[f.table]
-			if !ok {
-				files = map[string][]byte{}
-				out, err := resource.ExistingFiles(c.Root, f.table)
-				if err == nil {
-					for _, file := range out {
-						files[file.Path] = file.Data
-					}
-				}
-				rendered[f.table] = files
-			}
-			// A file that ExistingFiles cannot give stays as it is (ADR 0043 section 15.6).
-			if f.data = files[f.path]; f.data == nil {
-				continue
-			}
-		}
-		writes = append(writes, f)
-	}
-	for _, f := range writes {
 		if err := tenancyWrite(root, f.path, f.data); err != nil {
 			return err
 		}
@@ -542,10 +655,12 @@ func applyTenancyMove(c *Ctx) error {
 	return nil
 }
 
-// migrationSQL returns the app migration of ADR 0043 section 15.5.
+// migrationSQL returns the app migration of ADR 0043 section 15.5. Each name of a table,
+// a column, an index, or a constraint goes through tenancyIdent.
 func (w *tenancyWork) migrationSQL() []byte {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	q := tenancyIdent
 	line("-- +goose Up")
 	line("-- The move of the app tables to tenants (ADR 0043 section 15.5). spinup upgrade")
 	line("-- wrote this file with the codemod %s. The kit migrations run first, so each", TenancyID)
@@ -553,23 +668,28 @@ func (w *tenancyWork) migrationSQL() []byte {
 	line("-- (user_id). DISABLE TRIGGER USER stops the audit trigger for the backfill.")
 	line("%s", tenancyAuditActor)
 	for _, t := range w.moved {
+		table := q(t.name)
 		line("")
-		line("ALTER TABLE %s DISABLE TRIGGER USER;", t.name)
-		line("ALTER TABLE %s ADD COLUMN tenant_id bigint REFERENCES tenants(id) ON DELETE CASCADE;", t.name)
-		line("UPDATE %s AS r SET tenant_id = t.id FROM tenants AS t WHERE t.personal_user_id = r.user_id;", t.name)
+		line("ALTER TABLE %s DISABLE TRIGGER USER;", table)
+		line("ALTER TABLE %s ADD COLUMN tenant_id bigint REFERENCES tenants(id) ON DELETE CASCADE;", table)
+		line("UPDATE %s AS r SET tenant_id = t.id FROM tenants AS t WHERE t.personal_user_id = r.user_id;", table)
 		line("-- spinup:allow-destructive the backfill above gives each row a tenant")
-		line("ALTER TABLE %s ALTER COLUMN tenant_id SET NOT NULL;", t.name)
-		line("-- spinup:allow-destructive the app is stopped for the tenancy move")
-		line("CREATE UNIQUE INDEX %s_tenant_id_id_idx ON %s (tenant_id, id);", t.name, t.name)
-		line("-- spinup:allow-destructive the app is stopped for the tenancy move")
-		line("CREATE INDEX %s_user_id_idx ON %s (user_id);", t.name, t.name)
-		line("ALTER TABLE %s ENABLE TRIGGER USER;", t.name)
+		line("ALTER TABLE %s ALTER COLUMN tenant_id SET NOT NULL;", table)
+		if t.tenantIndex {
+			line("-- spinup:allow-destructive the app is stopped for the tenancy move")
+			line("CREATE UNIQUE INDEX %s ON %s (tenant_id, id);", q(t.name+"_tenant_id_id_idx"), table)
+		}
+		if t.userIndex {
+			line("-- spinup:allow-destructive the app is stopped for the tenancy move")
+			line("CREATE INDEX %s ON %s (user_id);", q(t.name+"_user_id_idx"), table)
+		}
+		line("ALTER TABLE %s ENABLE TRIGGER USER;", table)
 	}
 	if len(w.refs) > 0 {
 		line("")
 		for _, r := range w.refs {
-			line("ALTER TABLE %s DROP CONSTRAINT %s;", r.table, r.name)
-			line("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s, tenant_id) REFERENCES %s (id, tenant_id);", r.table, r.name, r.column, r.target)
+			line("ALTER TABLE %s DROP CONSTRAINT %s;", q(r.table), q(r.name))
+			line("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s, tenant_id) REFERENCES %s (id, tenant_id);", q(r.table), q(r.name), q(r.column), q(r.target))
 		}
 	}
 	dropped := false
@@ -579,7 +699,7 @@ func (w *tenancyWork) migrationSQL() []byte {
 				line("")
 				dropped = true
 			}
-			line("DROP INDEX %s_user_id_id_idx;", t.name)
+			line("DROP INDEX %s;", q(t.name+"_user_id_id_idx"))
 		}
 	}
 	line("")
@@ -591,8 +711,8 @@ func (w *tenancyWork) migrationSQL() []byte {
 	line("DO $$")
 	line("BEGIN")
 	for _, t := range w.moved {
-		line("    IF EXISTS (SELECT 1 FROM %s AS r LEFT JOIN tenants AS t ON t.personal_user_id = r.user_id WHERE t.id IS DISTINCT FROM r.tenant_id) THEN", t.name)
-		line("        RAISE EXCEPTION 'cannot move %s back: a row belongs to a tenant that is not the personal tenant of its maker. Try: restore the backup from before the upgrade (%s).';", t.name, tenancyGuide)
+		line("    IF EXISTS (SELECT 1 FROM %s AS r LEFT JOIN tenants AS t ON t.personal_user_id = r.user_id WHERE t.id IS DISTINCT FROM r.tenant_id) THEN", q(t.name))
+		line("        RAISE EXCEPTION 'cannot move %s back: a row belongs to a tenant that is not the personal tenant of its maker. Try: restore the backup from before the upgrade (%s).';", tenancyLiteral(t.name), tenancyGuide)
 		line("    END IF;")
 	}
 	line("END")
@@ -600,16 +720,18 @@ func (w *tenancyWork) migrationSQL() []byte {
 	line("-- +goose StatementEnd")
 	for _, t := range w.moved {
 		if t.dropKey {
-			line("CREATE UNIQUE INDEX %s_user_id_id_idx ON %s (user_id, id);", t.name, t.name)
+			line("CREATE UNIQUE INDEX %s ON %s (user_id, id);", q(t.name+"_user_id_id_idx"), q(t.name))
 		}
 	}
 	for _, r := range w.refs {
-		line("ALTER TABLE %s DROP CONSTRAINT %s;", r.table, r.name)
-		line("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s, user_id) REFERENCES %s (id, user_id);", r.table, r.name, r.column, r.target)
+		line("ALTER TABLE %s DROP CONSTRAINT %s;", q(r.table), q(r.name))
+		line("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s, user_id) REFERENCES %s (id, user_id);", q(r.table), q(r.name), q(r.column), q(r.target))
 	}
 	for _, t := range slices.Backward(w.moved) {
-		line("DROP INDEX %s_user_id_idx;", t.name)
-		line("ALTER TABLE %s DROP COLUMN tenant_id;", t.name)
+		if t.userIndex {
+			line("DROP INDEX %s;", q(t.name+"_user_id_idx"))
+		}
+		line("ALTER TABLE %s DROP COLUMN tenant_id;", q(t.name))
 	}
 	return []byte(b.String())
 }
