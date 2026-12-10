@@ -150,6 +150,61 @@ func TestTriggers(t *testing.T) {
 	}
 }
 
+// TestTriggersAfterTheTenantMove covers ADR 0043 section 12.1: after the kit migration
+// 00017 moves a table to the tenant, only a row trigger with the new arguments counts.
+func TestTriggersAfterTheTenantMove(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "api/db/kit/00010_billing.sql", string(golden(t, "api", "db", "kit", "00010_billing.sql")))
+	move, err := os.ReadFile(filepath.Join(testutil.RepoRoot(t), "internal", "templates", "packs", "billing", "files", "api", "db", "kit", "00017_billing_tenant.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "api/db/kit/00017_billing_tenant.sql", string(move))
+	got := checkTriggers(root)
+	if got.Status != doctor.Warn || strings.Contains(got.Try, "'user_id'") ||
+		!strings.Contains(got.Try, "ON public.billing_customers FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'tenant_id');") ||
+		!strings.Contains(got.Try, "ON public.billing_subscriptions FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'id');") ||
+		!strings.Contains(got.Try, "ON public.billing_entitlements FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'tenant_id');") {
+		t.Fatalf("%+v", got)
+	}
+	// An attach with the old arguments after the move does not count.
+	var old, current strings.Builder
+	old.WriteString("-- +goose Up\n")
+	current.WriteString("-- +goose Up\n")
+	for _, table := range []struct{ name, record string }{
+		{"billing_customers", "tenant_id"}, {"billing_subscriptions", "id"}, {"billing_entitlements", "tenant_id"},
+	} {
+		oldRecord := table.record
+		if oldRecord == "tenant_id" {
+			oldRecord = "user_id"
+		}
+		old.WriteString("CREATE TRIGGER " + table.name + "_audit AFTER INSERT OR UPDATE OR DELETE ON public." + table.name +
+			" FOR EACH ROW EXECUTE FUNCTION audit_row_change('user_id', '" + oldRecord + "');\n")
+		old.WriteString("CREATE TRIGGER " + table.name + "_audit_truncate AFTER TRUNCATE ON public." + table.name +
+			" FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();\n")
+		current.WriteString("CREATE TRIGGER " + table.name + "_audit AFTER INSERT OR UPDATE OR DELETE ON public." + table.name +
+			" FOR EACH ROW EXECUTE FUNCTION audit_row_change('', '" + table.record + "');\n")
+		current.WriteString("CREATE TRIGGER " + table.name + "_audit_truncate AFTER TRUNCATE ON public." + table.name +
+			" FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();\n")
+	}
+	write(t, root, "api/db/migrations/00001_audit_billing.sql", old.String())
+	if got := checkTriggers(root); got.Status != doctor.Warn || !strings.Contains(got.Try, "audit_row_change('', 'id')") || strings.Count(got.Try, "CREATE TRIGGER") != 3 {
+		t.Fatalf("%+v", got)
+	}
+	write(t, root, "api/db/migrations/00001_audit_billing.sql", current.String())
+	if got := checkTriggers(root); got.Status != doctor.OK {
+		t.Fatalf("%+v", got)
+	}
+	// With the audit functions before the move, the DO block of 00017 attaches the new triggers.
+	if err := os.Remove(filepath.Join(root, "api/db/migrations/00001_audit_billing.sql")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "api/db/kit/00006_audit_events.sql", "-- +goose Up\nCREATE OR REPLACE FUNCTION audit_row_change() RETURNS trigger AS $$ BEGIN RETURN NULL; END $$ LANGUAGE plpgsql;\n")
+	if got := checkTriggers(root); got.Status != doctor.OK {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestRunCheckSkips(t *testing.T) {
 	if got := runCheck(context.Background(), &doctor.Context{}); got.Status != doctor.Skip {
 		t.Fatalf("%+v", got)

@@ -103,6 +103,13 @@ func TestEmbedBilling(t *testing.T) {
 				"{ session_id: sessionID }",
 				"window.location.assign(parsed.href)",
 				"parsed.protocol !== 'https:' && parsed.protocol !== 'http:'",
+				// Only the admin role of the active tenant manages the billing (ADR 0043 section 12.3).
+				"can_manage: boolean;",
+				"can_manage: summary.can_manage === true",
+			},
+			"web/src/lib/billing.test.ts": {
+				"can_manage: true",
+				"shows no billing action without can_manage",
 			},
 			"web/src/routes/pricing/+page.ts": {
 				"listPlans(fetch)",
@@ -129,6 +136,8 @@ func TestEmbedBilling(t *testing.T) {
 				"Sign in to subscribe",
 				`<a href="/settings/billing" class="text-sm underline">Manage billing</a>`,
 				`role="alert"`,
+				"{:else if data.user && data.billing && !data.billing.can_manage}",
+				"Ask an admin of the team to subscribe.",
 			},
 			billingEmbedSettings: {
 				"const processed = new Set<string>();",
@@ -147,6 +156,9 @@ func TestEmbedBilling(t *testing.T) {
 				`<Button href="/pricing" variant="outline">Upgrade</Button>`,
 				"{#if billing.has_customer}",
 				"Manage billing",
+				"{#if billing.can_manage}",
+				"Ask an admin of the team to change it.",
+				"sync(billing.can_manage ? id : '')",
 				`role="alert"`,
 			},
 		})

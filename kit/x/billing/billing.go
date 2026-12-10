@@ -14,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/x/apikeys"
 	"github.com/stopyellingatme/spinup/kit/x/billing/stripe"
@@ -35,9 +34,11 @@ type Plan struct {
 	Prices []string
 	// Features are the feature names that the plan gives.
 	Features []string
-	// APIKeysPlan is the apikeys plan of a user with this plan, or "" for the apikeys default plan.
+	// APIKeysPlan is the apikeys plan of a tenant with this plan, or "" for the apikeys default plan.
 	APIKeysPlan string
-	// Role is the role that the plan grants, or "".
+	// Role has no effect since ADR 0043 section 12.5. A plan grants features to
+	// the tenant and no role. The field stays for one release, so that an older
+	// generated billing.gen.go compiles. Validate still checks its form.
 	Role string
 	// Meter is the Stripe meter event name for the API key calls, or "".
 	Meter string
@@ -45,7 +46,7 @@ type Plan struct {
 
 // Config is the [billing] table of spinup.toml, as spinup g billing writes it.
 type Config struct {
-	// DefaultPlan is the plan of a user with no live subscription.
+	// DefaultPlan is the plan of a tenant with no live subscription.
 	DefaultPlan string
 	// TrialDays is the trial length of a new subscription, or 0 for no trial.
 	TrialDays int
@@ -66,7 +67,7 @@ var (
 const configHint = "\nTry: correct [billing] in spinup.toml and run spinup g billing."
 
 // Validate checks the rules of ADR 0032 section 3.2 that need no other table.
-// The roles and the apikeys plans are checked by New and by the sync.
+// The apikeys plans are checked by the sync.
 func (c Config) Validate() error {
 	var problems []error
 	fail := func(format string, args ...any) {
@@ -197,7 +198,6 @@ type options struct {
 	now             func() time.Time
 	jobs            *jobs.Client
 	keys            *apikeys.Store
-	roles           *auth.Roles
 	origin          string
 	secrets         []string
 	reporter        Reporter
@@ -219,15 +219,9 @@ func WithClock(now func() time.Time) Option { return func(o *options) { o.now = 
 // It is required for the webhook route.
 func WithJobs(c *jobs.Client) Option { return func(o *options) { o.jobs = c } }
 
-// WithAPIKeys links the apikeys module: the sync sets the apikeys plan, and
-// the usage job reads the API key calls.
+// WithAPIKeys links the apikeys module: the sync sets the apikeys plan of the
+// tenant, and the usage job reads the API key calls of the tenant.
 func WithAPIKeys(s *apikeys.Store) Option { return func(o *options) { o.keys = s } }
-
-// WithRoles selects the declared roles. It is required when a plan has a role.
-func WithRoles(r auth.Roles) Option {
-	r.Names = slices.Clone(r.Names)
-	return func(o *options) { o.roles = &r }
-}
 
 // WithPublicOrigin sets the origin of the web app, such as https://app.example.com.
 // The checkout and portal return URLs start with it. It is required.
@@ -263,7 +257,6 @@ type Service struct {
 	now             func() time.Time
 	jobs            *jobs.Client
 	keys            *apikeys.Store
-	roles           *auth.Roles
 	origin          string
 	secrets         []string
 	reporter        Reporter
@@ -312,32 +305,13 @@ func New(pool *pgxpool.Pool, cfg Config, client *stripe.Client, opts ...Option) 
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range cfg.Plans {
-		if p.Role == "" {
-			continue
-		}
-		if o.roles == nil {
-			return nil, newError("plan %q grants the role %q, and no roles are set\nTry: pass billing.WithRoles(roles.Set).", p.Name, p.Role)
-		}
-		if err := o.roles.Validate(); err != nil {
-			return nil, err
-		}
-		switch {
-		case !o.roles.Valid(p.Role):
-			return nil, newError("plan %q: the role %q is not declared (declared: %s)\nTry: correct [billing] or [auth] in spinup.toml and run spinup g billing.", p.Name, p.Role, strings.Join(o.roles.Names, ", "))
-		case p.Role == o.roles.Admin:
-			return nil, newError("plan %q: the role %q is the admin role, and a plan cannot grant it\nTry: grant another role.", p.Name, p.Role)
-		case p.Role == o.roles.Default:
-			return nil, newError("plan %q: the role %q is the default role, and a plan cannot grant it\nTry: grant another role.", p.Name, p.Role)
-		}
-	}
 	if o.reporter == nil && client != nil {
 		o.reporter = MeterReporter{Client: client}
 	}
 	if o.reporter == nil {
 		o.reporter = notConfigured{}
 	}
-	return &Service{managedPayments: o.managedPayments, pool: pool, cfg: cfg, client: client, logger: o.logger, now: o.now, jobs: o.jobs, keys: o.keys, roles: o.roles,
+	return &Service{managedPayments: o.managedPayments, pool: pool, cfg: cfg, client: client, logger: o.logger, now: o.now, jobs: o.jobs, keys: o.keys,
 		origin: origin, secrets: o.secrets, reporter: o.reporter, warned: map[string]bool{}}, nil
 }
 
@@ -368,7 +342,7 @@ func (s *Service) hasMeter() bool {
 	return slices.ContainsFunc(s.cfg.Plans, func(p Plan) bool { return p.Meter != "" })
 }
 
-// Entitlement is the effective plan of a user.
+// Entitlement is the effective plan of a tenant.
 type Entitlement struct {
 	// Plan is the effective plan name.
 	Plan string
@@ -380,7 +354,7 @@ type Entitlement struct {
 	CurrentPeriodEnd time.Time
 	// CancelAtPeriodEnd is true when that subscription ends at the period end.
 	CancelAtPeriodEnd bool
-	// HasCustomer is true when the user has a Stripe customer.
+	// HasCustomer is true when the tenant has a Stripe customer.
 	HasCustomer bool
 }
 

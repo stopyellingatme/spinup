@@ -13,12 +13,12 @@ func BillingNextSteps() string {
  name = "pro"
  prices = ["pro_monthly", "pro_yearly"]
  features = ["basic", "export"]
- # Optional: apikeys_plan = "pro", role = "pro", meter = "api_calls".
- # Declare matching [apikeys] plans and [auth] roles before using these options.
+ # Optional: apikeys_plan = "pro", meter = "api_calls".
+ # Declare matching [apikeys] plans before using apikeys_plan.
+ # A plan grants features to the tenant and no role (ADR 0043). Guard a route with billing.Require.
 Next: run spinup g billing.
 Next: in api/cmd/api/main.go and api/cmd/worker/main.go, import:
  appbilling "<module>/api/internal/billing"
- "<module>/api/internal/roles"
  "github.com/stopyellingatme/spinup/kit/x/billing/stripe"
  kitbilling "github.com/stopyellingatme/spinup/kit/x/billing"
  "github.com/stopyellingatme/spinup/kit/config"
@@ -43,7 +43,6 @@ Next: in main.go, load the Stripe secrets with kit/config. Without a key, the AP
 Next: after web.PublicOrigin and keyStore exist, construct the service:
  billingSvc, err := kitbilling.New(pool, appbilling.Config, stripeClient,
   kitbilling.WithJobs(jobsClient),
-  kitbilling.WithRoles(roles.Set),
   kitbilling.WithPublicOrigin(web.PublicOrigin),
   kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret),
   kitbilling.WithLogger(slog.Default()),
@@ -77,7 +76,6 @@ Next: in api/cmd/worker/main.go, add this code before returning w from newWorker
  // if err != nil { return nil, err }
  billingSvc, err := kitbilling.New(pool, appbilling.Config, stripeClient,
   kitbilling.WithJobs(jobsClient),
-  kitbilling.WithRoles(roles.Set),
   kitbilling.WithPublicOrigin(billingEnv.PublicOrigin),
   kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret),
   kitbilling.WithLogger(logger),

@@ -545,9 +545,10 @@ func TestStoreFlushLoop(t *testing.T) {
 	}
 }
 
-func TestStoreSetPlanForUser(t *testing.T) {
+func TestStoreSetPlanForTenant(t *testing.T) {
 	pool := keyDB(t, false)
 	id := keyUser(t, pool, "forplan@example.com")
+	tenant := personalTenant(t, pool, id)
 	cfg := testConfig()
 	cfg.Plans["pro"] = Plan{PerMinute: 600, PerDay: 100000}
 	s := dbStore(t, pool, cfg)
@@ -555,13 +556,13 @@ func TestStoreSetPlanForUser(t *testing.T) {
 	if s.DefaultPlan() != cfg.DefaultPlan {
 		t.Fatalf("DefaultPlan = %q", s.DefaultPlan())
 	}
-	run := func(plan string, userID int64, commit bool) error {
+	run := func(plan string, tenantID int64, commit bool) error {
 		tx, err := pool.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		if err := s.SetPlanForUser(ctx, tx, userID, plan); err != nil {
+		if err := s.SetPlanForTenant(ctx, tx, tenantID, plan); err != nil {
 			return err
 		}
 		if !commit {
@@ -569,28 +570,28 @@ func TestStoreSetPlanForUser(t *testing.T) {
 		}
 		return tx.Commit(ctx)
 	}
-	if err := run("pro", id, false); err != nil {
+	if err := run("pro", tenant, false); err != nil {
 		t.Fatal(err)
 	}
-	if name, _, err := s.PlanOf(ctx, id); err != nil || name != cfg.DefaultPlan {
+	if name, _, err := s.PlanOfTenant(ctx, tenant); err != nil || name != cfg.DefaultPlan {
 		t.Fatalf("after rollback: %s %v", name, err)
 	}
-	if err := run("pro", id, true); err != nil {
+	if err := run("pro", tenant, true); err != nil {
 		t.Fatal(err)
 	}
-	if name, _, err := s.PlanOf(ctx, id); err != nil || name != "pro" {
+	if name, _, err := s.PlanOfTenant(ctx, tenant); err != nil || name != "pro" {
 		t.Fatalf("after commit: %s %v", name, err)
 	}
-	if err := run("free", id, true); err != nil {
+	if err := run("free", tenant, true); err != nil {
 		t.Fatal(err)
 	}
-	if name, _, err := s.PlanOf(ctx, id); err != nil || name != "free" {
+	if name, _, err := s.PlanOfTenant(ctx, tenant); err != nil || name != "free" {
 		t.Fatalf("after update: %s %v", name, err)
 	}
-	if err := run("missing", id, true); !errors.Is(err, ErrUnknownPlan) {
+	if err := run("missing", tenant, true); !errors.Is(err, ErrUnknownPlan) {
 		t.Fatalf("unknown plan: %v", err)
 	}
-	if err := run("pro", 999999, true); !errors.Is(err, ErrUserNotFound) {
-		t.Fatalf("unknown user: %v", err)
+	if err := run("pro", 999999, true); !errors.Is(err, ErrTenantNotFound) {
+		t.Fatalf("unknown tenant: %v", err)
 	}
 }

@@ -52,6 +52,17 @@ func runCheck(_ context.Context, c *doctor.Context) doctor.Result {
 	if len(drift) > 0 {
 		return warn(strings.Join(drift, ", ")+" does not match [billing] in spinup.toml.", "run spinup g billing")
 	}
+	// A plan grants an entitlement to the tenant and no role (ADR 0043 section 12.5).
+	// The key stays valid, so an older spinup.toml still loads.
+	var roles []string
+	for _, plan := range decls.Plans {
+		if plan.Role != "" {
+			roles = append(roles, "plan "+plan.Name+" sets role, which has no effect since ADR 0043.")
+		}
+	}
+	if len(roles) > 0 {
+		return warn(strings.Join(roles, " "), "remove the key and guard the route with billing.Require")
+	}
 	return doctor.Result{Status: doctor.OK, Message: "the generated billing files match [billing] in spinup.toml"}
 }
 func skip(message string) doctor.Result { return doctor.Result{Status: doctor.Skip, Message: message} }

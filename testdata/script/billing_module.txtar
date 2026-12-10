@@ -4,6 +4,7 @@ env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec spinup new demo --modules auth,jobs,deploy,billing --module example.com/demo --no-git --non-interactive
 cd demo
 exists api/db/kit/00010_billing.sql
+exists api/db/kit/00017_billing_tenant.sql
 exists api/internal/billing/billing.gen.go
 exists web/src/lib/billing.gen.ts
 exists web/src/lib/billing.ts
@@ -14,6 +15,9 @@ exists web/src/routes/settings/billing/+page.ts
 grep 'STRIPE_SECRET_KEY_FILE: /run/secrets/STRIPE_SECRET_KEY' deploy/compose.yml
 grep 'kitbilling.New\(pool, appbilling.Config, stripeClient,' api/cmd/api/main.go
 grep 'billingSvc.Register\(w\)' api/cmd/worker/main.go
+# A plan grants no role since ADR 0043 section 12.5.
+! grep 'kitbilling.WithRoles' api/cmd/api/main.go
+! grep 'kitbilling.WithRoles' api/cmd/worker/main.go
 
 # A change to [billing] changes both generated files.
 exec sh -c 'cat "$WORK/declaration.toml" >> spinup.toml'

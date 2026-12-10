@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -16,9 +17,10 @@ import (
 	"github.com/stopyellingatme/spinup/kit/x/billing/stripe"
 )
 
-const commandUsage = "billing check | billing status <email> | billing sync <email> | billing report-usage"
+const commandUsage = "billing check | billing status --tenant <id> | billing sync --tenant <id> | billing report-usage"
 
-// Command returns the noninteractive operator command "billing" (ADR 0032 section 14).
+// Command returns the noninteractive operator command "billing" (ADR 0032
+// section 14). The actions status and sync take --tenant <id> (ADR 0043 section 12.4).
 func (s *Service) Command() func(context.Context, []string) error {
 	return func(ctx context.Context, args []string) error { return s.runCommand(ctx, args, os.Stdout) }
 }
@@ -33,19 +35,31 @@ func (s *Service) runCommand(ctx context.Context, args []string, out io.Writer) 
 	}
 	name, rest := args[0], args[1:]
 	action := "billing " + name
-	want := 0
 	switch name {
-	case "check", "report-usage":
-	case "status", "sync":
-		want = 1
+	case "check", "report-usage", "status", "sync":
 	default:
 		return commandError("billing", fmt.Sprintf("unknown action %q", name))
 	}
-	if len(rest) < want {
-		return commandError(action, "missing the email argument")
+	f := flag.NewFlagSet(name, flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	var tenant int64
+	if name == "status" || name == "sync" {
+		f.Int64Var(&tenant, "tenant", 0, "tenant ID")
 	}
-	if len(rest) > want {
-		return commandError(action, "unexpected argument "+rest[want])
+	if err := f.Parse(rest); err != nil {
+		return commandError(action, err.Error())
+	}
+	if f.NArg() > 0 {
+		why := "unexpected argument " + f.Arg(0)
+		if strings.Contains(f.Arg(0), "@") {
+			why += ": the action takes --tenant <id> in place of an email, and user list shows the tenant IDs"
+		}
+		return commandError(action, why)
+	}
+	if name == "status" || name == "sync" {
+		if tenant <= 0 {
+			return commandError(action, "--tenant <id> is required and must be a positive tenant ID")
+		}
 	}
 	ctx = audit.WithActor(ctx, audit.Operator())
 	var text string
@@ -54,9 +68,9 @@ func (s *Service) runCommand(ctx context.Context, args []string, out io.Writer) 
 	case "check":
 		return s.check(ctx, out)
 	case "status":
-		text, err = s.status(ctx, rest[0])
+		text, err = s.status(ctx, tenant)
 	case "sync":
-		text, err = s.syncUser(ctx, rest[0])
+		text, err = s.syncTenant(ctx, tenant)
 	case "report-usage":
 		var n int
 		n, err = s.reportUsage(ctx)
@@ -196,17 +210,17 @@ func usageType(t string) string {
 	return t
 }
 
-// commandUser returns the ID of the user with the normalized email.
-func (s *Service) commandUser(ctx context.Context, email string) (int64, error) {
-	var id int64
-	err := s.pool.QueryRow(ctx, `SELECT id FROM users WHERE email=$1`, strings.ToLower(strings.TrimSpace(email))).Scan(&id)
+// tenantName returns the name of the tenant, or ErrTenantNotFound.
+func (s *Service) tenantName(ctx context.Context, id int64) (string, error) {
+	var name string
+	err := s.pool.QueryRow(ctx, `SELECT name FROM tenants WHERE id=$1`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrUserNotFound
+		return "", ErrTenantNotFound
 	}
 	if err != nil {
-		return 0, fmt.Errorf("billing: cannot find the user: %w\nTry: check the database connection", err)
+		return "", fmt.Errorf("billing: cannot find the tenant: %w\nTry: check the database connection", err)
 	}
-	return id, nil
+	return name, nil
 }
 
 func formatTime(t *time.Time) string {
@@ -216,9 +230,9 @@ func formatTime(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// status prints the customer, the subscriptions, and the entitlement of the user.
-func (s *Service) status(ctx context.Context, email string) (string, error) {
-	id, err := s.commandUser(ctx, email)
+// status prints the customer, the subscriptions, and the entitlement of the tenant.
+func (s *Service) status(ctx context.Context, id int64) (string, error) {
+	name, err := s.tenantName(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -230,9 +244,9 @@ func (s *Service) status(ctx context.Context, email string) (string, error) {
 	if customer == "" {
 		customer = "none"
 	}
-	fmt.Fprintf(&b, "user\t%s\t%d\n", strings.ToLower(strings.TrimSpace(email)), id)
+	fmt.Fprintf(&b, "tenant\t%d\t%s\n", id, name)
 	fmt.Fprintf(&b, "customer\t%s\n", customer)
-	rows, err := s.pool.Query(ctx, `SELECT id, status, plan, price_lookup_key, current_period_end, cancel_at_period_end FROM billing_subscriptions WHERE user_id=$1 ORDER BY id`, id)
+	rows, err := s.pool.Query(ctx, `SELECT id, status, plan, price_lookup_key, current_period_end, cancel_at_period_end FROM billing_subscriptions WHERE tenant_id=$1 ORDER BY id`, id)
 	if err != nil {
 		return "", fmt.Errorf("billing: cannot read the subscriptions: %w\nTry: check the database connection", err)
 	}
@@ -268,10 +282,9 @@ func (s *Service) status(ctx context.Context, email string) (string, error) {
 	return b.String(), nil
 }
 
-// syncUser runs Sync for the customer of the user.
-func (s *Service) syncUser(ctx context.Context, email string) (string, error) {
-	id, err := s.commandUser(ctx, email)
-	if err != nil {
+// syncTenant runs Sync for the customer of the tenant.
+func (s *Service) syncTenant(ctx context.Context, id int64) (string, error) {
+	if _, err := s.tenantName(ctx, id); err != nil {
 		return "", err
 	}
 	customer, err := s.customerOf(ctx, id)
@@ -279,7 +292,7 @@ func (s *Service) syncUser(ctx context.Context, email string) (string, error) {
 		return "", fmt.Errorf("billing: cannot read the customer: %w\nTry: check the database connection", err)
 	}
 	if customer == "" {
-		return "", errors.New("billing: the user has no Stripe customer.\nTry: subscribe on /pricing first, or check the email")
+		return "", errors.New("billing: the tenant has no Stripe customer.\nTry: subscribe on /pricing first, or check the tenant ID with user list")
 	}
 	if err := s.Sync(ctx, customer); err != nil {
 		return "", err
@@ -288,5 +301,5 @@ func (s *Service) syncUser(ctx context.Context, email string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("synced %s\t%s\tplan=%s\n", strings.ToLower(strings.TrimSpace(email)), customer, e.Plan), nil
+	return fmt.Sprintf("synced tenant %d\t%s\tplan=%s\n", id, customer, e.Plan), nil
 }

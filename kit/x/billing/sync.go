@@ -21,11 +21,13 @@ var liveStatuses = []string{"active", "trialing", "past_due"}
 
 func live(status string) bool { return slices.Contains(liveStatuses, status) }
 
-// errUnknownCustomer means no user has the Stripe customer.
-var errUnknownCustomer = errors.New("billing: the Stripe customer belongs to no user.\nTry: check that the customer was created by this app")
+// errUnknownCustomer means no tenant has the Stripe customer.
+var errUnknownCustomer = errors.New("billing: the Stripe customer belongs to no tenant.\nTry: check that the customer was created by this app")
 
 // Sync fetches the subscriptions of the customer from Stripe and sets the
-// effective plan of its user (ADR 0032 section 9). An unknown customer logs
+// effective plan of its tenant (ADR 0032 section 9, ADR 0043 section 12.2).
+// The tenant comes from billing_customers.customer_id, so a customer from
+// before the move to tenants keeps working. An unknown customer logs
 // a warning and returns an error. The sync job instead marks its event row
 // with the error "unknown customer" and succeeds.
 func (s *Service) Sync(ctx context.Context, customerID string) error {
@@ -120,10 +122,10 @@ func (s *Service) sync(ctx context.Context, customer, eventID string) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('billing:' || $1))`, customer); err != nil {
 			return err
 		}
-		var userID int64
-		err := tx.QueryRow(ctx, `SELECT user_id FROM billing_customers WHERE customer_id=$1`, customer).Scan(&userID)
+		var tenantID int64
+		err := tx.QueryRow(ctx, `SELECT tenant_id FROM billing_customers WHERE customer_id=$1`, customer).Scan(&tenantID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			s.logger.WarnContext(ctx, "billing: the sync found no user for the Stripe customer. Try: check that the customer was created by this app.", "customer", customer, "event_id", eventID)
+			s.logger.WarnContext(ctx, "billing: the sync found no tenant for the Stripe customer. Try: check that the customer was created by this app.", "customer", customer, "event_id", eventID)
 			if eventID != "" {
 				_, err = tx.Exec(ctx, `UPDATE billing_events SET processed_at=now(), error='unknown customer' WHERE event_id=$1`, eventID)
 				return err
@@ -144,14 +146,14 @@ func (s *Service) sync(ctx context.Context, customer, eventID string) error {
 			row := s.rowOf(sub)
 			rows = append(rows, row)
 			ids = append(ids, row.id)
-			if _, err := tx.Exec(ctx, `INSERT INTO billing_subscriptions(id,user_id,customer_id,status,price_lookup_key,plan,current_period_end,cancel_at_period_end,trial_end,synced_at)
+			if _, err := tx.Exec(ctx, `INSERT INTO billing_subscriptions(id,tenant_id,customer_id,status,price_lookup_key,plan,current_period_end,cancel_at_period_end,trial_end,synced_at)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
-ON CONFLICT (id) DO UPDATE SET user_id=excluded.user_id,customer_id=excluded.customer_id,status=excluded.status,price_lookup_key=excluded.price_lookup_key,
+ON CONFLICT (id) DO UPDATE SET tenant_id=excluded.tenant_id,customer_id=excluded.customer_id,status=excluded.status,price_lookup_key=excluded.price_lookup_key,
  plan=excluded.plan,current_period_end=excluded.current_period_end,cancel_at_period_end=excluded.cancel_at_period_end,trial_end=excluded.trial_end,synced_at=now()
-WHERE (billing_subscriptions.user_id,billing_subscriptions.customer_id,billing_subscriptions.status,billing_subscriptions.price_lookup_key,billing_subscriptions.plan,
+WHERE (billing_subscriptions.tenant_id,billing_subscriptions.customer_id,billing_subscriptions.status,billing_subscriptions.price_lookup_key,billing_subscriptions.plan,
  billing_subscriptions.current_period_end,billing_subscriptions.cancel_at_period_end,billing_subscriptions.trial_end)
- IS DISTINCT FROM (excluded.user_id,excluded.customer_id,excluded.status,excluded.price_lookup_key,excluded.plan,excluded.current_period_end,excluded.cancel_at_period_end,excluded.trial_end)`,
-				row.id, userID, customer, row.status, row.lookupKey, row.plan, row.periodEnd, row.cancelAtPeriodEnd, row.trialEnd); err != nil {
+ IS DISTINCT FROM (excluded.tenant_id,excluded.customer_id,excluded.status,excluded.price_lookup_key,excluded.plan,excluded.current_period_end,excluded.cancel_at_period_end,excluded.trial_end)`,
+				row.id, tenantID, customer, row.status, row.lookupKey, row.plan, row.periodEnd, row.cancelAtPeriodEnd, row.trialEnd); err != nil {
 				return err
 			}
 		}
@@ -159,7 +161,7 @@ WHERE (billing_subscriptions.user_id,billing_subscriptions.customer_id,billing_s
 			return err
 		}
 		plan, status := s.effective(rows)
-		if err := s.applyPlan(ctx, tx, userID, plan, status, actor); err != nil {
+		if err := s.applyPlan(ctx, tx, tenantID, plan, status, actor); err != nil {
 			return err
 		}
 		if eventID != "" {
@@ -188,16 +190,17 @@ WHERE (billing_subscriptions.user_id,billing_subscriptions.customer_id,billing_s
 	return syncError(customer, err)
 }
 
-// applyPlan writes the entitlement and, when the plan or its features change,
-// the apikeys plan, the role, and the audit record (ADR 0032 section 9.5).
-func (s *Service) applyPlan(ctx context.Context, tx pgx.Tx, userID int64, plan Plan, status string, actor audit.Actor) error {
+// applyPlan writes the entitlement of the tenant and, when the plan or its
+// features change, the apikeys plan of the tenant and the audit record (ADR 0032
+// section 9.5). A plan grants no role (ADR 0043 section 12.5).
+func (s *Service) applyPlan(ctx context.Context, tx pgx.Tx, tenantID int64, plan Plan, status string, actor audit.Actor) error {
 	features := plan.Features
 	if features == nil {
 		features = []string{}
 	}
 	oldName, _ := s.cfg.Plan(s.cfg.DefaultPlan)
 	old := Entitlement{Plan: oldName.Name, Features: oldName.Features}
-	err := tx.QueryRow(ctx, `SELECT plan,features,status FROM billing_entitlements WHERE user_id=$1 FOR UPDATE`, userID).Scan(&old.Plan, &old.Features, &old.Status)
+	err := tx.QueryRow(ctx, `SELECT plan,features,status FROM billing_entitlements WHERE tenant_id=$1 FOR UPDATE`, tenantID).Scan(&old.Plan, &old.Features, &old.Status)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -209,8 +212,8 @@ func (s *Service) applyPlan(ctx context.Context, tx pgx.Tx, userID int64, plan P
 	if !exists && !planChanged && status == "" {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO billing_entitlements(user_id,plan,features,status,updated_at) VALUES($1,$2,$3,$4,now())
-ON CONFLICT (user_id) DO UPDATE SET plan=excluded.plan,features=excluded.features,status=excluded.status,updated_at=now()`, userID, plan.Name, features, status); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO billing_entitlements(tenant_id,plan,features,status,updated_at) VALUES($1,$2,$3,$4,now())
+ON CONFLICT (tenant_id) DO UPDATE SET plan=excluded.plan,features=excluded.features,status=excluded.status,updated_at=now()`, tenantID, plan.Name, features, status); err != nil {
 		return err
 	}
 	if !planChanged {
@@ -221,13 +224,7 @@ ON CONFLICT (user_id) DO UPDATE SET plan=excluded.plan,features=excluded.feature
 		if target == "" {
 			target = s.keys.DefaultPlan()
 		}
-		if err := s.keys.SetPlanForUser(ctx, tx, userID, target); err != nil {
-			return err
-		}
-	}
-	oldPlan, _ := s.cfg.Plan(old.Plan)
-	if (oldPlan.Role != "" || plan.Role != "") && s.roles != nil {
-		if err := s.applyRole(ctx, tx, userID, plan); err != nil {
+		if err := s.keys.SetPlanForTenant(ctx, tx, tenantID, target); err != nil {
 			return err
 		}
 	}
@@ -246,7 +243,7 @@ ON CONFLICT (user_id) DO UPDATE SET plan=excluded.plan,features=excluded.feature
 	if err != nil {
 		return err
 	}
-	return audit.Record(ctx, tx, audit.Event{Action: "billing.plan_changed", Table: "billing_entitlements", RecordID: strconv.FormatInt(userID, 10), OwnerID: userID, Changes: data, Actor: actor})
+	return audit.Record(ctx, tx, audit.Event{Action: "billing.plan_changed", Table: "billing_entitlements", RecordID: strconv.FormatInt(tenantID, 10), TenantID: tenantID, Changes: data, Actor: actor})
 }
 
 func nonNil(v []string) []string {
@@ -254,33 +251,4 @@ func nonNil(v []string) []string {
 		return []string{}
 	}
 	return v
-}
-
-// applyRole sets the role of the plan, or the default role. It changes only
-// the default role or a role that a billing plan grants, and never the admin role.
-func (s *Service) applyRole(ctx context.Context, tx pgx.Tx, userID int64, plan Plan) error {
-	var current string
-	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&current); err != nil {
-		return err
-	}
-	effective := current
-	if effective == "" {
-		effective = s.roles.Default
-	}
-	if effective == s.roles.Admin {
-		return nil
-	}
-	granted := slices.ContainsFunc(s.cfg.Plans, func(p Plan) bool { return p.Role != "" && p.Role == effective })
-	if effective != s.roles.Default && !granted {
-		return nil
-	}
-	target := plan.Role
-	if target == "" {
-		target = s.roles.Default
-	}
-	if target == effective {
-		return nil
-	}
-	_, err := tx.Exec(ctx, `UPDATE users SET role=$2 WHERE id=$1`, userID, target)
-	return err
 }

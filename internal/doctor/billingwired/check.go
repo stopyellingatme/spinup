@@ -345,23 +345,41 @@ var (
 	auditFunction = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:"?public"?\s*\.\s*)?"?audit_row_change"?\s*\(`)
 )
 
-// trigger is one audit trigger of a billing table.
+// trigger is one audit trigger of a billing table. A row trigger has a second form
+// for a table that a migration moved to the tenant (ADR 0043 section 12.1).
 type trigger struct {
+	table     string
 	pattern   *regexp.Regexp
 	statement string
+	moved     *regexp.Regexp
+	movedSQL  string
 }
 
-func rowTrigger(table, record string) trigger {
+func rowPattern(table, owner, record string) *regexp.Regexp {
+	return regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+` + table + `_audit\b[^;]+\bON\s+(?:public\.)?` + table +
+		`\b[^;]+audit_row_change\s*\(\s*'` + owner + `'\s*,\s*'` + record + `'\s*\)`)
+}
+
+func rowStatement(table, owner, record string) string {
+	return "CREATE TRIGGER " + table + "_audit AFTER INSERT OR UPDATE OR DELETE ON public." + table +
+		" FOR EACH ROW EXECUTE FUNCTION audit_row_change('" + owner + "', '" + record + "');"
+}
+
+// rowTrigger has the arguments of ADR 0032 section 7.1 and, after the move, the
+// arguments of ADR 0043 section 3.4: no owner column, and the tenant from tenant_id.
+func rowTrigger(table, record, movedRecord string) trigger {
 	return trigger{
-		pattern: regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+` + table + `_audit\b[^;]+\bON\s+(?:public\.)?` + table +
-			`\b[^;]+audit_row_change\s*\(\s*'user_id'\s*,\s*'` + record + `'\s*\)`),
-		statement: "CREATE TRIGGER " + table + "_audit AFTER INSERT OR UPDATE OR DELETE ON public." + table +
-			" FOR EACH ROW EXECUTE FUNCTION audit_row_change('user_id', '" + record + "');",
+		table:     table,
+		pattern:   rowPattern(table, "user_id", record),
+		statement: rowStatement(table, "user_id", record),
+		moved:     rowPattern(table, "", movedRecord),
+		movedSQL:  rowStatement(table, "", movedRecord),
 	}
 }
 
 func truncateTrigger(table string) trigger {
 	return trigger{
+		table: table,
 		pattern: regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+` + table + `_audit_truncate\b[^;]+\bON\s+(?:public\.)?` + table +
 			`\b[^;]+audit_truncate\s*\(`),
 		statement: "CREATE TRIGGER " + table + "_audit_truncate AFTER TRUNCATE ON public." + table +
@@ -371,12 +389,18 @@ func truncateTrigger(table string) trigger {
 
 // triggers are the audit triggers of ADR 0032 section 7.1, in the order of the fix text.
 var triggers = []trigger{
-	rowTrigger("billing_customers", "user_id"),
+	rowTrigger("billing_customers", "user_id", "tenant_id"),
 	truncateTrigger("billing_customers"),
-	rowTrigger("billing_subscriptions", "id"),
+	rowTrigger("billing_subscriptions", "id", "id"),
 	truncateTrigger("billing_subscriptions"),
-	rowTrigger("billing_entitlements", "user_id"),
+	rowTrigger("billing_entitlements", "user_id", "tenant_id"),
 	truncateTrigger("billing_entitlements"),
+}
+
+// tenantColumn matches the statement that moves a billing table to the tenant.
+func tenantColumn(table string) *regexp.Regexp {
+	return regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:"?public"?\s*\.\s*)?"?` + table +
+		`"?\s+ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?"?tenant_id\b`)
 }
 
 type migration struct {
@@ -426,7 +450,21 @@ func checkTriggers(root string) doctor.Result {
 	})
 	functions := false
 	attached := make([]bool, len(triggers))
+	moved := make([]bool, len(triggers))
+	movePatterns := map[string]*regexp.Regexp{}
+	for _, t := range triggers {
+		if t.moved != nil && movePatterns[t.table] == nil {
+			movePatterns[t.table] = tenantColumn(t.table)
+		}
+	}
 	for _, m := range migrations {
+		// A move drops the row trigger with the old arguments. A trigger counts again
+		// only when the same or a later migration attaches it with the new arguments.
+		for i, t := range triggers {
+			if t.moved != nil && !moved[i] && movePatterns[t.table].MatchString(m.sql) {
+				moved[i], attached[i] = true, false
+			}
+		}
 		functions = functions || auditFunction.MatchString(m.sql)
 		sql := m.sql
 		if !functions {
@@ -438,12 +476,20 @@ func checkTriggers(root string) doctor.Result {
 			})
 		}
 		for i, t := range triggers {
-			attached[i] = attached[i] || t.pattern.MatchString(sql)
+			pattern := t.pattern
+			if moved[i] {
+				pattern = t.moved
+			}
+			attached[i] = attached[i] || pattern.MatchString(sql)
 		}
 	}
 	var lines []string
 	for i, present := range attached {
-		if !present {
+		switch {
+		case present:
+		case moved[i]:
+			lines = append(lines, triggers[i].movedSQL)
+		default:
 			lines = append(lines, triggers[i].statement)
 		}
 	}

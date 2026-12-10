@@ -7,8 +7,9 @@ nav_order: 20
 # Billing with Stripe
 
 The `billing` module sells subscriptions with Stripe. A user picks a plan on the page `/pricing`, and pays on the Stripe Checkout page.
-A plan opens features in the API and the web app. A plan can also set the [apikeys](api-keys.md) plan of the user and give the user a [role](roles.md).
-With the apikeys module, the module sends the API key calls of each user to a Stripe meter, so you can bill for usage.
+The tenant (the team) is the billing customer. A plan belongs to the tenant, and each member of the tenant gets its features.
+A plan opens features in the API and the web app. A plan can also set the [apikeys](api-keys.md) plan of the tenant.
+With the apikeys module, the module sends the API key calls of each tenant to a Stripe meter, so you can bill for usage.
 The module needs the `auth` and `jobs` modules.
 
 ```console
@@ -24,14 +25,20 @@ ok	billing-wired	billing wiring is present
 
 The app never sees card data. Stripe hosts the Checkout page and the Customer Portal.
 
-1. The user clicks Subscribe on `/pricing`. The API makes a Stripe customer for the user and a Checkout session.
-2. The user pays on the Stripe page. Stripe sends the user back to `/settings/billing?session_id=...`.
+1. An admin of the tenant clicks Subscribe on `/pricing`. The API makes a Stripe customer for the tenant and a Checkout session.
+2. The admin pays on the Stripe page. Stripe sends the admin back to `/settings/billing?session_id=...`.
 3. Stripe sends a webhook event to `POST /api/billing/webhook`. The API checks the signature, records the event ID, and queues a sync job.
-4. The worker runs the job. The job reads the subscriptions of the customer from Stripe and writes the plan of the user.
-5. The page `/settings/billing` also runs the sync for its `session_id`. So the user sees the new plan, even when the webhook is late.
+4. The worker runs the job. The job reads the subscriptions of the customer from Stripe and writes the plan of the tenant.
+5. The page `/settings/billing` also runs the sync for its `session_id`. So the admin sees the new plan, even when the webhook is late.
 
 The sync always reads the current state from Stripe. It never trusts the event payload. Thus the order of the events does not matter, and a repeated event does nothing.
-The billing entity is the user. Each user has zero or one Stripe customer.
+The billing entity is the tenant. Each tenant has zero or one Stripe customer.
+The Stripe customer gets the tenant name, and its metadata `tenant_id` holds the tenant ID.
+The active tenant of the session decides which tenant a request reads and pays for. See [Roles](roles.md) for tenants and memberships.
+
+Only a member with the admin role of `[auth]` can start Checkout, open the Customer Portal, or run the sync of a Checkout session.
+Other members see the plan and its features. The summary field `can_manage` tells the pages which buttons to show.
+A plan grants no role. The key `role` of a plan has no effect, and the doctor check `billing-drift` warns about it.
 
 ## Enable the module
 
@@ -47,7 +54,8 @@ $ spinup module add billing --yes --non-interactive
 Next: git merge spinup/module-billing
 ```
 
-The migration goes in `api/db/kit/00010_billing.sql`, so it does not clash with your own migrations.
+The migrations go in `api/db/kit/00010_billing.sql` and `api/db/kit/00017_billing_tenant.sql`, so they do not clash with your own migrations.
+The second migration moves the billing rows of each user to the personal tenant of that user. Each Stripe customer stays with its row.
 The command prints `Next:` lines for the files that spinup does not overwrite: `api/cmd/api/main.go` and `api/cmd/worker/main.go`.
 These are the main edits in `api/cmd/api/main.go`. Put this block after `auth.New`:
 
@@ -77,7 +85,6 @@ if err != nil {
 }
 billingSvc, err := kitbilling.New(pool, appbilling.Config, stripeClient,
 	kitbilling.WithJobs(jobsClient),
-	kitbilling.WithRoles(roles.Set),
 	kitbilling.WithPublicOrigin(web.PublicOrigin),
 	kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret),
 	kitbilling.WithLogger(slog.Default()),
@@ -121,13 +128,12 @@ name = "pro"
 prices = ["pro_monthly", "pro_yearly", "pro_overage"]
 features = ["basic", "export"]
 apikeys_plan = "pro"
-role = "pro"
 meter = "api_calls"
 ```
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `default_plan` | `free` | The plan of a user with no live subscription. It has no prices, no role, and no meter. |
+| `default_plan` | `free` | The plan of a tenant with no live subscription. It has no prices and no meter. |
 | `trial_days` | `0` | The trial of a new subscription, from 0 to 730 days. 0 means no trial. |
 | `automatic_tax` | `false` | Turns on Stripe Tax in Checkout. |
 | `allow_promotion_codes` | `false` | Shows the promotion code field in Checkout. |
@@ -135,7 +141,7 @@ meter = "api_calls"
 | `plans[].prices` | none | 1 to 8 Stripe price lookup keys. A key is on one plan only. The default plan has none. |
 | `plans[].features` | none | Up to 32 feature names. A feature matches `^[a-z][a-z0-9_]{0,31}$`. |
 | `plans[].apikeys_plan` | none | A plan of `[apikeys]`. It needs the apikeys module. |
-| `plans[].role` | none | A role of `[auth]`. It is not the admin role and not the default role. |
+| `plans[].role` | none | No effect since ADR 0043. The doctor check `billing-drift` warns about it. Remove the key, and guard the route with `Require`. |
 | `plans[].meter` | none | The `event_name` of a Stripe meter for the API key calls. It needs the apikeys module. |
 
 Without a `[billing]` table, the app has one plan, `free`, with no features.
@@ -201,7 +207,7 @@ meter = "api_calls"
 - The metered price (`api_calls_overage`) bills the usage that the module reports to the meter. A user does not buy it alone.
 
 When a user buys `api_monthly`, Checkout has two line items: `api_monthly` with quantity 1, and `api_calls_overage` with no quantity. The subscription then has both items, and Stripe bills the usage at the end of each period.
-The sync reads the plan from the licensed item, so the user has one plan.
+The sync reads the plan from the licensed item, so the tenant has one plan.
 
 If the checkout route gets the metered lookup key of a plan that also has a licensed price, it answers 400. Use the licensed lookup key.
 A plan whose declared prices are all metered, and all active in Stripe, is a pure usage plan. A user buys it through its metered price, and there is no base fee.
@@ -248,7 +254,7 @@ $ stripe listen --forward-to localhost:5173/api/billing/webhook
 Put the key and the printed secret in `.env` as `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, and run `spinup dev`.
 The `jobs` worker must run, because the worker syncs the plan after each event.
 
-This example makes an account and prints its billing state. It needs an empty database in `DATABASE_URL`. These commands do not call Stripe, so they need no Stripe secrets. Without `STRIPE_SECRET_KEY`, the API starts, logs a warning, and the billing routes that need Stripe answer 503:
+This example makes an account and prints the billing state of its personal tenant. It needs an empty database in `DATABASE_URL`. These commands do not call Stripe, so they need no Stripe secrets. Without `STRIPE_SECRET_KEY`, the API starts, logs a warning, and the billing routes that need Stripe answer 503:
 
 <!-- doctest: requires-env DATABASE_URL -->
 ```console
@@ -257,32 +263,33 @@ $ spinup db migrate up
 $ cd api
 $ printf 'docs password 1\n' | go run ./cmd/api user create --email ada@example.com --role staff --password-stdin
 ...
-$ go run ./cmd/api billing status ada@example.com
+$ go run ./cmd/api user list | awk -F '\t' '$1 == "ada@example.com" && $4 == "ada@example.com" { print $3 }' > ada.tenant
+...
+$ go run ./cmd/api billing status --tenant "$(cat ada.tenant)"
 ...
 customer	none
 entitlement	free	status=-	features=basic
 ```
 
-## The plan of a user
+## The plan of a tenant
 
 The effective plan is the highest-ranked plan of a subscription with the status `active`, `trialing`, or `past_due`.
 With no such subscription, the plan is `default_plan`. The statuses `incomplete`, `incomplete_expired`, `unpaid`, `canceled`, and `paused` give no plan.
 A subscription gets the plan of its first price whose lookup key a plan declares.
 
-When the plan of a user changes, the sync does these things in one transaction:
+When the plan of a tenant changes, the sync does these things in one transaction:
 
 - It writes the plan and its features to the table `billing_entitlements`.
-- With the apikeys module, it sets the apikeys plan of the user to `apikeys_plan`, or to the default apikeys plan when the plan has none.
-- With a `role` on the old or the new plan, it changes the role of the user. The new role is the role of the plan, or the default role.
-- With the [audit module](../audit.md), it records the event `billing.plan_changed` with the old and the new plan.
+- With the apikeys module, it sets the apikeys plan of the tenant to `apikeys_plan`, or to the default apikeys plan when the plan has none.
+- With the [audit module](../audit.md), it records the event `billing.plan_changed` with the old and the new plan. The event has the tenant.
 
-The sync changes a role only when the current role is the default role or a role that a billing plan gives. Thus a role that an administrator set stays.
-The admin role never changes. An administrator who subscribes gets the plan and its features, and keeps the admin role.
+The sync never changes a role or a membership.
 
 ## Gate a feature
 
-In Go, wrap a handler with `Require`. A user without the feature gets 402 with the problem type `plan_required` and the missing feature.
-A request without a user gets 401. `Require` reads the plan one time for each request.
+In Go, wrap a handler with `Require`. It reads the plan of the active tenant of the request.
+A request whose tenant does not have the feature gets 402 with the problem type `plan_required` and the missing feature.
+A request without a user or without a tenant gets 401. `Require` reads the plan one time for each request.
 
 ```go
 app.WithRoutes(func(mux *http.ServeMux) {
@@ -315,14 +322,15 @@ A gate in the web app only hides a link. Always gate the API route too.
 
 ## Bill for API calls
 
-A plan with `meter` reports the API key calls of each user to that Stripe meter. The module needs the apikeys module for this.
-The worker runs one usage pass every 15 minutes. One pass does this for each user on a metered plan who has a Stripe customer:
+A plan with `meter` reports the API key calls of each tenant to that Stripe meter. The module needs the apikeys module for this.
+The worker runs one usage pass every 15 minutes. One pass does this for each tenant on a metered plan that has a Stripe customer:
 
-1. It adds up the key calls of the user for each UTC day of the last 30 days.
+1. It adds up the calls of all keys of the tenant for each UTC day of the last 30 days.
 2. It compares each day with the number that it sent before, and skips a day with no increase.
-3. It sends one meter event with the increase. The event identifier is `apikeys:<user id>:<day>:<total>`, so Stripe drops a repeated event.
+3. It sends one meter event with the increase. The event identifier is `apikeys:tenant:<tenant id>:<day>:<total>`, so Stripe drops a repeated event.
 
-A failed send stops the pass for that user. The job then fails, and River tries it again.
+A day that the pass reported before the move to the tenant keeps the old identifier `apikeys:<user id>:<day>:<total>`. So Stripe does not count a retry of that day two times.
+A failed send stops the pass for that tenant. The job then fails, and River tries it again.
 Calls that the API has not written to the database yet go in the next pass. See the flush interval in [API keys](api-keys.md#limits-to-know).
 To run one pass now, use the command:
 
@@ -350,16 +358,18 @@ A reload of that address also runs the sync again.
 | Route | Who calls it | Answer |
 | --- | --- | --- |
 | `GET /api/billing/plans` | Anyone | The plans with their Stripe prices. The API keeps the prices for 5 minutes. |
-| `GET /api/me/billing` | A signed-in user | The plan, the features, the status, the period end, and whether the user has a customer. |
-| `POST /api/me/billing/checkout` | A signed-in user | `{"url": ...}` of a Checkout session for a declared lookup key. |
-| `POST /api/me/billing/portal` | A signed-in user | `{"url": ...}` of a Customer Portal session. |
-| `POST /api/me/billing/sync` | A signed-in user | The same body as `GET /api/me/billing`, after a sync for the Checkout session. |
+| `GET /api/me/billing` | A member of the tenant | The plan, the features, the status, the period end, whether the tenant has a customer, and `can_manage`. |
+| `POST /api/me/billing/checkout` | An admin of the tenant | `{"url": ...}` of a Checkout session for a declared lookup key. |
+| `POST /api/me/billing/portal` | An admin of the tenant | `{"url": ...}` of a Customer Portal session. |
+| `POST /api/me/billing/sync` | An admin of the tenant | The same body as `GET /api/me/billing`, after a sync for the Checkout session. |
 | `POST /api/billing/webhook` | Stripe | 200 for a good signature, 400 for a bad one. |
 
 The routes under `/api/me/billing` need a cookie session. An API key gets 403.
+A session without a tenant gets 401. A member who is not an admin gets 403 from checkout, the portal, and the sync.
+The sync refuses a Checkout session of another tenant.
 Checkout takes a licensed lookup key, and adds the metered prices of the plan. A metered key of a plan with a licensed price gets 400.
-A user with a live subscription gets 409 from checkout, with the line `Try: open the billing portal to change the plan.`
-The portal answers 409 when the user has no Stripe customer.
+A tenant with a live subscription gets 409 from checkout, with the line `Try: open the billing portal to change the plan.`
+The portal answers 409 when the tenant has no Stripe customer.
 These routes are not in the OpenAPI document of the app. The web pages call them through `web/src/lib/billing.ts`.
 
 ## The operator command
@@ -369,30 +379,33 @@ Run the command from the `api/` folder.
 | Action | What it does |
 | --- | --- |
 | `billing check` | Checks the key, the lookup keys, the meters, the metered price of each metered plan, and the webhook secret. |
-| `billing status EMAIL` | Prints the customer, the subscriptions, and the plan of a user. |
-| `billing sync EMAIL` | Reads the subscriptions of the user from Stripe now. |
+| `billing status --tenant ID` | Prints the tenant, the customer, the subscriptions, and the plan of a tenant. |
+| `billing sync --tenant ID` | Reads the subscriptions of the tenant from Stripe now. |
 | `billing report-usage` | Runs one usage pass now, and prints the number of meter events sent. |
+
+Run `user list` to see the tenant IDs. An email in place of `--tenant` fails, and the error names the flag.
 
 ## The audit trail
 
 With the [audit module](../audit.md), changes to the tables `billing_customers`, `billing_subscriptions`, and `billing_entitlements` write events.
 The tables `billing_events` and `billing_usage_reports` have no audit trigger.
 
+Each event gets the tenant from the column `tenant_id` of the row.
 If you add the audit module after the billing module, the billing tables have no triggers.
 The doctor check `billing-wired` warns about this case and prints the statements. Run `spinup db new audit_billing`, and paste the statements into the new file:
 
 ```sql
 -- +goose Up
 CREATE TRIGGER billing_customers_audit AFTER INSERT OR UPDATE OR DELETE ON public.billing_customers
-    FOR EACH ROW EXECUTE FUNCTION audit_row_change('user_id', 'user_id');
+    FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'tenant_id');
 CREATE TRIGGER billing_customers_audit_truncate AFTER TRUNCATE ON public.billing_customers
     FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();
 CREATE TRIGGER billing_subscriptions_audit AFTER INSERT OR UPDATE OR DELETE ON public.billing_subscriptions
-    FOR EACH ROW EXECUTE FUNCTION audit_row_change('user_id', 'id');
+    FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'id');
 CREATE TRIGGER billing_subscriptions_audit_truncate AFTER TRUNCATE ON public.billing_subscriptions
     FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();
 CREATE TRIGGER billing_entitlements_audit AFTER INSERT OR UPDATE OR DELETE ON public.billing_entitlements
-    FOR EACH ROW EXECUTE FUNCTION audit_row_change('user_id', 'user_id');
+    FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'tenant_id');
 CREATE TRIGGER billing_entitlements_audit_truncate AFTER TRUNCATE ON public.billing_entitlements
     FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();
 
@@ -406,11 +419,13 @@ DROP TRIGGER billing_customers_audit ON public.billing_customers;
 ```
 
 Then run `spinup db migrate up`.
+These statements are for an app that has the migration `00017_billing_tenant.sql`. An app from before that migration gets the old arguments from the check.
 
 ## Limits to know
 
-- The billing entity is the user. spinup has no organizations, so a team cannot share one subscription.
-- When you delete a user, the database deletes the billing rows of the user. The Stripe customer stays in Stripe. Delete it in the Dashboard if you must.
+- The billing entity is the tenant. A member cannot buy a plan for the member alone.
+- When you delete a tenant, the database deletes the billing rows of the tenant. The Stripe customer stays in Stripe. Delete it in the Dashboard if you must.
+- A plan grants no role. Guard a paid route with `Require`, not with a role.
 - Checkout is the hosted Stripe page. The module has no embedded Checkout and no Stripe Elements.
 - The module sells subscriptions only. It has no one-time payments.
 - The meter counts API key calls only. The app cannot send its own usage events.
@@ -422,7 +437,7 @@ Then run `spinup db migrate up`.
 
 - [generate billing](../commands/generate-billing.md): the generator
 - [API keys and plans](api-keys.md): the plans that a billing plan can set
-- [Roles](roles.md): the role that a billing plan can give
+- [Roles](roles.md): tenants, memberships, and the admin role that manages billing
 - [Background jobs](jobs.md): the worker that runs the sync
 - [ADR 0032](https://github.com/stopyellingatme/spinup/blob/main/docs/adr/0032-billing.md): the decisions
 

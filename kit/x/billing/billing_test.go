@@ -6,7 +6,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/x/billing/stripe"
 )
 
@@ -66,7 +65,7 @@ func TestNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok := []Option{WithPublicOrigin("https://app.example.com/"), WithRoles(testRoles())}
+	ok := []Option{WithPublicOrigin("https://app.example.com/")}
 	s, err := New(pool, testConfig(), client, ok...)
 	if err != nil {
 		t.Fatal(err)
@@ -77,30 +76,15 @@ func TestNew(t *testing.T) {
 	if _, isMeter := s.reporter.(MeterReporter); !isMeter {
 		t.Fatalf("default reporter = %T", s.reporter)
 	}
-	roles := testRoles()
 	cases := map[string]func() (*Service, error){
 		"nil pool":   func() (*Service, error) { return New(nil, testConfig(), client, ok...) },
 		"bad config": func() (*Service, error) { return New(pool, Config{}, client, ok...) },
-		"no origin":  func() (*Service, error) { return New(pool, testConfig(), client, WithRoles(roles)) },
+		"no origin":  func() (*Service, error) { return New(pool, testConfig(), client) },
 		"origin path": func() (*Service, error) {
-			return New(pool, testConfig(), client, WithRoles(roles), WithPublicOrigin("https://a.test/app"))
+			return New(pool, testConfig(), client, WithPublicOrigin("https://a.test/app"))
 		},
 		"origin scheme": func() (*Service, error) {
-			return New(pool, testConfig(), client, WithRoles(roles), WithPublicOrigin("ftp://a.test"))
-		},
-		"role, no roles": func() (*Service, error) { return New(pool, testConfig(), client, WithPublicOrigin("https://a.test")) },
-		"undeclared role": func() (*Service, error) {
-			return New(pool, testConfig(), client, ok[0], WithRoles(auth.DefaultRoles()))
-		},
-		"admin role": func() (*Service, error) {
-			cfg := testConfig()
-			cfg.Plans[1].Role = "manager"
-			return New(pool, cfg, client, ok...)
-		},
-		"default role": func() (*Service, error) {
-			cfg := testConfig()
-			cfg.Plans[1].Role = "staff"
-			return New(pool, cfg, client, ok...)
+			return New(pool, testConfig(), client, WithPublicOrigin("ftp://a.test"))
 		},
 	}
 	for name, build := range cases {
@@ -108,9 +92,17 @@ func TestNew(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// No plan with a role needs no roles.
 	if _, err := New(pool, Config{DefaultPlan: "free", Plans: []Plan{{Name: "free"}}}, client, WithPublicOrigin("http://localhost:5173")); err != nil {
 		t.Fatal(err)
+	}
+	// A plan role has no effect since ADR 0043 section 12.5. New accepts any
+	// role of the right form, the admin role and an undeclared role too.
+	for _, role := range []string{"manager", "staff", "undeclared"} {
+		cfg := testConfig()
+		cfg.Plans[1].Role = role
+		if _, err := New(pool, cfg, client, ok...); err != nil {
+			t.Errorf("plan role %q: %v", role, err)
+		}
 	}
 	// Webhook secrets split on commas and drop blank parts.
 	s, err = New(pool, testConfig(), client, append(ok, WithWebhookSecrets("a, b,", " ", "c"))...)

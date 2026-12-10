@@ -348,37 +348,6 @@ func TestCreateLimitIsSerial(t *testing.T) {
 	}
 }
 
-// TestSetPlanForUserWrapper checks the wrapper that kit/x/billing calls until M1f.
-func TestSetPlanForUserWrapper(t *testing.T) {
-	pool := keyDB(t, false)
-	cfg := testConfig()
-	cfg.Plans["pro"] = Plan{PerMinute: 100, PerDay: 5000}
-	s := dbStore(t, pool, cfg)
-	id, tenant := keyMember(t, pool, "wrapper@example.com", "manager")
-	tx, err := pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = s.SetPlanForUser(t.Context(), tx, id, "pro"); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if name, _, err := s.PlanOfTenant(t.Context(), tenant); err != nil || name != "pro" {
-		t.Fatalf("plan of the tenant = %s %v", name, err)
-	}
-	if name, _, err := s.PlanOf(t.Context(), id); err != nil || name != "pro" {
-		t.Fatalf("plan of the user = %s %v", name, err)
-	}
-	if err = pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error { return s.SetPlanForTenant(t.Context(), tx, tenant, "free") }); err != nil {
-		t.Fatal(err)
-	}
-	if name, _, err := s.PlanOf(t.Context(), id); err != nil || name != "free" {
-		t.Fatalf("plan after SetPlanForTenant = %s %v", name, err)
-	}
-}
-
 // TestWrappersMakeThePersonalTenant checks a user row with no personal tenant,
 // as a test inserts it. The user wrappers make the tenant and the membership.
 func TestWrappersMakeThePersonalTenant(t *testing.T) {
@@ -401,14 +370,5 @@ func TestWrappersMakeThePersonalTenant(t *testing.T) {
 	tenant := personalTenant(t, pool, id)
 	if _, u, err := s.AuthenticateBearer(ctx, token); err != nil || u != (auth.User{ID: id, Role: "staff", TenantID: tenant}) {
 		t.Fatalf("user = %+v %v", u, err)
-	}
-	if err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return s.SetPlanForUser(ctx, tx, id, "pro") }); err != nil {
-		t.Fatal(err)
-	}
-	if name, _, err := s.PlanOfTenant(ctx, tenant); err != nil || name != "pro" {
-		t.Fatalf("plan = %s %v", name, err)
-	}
-	if err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return s.SetPlanForUser(ctx, tx, 999999, "pro") }); !errors.Is(err, ErrUserNotFound) {
-		t.Fatalf("missing user: %v", err)
 	}
 }
