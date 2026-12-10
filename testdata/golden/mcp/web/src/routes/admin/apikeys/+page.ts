@@ -5,7 +5,7 @@ import { adminRole } from '#lib/apikeys.gen.js';
 import type { PageLoad } from './$types';
 
 // The guard runs before the admin read: only the admin role of spinup.toml opens this page. The Go
-// API checks the role again on every call. A write invalidates ADMIN_APIKEYS_DEP to read the list again.
+// API checks the operator mark on every call. A write invalidates ADMIN_APIKEYS_DEP to read the list again.
 export const load: PageLoad = async ({ fetch, parent, url, depends }) => {
 	depends(ADMIN_APIKEYS_DEP);
 	const { user } = await parent();

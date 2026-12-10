@@ -1,6 +1,7 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
 // The key pages of embed mode call the key endpoints of the Go API from the browser with these
-// helpers (ADR 0030, ADR 0039 section 11.3). The Go API checks the session and the admin role on
+// helpers (ADR 0030, ADR 0039 section 11.3). A key belongs to the active tenant and has its own
+// role (ADR 0043 section 9). The Go API checks the session, the tenant, and the operator mark on
 // every call.
 import { observedFetch } from '#lib/session-watch.js';
 
@@ -13,15 +14,25 @@ export const ADMIN_APIKEYS_DEP = 'app:admin-apikeys';
 /** The scope of a key: read allows GET and HEAD, write allows all methods. */
 export type KeyScope = 'read' | 'write';
 
-/** ApiKey is one key without its secret. Dates are RFC 3339 strings. */
+/**
+ * ApiKey is one key without its secret. Dates are RFC 3339 strings. The role is the role of the key
+ * in its tenant. It never changes. maker_email is the account that made the key.
+ */
 export interface ApiKey {
 	id: number;
 	name: string;
 	scope: KeyScope;
+	role: string;
+	maker_email?: string;
 	display: string;
 	created_at: string;
 	last_used_at: string | null;
 	expires_at: string | null;
+}
+
+/** TenantKey is one key of GET /api/me/keys. mine is true for a key that the caller made. */
+export interface TenantKey extends ApiKey {
+	mine: boolean;
 }
 
 /** Plan is a named plan with its limits. */
@@ -38,33 +49,42 @@ export interface UsageDay {
 	count: number;
 }
 
-/** KeysOverview is the answer of GET /api/me/keys. */
+/**
+ * KeysOverview is the answer of GET /api/me/keys for the active tenant. The plan, today, and
+ * max_keys count for the tenant. A member sees the own keys. A member with the admin role sees each
+ * key of the tenant. assignable_roles are the roles that the caller can give a new key, the highest
+ * first.
+ */
 export interface KeysOverview {
 	plan: Plan;
 	max_keys: number;
 	today: number;
-	keys: ApiKey[];
+	keys: TenantKey[];
 	usage: UsageDay[];
+	assignable_roles: string[];
 }
 
 /** NewKey is the answer of POST /api/me/keys. The token is shown once. */
 export interface NewKey {
-	key: ApiKey;
+	key: TenantKey;
 	token: string;
 }
 
-/** CreateKeyInput is the body of a key create. Leave expires_in_days out for a key that does not expire. */
+/**
+ * CreateKeyInput is the body of a key create. Leave expires_in_days out for a key that does not
+ * expire. Leave role out for a key with the role of the caller.
+ */
 export interface CreateKeyInput {
 	name: string;
 	scope: KeyScope;
 	expires_in_days?: number;
+	role?: string;
 }
 
-/** Account is one user with a key or a plan row. */
+/** Account is one tenant with its plan, its use today, and its keys. */
 export interface Account {
-	user_id: number;
-	email: string;
-	role: string;
+	tenant_id: number;
+	name: string;
 	plan: string;
 	today: number;
 	keys: ApiKey[];
@@ -92,26 +112,32 @@ export type ApiKeyForm = 'create' | 'revoke' | 'plan' | 'adminRevoke';
 /**
  * pendingKey names the pending state of one form and its button. The create form is one for each
  * page. Each revoke belongs to one key, so its key has the key id. Each plan write belongs to one
- * account, so its key has the email address in lower case: two quick writes for one user wait.
+ * tenant, so its key has the tenant id: two quick writes for one tenant wait.
  */
 export function pendingKey(form: ApiKeyForm, id: string | number = ''): string {
 	if (form === 'create') return 'create';
-	if (form === 'plan') return `plan:${String(id).trim().toLowerCase()}`;
+	if (form === 'plan') return `plan:${String(id).trim()}`;
 	return `${form}:${id}`;
+}
+
+/** RawCreateInput holds the values of the create form before createSchema checks them. */
+export interface RawCreateInput {
+	name: string;
+	scope: string;
+	expires_in_days?: number;
+	role?: string;
 }
 
 /**
  * rawCreateInput builds the values that createSchema checks from the text of the create form. An
  * empty expiry leaves the key out, so the key does not expire. Any other text goes through Number:
- * a text that is not a number gives NaN, and the schema rejects it.
+ * a text that is not a number gives NaN, and the schema rejects it. An empty role leaves the role
+ * out, so the key gets the role of the caller.
  */
-export function rawCreateInput(
-	name: string,
-	scope: string,
-	days: string
-): { name: string; scope: string; expires_in_days?: number } {
-	const input: { name: string; scope: string; expires_in_days?: number } = { name: name.trim(), scope };
+export function rawCreateInput(name: string, scope: string, days: string, role = ''): RawCreateInput {
+	const input: RawCreateInput = { name: name.trim(), scope };
 	if (days.trim() !== '') input.expires_in_days = Number(days);
+	if (role.trim() !== '') input.role = role.trim();
 	return input;
 }
 
@@ -184,29 +210,43 @@ function withLists<T extends { keys?: ApiKey[] | null }>(value: T): T & { keys: 
 	return { ...value, keys: value.keys ?? [] };
 }
 
-/** listKeys reads the plan, the keys, and the 30-day usage of the signed-in user. Pass the fetch of the load. */
+/**
+ * listKeys reads the plan, the keys, and the 30-day usage of the active tenant. Pass the fetch of
+ * the load.
+ */
 export async function listKeys(fetch: typeof globalThis.fetch): Promise<ApiKeyResult<KeysOverview>> {
 	const result = await call<KeysOverview>(fetch, 'GET', '/api/me/keys');
 	if (!result.ok) return result;
-	return { ok: true, data: { ...withLists(result.data), usage: result.data.usage ?? [] } };
+	return {
+		ok: true,
+		data: {
+			...withLists(result.data),
+			usage: result.data.usage ?? [],
+			assignable_roles: result.data.assignable_roles ?? []
+		}
+	};
 }
 
 /**
- * createKey makes a key for the signed-in user. The token in the answer is the only time the secret
+ * createKey makes a key in the active tenant. The token in the answer is the only time the secret
  * shows. The body holds only the fields of CreateKeyInput: the API rejects an unknown field.
  */
 export function createKey(fetch: typeof globalThis.fetch, input: CreateKeyInput): Promise<ApiKeyResult<NewKey>> {
 	const body: CreateKeyInput = { name: input.name, scope: input.scope };
 	if (input.expires_in_days !== undefined) body.expires_in_days = input.expires_in_days;
+	if (input.role) body.role = input.role;
 	return call<NewKey>(fetch, 'POST', '/api/me/keys', body);
 }
 
-/** revokeKey revokes a key of the signed-in user. A key of another user is a 404. */
+/**
+ * revokeKey revokes a key of the active tenant. The maker revokes an own key. A member with the
+ * admin role revokes each key of the tenant. Any other key is a 404.
+ */
 export function revokeKey(fetch: typeof globalThis.fetch, id: number): Promise<ApiKeyResult<void>> {
 	return call<void>(fetch, 'DELETE', `/api/me/keys/${id}`);
 }
 
-/** listAccounts reads the plans and the accounts for the admin page. */
+/** listAccounts reads the plans and the account of each tenant for the admin page. */
 export async function listAccounts(fetch: typeof globalThis.fetch): Promise<ApiKeyResult<AccountsAdmin>> {
 	const result = await call<AccountsAdmin>(fetch, 'GET', '/api/admin/apikeys');
 	if (!result.ok) return result;
@@ -220,14 +260,14 @@ export async function listAccounts(fetch: typeof globalThis.fetch): Promise<ApiK
 	};
 }
 
-/** setPlan sets the plan of the account with this email address. */
-export async function setPlan(fetch: typeof globalThis.fetch, email: string, plan: string): Promise<ApiKeyResult<Account>> {
-	const result = await call<Account>(fetch, 'PUT', `/api/admin/apikeys/users/${encodeURIComponent(email)}/plan`, { plan });
+/** setPlan sets the plan of the tenant with this id. */
+export async function setPlan(fetch: typeof globalThis.fetch, tenantId: number, plan: string): Promise<ApiKeyResult<Account>> {
+	const result = await call<Account>(fetch, 'PUT', `/api/admin/apikeys/tenants/${tenantId}/plan`, { plan });
 	if (!result.ok) return result;
 	return { ok: true, data: withLists(result.data) };
 }
 
-/** adminRevokeKey revokes a key of any user. */
+/** adminRevokeKey revokes a key of any tenant. */
 export function adminRevokeKey(fetch: typeof globalThis.fetch, id: number): Promise<ApiKeyResult<void>> {
 	return call<void>(fetch, 'DELETE', `/api/admin/apikeys/keys/${id}`);
 }
