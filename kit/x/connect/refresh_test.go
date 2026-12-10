@@ -3,7 +3,6 @@ package connect_test
 import (
 	"errors"
 	"net/http"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -123,7 +122,7 @@ func TestRefreshInvalidGrant(t *testing.T) {
 	f.fake.EndGrant("fake-account-1")
 	f.clock.Add(time.Hour)
 	_, err := f.svc.Token(t.Context(), f.tt.TenantA, id)
-	if !errors.Is(err, connect.ErrNeedsReconnect) || !strings.Contains(err.Error(), "\nTry: ") {
+	if !errors.Is(err, connect.ErrNeedsReconnect) || !hasTry(err) {
 		t.Fatalf("Token = %v", err)
 	}
 	r := f.row(id)
@@ -191,7 +190,7 @@ func TestRefreshFailure(t *testing.T) {
 	}
 	// After the end of the token, and before retry_at.
 	f.clock.Add(20 * time.Second)
-	if _, err := f.svc.Token(t.Context(), f.tt.TenantA, id); !errors.Is(err, connect.ErrRefreshFailed) || !strings.Contains(err.Error(), "\nTry: ") || f.fake.Calls("/token") != 2 {
+	if _, err := f.svc.Token(t.Context(), f.tt.TenantA, id); !errors.Is(err, connect.ErrRefreshFailed) || !hasTry(err) || f.fake.Calls("/token") != 2 {
 		t.Errorf("Token after the end before retry_at: %v, calls %d", err, f.fake.Calls("/token"))
 	}
 	// After retry_at the next call goes out. It fails again.

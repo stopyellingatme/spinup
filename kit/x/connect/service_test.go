@@ -54,7 +54,7 @@ func TestNewChecks(t *testing.T) {
 		{"a negative early refresh", nil, []connect.Option{connect.WithEarlyRefresh(-1)}, "negative"},
 	} {
 		_, err := connect.New(lazyPool(t), keys, c.providers, c.opts...)
-		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "\nTry: ") {
+		if err == nil || !strings.Contains(err.Error(), c.want) || !hasTry(err) {
 			t.Errorf("%s: New = %v", c.name, err)
 		}
 	}
@@ -68,7 +68,7 @@ func TestNewChecks(t *testing.T) {
 			t.Errorf("case %d: New = %v", i, err)
 		}
 	}
-	if _, err := connect.New(nil, keys, nil); err == nil || !strings.Contains(err.Error(), "\nTry: ") {
+	if _, err := connect.New(nil, keys, nil); err == nil || !hasTry(err) {
 		t.Errorf("New with no pool = %v", err)
 	}
 }
@@ -105,7 +105,7 @@ func TestNilKeyring(t *testing.T) {
 			t.Errorf("%s %s: %s", c.method, c.path, w.Body)
 		}
 	}
-	if _, err := f.svc.Token(ctx, f.tt.TenantA, id); !errors.Is(err, connect.ErrNotConfigured) || !strings.Contains(err.Error(), "\nTry: ") {
+	if _, err := f.svc.Token(ctx, f.tt.TenantA, id); !errors.Is(err, connect.ErrNotConfigured) || !hasTry(err) {
 		t.Errorf("Token = %v", err)
 	}
 	if _, err := f.svc.Header(ctx, f.tt.TenantA, id); !errors.Is(err, connect.ErrNotConfigured) {
