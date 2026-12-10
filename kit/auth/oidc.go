@@ -118,8 +118,8 @@ func (a *Auth) oidcRoutes(mux *http.ServeMux) {
 		h.providers = append(h.providers, loadOIDCProvider(name))
 	}
 	mux.Handle("GET /api/auth/oidc/providers", a.endpoint(h.list))
-	mux.Handle("GET /api/auth/oidc/{provider}/start", a.endpoint(h.start))
-	mux.Handle(patternOIDCCallback, a.endpoint(h.callback))
+	mux.Handle("GET /api/auth/oidc/{provider}/start", RefuseInEntry(a.endpoint(h.start)))
+	mux.Handle(patternOIDCCallback, RefuseInEntry(a.endpoint(h.callback)))
 }
 
 func loadOIDCProvider(name string) *oidcProvider {

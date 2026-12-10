@@ -56,8 +56,8 @@ type userResponse struct {
 func (a *Auth) Routes(mux *http.ServeMux) {
 	a.entryRoutes(mux)
 	a.oidcRoutes(mux)
-	mux.Handle("POST "+pathRegister, a.endpoint(a.register))
-	mux.Handle("POST "+pathLogin, a.endpoint(a.login))
+	mux.Handle("POST "+pathRegister, RefuseInEntry(a.endpoint(a.register)))
+	mux.Handle("POST "+pathLogin, RefuseInEntry(a.endpoint(a.login)))
 	mux.Handle("POST /api/auth/logout", a.endpoint(a.logout))
 	mux.Handle("GET /api/session", a.endpoint(a.session))
 	mux.Handle("POST /api/session/tenant", a.endpoint(a.switchTenant))

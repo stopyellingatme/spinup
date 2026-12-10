@@ -70,13 +70,21 @@ func (a *Auth) enterTenant(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	e := Entry{TenantID: tenantID, OperatorID: user.ID}
+	version, _ := a.sessions.Get(ctx, sessionVersionKey).(int64)
+	if version == 0 {
+		version = 1
+	}
+	renewal := &entryRenewal{user: user}
+	renewCtx := context.WithValue(ctx, entryRenewalKey{}, renewal)
+	renewing := false
 	err = a.inTx(ctx, func(tx pgx.Tx) error {
 		// The user lock serializes an entry with SetOperator.
 		var marked bool
-		if err := tx.QueryRow(ctx, `SELECT operator FROM users WHERE id=$1 FOR UPDATE`, user.ID).Scan(&marked); err != nil {
+		var liveVersion int64
+		if err := tx.QueryRow(ctx, `SELECT operator,auth_version FROM users WHERE id=$1 FOR UPDATE`, user.ID).Scan(&marked, &liveVersion); err != nil {
 			return err
 		}
-		if !marked {
+		if !marked || liveVersion != version {
 			return ErrSessionChanged
 		}
 		var tenant int64
@@ -91,8 +99,39 @@ func (a *Auth) enterTenant(w http.ResponseWriter, r *http.Request) {
 		if err := tx.QueryRow(ctx, `INSERT INTO operator_entries(tenant_id,operator_id,home_tenant_id,reason,started_at,expires_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, tenantID, user.ID, user.TenantID, reason, started, e.ExpiresAt).Scan(&e.ID); err != nil {
 			return err
 		}
-		return a.rowEvent(ctx, tx, Event{Name: "admin.tenant.entered", User: user, TenantID: tenantID, EntryID: e.ID, Reason: reason, Until: e.ExpiresAt})
+		if err := a.rowEvent(ctx, tx, Event{Name: "admin.tenant.entered", User: user, TenantID: tenantID, EntryID: e.ID, Reason: reason, Until: e.ExpiresAt}); err != nil {
+			return err
+		}
+		renewal.tx = tx
+		renewing = true
+		entered := user
+		entered.TenantID, entered.Role, entered.Operator = tenantID, a.roles.Admin, false
+		if err := a.putSession(renewCtx, entered, version); err != nil {
+			return err
+		}
+		a.sessions.Put(renewCtx, sessionEntryKey, e.ID)
+		if _, _, err := a.sessions.Commit(renewCtx); err != nil {
+			return err
+		}
+		// Use the wall clock because a transaction can wait past the source expiry.
+		var live bool
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()<$1`, renewal.sourceExpiry).Scan(&live); err != nil {
+			return err
+		}
+		if !live {
+			return ErrSessionChanged
+		}
+		return nil
 	})
+	if err != nil && renewing {
+		renewal.aborted = true
+		// Clear the in-memory renewal so the response cannot save a rolled-back session.
+		_ = a.sessions.Destroy(renewCtx)
+	}
+	if errors.Is(err, ErrSessionChanged) {
+		entryProblem(w, r, 409, "The tenant entry failed because the source session changed or expired.\nTry: sign in again, then enter the tenant.")
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		entryProblem(w, r, 404, "The tenant entry failed because the tenant was not found. Try: select an available tenant.")
 		return
@@ -101,16 +140,7 @@ func (a *Auth) enterTenant(w http.ResponseWriter, r *http.Request) {
 		a.entryUnavailable(w, r, err)
 		return
 	}
-	version, _ := a.sessions.Get(ctx, sessionVersionKey).(int64)
-	if version == 0 {
-		version = 1
-	}
 	user.TenantID, user.Role, user.Operator = tenantID, a.roles.Admin, false
-	if err := a.putSession(ctx, user, version); err != nil {
-		a.entryUnavailable(w, r, err)
-		return
-	}
-	a.sessions.Put(ctx, sessionEntryKey, e.ID)
 	r = r.WithContext(ContextWithEntry(ctx, e))
 	a.writeSession(w, r, 200, user)
 }
