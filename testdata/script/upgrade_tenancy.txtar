@@ -57,6 +57,7 @@ exec spinup upgrade --yes --no-verify --offline --to $TENANCY_SINCE
 stdout 'Migration 0009_tenancy: api/db/migrations/00019_tenancy\.sql: add the tenant column and the tenant key to notes, projects'
 stdout 'Migration 0009_tenancy: api/internal/handlers/notes_tenant_test\.go: add the tenant isolation test of notes'
 stdout 'Migration 0009_tenancy: api/internal/handlers/announcements\.go: replace the file with the shared form of announcements'
+stdout 'Migration 0009_tenancy: api/openapi/schemas/audit_event\.yaml: add tenant_id to the audit event schema'
 ! stdout 'Manual step'
 stdout 'git merge spinup/upgrade-'
 exec git log --format=%s spinup/upgrade-$TENANCY_SINCE
@@ -68,6 +69,7 @@ grep 'ALTER TABLE notes ADD COLUMN tenant_id bigint REFERENCES tenants\(id\) ON 
 grep 'ALTER TABLE notes ADD CONSTRAINT notes_project_id_fkey FOREIGN KEY \(project_id, tenant_id\) REFERENCES projects \(id, tenant_id\);' $TENANCY
 ! grep 'imports|announcements' $TENANCY
 grep 'tenant_id = ' api/db/queries/notes.sql
+grep '    tenant_id:\n      type: integer\n      format: int64' api/openapi/schemas/audit_event.yaml
 exists api/internal/handlers/notes_tenant_test.go api/internal/handlers/projects_tenant_test.go api/internal/handlers/tenant_schema_test.go
 exec sh -c 'cd api && go build ./... && go vet ./...'
 exec sh -c 'spinup doctor --json > doctor.json || test "$?" -eq 1'

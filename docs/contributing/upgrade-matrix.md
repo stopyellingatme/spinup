@@ -274,15 +274,16 @@ The codemod reads these inputs:
 - The resource list `spinup.resources.toml`, through `internal/tenancy`. It never writes the list.
 - The app migrations and the kit migrations of the new template version, for the tables and the migration number.
 - The lock hashes, which tell it if the owner changed a generated file.
-- The resource files, through `resource.ExistingFiles` and `resource.TenantTestFile`.
+- The resource files, through `resource.ExistingFiles`, `resource.TenantTestFile`, and `resource.TenantSchemaTestFile`.
 
 The codemod writes these files:
 
 - One app migration `api/db/migrations/<n>_tenancy.sql`. `<n>` is one more than the highest app or kit number, and at least 00019.
 - The files of each generated table that the owner did not change, with the bytes of `resource.ExistingFiles`.
 - The isolation test `<table>_tenant_test.go` of each generated tenant table, and `tenant_schema_test.go`.
+- The audit event schema `api/openapi/schemas/audit_event.yaml` with `tenant_id`, when the file has the old bytes or the hash of the lock. If the owner changed the file, the file stays, and the plan has a `Manual step:` line for it.
 
-The upgrade writes the OpenAPI output and the sqlc output again after the lock commit.
+The upgrade writes the OpenAPI output and the sqlc output again before `go fix` and before the lock commit.
 
 | Table | What the codemod does |
 | --- | --- |

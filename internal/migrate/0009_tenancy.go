@@ -2,7 +2,6 @@ package migrate
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,12 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/spf13/pflag"
-
 	"github.com/stopyellingatme/spinup/internal/doctor/tenantschema"
-	"github.com/stopyellingatme/spinup/internal/gen"
 	"github.com/stopyellingatme/spinup/internal/gen/fields"
-	genregistry "github.com/stopyellingatme/spinup/internal/gen/registry"
 	"github.com/stopyellingatme/spinup/internal/gen/resource"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/tenancy"
@@ -110,16 +105,27 @@ func planTenancyMove(c *Ctx) (*tenancyWork, error) {
 	if c.Lock == nil || !slices.Contains(c.Lock.Packs, "auth") {
 		return w, nil
 	}
+	if err := w.planTables(c); err != nil {
+		return nil, err
+	}
+	if err := w.planAuditSchema(c); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// planTables plans the migration of the app tables and the files of the generated tables.
+func (w *tenancyWork) planTables(c *Ctx) error {
 	schema, err := tenantschema.Read(c.Root)
 	if err != nil {
-		return nil, tenancyError(err)
+		return tenancyError(err)
 	}
 	proposed, err := tenancy.Propose(c.Root, c.Lock)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(proposed.Tables) == 0 && len(schema.Tables) == 0 {
-		return w, nil
+		return nil
 	}
 	moved := true
 	for _, table := range schema.Tables {
@@ -130,21 +136,21 @@ func planTenancyMove(c *Ctx) (*tenancyWork, error) {
 		moved = moved && table != nil && tenancyKey(table)
 	}
 	if moved {
-		return w, nil
+		return nil
 	}
 	list, found, err := tenancy.Read(c.Root)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !found {
-		return nil, errors.New(errTenancyNoList)
+		return errors.New(errTenancyNoList)
 	}
 	if !list.Confirmed {
-		return nil, errors.New(errTenancyNotConfirmed)
+		return errors.New(errTenancyNotConfirmed)
 	}
 	for _, entry := range proposed.Tables {
 		if _, ok := list.Find(entry.Name); !ok {
-			return nil, fmt.Errorf(errTenancyNoEntry, entry.Name)
+			return fmt.Errorf(errTenancyNoEntry, entry.Name)
 		}
 	}
 	names := make([]string, 0, len(schema.Tables))
@@ -154,7 +160,7 @@ func planTenancyMove(c *Ctx) (*tenancyWork, error) {
 	slices.Sort(names)
 	for _, name := range names {
 		if _, ok := list.Find(name); !ok {
-			return nil, fmt.Errorf(errTenancyNoEntry, name)
+			return fmt.Errorf(errTenancyNoEntry, name)
 		}
 	}
 
@@ -166,21 +172,21 @@ func planTenancyMove(c *Ctx) (*tenancyWork, error) {
 			continue
 		}
 		if _, ok := table.Columns["tenant_id"]; ok {
-			return nil, fmt.Errorf("cannot move the table %s to tenants: it has a column tenant_id but no unique key (tenant_id, id)\nTry: add the key by hand, or set its scope to manual in %s and commit the file", entry.Name, tenancy.ListPath)
+			return fmt.Errorf("cannot move the table %s to tenants: it has a column tenant_id but no unique key (tenant_id, id)\nTry: add the key by hand, or set its scope to manual in %s and commit the file", entry.Name, tenancy.ListPath)
 		}
 		if _, ok := table.Columns["user_id"]; !ok {
-			return nil, fmt.Errorf(errTenancyNoUser, entry.Name)
+			return fmt.Errorf(errTenancyNoUser, entry.Name)
 		}
 		movedNames[entry.Name] = true
 		w.moved = append(w.moved, tenancyTable{name: entry.Name})
 	}
 	if err := w.planReferences(schema, list, movedNames); err != nil {
-		return nil, err
+		return err
 	}
 	if len(w.moved) > 0 {
 		number, err := tenancyMigrationNumber(c)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		w.migration = fmt.Sprintf("api/db/migrations/%05d_tenancy.sql", number)
 		w.changes = append(w.changes, Change{Path: w.migration, Desc: "add the tenant column and the tenant key to " + strings.Join(tenancyNames(w.moved), ", ")})
@@ -194,17 +200,17 @@ func planTenancyMove(c *Ctx) (*tenancyWork, error) {
 		switch {
 		case entry.Scope == tenancy.ScopeTenant && movedNames[entry.Name]:
 			if err := w.planTenantFiles(c, entry.Name); err != nil {
-				return nil, err
+				return err
 			}
 		case entry.Scope == tenancy.ScopeShared:
 			if err := w.planSharedFiles(c, entry.Name); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
 	if len(w.files) > 0 || len(w.moved) > 0 {
 		if err := w.planSchemaTest(c); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for _, entry := range list.Tables {
@@ -212,8 +218,104 @@ func planTenancyMove(c *Ctx) (*tenancyWork, error) {
 			w.changes = append(w.changes, Change{Path: tenancy.ListPath, Desc: fmt.Sprintf("%sthe table %s has the scope manual: the upgrade leaves it as it is. Move it to tenants by hand (%s)", tenancyManual, entry.Name, tenancyGuide)})
 		}
 	}
-	return w, nil
+	return nil
 }
+
+// planAuditSchema plans api/openapi/schemas/audit_event.yaml: the form with tenant_id that
+// spinup g resource writes (ADR 0043 section 15). It replaces a file in the pristine old
+// form, by the lock hash or by the bytes of the old generator. It names a file that the owner
+// changed as a manual step and leaves it.
+func (w *tenancyWork) planAuditSchema(c *Ctx) error {
+	current, err := tenancyRead(c.Root, tenancyAuditSchemaPath)
+	if err != nil || current == nil {
+		return err
+	}
+	data := tenancyAuditSchema()
+	if bytes.Equal(current, data) {
+		return nil
+	}
+	pristine := bytes.Equal(current, []byte(tenancyAuditSchemaOld))
+	if !pristine {
+		if pristine, err = tenancyPristine(c, tenancyAuditSchemaPath); err != nil {
+			return err
+		}
+	}
+	if !pristine {
+		w.changes = append(w.changes, Change{Path: tenancyAuditSchemaPath, Desc: tenancyManual + tenancyAuditSchemaPath + " differs from the file that spinup wrote. Add the property tenant_id (type integer, format int64) to AuditEvent by hand"})
+		return nil
+	}
+	w.files = append(w.files, tenancyFile{path: tenancyAuditSchemaPath, data: data})
+	w.changes = append(w.changes, Change{Path: tenancyAuditSchemaPath, Desc: "add tenant_id to the audit event schema"})
+	return nil
+}
+
+// tenancyAuditSchemaPath is the schema of the audit events that spinup g resource writes for
+// a resource with history.
+const tenancyAuditSchemaPath = "api/openapi/schemas/audit_event.yaml"
+
+// tenancyAuditOwner is the property owner_id of tenancyAuditSchemaOld. The new form adds
+// tenant_id after it.
+const tenancyAuditOwner = "    owner_id:\n      type: integer\n      format: int64\n"
+
+// tenancyAuditSchema returns the form of the audit event schema with tenant_id.
+func tenancyAuditSchema() []byte {
+	tenant := "    tenant_id:\n      type: integer\n      format: int64\n"
+	return []byte(strings.Replace(tenancyAuditSchemaOld, tenancyAuditOwner, tenancyAuditOwner+tenant, 1))
+}
+
+// tenancyAuditSchemaOld is the audit event schema that spinup g resource wrote before the
+// tenancy move (commit c1632d14).
+const tenancyAuditSchemaOld = `AuditEvent:
+  type: object
+  required: [id, occurred_at, action, table_name, record_id, changes, actor]
+  properties:
+    id:
+      type: integer
+      format: int64
+    occurred_at:
+      type: string
+      format: date-time
+    action:
+      type: string
+    table_name:
+      type: string
+    record_id:
+      type: string
+    owner_id:
+      type: integer
+      format: int64
+    changes:
+      description: Field changes. A row change maps each field to an object with old, new, or redacted. A custom event (audit.Record) may hold any JSON value.
+      type: object
+      additionalProperties: true
+    actor:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+        id:
+          type: integer
+          format: int64
+        email:
+          type: string
+        role:
+          type: string
+        source:
+          type: string
+        reason:
+          type: string
+        request_id:
+          type: string
+AuditEventList:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: "#/components/schemas/AuditEvent"
+`
 
 // planReferences finds the composite references (<column>, user_id) of the moved tables and
 // the keys (user_id, id) that the migration drops.
@@ -350,7 +452,7 @@ func (w *tenancyWork) planSharedFiles(c *Ctx, table string) error {
 
 // planSchemaTest plans api/internal/handlers/tenant_schema_test.go.
 func (w *tenancyWork) planSchemaTest(c *Ctx) error {
-	data, err := tenancySchemaTest(c)
+	_, data, err := resource.TenantSchemaTestFile(c.Root)
 	if err != nil {
 		return err
 	}
@@ -605,37 +707,6 @@ func tenancyMigrationNumber(c *Ctx) (int, error) {
 		}
 	}
 	return highest + 1, nil
-}
-
-// tenancyProbe is the name of the resource that tenancySchemaTest plans and discards.
-const tenancyProbe = "spinup_tenancy_probe"
-
-// tenancySchemaTest returns the bytes of api/internal/handlers/tenant_schema_test.go that
-// spinup g resource writes for the resource list of the app (ADR 0043 section 5.9). The
-// resource package exports no function for this file, so the codemod plans a resource that
-// the app does not have and keeps only the schema test of the plan. The bytes of that file
-// depend only on the module and on the shared tables of the list. The plan writes nothing.
-func tenancySchemaTest(c *Ctx) ([]byte, error) {
-	g, ok := genregistry.Lookup("resource")
-	if !ok {
-		return nil, fmt.Errorf("render %s: the resource generator is not registered\nTry: report this spinup bug", tenancySchemaTestPath)
-	}
-	flags := pflag.NewFlagSet("resource", pflag.ContinueOnError)
-	if g.Flags != nil {
-		g.Flags(flags)
-	}
-	if err := flags.Parse([]string{"--api-only", "--no-audit"}); err != nil {
-		return nil, fmt.Errorf("render %s: %w\nTry: report this spinup bug", tenancySchemaTestPath, err)
-	}
-	out, err := g.Run(context.Background(), gen.Input{Root: c.Root, Lock: c.Lock, Args: []string{tenancyProbe, "title:string"}, Flags: flags})
-	if err != nil {
-		return nil, fmt.Errorf("render %s: %w", tenancySchemaTestPath, err)
-	}
-	file, ok := out.Plan.Get(tenancySchemaTestPath)
-	if !ok || bytes.Contains(file.Data, []byte(tenancyProbe)) {
-		return nil, fmt.Errorf("render %s: the resource generator planned no schema test\nTry: report this spinup bug", tenancySchemaTestPath)
-	}
-	return file.Data, nil
 }
 
 func tenancyExists(root, p string) (bool, error) {

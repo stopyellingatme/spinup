@@ -565,3 +565,64 @@ func TestTenancyPlanApply(t *testing.T) {
 		})
 	}
 }
+
+// tenancyAuditSchema is the path of the audit event schema.
+const tenancyAuditSchema = "api/openapi/schemas/audit_event.yaml"
+
+// TestTenancyAuditSchema checks api/openapi/schemas/audit_event.yaml. The codemod writes the
+// form with tenant_id over the file in the pristine old form: by the lock hash, or by the bytes
+// of the old generator when the lock has no hash. It leaves a file that the owner changed and
+// names it as a manual step. A file in the new form stays.
+func TestTenancyAuditSchema(t *testing.T) {
+	t.Parallel()
+	old := readTenancyFile(t, tenancyCorpus+"/"+tenancyAuditSchema)
+	current := readTenancyFile(t, tenancyAfter+"/"+tenancyAuditSchema)
+	edited := strings.Replace(old, "    action:\n", "    # The owner changed this file.\n    action:\n", 1)
+	noHash := tenancyLock(t)
+	delete(noHash.Files, tenancyAuditSchema)
+	for _, tc := range []struct {
+		name, before, after string
+		lock                *manifest.Lock
+		manual              bool
+	}{
+		{"pristine by the lock hash", old, current, tenancyLock(t), false},
+		{"pristine by the old bytes", old, current, noHash, false},
+		{"new form", current, current, tenancyLock(t), false},
+		{"edited by the owner", edited, edited, tenancyLock(t), true},
+		{"edited, no lock entry", edited, edited, noHash, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{tenancy.ListPath: tenancyList(true), tenancyAuditSchema: tc.before}
+			before, after := tenancyCase(t, files, "confirmed", map[string]string{tenancyAuditSchema: tc.after})
+			migratetest.Run(t, tenancyMigration(t), before, after, migratetest.WithLock(tc.lock))
+			changes, err := tenancyPlan(t, before, tc.lock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(changes, func(c migrate.Change) bool { return c.Path == tenancyAuditSchema })
+			switch {
+			case tc.before == tc.after && !tc.manual:
+				if i >= 0 {
+					t.Fatalf("Plan names %s: %v, want no change", tenancyAuditSchema, changes[i])
+				}
+			case i < 0:
+				t.Fatalf("Plan = %v, want a change for %s", changes, tenancyAuditSchema)
+			case tc.manual != strings.HasPrefix(changes[i].Desc, "Manual step: "):
+				t.Fatalf("the change of %s is %q, want manual %v", tenancyAuditSchema, changes[i].Desc, tc.manual)
+			}
+		})
+	}
+	// A moved app with the old schema file gets the new form too.
+	moved := t.TempDir()
+	tenancyApp(t, moved, map[string]string{tenancy.ListPath: tenancyList(true)})
+	copyTenancyDir(t, tenancyAfter, moved, nil)
+	writeTenancyFiles(t, moved, map[string]string{
+		"api/db/migrations/00019_tenancy.sql": readTenancyFile(t, tenancySQL+"/confirmed.sql"),
+		tenancyAuditSchema:                    old,
+	})
+	want := t.TempDir()
+	copyTenancyDir(t, moved, want, nil)
+	writeTenancyFiles(t, want, map[string]string{tenancyAuditSchema: current})
+	migratetest.Run(t, tenancyMigration(t), moved, want, migratetest.WithLock(tenancyLock(t)))
+}

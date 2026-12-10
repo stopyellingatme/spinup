@@ -434,6 +434,26 @@ func withKitMigrations(source []byte, module string) []byte {
 	return []byte(strings.Replace(string(source), appImport, kitImport+appImport, 1))
 }
 
+// TenantSchemaTestFile renders api/internal/handlers/tenant_schema_test.go from
+// the files of the app under root (ADR 0043 section 5.9). It reads the module
+// from api/go.mod and the shared tables from the resource list. It writes
+// nothing. It returns the path and the bytes that spinup g resource writes.
+func TenantSchemaTestFile(root string) (path string, data []byte, err error) {
+	list, _, err := tenancy.Read(root)
+	if err != nil {
+		return "", nil, err
+	}
+	module, err := apiModule(root)
+	if err != nil {
+		return "", nil, err
+	}
+	data, err = tenantSchemaTest(module, list)
+	if err != nil {
+		return "", nil, err
+	}
+	return tenantSchemaTestPath, data, nil
+}
+
 // tenantSchemaTest renders api/internal/handlers/tenant_schema_test.go: the
 // schema assertion of the kit with the kit tables skipped and the shared
 // tables of the resource list (ADR 0043 sections 5.9 and 8.6).
