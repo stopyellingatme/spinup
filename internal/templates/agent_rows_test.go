@@ -17,7 +17,7 @@ import (
 )
 
 var agentRowPacks = []string{
-	"base", "api", "ci", "deploy", "backups", "jobs", "mail", "monitoring", "secrets", "tofu", "web", "auth", "apikeys", "audit", "billing", "flags", "live", "mcp", "teams", "webhooks", "connect", "sms",
+	"base", "api", "ci", "deploy", "backups", "jobs", "mail", "monitoring", "secrets", "tofu", "web", "auth", "apikeys", "audit", "billing", "flags", "live", "mcp", "teams", "webhooks", "connect", "sms", "llm",
 }
 
 var agentRowRead = regexp.MustCompile(`^\[[^\]]+\]\(https://raw\.githubusercontent\.com/stopyellingatme/spinup/main/docs/([a-z0-9/_.-]+\.(?:md|txt))\)$`)
@@ -134,6 +134,7 @@ func assertAgentRowOrder(t *testing.T, rows string) {
 		"Add or change a feature flag.",
 		"Add a background job",
 		"Add live updates to a resource that exists",
+		"Get one text from a language model.",
 		"Add an email template and its sender",
 		"Add a typed MCP tool",
 		"Add a Grafana dashboard",
@@ -166,7 +167,7 @@ func agentRowAnswers() map[string]any {
 	return map[string]any{
 		"app_name": "todo",
 		"module":   "example.com/todo",
-		"modules":  "apikeys,audit,auth,backups,billing,ci,connect,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,sms,teams,tofu,webhooks",
+		"modules":  "apikeys,audit,auth,backups,billing,ci,connect,deploy,flags,jobs,live,llm,mail,mcp,monitoring,secrets,sms,teams,tofu,webhooks",
 	}
 }
 

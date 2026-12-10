@@ -71,6 +71,7 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | Call an outside HTTP service | [Outbound HTTP clients](http-clients.md) |
 | Receive signed events from a vendor | [Signed webhooks](webhooks.md) |
 | Send a text to a person with consent | [Texts](texts.md) |
+| Get a short text from a language model for a tenant, with a daily token limit | [Language models](llm.md) |
 | Connect an outside account of a team with OAuth | [Connected accounts](connected-accounts.md) |
 | Keep a secret in a database column | [Encryption at rest](encryption.md) |
 | Answer phone calls with a voice agent | [Voice agents](voice.md) |

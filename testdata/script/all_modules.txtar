@@ -5,7 +5,7 @@
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 
 # Every module accepted by spinup new. Dependencies are present in this list.
-exec spinup new allmodules --modules apikeys,audit,auth,backups,billing,ci,connect,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,sms,teams,tofu,webhooks --module example.com/allmodules --no-git --non-interactive
+exec spinup new allmodules --modules apikeys,audit,auth,backups,billing,ci,connect,deploy,flags,jobs,live,llm,mail,mcp,monitoring,secrets,sms,teams,tofu,webhooks --module example.com/allmodules --no-git --non-interactive
 cd allmodules
 cd api
 exec go build ./...
@@ -59,6 +59,9 @@ exec git merge spinup/module-sms
 exec git worktree remove .spinup/upgrade/0.0.0-dev
 exec spinup module add live --yes --non-interactive
 exec git merge spinup/module-live
+exec git worktree remove .spinup/upgrade/0.0.0-dev
+exec spinup module add llm --yes --non-interactive
+exec git merge spinup/module-llm
 exec git worktree remove .spinup/upgrade/0.0.0-dev
 exec spinup module add mail --yes --non-interactive
 exec git merge spinup/module-mail

@@ -383,3 +383,22 @@ func TestModuleSMSNextSteps(t *testing.T) {
 		t.Fatalf("output does not name the module path of the app: %s", out)
 	}
 }
+
+// TestModuleLLMNextSteps prints the next steps of the llm module (ADR 0053 section 10.4).
+func TestModuleLLMNextSteps(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["llm/pack.toml"] = &fstest.MapFile{Data: []byte("name='llm'\nrequires=['api']\n[[files]]\npath='api/internal/llm/llm.go'\nsource='llm.go'\nclass='scaffold'\n")}
+	fsys["llm/llm.go"] = &fstest.MapFile{Data: []byte("package llm\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"llm"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	if !strings.Contains(out, strings.ReplaceAll(modules.LLMNextSteps(), "<module>", "example.com/demo")) {
+		t.Fatalf("output=%s", out)
+	}
+	if !strings.Contains(out, `appllm "example.com/demo/api/internal/llm"`) || strings.Contains(out, "<module>") {
+		t.Fatalf("output does not name the module path of the app: %s", out)
+	}
+}
