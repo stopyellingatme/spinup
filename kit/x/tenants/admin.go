@@ -19,6 +19,9 @@ import (
 // AdminRoutes registers GET /api/admin/tenants with a.RequireOperator.
 func (s *Service) AdminRoutes(mux *http.ServeMux, a *auth.Auth) {
 	mux.Handle("GET /api/admin/tenants", a.RequireOperator(http.HandlerFunc(s.list)))
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		mux.Handle(method+" /api/admin/tenants/{id}/delete", sessionOnly(auth.RefuseInEntry(a.RequireOperator(http.HandlerFunc(s.deleteRoute)))))
+	}
 }
 
 type tenant struct {
