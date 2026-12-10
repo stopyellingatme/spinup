@@ -38,6 +38,9 @@ func (s *Service) Work(w *jobs.Worker) {
 	}
 	s.working = true
 	s.mu.Unlock()
+	if err := s.pruneExportTemps(context.Background()); err != nil {
+		s.logger.Error("tenant export cleanup failed because temporary artifacts could not be removed\nTry: check the temporary directory permissions", "error", err)
+	}
 	jobs.Register(w, func(ctx context.Context, _ jobs.Job[dueArgs]) error { return s.ScanDue(ctx) })
 	jobs.RegisterTenant(w, func(ctx context.Context, id int64, j jobs.Job[RemoveArgs]) error { return s.remove(ctx, id, j.ID) }, jobs.AnyTenantState())
 	jobs.RegisterTenant(w, func(ctx context.Context, id int64, j jobs.Job[ExportArgs]) error {

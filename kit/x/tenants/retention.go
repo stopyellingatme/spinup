@@ -14,10 +14,11 @@ import (
 
 var auditNamePattern = regexp.MustCompile(`^tenant-[1-9][0-9]*\.jsonl\.gz$`)
 
-// Retention adds the export and audit-file rules before the registry is scheduled.
+// Retention adds the export, export artifact, and audit-file rules before the registry is scheduled.
 // A zero TENANT_AUDIT_FILE_DAYS adds no audit-file rule.
 func (s *Service) Retention(r *retention.Registry) {
 	r.Add(retention.Rule{Name: "tenants.exports", Table: "tenant_exports", TimeColumn: "created_at", Period: time.Duration(s.exportDays) * 24 * time.Hour, Action: retention.Delete})
+	r.Add(retention.Rule{Name: "tenants.export_artifacts", Period: time.Hour, Func: s.pruneExportArtifacts})
 	if s.auditFileDays == 0 {
 		return
 	}
