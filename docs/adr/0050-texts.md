@@ -295,6 +295,10 @@ var (
 
 4.3 No error and no log line of the package holds a number or a body. A log line holds the tenant ID, the ID of the row, the outcome, and the code. Reason: 3.2.
 
+4.4 `New` refuses a pool with fewer than two connections. The resolver and the handler commit on the pool while the event holds one connection. They take the second connection with the context of the event. When the pool has no free connection until that context ends, the try fails, and the webhook retry runs it again.
+
+4.5 Validation errors and command errors name the field, and never repeat the value or an argument.
+
 ### 5. The send
 
 5.1 `Send` does these steps in this order. A step that fails ends the call.
@@ -414,6 +418,8 @@ The resolver of the binding does these steps.
 3. Find the row of `To` in `sms_numbers` whose `created_at` is not later than `received_at` of the event, and return its tenant. With no such row, return `webhooks.ErrUnresolved`.
 
 So a reply resolves only to the allocation that was active when the reply arrived. A reply that arrived before the start of the allocation of today belongs to an allocation that ended, or to none. Its event is stored with the status `unresolved`, no ledger row is written, and `handle` does not run. A replay of that event gives the same result. Reason: a number can leave one tenant and go to another. A `start` that a person sent to the first tenant is no consent for the second one. Both times come from the clock of the module: the webhooks module writes `received_at` with its clock, and `SetNumber` writes `created_at` with the clock of the service. In production both are the wall clock of the API process. A skew between two API processes can move the boundary by that skew. Tests set one clock for both. The app calls `SetNumber` before the owner gives the address to the vendor (9.9).
+
+`SetNumber` and `RemoveNumber` take a transaction lock on the number (`pg_advisory_xact_lock` of `sms-number:<number>`). With a pool, each one runs in a transaction of its own. `SetNumber` also waits for an open transaction that deletes the row of the number, for example the removal of the tenant. `SetNumber` reads `created_at` after both waits. So a reply that arrives while the old allocation is open never resolves to the new allocation. The remaining window is the clock skew between two API processes.
 
 7.5 The table `sms_inbound_keys` holds the key of each reply that reached the resolver: the source, the event key, and the ID of the event. It has no tenant, no number, no payload, and no foreign key. The module never deletes a row of it, and the removal of a tenant does not touch it. Step 2 of the resolver inserts the row with `ON CONFLICT DO NOTHING`, on the pool of the service and so outside the transaction of the event. Then it reads the event ID of the row. The same ID means a new try or a replay of the same event, and the resolver goes on. Another ID means a copy of a reply that the app already got, and the resolver returns `webhooks.ErrUnresolved`.
 
@@ -593,12 +599,15 @@ One of the two variables with no value for the other is an error with a `Try:` l
 
 Reason for the row of 401, 403, 404, and 429: the vendor refuses these before it works the text. A wrong credential or a busy account must not end each text of that hour for ever. Reason for the dial row: with no connection, no byte left the process, so a short loss of the network does not turn each text into an unknown one. Reason for the 5xx row: the page of the vendor says "try again later" for 503, and it does not say that a 5xx answer means no text (not verified). The kit takes the safe side.
 
+An error of a call with no complete answer keeps the kind of the failure (dial or network) and never the text of the transport error.
+
 9.5 `Redact` is one call: `POST /2010-04-01/Accounts/<account SID>/Messages/<message SID>.json` with the form body `Body=` and an empty value. A 2xx answer and a 404 answer are a success. Reason: the page of the vendor states this call for the removal of a body, and a message that is gone has no body.
 
 9.6 The source. `Source()` returns a `webhooks.Source` with the name `twilio_sms`.
 
 - `Verify` needs `Request.URL` (section 2) and the header `X-Twilio-Signature`. It decodes the body with `webhooks.DecodeForm`. It builds one text: the URL, then for each name of the form in byte order, the name and then its value, with nothing between them. The expected value is the standard base64 of the HMAC-SHA1 of that text with the auth token. The check compares in constant time. A missing header, an empty URL, and a body that does not decode all return `webhooks.ErrSignature`.
-- A name that is present more than one time: the adapter appends, after the name, each different value of it in byte order. This is assumed (10.6).
+- A reply with a name that is present more than one time fails with `webhooks.ErrSignature`. The vendor sends one value for each name of a reply. With two values, the signature text equals the text of one value that joins them, so another value order can change the keyword and keep the signature.
+- `Verify` checks the URL with and without the default port of its scheme (443 for https, 80 for http), as the validator of the vendor does. Both forms come only from `WEBHOOK_ORIGIN`.
 - `Meta` returns the type `message` and the key of the value `MessageSid`. A body with no `MessageSid` is an error.
 - The signature holds no time. A copy of a request passes the check for ever. The row of the event store with its key stops it (ADR 0044 section 5.8), and after the removal of a tenant the key table of 7.5 stops it.
 
@@ -694,7 +703,7 @@ var Provenance []devfakes.Fact
 - An idempotency value for a send. No page that was read names one. The promise of 1.2 does not depend on one.
 - The meaning of a 5xx answer of a send (9.4).
 - The text and the conditions of the answers that the vendor sends to a keyword by itself (6.6).
-- How the vendor signs a form with a name that is present more than one time (9.6). The pages do not say. A reply with words has no such name on the page that lists the fields.
+- How the vendor signs a form with a name that is present more than one time (9.6). The pages do not say. This point no longer affects safety: the source refuses such a reply.
 - What the vendor does with the answer 204 and an empty body of the webhooks module. The page on the request says that the vendor expects its markup language in the answer, and it states no rule for an empty answer. If the vendor needs another answer, ADR 0044 needs an addition for the answer of a source. The real-vendor smoke of the app must prove this first, before each other point.
 - How long the vendor keeps a text, and what an account needs for the two send parameters that keep a body or a number out of its log (8.4).
 - Whether a number that is also bound to a voice vendor by a phone trunk still sends and gets texts through this API. The plan of the first user depends on it.

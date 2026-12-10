@@ -54,6 +54,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Vendor fakes in dev](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/vendor-fakes.md): A vendor fake is an in-memory copy of the API of a vendor.
 - [Encryption at rest](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/encryption.md): Use `kit/crypt` to keep a small secret in a database column, such as an OAuth token of a tenant.
 - [Connected accounts](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/connected-accounts.md): The `connect` module lets an admin of a team connect an outside account of the team with OAuth 2.0.
+- [Texts](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/texts.md): The `sms` module lets your app send a text to a person and read the replies of that person.
 
 ## Deploy
 
