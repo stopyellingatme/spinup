@@ -49,6 +49,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Live data](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/live.md): The `live` module sends each committed change of a table to the open pages, with no reload.
 - [Agent guidance](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/agents.md): Each new app has files that tell an AI coding agent how to work in it.
 - [Outbound HTTP clients](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/http-clients.md): Use `kit/httpc` to call an outside service with a deadline, tracing, and a limit on the response body.
+- [Voice agents](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/voice.md): A voice vendor answers a phone call, speaks with the caller, and reports each call to the app with signed events.
 
 ## Deploy
 
