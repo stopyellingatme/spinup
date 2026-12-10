@@ -398,17 +398,17 @@ func (s *Store) PlanOf(ctx context.Context, userID int64) (string, Plan, error) 
 
 // ensurePersonalTenant returns the personal tenant of an existing user. A user
 // row that a test or an old tool inserted can have no personal tenant. Then it
-// makes the tenant and the membership with the role of users.role, as kit auth
-// does at sign-up (ADR 0043 section 4.6). It stays with the user wrappers, and
-// M1f removes it. A concurrent call of the same user is safe.
+// makes the tenant and the membership with an empty role (the default role
+// applies, ADR 0043 section 2.3), as kit auth does at sign-up (section 4.6). It
+// stays with the user wrappers. A concurrent call of the same user is safe.
 func ensurePersonalTenant(ctx context.Context, tx pgx.Tx, userID int64) (int64, error) {
 	var tenantID int64
 	err := tx.QueryRow(ctx, `SELECT id FROM tenants WHERE personal_user_id=$1`, userID).Scan(&tenantID)
 	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
 		return tenantID, err
 	}
-	var email, role string
-	err = tx.QueryRow(ctx, `SELECT email, role FROM users WHERE id=$1`, userID).Scan(&email, &role)
+	var email string
+	err = tx.QueryRow(ctx, `SELECT email FROM users WHERE id=$1`, userID).Scan(&email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrUserNotFound
 	}
@@ -423,7 +423,7 @@ func ensurePersonalTenant(ctx context.Context, tx pgx.Tx, userID int64) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO memberships(tenant_id, user_id, role) VALUES($1, $2, $3) ON CONFLICT (tenant_id, user_id) DO NOTHING`, tenantID, userID, role)
+	_, err = tx.Exec(ctx, `INSERT INTO memberships(tenant_id, user_id, role) VALUES($1, $2, '') ON CONFLICT (tenant_id, user_id) DO NOTHING`, tenantID, userID)
 	return tenantID, err
 }
 
