@@ -256,6 +256,25 @@ func (p *Provider) PutAgent(ctx context.Context, ref voice.AgentRef, spec voice.
 	return ref, nil
 }
 
+// DeleteAgent removes the agent and its response engine. An absent part is a success.
+func (p *Provider) DeleteAgent(ctx context.Context, ref voice.AgentRef) error {
+	for _, part := range []struct{ id, path, action string }{
+		{ref.ID, "/delete-agent/", "delete the agent"},
+		{ref.Parts[PartLLM], "/delete-retell-llm/", "delete the response engine"},
+	} {
+		if part.id == "" {
+			continue
+		}
+		if err := p.client.JSON(ctx, http.MethodDelete, part.path+url.PathEscape(part.id), nil, nil); err != nil {
+			err = callError(part.action, err, true)
+			if !errors.Is(err, voice.ErrNotFound) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // check refuses a spec that the vendor cannot hold (ADR 0046 sections 2.7 and 3.6).
 // It returns the storage setting of the vendor and the voice.
 func (p *Provider) check(spec voice.AgentSpec) (setting, voiceID string, err error) {

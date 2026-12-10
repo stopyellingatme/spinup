@@ -46,6 +46,8 @@ var adrTable = []struct{ id, page, status string }{
 	{"F35", "", "assumed"},
 	{"F36", "", "assumed"},
 	{"F37", "", "control"},
+	{"F38", "", "assumed"},
+	{"F39", "", "assumed"},
 }
 
 func TestProvenance(t *testing.T) {
@@ -136,7 +138,7 @@ func TestProvenanceCheckFails(t *testing.T) {
 		{"an assumed entry with no reason", func(l []Fact) []Fact { l[8].Reason = ""; return l }, routes, "reason"},
 		{"a control entry with no reason", func(l []Fact) []Fact { l[19].Reason = ""; return l }, routes, "reason"},
 		{"a control entry with a page", func(l []Fact) []Fact { l[19].URL = docs + "features/webhook"; return l }, routes, "page"},
-		{"a route that no entry names", func(l []Fact) []Fact { return l }, append(routes, "DELETE /delete-agent/{agent_id}"), "DELETE /delete-agent/{agent_id}"},
+		{"a route that no entry names", func(l []Fact) []Fact { return l }, append(routes, "DELETE /missing/{id}"), "DELETE /missing/{id}"},
 		{"a control route with no entry", func(l []Fact) []Fact { return append(l[:20:20], l[21:]...) }, routes, "POST /_fake/calls"},
 		{"the tool control route with no entry", func(l []Fact) []Fact { return l[:27:27] }, routes, "POST /_fake/tool-calls"},
 		{"an ID twice", func(l []Fact) []Fact { l[1].ID = "F1"; return l }, routes, "F1"},
@@ -176,4 +178,13 @@ func TestProvenanceNamesTheMetadataLimit(t *testing.T) {
 		}
 	}
 	t.Fatal("no entry of Provenance says that the events of an agent with basic_attributes_only are not in the fake")
+}
+
+func TestDeleteProvenance(t *testing.T) {
+	for _, route := range []string{"DELETE /delete-agent/{agent_id}", "DELETE /delete-retell-llm/{llm_id}"} {
+		f := factOf(t, route)
+		if f.Status != "assumed" || f.Reason == "" {
+			t.Errorf("%s: %+v", route, f)
+		}
+	}
 }
