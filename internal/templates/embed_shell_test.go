@@ -56,16 +56,6 @@ func shellEmbedRender(t *testing.T, packs []string, modules string) fs.FS {
 func TestEmbedShell(t *testing.T) {
 	t.Parallel()
 
-	t.Run("auth-golden-bytes", func(t *testing.T) {
-		t.Parallel()
-		all := shellEmbedRender(t, embedAuthPacks, "ci,auth,flags,live")
-		for _, name := range shellEmbedFiles {
-			if got, want := shellEmbedRead(t, all, name), shellEmbedGolden(t, "web-embed-auth", name); got != want {
-				t.Errorf("%s differs from the web-embed-auth golden tree", name)
-			}
-		}
-	})
-
 	t.Run("menu-order", func(t *testing.T) {
 		t.Parallel()
 		all := shellEmbedRender(t, shellEmbedModulesPacks, shellEmbedModules)
@@ -157,8 +147,8 @@ func TestEmbedShell(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if loads != 3 {
-			t.Errorf("found %d admin page loads, want 3 (flags, apikeys, and webhooks)", loads)
+		if loads != 5 {
+			t.Errorf("found %d admin page loads, want 5 (tenants, audit, flags, apikeys, and webhooks)", loads)
 		}
 	})
 
@@ -185,4 +175,14 @@ func TestEmbedShell(t *testing.T) {
 			t.Errorf("%s differs from the web golden tree", name)
 		}
 	})
+}
+
+func TestGoldenEmbedShellAuth(t *testing.T) {
+	t.Parallel()
+	all := shellEmbedRender(t, embedAuthPacks, "ci,auth,flags,live")
+	for _, name := range shellEmbedFiles {
+		if got, want := shellEmbedRead(t, all, name), shellEmbedGolden(t, "web-embed-auth", name); got != want {
+			t.Errorf("%s differs from the web-embed-auth golden tree", name)
+		}
+	}
 }

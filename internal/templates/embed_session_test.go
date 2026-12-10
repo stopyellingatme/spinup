@@ -61,7 +61,7 @@ func TestEmbedSession(t *testing.T) {
 					"data.sessionError === null",
 					"onclick={recheckSession}",
 					// Only an operator gets the admin link (ADR 0043 section 14.3).
-					"links={data.user.operator ? [{ href: '/admin/flags', label: 'Feature flags' }] : []}",
+					"if (data.user?.operator) links.push({ href: '/admin/flags', label: 'Feature flags' });",
 					"<title>todo</title>",
 				},
 				"web/src/routes/+page.ts":                     {"await parent()", "requireVerified();\n\tif (user && home !== '/') redirect(303, home);"},
@@ -70,7 +70,7 @@ func TestEmbedSession(t *testing.T) {
 					"loadFlags(fetch)",
 					"if (unverified !== null) error(503, unverified);",
 					// The session data holds the active tenant and the memberships (ADR 0043 section 14.1).
-					"export type SessionData = {\n\tuser: App.User | null;\n\ttenant: App.Tenant | null;\n\ttenants: App.TenantChoice[];\n\tflags: Record<string, boolean>;\n};",
+					"export type SessionData = {\n\tuser: App.User | null;\n\ttenant: App.Tenant | null;\n\ttenants: App.TenantChoice[];\n\tflags: Record<string, boolean>;\n\tentry: OperatorEntry | null;\n};",
 					// A change of the tenant or of the operator mark is a change of identity (ADR 0043 section 11.4).
 					"a.id === b.id &&\n\t\ta.role === b.role &&\n\t\ta.email === b.email &&\n\t\ta.tenant_id === b.tenant_id &&\n\t\ta.operator === b.operator",
 				},
@@ -99,11 +99,11 @@ func TestEmbedSession(t *testing.T) {
 			absent:  removedServerFiles,
 			has: contains{
 				"web/src/routes/+layout.ts":     {"depends(SESSION_DEP, FLAGS_DEP);", "await readSession(fetch)"},
-				"web/src/routes/+layout.svelte": {"onMount(watchSession);", "<UserMenu email={data.user.email} />"},
+				"web/src/routes/+layout.svelte": {"onMount(watchSession);", "<UserMenu email={data.user.email} links={menuLinks} />"},
 				"web/src/lib/session.svelte.ts": {"flags: {} });"},
 			},
 			lacks: contains{
-				"web/src/routes/+layout.svelte": {"adminRole", "/admin/flags", "operator"},
+				"web/src/routes/+layout.svelte": {"adminRole", "/admin/flags"},
 				"web/src/lib/session.svelte.ts": {"loadFlags"},
 			},
 		},

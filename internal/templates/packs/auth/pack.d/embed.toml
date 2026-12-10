@@ -12,6 +12,31 @@ source = "embed/routes/login/+page.ts"
 class = "scaffold"
 
 [[files]]
+path = "web/src/lib/operator-entry.ts"
+source = "embed/lib/operator-entry.ts"
+class = "managed"
+
+[[files]]
+path = "web/src/lib/operator-entry.test.ts"
+source = "embed/lib/operator-entry.test.ts"
+class = "managed"
+
+[[files]]
+path = "web/src/lib/components/app/operator-banner.svelte"
+source = "embed/components/app/operator-banner.svelte"
+class = "managed"
+
+[[files]]
+path = "web/src/routes/admin/tenants/+page.ts"
+source = "embed/routes/admin/tenants/+page.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/admin/tenants/+page.svelte"
+source = "embed/routes/admin/tenants/+page.svelte"
+class = "scaffold"
+
+[[files]]
 path = "web/src/routes/register/+page.ts"
 source = "embed/routes/register/+page.ts"
 class = "scaffold"

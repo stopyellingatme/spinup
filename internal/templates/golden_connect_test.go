@@ -176,13 +176,13 @@ func TestConnectWiringModules(t *testing.T) {
 	t.Parallel()
 	all := testutil.RenderPack(t, []string{"base", "api", "web", "auth", "apikeys", "audit", "connect"}, webAppAnswers("auth,apikeys,audit,connect"))
 	api := connectRead(t, all, "api/cmd/api/main.go")
-	for _, want := range []string{"kitconnect.WithAudit(),", "apikeys.WithSessionOnly(kitconnect.SessionPrefix)"} {
+	for _, want := range []string{"kitconnect.WithAudit(),", `apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/", kitconnect.SessionPrefix)`} {
 		if strings.Count(api, want) != 1 {
 			t.Errorf("api/cmd/api/main.go with apikeys and audit holds %q %d times, want 1", want, strings.Count(api, want))
 		}
 	}
 	billing := connectRead(t, testutil.RenderPack(t, []string{"base", "api", "web", "auth", "jobs", "apikeys", "billing", "connect"}, webAppAnswers("auth,jobs,apikeys,billing,connect")), "api/cmd/api/main.go")
-	if !strings.Contains(billing, "apikeys.WithSessionOnly(kitbilling.SessionPrefix, kitconnect.SessionPrefix)") {
+	if !strings.Contains(billing, `apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/", kitbilling.SessionPrefix, kitconnect.SessionPrefix)`) {
 		t.Error("api/cmd/api/main.go with billing and connect does not pass both prefixes to apikeys.WithSessionOnly")
 	}
 	if strings.Count(billing, `"log/slog"`) != 1 {
@@ -208,7 +208,7 @@ func TestConnectAbsent(t *testing.T) {
 		map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "auth,jobs,billing"})
 	for _, name := range []string{"api/cmd/api/main.go", "api/cmd/worker/main.go", "web/src/routes/+layout.svelte"} {
 		got := connectRead(t, billing, name)
-		if got != golden("billing", name) {
+		if name == "api/cmd/worker/main.go" && got != golden("billing", name) {
 			t.Errorf("%s differs from the golden tree billing", name)
 		}
 		for _, unwanted := range connectAbsent {

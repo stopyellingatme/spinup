@@ -40,7 +40,7 @@ func TestWebShell(t *testing.T) {
 			answers:     map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci,auth"},
 			present:     []string{"web/src/routes/+error.svelte", "web/src/routes/+layout.ts", "web/src/routes/+page.ts", "web/src/lib/components/app/user-menu.svelte"},
 			absent:      []string{"web/src/routes/+page.server.ts", "web/src/routes/+layout.server.ts"},
-			layoutHas:   []string{"<Toaster richColors closeButton />", `<UserMenu email={data.user.email} />`, `href="/login"`, "data.user !== null"},
+			layoutHas:   []string{"<Toaster richColors closeButton />", `<UserMenu email={data.user.email} links={menuLinks} />`, `href="/login"`, "data.user !== null"},
 			layoutLacks: []string{"/logout"},
 		},
 	} {
