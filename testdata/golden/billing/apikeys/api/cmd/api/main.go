@@ -29,6 +29,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
 var version = "dev"
@@ -73,7 +74,9 @@ func run() (err error) {
 	if err := config.Load(&apikeysEnv); err != nil {
 		return err
 	}
-	keyStore, err := apikeys.NewStore(pool, appapikeys.Config, apikeys.WithSessionOnly(kitbilling.SessionPrefix))
+	keyStore, err := apikeys.NewStore(pool, appapikeys.Config,
+		apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/", kitbilling.SessionPrefix),
+	)
 	if err != nil {
 		return err
 	}
@@ -133,6 +136,14 @@ func run() (err error) {
 	}
 	// The handlers of the app for billing events (ADR 0052 part 4). The worker calls it too.
 	appbilling.Hooks(billingSvc)
+	tenantAdmin, err := tenants.New(pool,
+		tenants.WithPlans(func(ctx context.Context, q tenants.Querier, ids []int64) (map[int64]string, error) {
+			return billingSvc.TenantPlans(ctx, q, ids)
+		}),
+	)
+	if err != nil {
+		return err
+	}
 	a := app.New(
 		app.WithName("todo"),
 		app.WithVersion(version),
@@ -145,6 +156,7 @@ func run() (err error) {
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(tenantRoutes),
+		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
 		app.WithRoutes(keyStore.Routes(authn)),
 		app.WithCommand("apikeys", keyStore.Command()),
 		app.WithReadiness("apikeys", keyStore.Ready),

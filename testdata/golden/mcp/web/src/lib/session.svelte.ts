@@ -6,6 +6,7 @@
 import { error, isHttpError } from '@sveltejs/kit';
 import { loadSession, safeRedirect, type SessionBody } from '#lib/auth.js';
 import { home } from '#lib/nav.gen.js';
+import type { OperatorEntry } from '#lib/operator-entry.js';
 
 /**
  * The data of the root load: the verified user, the active tenant, the memberships of the user,
@@ -16,9 +17,10 @@ export type SessionData = {
 	tenant: App.Tenant | null;
 	tenants: App.TenantChoice[];
 	flags: Record<string, boolean>;
+	entry: OperatorEntry | null;
 };
 
-const signedOut: SessionData = { user: null, tenant: null, tenants: [], flags: {} };
+const signedOut: SessionData = { user: null, tenant: null, tenants: [], flags: {}, entry: null };
 
 let data = $state.raw<SessionData>(signedOut);
 let signingOut = $state(false);
@@ -94,8 +96,8 @@ async function settle(fetch: typeof globalThis.fetch, n: number): Promise<Sessio
 		if (leaving) return departed;
 		const started = generation;
 		// Start both requests before the first await.
-		const reading = loadSession(fetch);
-		let body: SessionBody | null | undefined;
+		const reading = readSessionBody(fetch);
+		let body: EntrySession | null | undefined;
 		let failure: unknown;
 		try {
 			body = await reading;
@@ -109,12 +111,40 @@ async function settle(fetch: typeof globalThis.fetch, n: number): Promise<Sessio
 			unverified = isHttpError(failure) ? failure.body.message : notVerified;
 			throw failure;
 		}
-		const base = body ?? { user: null, tenant: null, tenants: [] };
+		const base = body ?? { user: null, tenant: null, tenants: [], entry: null };
 		// Compare the identity before the flags answer: a stalled flags read must not keep the
 		// page of one user visible after the session names another.
-		if (changed(base.user)) return departed;
+		if (changed(base.user, base.entry)) return departed;
 		return publish({ ...base, flags: {} });
 	}
+}
+
+type EntrySession = SessionBody & { entry: OperatorEntry | null };
+
+// Preserve the entry from the same response that loadSession verifies. The auth helper returns
+// only its known fields. The clone retains the entry without a second request or another store.
+async function readSessionBody(fetch: typeof globalThis.fetch): Promise<EntrySession | null> {
+	let raw: Promise<unknown> = Promise.resolve(null);
+	const body = await loadSession(async (input, init) => {
+		const response = await fetch(input, init);
+		if (response.ok) raw = response.clone().json().then((value) => value?.entry).catch(() => undefined);
+		return response;
+	});
+	if (!body) return null;
+	const entry = await raw;
+	if (entry == null) return { ...body, entry: null };
+	if (!validEntry(entry)) error(503, 'The session entry could not be verified because its data is invalid.\nTry: sign in again.');
+	return { ...body, entry };
+}
+
+function validEntry(value: unknown): value is OperatorEntry {
+	if (!value || typeof value !== 'object') return false;
+	const e = value as Partial<OperatorEntry>;
+	return Number.isSafeInteger(e.id) && Number(e.id) > 0 &&
+		Number.isSafeInteger(e.tenant_id) && Number(e.tenant_id) > 0 &&
+		typeof e.tenant_name === 'string' && typeof e.expires_at === 'string' &&
+		Number.isFinite(Date.parse(e.expires_at)) &&
+		(e.write_until === null || (typeof e.write_until === 'string' && Number.isFinite(Date.parse(e.write_until))));
 }
 
 // interrupted reports what a read does after an await. A departure ends it with a promise that
@@ -130,23 +160,24 @@ function interrupted(n: number, started: number): Promise<SessionData> | 'again'
 // changed leaves the session when the verified identity differs from the accepted one. Another
 // tab, or the API, changed the identity. Never show one user's data to another, and never show
 // the data of one tenant in another tenant.
-function changed(user: App.User | null): boolean {
-	if (!accepted || sameUser(data.user, user)) return false;
+function changed(user: App.User | null, entry: OperatorEntry | null): boolean {
+	if (!accepted || sameUser(data.user, user, data.entry, entry)) return false;
 	leaveSession(user ? home : '/login');
 	return true;
 }
 
 function publish(next: SessionData): Promise<SessionData> | SessionData {
-	if (changed(next.user)) return departed;
+	if (changed(next.user, next.entry)) return departed;
 	accepted = true;
 	unverified = null;
 	data = next;
 	return next;
 }
 
-// sameUser compares the identity: the user, the role, the active tenant, and the operator mark. A
-// tenant switch in another tab, or a change of the operator mark, is a change of identity.
-function sameUser(a: App.User | null, b: App.User | null): boolean {
+// sameUser compares the user, role, tenant, operator mark, and entry ID.
+// A change to any identity field discards the document.
+function sameUser(a: App.User | null, b: App.User | null, first: OperatorEntry | null, second: OperatorEntry | null): boolean {
+	if (first?.id !== second?.id) return false;
 	if (a === null || b === null) return a === b;
 	return (
 		a.id === b.id &&

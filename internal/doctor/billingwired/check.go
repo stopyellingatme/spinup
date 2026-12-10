@@ -235,8 +235,13 @@ func checkAPI(source []byte, withKeys bool) doctor.Result {
 		sessionOnly := false
 		if newStore != nil {
 			for _, arg := range newStore.Args {
-				if c, ok := arg.(*ast.CallExpr); ok && selector(c.Fun, n.apikeys, "WithSessionOnly") && len(c.Args) > 0 && selector(c.Args[0], n.billing, "SessionPrefix") {
-					sessionOnly = true
+				if c, ok := arg.(*ast.CallExpr); ok && selector(c.Fun, n.apikeys, "WithSessionOnly") {
+					// The prefix of billing can follow other session-only prefixes.
+					for _, p := range c.Args {
+						if selector(p, n.billing, "SessionPrefix") {
+							sessionOnly = true
+						}
+					}
 				}
 			}
 		}

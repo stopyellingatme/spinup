@@ -24,6 +24,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/config"
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
 var version = "dev"
@@ -101,6 +102,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantAdmin, err := tenants.New(pool)
+	if err != nil {
+		return err
+	}
 	a := app.New(
 		app.WithName("todo"),
 		app.WithVersion(version),
@@ -112,6 +117,7 @@ func run() (err error) {
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(tenantRoutes),
+		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
 		// The connect routes need a session. Never mount them with app.WithPublicRoute.
 		app.WithRoutes(connectSvc.Routes(authn)),
 		app.WithCommand("crypt", crypt.Command(keys, connectSvc.Rotator())),

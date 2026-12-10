@@ -22,6 +22,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
 var version = "dev"
@@ -82,6 +83,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantAdmin, err := tenants.New(pool)
+	if err != nil {
+		return err
+	}
 	a := app.New(
 		app.WithName("todo"),
 		app.WithVersion(version),
@@ -94,6 +99,7 @@ func run() (err error) {
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(resetRoutes),
 		app.WithRoutes(tenantRoutes),
+		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
 		app.WithCommand("mail-worker", mailers.WorkerCommand(pool)),
 		app.WithReadiness("db", pool.Ping),
 		app.WithCommand("migrate", db.MigrateCommand(migrations.FS, db.WithDatabaseURL(cfg.DatabaseURL), db.WithKitMigrations(kitmigrations.FS), db.WithHook(jobs.MigrationHook()))),

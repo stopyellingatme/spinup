@@ -27,6 +27,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
 var version = "dev"
@@ -151,6 +152,10 @@ func run() (err error) {
 			slog.Warn("sms: the address for the replies to a bought number is not known, so BuyNumber refuses each purchase. Try: set WEBHOOK_ORIGIN to the external origin of the API, then restart the API and the worker. Read https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/texts.md", "error", err)
 		}
 	}
+	tenantAdmin, err := tenants.New(pool)
+	if err != nil {
+		return err
+	}
 	a := app.New(
 		app.WithName("todo"),
 		app.WithVersion(version),
@@ -162,6 +167,7 @@ func run() (err error) {
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(tenantRoutes),
+		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
 		// A vendor route has no session and no API key check. The module checks the signature.
 		app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),
 		app.WithRoutes(hooks.Routes(authn)),

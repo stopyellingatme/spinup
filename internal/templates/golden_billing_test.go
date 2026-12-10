@@ -70,7 +70,7 @@ func TestGoldenBilling(t *testing.T) {
 				t.Fatal(err)
 			}
 			if prefix != "" && slices.Contains([]string{"api/cmd/api/main.go", "api/cmd/worker/main.go"}, path) {
-				want = append(want, "apikeys.WithSessionOnly(kitbilling.SessionPrefix)", "kitbilling.WithAPIKeys(keyStore)")
+				want = append(want, "apikeys.WithSessionOnly(", "kitbilling.SessionPrefix)", "kitbilling.WithAPIKeys(keyStore)")
 			}
 			for _, part := range want {
 				if !strings.Contains(string(data), part) {

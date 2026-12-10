@@ -34,6 +34,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Mail](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/mail.md): The `mail` module sends email from your app.
 - [Teams](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/teams.md): The `teams` module adds the team pages to the web app: the members of a tenant, their roles, the invitations, and a tenant switcher.
 - [Background jobs](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/jobs.md): A background job is work that your API starts but does not wait for.
+- [Operator entry](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/operator-entry.md): An operator can find a tenant and inspect its pages through a browser session.
 - [Sidecar services](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/services.md): A sidecar service is a small program in its own container, next to your Go API.
 - [PDF reports](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/pdf-reports.md): You write a report as an HTML page with print CSS.
 - [Audit trail](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/audit.md): The audit trail answers "who changed this, and when?".
