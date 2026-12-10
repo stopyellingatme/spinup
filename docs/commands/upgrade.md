@@ -160,8 +160,9 @@ An upgrade does these things in the worktree, in this order:
 3. It runs `go mod tidy`, which can need the network for modules that are not cached.
 4. If the app has `web/package.json`, it runs `bun install --lockfile-only` in `web/` to refresh the lockfile. If `web/package.json` has a conflict, it skips this. Run `bun install` after you fix the conflict.
 5. It runs `go fix ./...` in `api/` and commits those changes on their own.
-6. If the app has `api/sqlc.yaml` and a query, it runs `sqlc generate` in `api/`, as `spinup db sqlc` does. New kit migrations can change the schema, so the old query code can be stale. The step commits changed output on its own. If sqlc fails, fix the cause in the worktree and run `spinup upgrade --continue --yes`. That command runs the step again.
-7. It checks the result: `go build`, `go vet`, and `go test` in `api/`, then every local doctor check.
+6. If the OpenAPI bundle differs from its sources, it regenerates the bundle and Go types. If the app has a web app, it also regenerates the TypeScript client. The step commits changes as `spinup upgrade: g openapi`. If a tool cannot start, it prints `Skipped` and continues. If a tool fails, fix the cause in the worktree. Run `spinup upgrade --continue --yes` to repeat the step.
+7. If the app has `api/sqlc.yaml` and a query, it runs `sqlc generate` in `api/`, as `spinup db sqlc` does. New kit migrations can change the schema, so the old query code can be stale. The step commits changed output on its own. If sqlc fails, fix the cause in the worktree and run `spinup upgrade --continue --yes`. That command runs the step again.
+8. It checks the result: `go build`, `go vet`, and `go test` in `api/`, then every local doctor check.
 
 If a check fails, the commits stay in the worktree.
 Fix the code there and run `spinup upgrade --continue --yes` to check again.

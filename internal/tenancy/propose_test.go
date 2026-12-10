@@ -1,0 +1,189 @@
+package tenancy
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/stopyellingatme/spinup/internal/manifest"
+)
+
+func proposalFile(t *testing.T, root, path, data string) {
+	t.Helper()
+	full := filepath.Join(root, path)
+	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProposeScopes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, sql, fixture, table string
+		scope                     Scope
+		reason                    string
+		generated                 bool
+	}{
+		{name: "tenant inline key", sql: `CREATE TABLE notes (id bigint PRIMARY KEY, tenant_id bigint, UNIQUE (tenant_id, id));`, table: "notes", scope: ScopeTenant},
+		{name: "tenant index", sql: `CREATE TABLE notes (id bigint PRIMARY KEY, tenant_id bigint); CREATE UNIQUE INDEX notes_key ON notes (tenant_id, id);`, table: "notes", scope: ScopeTenant, generated: true},
+		{name: "old generated", fixture: "old_todos.sql", table: "todos", scope: ScopeTenant, generated: true},
+		{name: "old reference", fixture: "old_notes.sql", table: "notes", scope: ScopeTenant, generated: true},
+		{name: "shared generated", fixture: "shared_todos.sql", table: "todos", scope: ScopeShared, reason: "generated with --shared", generated: true},
+		{name: "handwritten user", sql: `CREATE TABLE notes (id bigint, user_id bigint NOT NULL REFERENCES users(id));`, table: "notes", scope: ScopeManual, reason: "unique key (user_id, id)"},
+		{name: "handwritten plain", sql: `CREATE TABLE notes (id bigint);`, table: "notes", scope: ScopeManual, reason: "tenant_id"},
+		{name: "tenant without key", sql: `CREATE TABLE notes (id bigint, tenant_id bigint);`, table: "notes", scope: ScopeManual, reason: "unique key (tenant_id, id)"},
+		{name: "wrong key order", sql: `CREATE TABLE notes (id bigint, tenant_id bigint, UNIQUE (id, tenant_id));`, table: "notes", scope: ScopeManual, reason: "unique key (tenant_id, id)"},
+		{name: "extra key column", sql: `CREATE TABLE notes (id bigint, tenant_id bigint, user_id bigint, UNIQUE (tenant_id, id, user_id));`, table: "notes", scope: ScopeManual, reason: "unique key (tenant_id, id)"},
+		{name: "partial index", sql: `CREATE TABLE notes (id bigint, tenant_id bigint); CREATE UNIQUE INDEX notes_key ON notes (tenant_id, id) WHERE id > 1;`, table: "notes", scope: ScopeManual, reason: "unique key (tenant_id, id)"},
+		{name: "nullable old user", sql: `CREATE TABLE notes (id bigint, user_id bigint REFERENCES users(id), UNIQUE (user_id, id));`, table: "notes", scope: ScopeManual, reason: "NOT NULL"},
+		{name: "wrong old type", sql: `CREATE TABLE notes (id bigint, user_id text NOT NULL REFERENCES users(id), UNIQUE (user_id, id));`, table: "notes", scope: ScopeManual, reason: "bigint"},
+		{name: "wrong old reference", sql: `CREATE TABLE notes (id bigint, user_id bigint NOT NULL REFERENCES other(id), UNIQUE (user_id, id));`, table: "notes", scope: ScopeManual, reason: "REFERENCES users"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			sql := tc.sql
+			if tc.fixture != "" {
+				data, err := os.ReadFile(filepath.Join("testdata", tc.fixture))
+				if err != nil {
+					t.Fatal(err)
+				}
+				sql = string(data)
+			}
+			proposalFile(t, root, "api/db/migrations/00019_create.sql", "-- +goose Up\n"+sql)
+			lock := manifest.New()
+			if tc.generated {
+				lock.Files["api/db/queries/"+tc.table+".sql"] = manifest.FileEntry{Template: "gen/resource"}
+			}
+			got, err := Propose(root, lock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Schema != 1 || got.Confirmed || len(got.Tables) != 1 {
+				t.Fatalf("list = %+v", got)
+			}
+			entry := got.Tables[0]
+			if entry.Name != tc.table || entry.Scope != tc.scope || entry.Generated != tc.generated || !strings.Contains(entry.Reason, tc.reason) {
+				t.Fatalf("entry = %+v, want %+v", entry, tc)
+			}
+			if tc.scope == ScopeTenant && entry.Reason != "" {
+				t.Fatalf("tenant reason = %q", entry.Reason)
+			}
+			if _, err := os.Stat(filepath.Join(root, ListPath)); !os.IsNotExist(err) {
+				t.Fatalf("Propose wrote a list: %v", err)
+			}
+		})
+	}
+}
+
+func TestProposeGeneratedRequiresResourceQuery(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path, source string
+		generated    bool
+	}{
+		{"api/db/queries/notes.sql", "gen/resource", true},
+		{"api/db/queries/notes.sql", "gen/model", false},
+		{"api/internal/handlers/notes.go", "gen/resource", false},
+		{"api/db/queries/other.sql", "gen/resource", false},
+	} {
+		t.Run(tc.path+tc.source, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			proposalFile(t, root, "api/db/migrations/19_notes.sql", `CREATE TABLE notes (id bigint, tenant_id bigint, UNIQUE (tenant_id, id));`)
+			lock := manifest.New()
+			lock.Files[tc.path] = manifest.FileEntry{Template: tc.source}
+			got, err := Propose(root, lock)
+			if err != nil || len(got.Tables) != 1 || got.Tables[0].Generated != tc.generated {
+				t.Fatalf("list = %+v, error = %v", got, err)
+			}
+		})
+	}
+}
+
+func TestProposeEffectiveAppSchema(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	proposalFile(t, root, "api/db/kit/1_kit.sql", `CREATE TABLE users (id bigint);`)
+	proposalFile(t, root, "api/db/migrations/2_create.sql", `-- +goose Up
+CREATE TABLE zetas (id bigint);
+CREATE TABLE notes (id bigint, user_id bigint NOT NULL REFERENCES users(id));
+CREATE UNIQUE INDEX notes_user_id_id_idx ON notes (user_id, id);
+CREATE TABLE removed (id bigint);
+-- +goose Down
+CREATE TABLE down_only (id bigint);
+DROP TABLE notes;`)
+	proposalFile(t, root, "api/db/migrations/10_move.sql", `-- +goose Up
+ALTER TABLE notes DISABLE TRIGGER USER;
+ALTER TABLE notes ADD COLUMN tenant_id bigint REFERENCES tenants(id) ON DELETE CASCADE;
+UPDATE notes AS r SET tenant_id = t.id FROM tenants AS t WHERE t.personal_user_id = r.user_id;
+ALTER TABLE notes ALTER COLUMN tenant_id SET NOT NULL;
+CREATE UNIQUE INDEX notes_tenant_id_id_idx ON notes (tenant_id, id);
+CREATE INDEX notes_user_id_idx ON notes (user_id);
+ALTER TABLE notes ENABLE TRIGGER USER;
+DROP INDEX notes_user_id_id_idx;
+DROP TABLE removed;
+-- +goose Down
+DROP TABLE zetas;`)
+	got, err := Propose(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Table{{Name: "notes", Scope: ScopeTenant}, {Name: "zetas", Scope: ScopeManual, Reason: "no tenant_id or user_id column"}}
+	if !reflect.DeepEqual(got.Tables, want) {
+		t.Fatalf("tables = %+v, want %+v", got.Tables, want)
+	}
+}
+
+func TestProposeRemovedKeys(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{
+		`ALTER TABLE notes DROP CONSTRAINT notes_key;`,
+		`ALTER TABLE notes DROP COLUMN tenant_id;`,
+	} {
+		root := t.TempDir()
+		proposalFile(t, root, "api/db/migrations/1_create.sql", `CREATE TABLE notes (id bigint, tenant_id bigint, CONSTRAINT notes_key UNIQUE (tenant_id, id));`)
+		proposalFile(t, root, "api/db/migrations/2_drop.sql", change)
+		got, err := Propose(root, nil)
+		if err != nil || got.Tables[0].Scope != ScopeManual {
+			t.Fatalf("list = %+v, error = %v", got, err)
+		}
+	}
+}
+
+func TestProposeMissingAndUnreadable(t *testing.T) {
+	t.Parallel()
+	got, err := Propose(t.TempDir(), nil)
+	if err != nil || got.Schema != 1 || got.Confirmed || len(got.Tables) != 0 {
+		t.Fatalf("list = %+v, error = %v", got, err)
+	}
+	root := t.TempDir()
+	proposalFile(t, root, "api/db/migrations/1_ok.sql", "SELECT 1;")
+	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "api/db/migrations/2_bad.sql")); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Propose(root, nil)
+	if err == nil || !strings.Contains(err.Error(), "2_bad.sql") || !strings.HasPrefix(strings.Split(strings.TrimSpace(err.Error()), "\n")[1], "Try:") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestProposeUnrecognizedTableDefinition(t *testing.T) {
+	t.Parallel()
+	for _, sql := range []string{
+		`CREATE TABLE imports AS SELECT 1 AS id;`,
+		`CREATE TABLE imports (id bigint) WITH (fillfactor = 80);`,
+	} {
+		root := t.TempDir()
+		proposalFile(t, root, "api/db/migrations/1_imports.sql", sql)
+		list, err := Propose(root, nil)
+		if err != nil || len(list.Tables) != 1 || list.Tables[0].Name != "imports" || list.Tables[0].Scope != ScopeManual || list.Tables[0].Reason == "" {
+			t.Fatalf("list=%+v error=%v", list, err)
+		}
+	}
+}

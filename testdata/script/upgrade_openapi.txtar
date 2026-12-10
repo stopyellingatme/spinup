@@ -1,0 +1,55 @@
+# The upgrade refreshes the OpenAPI output when a template changes a path.
+# Tools run from the module cache. This app has no web app.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+mkversion 0.0.1 old
+env SPINUP_TEMPLATES_DIR=$WORK/templates
+exec spinup new demo --api-only --module example.com/demo --non-interactive
+cd demo
+exec spinup upgrade --to 0.0.1 --yes --no-verify
+exec git merge --ff-only spinup/upgrade-0.0.1
+cd $WORK
+mkversion 0.0.2 changed
+cd demo
+exec spinup upgrade --to 0.0.2 --yes --no-verify
+stdout '^Regenerate the OpenAPI output: spinup g openapi$'
+exec git log spinup/upgrade-0.0.2 --format=%s
+stdout '^spinup upgrade: g openapi$'
+grep 'Updated response' .spinup/upgrade/0.0.2/api/openapi/bundle.gen.yaml
+! grep 'Updated response' api/openapi/bundle.gen.yaml
+exec git merge --ff-only spinup/upgrade-0.0.2
+exec git status --porcelain
+! stdout .
+
+# The next version changes no OpenAPI source. It gets no OpenAPI commit.
+cd $WORK
+mkversion 0.0.3 changed
+cd demo
+exec spinup upgrade --to 0.0.3 --yes --no-verify
+! stdout 'Regenerate the OpenAPI output'
+exec git log spinup/upgrade-0.0.2..spinup/upgrade-0.0.3 --format=%s
+! stdout 'spinup upgrade: g openapi'
+
+-- old/packs/api/pack.d/upgrade-path.toml --
+[[files]]
+path = "api/openapi/paths/notes.yaml"
+source = "files/api/openapi/paths/notes.yaml"
+class = "scaffold"
+-- old/packs/api/files/api/openapi/paths/notes.yaml --
+/notes:
+  get:
+    operationId: listNotes
+    responses:
+      '200':
+        description: Original response
+-- changed/packs/api/pack.d/upgrade-path.toml --
+[[files]]
+path = "api/openapi/paths/notes.yaml"
+source = "files/api/openapi/paths/notes.yaml"
+class = "scaffold"
+-- changed/packs/api/files/api/openapi/paths/notes.yaml --
+/notes:
+  get:
+    operationId: listNotes
+    responses:
+      '200':
+        description: Updated response

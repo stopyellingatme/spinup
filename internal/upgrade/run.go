@@ -496,10 +496,19 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 			}
 		}
 		if state.Status == sqlcStatus {
+			changed, err := openapiPhase(ctx, step)
+			if err != nil {
+				return phaseError("g openapi", err)
+			}
+			if changed {
+				if err := r.commit(ctx, step.Worktree, "spinup upgrade: g openapi", false); err != nil {
+					return err
+				}
+			}
 			// The codemods and the lock can change the schema and api/sqlc.yaml. Regenerate the
 			// sqlc output before the verification. A failure keeps this status, so --continue
 			// runs the step again. A state from an older CLI has no such status and goes on.
-			changed, err := sqlcPhase(ctx, step)
+			changed, err = sqlcPhase(ctx, step)
 			if err != nil {
 				return phaseError("sqlc generate", err)
 			}
