@@ -41,9 +41,10 @@ type Runner struct {
 	// CLIVersion is checked against the minimum version in the lock.
 	CLIVersion string
 
-	// skipManualSteps hides the "Manual step:" lines of 0008_remove_node_report in the preview.
-	// Run sets it, because the apply step of that codemod prints the same lines. The other
-	// codemods print their manual steps only in the preview.
+	// skipManualSteps hides the "Manual step:" lines of the report codemods in the preview:
+	// 0008_remove_node_report and 0010_tenancy_report. Run sets it, because the apply step of
+	// these codemods prints the same lines. The other codemods print their manual steps only
+	// in the preview.
 	skipManualSteps bool
 }
 
@@ -168,7 +169,7 @@ func (r *Runner) Run(ctx context.Context, o Options) error {
 		return err
 	}
 	// Preview every step before confirmation. The preview writes only temporary files.
-	// The apply step of 0008_remove_node_report prints its manual steps, so the preview skips them.
+	// The apply step of each report codemod prints its manual steps, so the preview skips them.
 	r.skipManualSteps = true
 	_, err = r.preview(ctx, lock, versions, o)
 	r.skipManualSteps = false
