@@ -20,8 +20,8 @@ import (
 // after its context ends.
 const hardStopTimeout = 5 * time.Second
 
-// Worker works jobs. Run it in its own process (cmd/worker). Call [Register]
-// and [Worker.Periodic] before [Worker.Start].
+// Worker works jobs. Run it in its own process (cmd/worker). Call [Register],
+// [Worker.Periodic], and [CalendarJob] before [Worker.Start].
 type Worker struct {
 	pool    *pgxpool.Pool
 	cfg     config
@@ -38,6 +38,77 @@ type Worker struct {
 	tenantSchedules map[string]tenantSchedule
 	// afterFanOutCommit is a hook of the tests. The fan-out job runs it after its commit.
 	afterFanOutCommit func() error
+
+	// calendars is the schedule list of CalendarJob and CalendarTenants, in
+	// the order of the calls.
+	calendars []*calendarSchedule
+	// calendarTenants holds the fan-out of each schedule of CalendarTenants,
+	// by the kind of its tenant jobs.
+	calendarTenants map[string]*calendarTenantSchedule
+	// noCalendarTimers is a switch of the tests: Start then gives River no
+	// calendar schedule, and only InsertDue inserts the jobs of the schedules.
+	noCalendarTimers bool
+	// inserter is the insert-only River client of InsertDue before Start.
+	inserter *river.Client[pgx.Tx]
+}
+
+// WithClock sets the clock that the calendar schedules of a worker read. The default is time.Now.
+// It is for tests.
+//
+// The clock changes what the constructors of the schedules and the fan-out of
+// [CalendarTenants] read. It does not change when River fires: River uses its
+// own clock for its timers and the clock of the database to start a job. So a
+// test that runs the jobs uses a clock in the real past.
+func WithClock(now func() time.Time) Option {
+	return func(c *config) { c.clock = now }
+}
+
+// now reads the clock of the worker.
+func (w *Worker) now() time.Time {
+	if w.cfg.clock != nil {
+		return w.cfg.clock()
+	}
+	return time.Now()
+}
+
+// InsertDue does what the leader does at a start, for each calendar schedule of w:
+// it builds the job of each schedule with the clock of w and inserts it.
+// It returns the number of jobs that it inserted. A skipped duplicate does not count.
+// It is for tests, and it works before Start and after Start.
+//
+// For a schedule of [CalendarTenants] it inserts the fan-out job of the tick.
+// A worker runs that job, and the job inserts the tenant jobs.
+func (w *Worker) InsertDue(ctx context.Context) (int, error) {
+	w.mu.Lock()
+	schedules := append([]*calendarSchedule(nil), w.calendars...)
+	rc := w.client
+	if rc == nil {
+		rc = w.inserter
+	}
+	if rc == nil && len(schedules) > 0 {
+		c, err := river.NewClient(riverpgxv5.New(w.pool), w.cfg.river())
+		if err != nil {
+			w.mu.Unlock()
+			return 0, &userError{what: "jobs: insert the due calendar jobs", why: err.Error(), try: "check the jobs options", err: err}
+		}
+		w.inserter, rc = c, c
+	}
+	w.mu.Unlock()
+	n := 0
+	for _, s := range schedules {
+		args, opts := s.build()
+		if args == nil {
+			continue
+		}
+		res, err := rc.Insert(ctx, args, opts)
+		if err != nil {
+			return n, insertError(args.Kind(), err)
+		}
+		if !res.UniqueSkippedAsDuplicate {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // NewWorker returns a worker on pool. It does not connect until
@@ -195,7 +266,12 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	rc := w.cfg.river()
 	rc.Workers = w.workers
-	rc.PeriodicJobs = w.periodic
+	rc.PeriodicJobs = append([]*river.PeriodicJob(nil), w.periodic...)
+	if !w.noCalendarTimers {
+		for _, s := range w.calendars {
+			rc.PeriodicJobs = append(rc.PeriodicJobs, s.job)
+		}
+	}
 	rc.Queues = map[string]river.QueueConfig{}
 	for name, n := range w.cfg.queues {
 		rc.Queues[name] = river.QueueConfig{MaxWorkers: n}
@@ -216,7 +292,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		return &userError{what: "jobs: start the worker", why: err.Error(), try: try, err: err}
 	}
 	w.client = client
-	w.cfg.logger.InfoContext(ctx, "jobs: worker started", "kinds", w.kinds, "periodic", len(w.periodic))
+	w.cfg.logger.InfoContext(ctx, "jobs: worker started", "kinds", w.kinds, "periodic", len(w.periodic), "calendar", len(w.calendars))
 	return nil
 }
 
