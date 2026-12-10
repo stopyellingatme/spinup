@@ -137,7 +137,10 @@ func (c config) river() *river.Config {
 		DiscardedJobRetentionPeriod: discardedJobRetention,
 		Plugins: []rivertype.Plugin{
 			river.HookInsertBeginFunc(func(_ context.Context, params *rivertype.JobInsertParams) error {
-				return checkPayloadSize("insert a job", params.EncodedArgs, c.maxPayloadBytes)
+				if err := checkPayloadSize("insert a job", params.EncodedArgs, c.maxPayloadBytes); err != nil {
+					return err
+				}
+				return setTenantMetadata(params)
 			}),
 			river.HookWorkBeginFunc(func(_ context.Context, job *rivertype.JobRow) error {
 				// River calls this hook before it decodes the stored arguments.

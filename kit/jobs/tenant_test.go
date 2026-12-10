@@ -167,7 +167,7 @@ func TestInsertTenantArgs(t *testing.T) {
 
 func TestRegisterTenant(t *testing.T) {
 	t.Parallel()
-	pool := migrated(t)
+	pool, f := tenantDB(t)
 	ctx := context.Background()
 	type call struct {
 		tenant int64
@@ -196,13 +196,13 @@ func TestRegisterTenant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Insert(ctx, digestArgs{TenantID: 7}); err != nil {
+	if _, err := client.Insert(ctx, digestArgs{TenantID: f.TenantA}); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case c := <-calls:
-		if c.tenant != 7 || c.args.TenantID != 7 {
-			t.Fatalf("call = %+v, want tenant 7", c)
+		if c.tenant != f.TenantA || c.args.TenantID != f.TenantA {
+			t.Fatalf("call = %+v, want the active tenant", c)
 		}
 		if want := audit.System(audit.SourceJob, "tenant_digest"); !c.ok || c.actor != want {
 			t.Fatalf("actor = %+v (%v), want %+v", c.actor, c.ok, want)

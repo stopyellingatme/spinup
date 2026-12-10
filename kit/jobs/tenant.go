@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -9,6 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
+
+	"github.com/stopyellingatme/spinup/kit/db"
 )
 
 // TenantArgs are the arguments of a job that works for one tenant.
@@ -65,18 +69,71 @@ func checkTenant(args Args) error {
 	return nil
 }
 
+// setTenantMetadata runs for each insert path, including the calendar schedules.
+func setTenantMetadata(params *rivertype.JobInsertParams) error {
+	args, ok := params.Args.(TenantArgs)
+	if !ok {
+		return nil
+	}
+	if err := checkTenant(args); err != nil {
+		return err
+	}
+	metadata := map[string]json.RawMessage{}
+	if len(params.Metadata) > 0 {
+		if err := json.Unmarshal(params.Metadata, &metadata); err != nil {
+			return &userError{what: "jobs: set the tenant metadata", why: err.Error(), try: "pass a JSON object as the job metadata", err: err}
+		}
+	}
+	if metadata == nil {
+		metadata = map[string]json.RawMessage{}
+	}
+	metadata["tenant_id"] = json.RawMessage(fmt.Sprintf("%d", args.Tenant()))
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		return insertError(args.Kind(), err)
+	}
+	params.Metadata = encoded
+	return nil
+}
+
+// TenantOption changes the state check of [RegisterTenant].
+type TenantOption func(*tenantConfig)
+
+type tenantConfig struct{ anyState bool }
+
+// AnyTenantState skips the state read before a tenant job runs.
+// Use it for the job that removes a tenant.
+func AnyTenantState() TenantOption {
+	return func(c *tenantConfig) { c.anyState = true }
+}
+
 // RegisterTenant is Register for a tenant job. fn gets the tenant ID of the arguments.
-// A job whose arguments hold no tenant is cancelled with ErrNoTenant, and fn does not run.
+// A job with no tenant is cancelled with ErrNoTenant.
+// A job of a removing or missing tenant is cancelled with db.ErrTenantNotActive.
+// A marked tenant can run jobs. [AnyTenantState] skips the state read.
 //
-// The context of fn holds the audit actor of [Register] and no tenant. Put the
-// tenant predicate with tenantID into each query of fn. RegisterTenant does not
-// check that the tenant exists: a job for a deleted tenant finds no rows.
+// The context holds the audit actor of [Register] and no tenant.
+// Put the tenant predicate with tenantID into each query of fn.
 // It panics in the same cases as [Register].
-func RegisterTenant[T TenantArgs](w *Worker, fn func(ctx context.Context, tenantID int64, job Job[T]) error) {
+func RegisterTenant[T TenantArgs](w *Worker, fn func(ctx context.Context, tenantID int64, job Job[T]) error, opts ...TenantOption) {
+	cfg := tenantConfig{}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
 	Register(w, func(ctx context.Context, job Job[T]) error {
 		id := job.Args.Tenant()
 		if id <= 0 {
 			return Cancel(noTenantError("work", job.Args.Kind(), id))
+		}
+		if !cfg.anyState {
+			var state string
+			err := w.pool.QueryRow(ctx, `SELECT state FROM tenants WHERE id = $1`, id).Scan(&state)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && state == "removing") {
+				return Cancel(&userError{what: "jobs: run the tenant job", why: fmt.Sprintf("tenant %d is gone or is removing", id), try: "cancel the removal of the tenant first.", err: db.ErrTenantNotActive})
+			}
+			if err != nil {
+				return tenantsError(err)
+			}
 		}
 		return fn(ctx, id, job)
 	})
@@ -85,10 +142,10 @@ func RegisterTenant[T TenantArgs](w *Worker, fn func(ctx context.Context, tenant
 // TenantSource returns the IDs of the tenants of a fan-out, in ascending order.
 type TenantSource func(ctx context.Context, tx pgx.Tx) ([]int64, error)
 
-// AllTenants is the TenantSource of each row of the kit table tenants.
+// AllTenants is the TenantSource of each active row of the kit table tenants.
 // The auth module makes the table.
 func AllTenants(ctx context.Context, tx pgx.Tx) ([]int64, error) {
-	rows, err := tx.Query(ctx, `SELECT id FROM tenants ORDER BY id`)
+	rows, err := tx.Query(ctx, `SELECT id FROM tenants WHERE state = 'active' ORDER BY id`)
 	if err != nil {
 		return nil, tenantsError(err)
 	}

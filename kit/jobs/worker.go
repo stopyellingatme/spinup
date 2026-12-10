@@ -203,6 +203,10 @@ func Cancel(err error) error {
 	return river.JobCancel(err)
 }
 
+// Snooze runs the job again after d. It does not use a River try.
+// Return it from a job function.
+func Snooze(d time.Duration) error { return river.JobSnooze(d) }
+
 // Kinds returns the registered job kinds, sorted.
 func (w *Worker) Kinds() []string {
 	w.mu.Lock()
