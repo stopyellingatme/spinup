@@ -33,6 +33,7 @@ func init() {
 func todoFromStore(row store.Todo) gen.Todo {
 	item := gen.Todo{
 		Id:        row.ID,
+		TenantId:  &row.TenantID,
 		Title:     row.Title,
 		Done:      row.Done,
 		Priority:  gen.TodoPriority(row.Priority),
@@ -68,15 +69,15 @@ func todoParams(in gen.TodoInput) (store.CreateTodoParams, error) {
 // ListTodos returns one page of todos in id order, and the total count.
 func (s *Server) ListTodos(ctx context.Context, req gen.ListTodosRequestObject) (gen.ListTodosResponseObject, error) {
 	user, ok := auth.UserFrom(ctx)
-	if !ok {
-		detail := "A signed-in user is required."
+	if !ok || user.TenantID == 0 {
+		detail := "A signed-in user with an active tenant is required."
 		return gen.ListTodos401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
 	}
 	limit, offset, err := page(req.Params.Limit, req.Params.Offset)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Queries.ListTodos(ctx, store.ListTodosParams{UserID: user.ID, RowLimit: limit, RowOffset: offset})
+	rows, err := s.Queries.ListTodos(ctx, store.ListTodosParams{TenantID: user.TenantID, RowLimit: limit, RowOffset: offset})
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +87,7 @@ func (s *Server) ListTodos(ctx context.Context, req gen.ListTodosRequestObject) 
 	if len(rows) > 0 {
 		total = rows[0].Total
 	} else if offset > 0 {
-		total, err = s.Queries.CountTodos(ctx, user.ID)
+		total, err = s.Queries.CountTodos(ctx, user.TenantID)
 		if err != nil {
 			return nil, err
 		}
@@ -101,14 +102,15 @@ func (s *Server) ListTodos(ctx context.Context, req gen.ListTodosRequestObject) 
 // CreateTodo inserts a todo.
 func (s *Server) CreateTodo(ctx context.Context, req gen.CreateTodoRequestObject) (gen.CreateTodoResponseObject, error) {
 	user, ok := auth.UserFrom(ctx)
-	if !ok {
-		detail := "A signed-in user is required."
+	if !ok || user.TenantID == 0 {
+		detail := "A signed-in user with an active tenant is required."
 		return gen.CreateTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
 	}
 	params, err := todoParams(*req.Body)
 	if err != nil {
 		return nil, err
 	}
+	params.TenantID = user.TenantID
 	params.UserID = user.ID
 	row, err := s.Queries.CreateTodo(ctx, params)
 	if err != nil {
@@ -120,11 +122,11 @@ func (s *Server) CreateTodo(ctx context.Context, req gen.CreateTodoRequestObject
 // GetTodo returns one todo.
 func (s *Server) GetTodo(ctx context.Context, req gen.GetTodoRequestObject) (gen.GetTodoResponseObject, error) {
 	user, ok := auth.UserFrom(ctx)
-	if !ok {
-		detail := "A signed-in user is required."
+	if !ok || user.TenantID == 0 {
+		detail := "A signed-in user with an active tenant is required."
 		return gen.GetTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
 	}
-	row, err := s.Queries.GetTodo(ctx, store.GetTodoParams{ID: req.Id, UserID: user.ID})
+	row, err := s.Queries.GetTodo(ctx, store.GetTodoParams{ID: req.Id, TenantID: user.TenantID})
 	if err != nil {
 		return nil, err
 	}
@@ -134,8 +136,8 @@ func (s *Server) GetTodo(ctx context.Context, req gen.GetTodoRequestObject) (gen
 // UpdateTodo replaces every writable field of a todo.
 func (s *Server) UpdateTodo(ctx context.Context, req gen.UpdateTodoRequestObject) (gen.UpdateTodoResponseObject, error) {
 	user, ok := auth.UserFrom(ctx)
-	if !ok {
-		detail := "A signed-in user is required."
+	if !ok || user.TenantID == 0 {
+		detail := "A signed-in user with an active tenant is required."
 		return gen.UpdateTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
 	}
 	params, err := todoParams(*req.Body)
@@ -144,7 +146,7 @@ func (s *Server) UpdateTodo(ctx context.Context, req gen.UpdateTodoRequestObject
 	}
 	row, err := s.Queries.UpdateTodo(ctx, store.UpdateTodoParams{
 		ID:       req.Id,
-		UserID:   user.ID,
+		TenantID: user.TenantID,
 		Title:    params.Title,
 		Done:     params.Done,
 		Due:      params.Due,
@@ -159,11 +161,11 @@ func (s *Server) UpdateTodo(ctx context.Context, req gen.UpdateTodoRequestObject
 // DeleteTodo deletes a todo.
 func (s *Server) DeleteTodo(ctx context.Context, req gen.DeleteTodoRequestObject) (gen.DeleteTodoResponseObject, error) {
 	user, ok := auth.UserFrom(ctx)
-	if !ok {
-		detail := "A signed-in user is required."
+	if !ok || user.TenantID == 0 {
+		detail := "A signed-in user with an active tenant is required."
 		return gen.DeleteTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
 	}
-	deleted, err := s.Queries.DeleteTodo(ctx, store.DeleteTodoParams{ID: req.Id, UserID: user.ID})
+	deleted, err := s.Queries.DeleteTodo(ctx, store.DeleteTodoParams{ID: req.Id, TenantID: user.TenantID})
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ Note:
   type: object
   required:
     - id
+    - tenant_id
     - title
     - project_id
     - parent_id
@@ -12,6 +13,10 @@ Note:
     id:
       type: integer
       format: int64
+    tenant_id:
+      type: integer
+      format: int64
+      readOnly: true
     title:
       type: string
     project_id:

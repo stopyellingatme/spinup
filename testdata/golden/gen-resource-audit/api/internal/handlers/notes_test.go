@@ -45,16 +45,11 @@ func TestNotesCRUD(t *testing.T) {
 		u, _ := auth.UserFrom(r.Context())
 		actorBase.ServeHTTP(w, r.WithContext(authsink.ActorContext(r.Context(), u)))
 	})
-	var userA int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-a@example.com', 'test-hash-a') RETURNING id`).Scan(&userA); err != nil {
-		t.Fatalf("insert user A: %v", err)
-	}
-	var userB int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-b@example.com', 'test-hash-b') RETURNING id`).Scan(&userB); err != nil {
-		t.Fatalf("insert user B: %v", err)
-	}
-	other := authtest.AsRole(handler, userB, roles.Manager)
-	handler = authtest.AsUser(handler, auth.User{ID: userA, Email: "owner-a@example.com", Role: "manager"})
+	fixture := authtest.TwoTenants(t, pool, roles.Set)
+	userA, userB := fixture.AdminA, fixture.AdminB
+	userA.Role, userB.Role = "manager", "manager"
+	other := authtest.AsUser(handler, userB)
+	handler = authtest.AsUser(handler, userA)
 
 	rec := testkit.Do(t, handler, http.MethodPost, "/api/notes", strings.NewReader(`{"title": "title 1", "api_token": "api token 1"}`))
 	if rec.Code != http.StatusCreated {
@@ -140,7 +135,7 @@ func TestNotesCRUD(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("get after delete: status %d, want %d\n%s", rec.Code, http.StatusNotFound, rec.Body)
 	}
-	history := authtest.AsRole(historyBase, userA, "manager")
+	history := authtest.AsRole(historyBase, userA.ID, "manager")
 	rec = testkit.Do(t, history, http.MethodGet, path+"/history", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("history status %d: %s", rec.Code, rec.Body)
@@ -159,7 +154,7 @@ func TestNotesCRUD(t *testing.T) {
 		if event.Table != "notes" || event.RecordID != strconv.FormatInt(created.Id, 10) {
 			t.Fatalf("event subject = %q %q, want %q %d", event.Table, event.RecordID, "notes", created.Id)
 		}
-		if event.Action != actions[i] || event.Actor.Kind != audit.KindUser || event.Actor.ID != userA || event.Actor.Email != "owner-a@example.com" || event.Actor.Role != "manager" || event.Actor.Source != audit.SourceAPI {
+		if event.Action != actions[i] || event.Actor.Kind != audit.KindUser || event.Actor.ID != userA.ID || event.Actor.Email != userA.Email || event.Actor.Role != "manager" || event.Actor.Source != audit.SourceAPI {
 			t.Fatalf("event = %+v", event)
 		}
 		var changes map[string]map[string]any
@@ -205,7 +200,7 @@ func TestNotesCRUD(t *testing.T) {
 			}
 		}
 	}
-	otherHistory := authtest.AsRole(historyBase, userB, "manager")
+	otherHistory := authtest.AsRole(historyBase, userB.ID, "manager")
 	rec = testkit.Do(t, otherHistory, http.MethodGet, path+"/history", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("other history status %d: %s", rec.Code, rec.Body)
@@ -224,7 +219,7 @@ func TestNotesRejectsBadInput(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.AsRole(handler, 1, roles.Manager)
+	handler = authtest.AsMember(handler, 1, 1, roles.Manager)
 	tests := []struct {
 		name, method, path, body string
 		status                   int
@@ -291,7 +286,7 @@ func TestNotesRequiresFields(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.AsRole(handler, 1, roles.Manager)
+	handler = authtest.AsMember(handler, 1, 1, roles.Manager)
 	tests := []struct {
 		name, body string
 		want       []httpx.FieldError
@@ -522,7 +517,7 @@ func TestNotesRejectsForbiddenRoles(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.AsRole(handler, 1, "__spinup_forbidden_role")
+	handler = authtest.AsMember(handler, 1, 1, "__spinup_forbidden_role")
 	tests := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/notes", ""},
 		{http.MethodPost, "/api/notes", "{\"title\": \"title 1\", \"api_token\": \"api token 1\"}"},

@@ -18,8 +18,10 @@ import (
 	"example.com/todo/api/db/migrations"
 	"example.com/todo/api/internal/gen"
 	"example.com/todo/api/internal/handlers"
+	"example.com/todo/api/internal/roles"
 	"example.com/todo/api/internal/routes"
 	"github.com/stopyellingatme/spinup/kit/app"
+	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/auth/authtest"
 	"github.com/stopyellingatme/spinup/kit/httpx"
 	"github.com/stopyellingatme/spinup/kit/testkit"
@@ -35,16 +37,10 @@ func TestNotesCRUD(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{DB: pool})
 	})).Handler()
-	var userA int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-a@example.com', 'test-hash-a') RETURNING id`).Scan(&userA); err != nil {
-		t.Fatalf("insert user A: %v", err)
-	}
-	var userB int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-b@example.com', 'test-hash-b') RETURNING id`).Scan(&userB); err != nil {
-		t.Fatalf("insert user B: %v", err)
-	}
-	other := authtest.As(handler, userB)
-	handler = authtest.As(handler, userA)
+	fixture := authtest.TwoTenants(t, pool, roles.Set)
+	userA, userB := fixture.AdminA, fixture.AdminB
+	other := authtest.AsUser(handler, userB)
+	handler = authtest.AsUser(handler, userA)
 
 	rec := testkit.Do(t, handler, http.MethodPost, "/api/notes", strings.NewReader(`{"body": "body 1"}`))
 	if rec.Code != http.StatusCreated {
@@ -111,13 +107,13 @@ func TestNotesCRUD(t *testing.T) {
 		t.Fatalf("delete: status %d, want %d\n%s", rec.Code, http.StatusNoContent, rec.Body)
 	}
 	var published int64
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.OwnedKey("notes", userA))).Scan(&published); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.OwnedKey("notes", userA.ID))).Scan(&published); err != nil {
 		t.Fatal(err)
 	}
 	if published != 3 {
 		t.Fatalf("live patches = %d, want 3", published)
 	}
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.OwnedKey("notes", userB))).Scan(&published); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.OwnedKey("notes", userB.ID))).Scan(&published); err != nil {
 		t.Fatal(err)
 	}
 	if published != 0 {
@@ -135,7 +131,7 @@ func TestNotesRejectsBadInput(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.As(handler, 1)
+	handler = authtest.AsUser(handler, auth.User{ID: 1, TenantID: 1})
 	tests := []struct {
 		name, method, path, body string
 		status                   int
@@ -178,7 +174,7 @@ func TestNotesRequiresFields(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.As(handler, 1)
+	handler = authtest.AsUser(handler, auth.User{ID: 1, TenantID: 1})
 	tests := []struct {
 		name, body string
 		want       []httpx.FieldError
