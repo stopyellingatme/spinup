@@ -76,6 +76,18 @@ type Ports struct {
 	Mailpit Endpoint `json:"mailpit"`
 	// Grafana is the monitoring endpoint, or zero when disabled.
 	Grafana Endpoint `json:"grafana"`
+	// Fakes is the endpoint of the process fakes (ADR 0046 section 5). It is zero, and
+	// absent from the file, when the app has no api/cmd/fakes/main.go.
+	Fakes Endpoint `json:"fakes,omitzero"`
+}
+
+// fakesProgram is the dev program of the vendor fakes, relative to the app root.
+const fakesProgram = "api/cmd/fakes/main.go"
+
+// hasFakes reports whether the app owns the dev program of the vendor fakes.
+func hasFakes(root string) bool {
+	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(fakesProgram)))
+	return err == nil && !info.IsDir()
 }
 
 // Run checks prerequisites and runs infrastructure, migrations, and dev processes.
@@ -145,7 +157,8 @@ func Run(ctx context.Context, o Options, runner exec.Runner) (runErr error) {
 	for _, s := range declared {
 		reserved = append(reserved, s.DevPort)
 	}
-	ports, err := allocate(o, hasWeb, running, reserved)
+	runFakes := hasFakes(root)
+	ports, err := allocate(o, hasWeb, runFakes, running, reserved)
 	if err != nil {
 		return err
 	}
@@ -187,6 +200,12 @@ func Run(ctx context.Context, o Options, runner exec.Runner) (runErr error) {
 	// The API and the worker reach each declared service on its dev port, also when this
 	// run does not start the services, so a service that runs elsewhere still works.
 	apiEnv = append(apiEnv, serviceEnv(declared)...)
+	// The adapters reach the vendor fakes in dev through SPINUP_DEV_FAKES (ADR 0046 section 5.3).
+	// The dev loop never sets WEBHOOK_ORIGIN (ADR 0044 section 8.3).
+	fakesAddr := "127.0.0.1:" + strconv.Itoa(ports.Fakes.Port)
+	if runFakes {
+		apiEnv = append(apiEnv, "SPINUP_DEV_FAKES=http://"+fakesAddr)
+	}
 	if err := runCommand(ctx, runner, exec.Cmd{Name: "go", Args: []string{"run", "./cmd/api", "migrate", "up"}, Dir: filepath.Join(root, "api"), Env: apiEnv, Stdout: o.Out, Stderr: o.Out}); err != nil {
 		return err
 	}
@@ -194,7 +213,13 @@ func Run(ctx context.Context, o Options, runner exec.Runner) (runErr error) {
 	if o.Watch == "wgo" {
 		apiArgs = []string{"tool", "-modfile=tools.mod", "wgo", "run", "./cmd/api"}
 	}
-	processes := []Process{{Name: "api", Dir: filepath.Join(root, "api"), Cmd: exec.Cmd{Name: "go", Args: apiArgs, Env: apiEnv}, Restart: true}}
+	var processes []Process
+	if runFakes {
+		// The fakes start first, so the API finds them. A Go change does not restart them:
+		// a fake keeps its state while the API reloads.
+		processes = append(processes, Process{Name: "fakes", Dir: filepath.Join(root, "api"), Cmd: exec.Cmd{Name: "go", Args: []string{"run", "./cmd/fakes"}, Env: []string{"SPINUP_ENV=dev", "SPINUP_DEV_FAKES_ADDR=" + fakesAddr}}, Restart: true})
+	}
+	processes = append(processes, Process{Name: "api", Dir: filepath.Join(root, "api"), Cmd: exec.Cmd{Name: "go", Args: apiArgs, Env: apiEnv}, Restart: true})
 	var reload chan struct{}
 	if runWorker {
 		reload = make(chan struct{}, 1)
@@ -297,7 +322,8 @@ func prerequisites(ctx context.Context, root string, o Options, web bool, runner
 // allocate picks the local ports. running holds the host ports that the app's own running
 // Compose services already publish (see publishedPorts); those are reused without a probe.
 // reserved holds the dev ports of the sidecar services. The API and web ports never take them.
-func allocate(o Options, web bool, running map[string]int, reserved []int) (Ports, error) {
+// fakes adds the endpoint of the vendor fakes, with 8089 as the first choice.
+func allocate(o Options, web, fakes bool, running map[string]int, reserved []int) (Ports, error) {
 	api, front := o.APIPort, o.Port
 	if api == 0 {
 		api = 8080
@@ -324,6 +350,10 @@ func allocate(o Options, web bool, running map[string]int, reserved []int) (Port
 	}
 	if o.LGTM && !o.NoInfra {
 		endpoints = append(endpoints, &ports.Grafana)
+	}
+	if fakes {
+		ports.Fakes.Port = 8089
+		endpoints = append(endpoints, &ports.Fakes)
 	}
 	free := o.PortAllocator
 	if free == nil {
@@ -436,6 +466,9 @@ func printURLs(out io.Writer, ports Ports, web, lgtm bool) {
 	}
 	if lgtm {
 		_, _ = fmt.Fprintf(out, "Grafana  http://localhost:%d\n", ports.Grafana.Port)
+	}
+	if ports.Fakes.Port != 0 {
+		_, _ = fmt.Fprintf(out, "Fakes    http://127.0.0.1:%d\n", ports.Fakes.Port)
 	}
 }
 

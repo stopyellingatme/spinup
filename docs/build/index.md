@@ -68,5 +68,8 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | Add commands or generators from outside | [Plugins](../plugins.md) and [Executable plugins](../plugins-exec.md) |
 | Help AI coding agents work in the app | [Agent guidance](agents.md) |
 | Call an outside HTTP service | [Outbound HTTP clients](http-clients.md) |
+| Receive signed events from a vendor | [Signed webhooks](webhooks.md) |
+| Answer phone calls with a voice agent | [Voice agents](voice.md) |
+| Run the app in dev with no vendor account | [Vendor fakes in dev](vendor-fakes.md) |
 
 To deploy the app, read [Deploy](../deploy/index.md). To run it in production, read [Operate](../operate/index.md).

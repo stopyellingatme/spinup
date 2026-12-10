@@ -390,6 +390,22 @@ A value outside its range, or an origin that is not valid, stops the start. The 
 The generated deploy serves the web app and `/api/` on one host, so production needs no value.
 To set a value in production, put it in a file of the secrets directory.
 
+## Vendor fakes and the voice adapter
+
+The [voice adapter](../build/voice.md) and the [vendor fakes](../build/vendor-fakes.md) have no table in `spinup.toml`.
+They read five environment variables:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `RETELL_API_KEY` | yes | none | The key for each API call and for the signature check of each event. |
+| `RETELL_API_BASE` | no | empty | The base URL of a fake. Empty means the real API. A value in production stops the start. |
+| `RETELL_VOICE_ID` | no | none | The voice of an agent whose spec names no voice. |
+| `SPINUP_DEV_FAKES` | no | none | The address of the dev server for fakes. `spinup dev` sets it. An adapter reads it only in dev. |
+| `SPINUP_DEV_FAKES_ADDR` | no | none | The listen address of the process `fakes`. `spinup dev` sets it. |
+
+On a VM, set the key with `spinup secrets`. In dev, put it in `.env`.
+To set a production value of `RETELL_VOICE_ID`, put it in a file of the secrets directory.
+
 ## Check the file
 
 spinup checks `spinup.toml` before a deploy, a monitoring command, a maintenance command, and a restore.
