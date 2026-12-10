@@ -269,7 +269,10 @@ func TestRemoveSerial(t *testing.T) {
 		connect.SetRemoveHooks(f.svc, nil, func() {
 			go func() { done <- f.callback(&admin, redirect) }()
 			deadline := time.Now().Add(10 * time.Second)
-			for f.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`) == 0 {
+			for f.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+AND classid::bigint = (($1::bigint >> 32) & 4294967295)
+AND objid::bigint = ($1::bigint & 4294967295) AND objsubid = 1`, connect.LockKey("scope:"+f.providers[0].RevokeScope(), "fake-account-1")) == 0 {
 				if time.Now().After(deadline) {
 					t.Error("the callback did not wait for the account lock")
 					return
