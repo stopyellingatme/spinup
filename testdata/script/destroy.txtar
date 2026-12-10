@@ -30,6 +30,9 @@ grep '"api/db/migrations/00002_create_todos.sql"' spinup.lock
 exec spinup routes --json
 ! stdout 'openapi:'
 
+# An app without auth has no resource list, and destroy does not write one.
+! exists spinup.resources.toml
+
 -- edited.go --
 package handlers
 

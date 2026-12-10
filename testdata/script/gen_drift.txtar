@@ -5,6 +5,9 @@ cd todo
 exec spinup g resource todo title:string done:bool
 exists api/openapi/bundle.gen.yaml api/internal/gen/api.gen.go api/internal/store/todos.sql.go
 
+# A hand edit of the resource list does not change the generated files.
+cp $WORK/resources.toml spinup.resources.toml
+
 # Other local checks can fail because the machine lacks Docker or an env file.
 exec sh -c 'spinup doctor --json || test "$?" -eq 1'
 stdout '(?s)"id": "openapi-drift",\s+"status": "ok"'
@@ -32,3 +35,12 @@ paths: {}
 -- stale-store.go --
 // A hand edit makes the generated store stale.
 package store
+-- resources.toml --
+# A hand edit adds a handwritten table.
+schema = 1
+confirmed = true
+
+[[tables]]
+name = "settings"
+scope = "shared"
+reason = "one row of app settings for all tenants"

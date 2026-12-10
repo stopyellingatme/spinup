@@ -19,6 +19,14 @@ func (rc resourceCode) historyTestRole() string {
 	return rc.auditTestRole()
 }
 
+// actorEmail returns the Go expression of the email of user A in the CRUD test.
+func (rc resourceCode) actorEmail() string {
+	if rc.spec.Owned {
+		return "userA.Email"
+	}
+	return `"owner-a@example.com"`
+}
+
 func (rc resourceCode) auditSnapshot(g *goFile, name string) {
 	g.p("var %sJSON []byte", name)
 	g.p("if err:=pool.QueryRow(t.Context(),%q,created.Id).Scan(&%sJSON); err!=nil {t.Fatal(err)}", "SELECT to_jsonb(t) FROM "+rc.spec.Name.Table()+" t WHERE id=$1", name)
@@ -27,7 +35,7 @@ func (rc resourceCode) auditSnapshot(g *goFile, name string) {
 }
 
 func (rc resourceCode) auditCRUDAssertions(g *goFile, updated bool) {
-	g.p("history := authtest.AsRole(historyBase,userA,%q)", rc.historyTestRole())
+	g.p("history := authtest.AsRole(historyBase,%s,%q)", rc.userID("userA"), rc.historyTestRole())
 	g.p("rec = testkit.Do(t,history,http.MethodGet,path+\"/history\",nil)")
 	g.p("if rec.Code!=http.StatusOK {t.Fatalf(\"history status %%d: %%s\",rec.Code,rec.Body)}")
 	g.p("if rec.Header().Get(\"Cache-Control\")!=\"no-store\" {t.Fatal(\"history must not be cached\")}")
@@ -40,7 +48,7 @@ func (rc resourceCode) auditCRUDAssertions(g *goFile, updated bool) {
 	g.p("if len(events)!=len(actions) {t.Fatalf(\"events = %%+v, want actions %%v\",events,actions)}")
 	g.p("for i,event:= range events {")
 	g.p("if event.Table!=%q || event.RecordID!=strconv.FormatInt(created.Id,10) {t.Fatalf(\"event subject = %%q %%q, want %%q %%d\",event.Table,event.RecordID,%q,created.Id)}", rc.spec.Name.Table(), rc.spec.Name.Table())
-	g.p("if event.Action!=actions[i] || event.Actor.Kind!=audit.KindUser || event.Actor.ID!=userA || event.Actor.Email!=\"owner-a@example.com\" || event.Actor.Role!=%q || event.Actor.Source!=audit.SourceAPI {t.Fatalf(\"event = %%+v\",event)}", rc.auditTestRole())
+	g.p("if event.Action!=actions[i] || event.Actor.Kind!=audit.KindUser || event.Actor.ID!=%s || event.Actor.Email!=%s || event.Actor.Role!=%q || event.Actor.Source!=audit.SourceAPI {t.Fatalf(\"event = %%+v\",event)}", rc.userID("userA"), rc.actorEmail(), rc.auditTestRole())
 	g.p("var changes map[string]map[string]any")
 	g.p("if err:=json.Unmarshal(event.Changes,&changes); err!=nil {t.Fatal(err)}")
 	var cols []string
@@ -67,7 +75,7 @@ func (rc resourceCode) auditCRUDAssertions(g *goFile, updated bool) {
 	g.p("}")
 	g.p("}")
 	if rc.spec.Owned {
-		g.p("otherHistory:=authtest.AsRole(historyBase,userB,%q)", rc.historyTestRole())
+		g.p("otherHistory:=authtest.AsRole(historyBase,userB.ID,%q)", rc.historyTestRole())
 		g.p("rec=testkit.Do(t,otherHistory,http.MethodGet,path+\"/history\",nil)")
 		g.p("if rec.Code!=http.StatusOK {t.Fatalf(\"other history status %%d: %%s\",rec.Code,rec.Body)}")
 		g.p("otherEvents:=testkit.DecodeJSON[struct{Items []audit.Event `json:\"items\"`}](t,rec)")

@@ -63,6 +63,9 @@ func schemasYAML(spec Spec) []byte {
 	w.line(0, "%s:", name)
 	w.line(1, "type: object")
 	all := []string{"id"}
+	if spec.Owned {
+		all = append(all, "tenant_id")
+	}
 	for _, f := range spec.Fields {
 		all = append(all, f.Column())
 	}
@@ -71,6 +74,14 @@ func schemasYAML(spec Spec) []byte {
 	w.line(2, "id:")
 	w.line(3, "type: integer")
 	w.line(3, "format: int64")
+	if spec.Owned {
+		// The tenant of the row. The input schema has no tenant: the handler
+		// takes it from the session (ADR 0043 section 5.5).
+		w.line(2, "tenant_id:")
+		w.line(3, "type: integer")
+		w.line(3, "format: int64")
+		w.line(3, "readOnly: true")
+	}
 	for _, f := range spec.Fields {
 		w.property(2, f)
 	}

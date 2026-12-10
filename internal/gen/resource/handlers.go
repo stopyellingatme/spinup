@@ -64,10 +64,8 @@ func (rc resourceCode) imports() []string {
 		"github.com/stopyellingatme/spinup/kit/auth",
 		"github.com/stopyellingatme/spinup/kit/auth/authtest",
 	}
-	if len(rc.spec.Roles) > 0 || len(rc.spec.Audit.HistoryRoles) > 0 {
-		imports = append(imports, rc.module+"/internal/roles")
-	}
-	return imports
+	// goFile imports a package only when the code uses it.
+	return append(imports, rc.module+"/internal/roles")
 }
 
 // pgtypeOf returns the pgtype struct and its value field of a nullable column
@@ -139,6 +137,10 @@ func (rc resourceCode) fromStore(g *goFile) bool {
 	}
 	g.p("item := %s{", result)
 	g.p("Id: row.ID,")
+	if rc.spec.Owned {
+		// oapi-codegen gives a read-only property a pointer type.
+		g.p("TenantId: &row.TenantID,")
+	}
 	var blocks []string
 	for _, f := range rc.fields {
 		src := "row." + f.store
@@ -354,8 +356,14 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 		} else {
 			g.p("_, ok := auth.UserFrom(ctx)")
 		}
-		g.p("if !ok {")
-		g.p("detail := \"A signed-in user is required.\"")
+		if rc.spec.Owned {
+			// A request with no active tenant has no rows (ADR 0043 section 5.6).
+			g.p("if !ok || user.TenantID == 0 {")
+			g.p("detail := \"A signed-in user with an active tenant is required.\"")
+		} else {
+			g.p("if !ok {")
+			g.p("detail := \"A signed-in user is required.\"")
+		}
 		g.p("return gen.%s401ApplicationProblemPlusJSONResponse{Type: \"about:blank\", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil", operation)
 		g.p("}")
 		if len(rc.spec.Roles) > 0 {
@@ -378,7 +386,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 	g.p("return nil, err")
 	g.p("}")
 	if rc.spec.Owned {
-		g.p("rows, err := s.Queries.List%s(ctx, store.List%sParams{UserID: user.ID, RowLimit: limit, RowOffset: offset})", plural, plural)
+		g.p("rows, err := s.Queries.List%s(ctx, store.List%sParams{TenantID: user.TenantID, RowLimit: limit, RowOffset: offset})", plural, plural)
 	} else {
 		g.p("rows, err := s.Queries.List%s(ctx, store.List%sParams{RowLimit: limit, RowOffset: offset})", plural, plural)
 	}
@@ -392,7 +400,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 	g.p("total = rows[0].Total")
 	g.p("} else if offset > 0 {")
 	if rc.spec.Owned {
-		g.p("total, err = s.Queries.Count%s(ctx, user.ID)", plural)
+		g.p("total, err = s.Queries.Count%s(ctx, user.TenantID)", plural)
 	} else {
 		g.p("total, err = s.Queries.Count%s(ctx)", plural)
 	}
@@ -424,6 +432,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 	g.p("return nil, err")
 	g.p("}")
 	if rc.spec.Owned {
+		g.p("params.TenantID = user.TenantID")
 		g.p("params.UserID = user.ID")
 	}
 	if rc.spec.Audit.On || rc.spec.Live {
@@ -456,7 +465,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 	g.p("func (s *Server) Get%s(ctx context.Context, req gen.Get%sRequestObject) (gen.Get%sResponseObject, error) {", singular, singular, singular)
 	guard("Get" + singular)
 	if rc.spec.Owned {
-		g.p("row, err := s.Queries.Get%s(ctx, store.Get%sParams{ID: req.Id, UserID: user.ID})", singular, singular)
+		g.p("row, err := s.Queries.Get%s(ctx, store.Get%sParams{ID: req.Id, TenantID: user.TenantID})", singular, singular)
 	} else {
 		g.p("row, err := s.Queries.Get%s(ctx, req.Id)", singular)
 	}
@@ -487,7 +496,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 	}
 	g.p("ID: req.Id,")
 	if rc.spec.Owned {
-		g.p("UserID: user.ID,")
+		g.p("TenantID: user.TenantID,")
 	}
 	for _, f := range rc.fields {
 		if single {
@@ -527,7 +536,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 		assign = "="
 	}
 	if rc.spec.Owned {
-		g.p("deleted, err %s %s.Delete%s(ctx, store.Delete%sParams{ID: req.Id, UserID: user.ID})", assign, query, singular, singular)
+		g.p("deleted, err %s %s.Delete%s(ctx, store.Delete%sParams{ID: req.Id, TenantID: user.TenantID})", assign, query, singular, singular)
 	} else {
 		g.p("deleted, err %s %s.Delete%s(ctx, req.Id)", assign, query, singular)
 	}
@@ -557,7 +566,7 @@ func (rc resourceCode) handlersGo() ([]byte, error) {
 // writeError writes the error check after a create or update query.
 func (rc resourceCode) writeError(g *goFile) {
 	g.p("if err != nil {")
-	if len(rc.spec.ownerRefs) > 0 {
+	if len(rc.spec.tenantRefs) > 0 {
 		g.p("return nil, %sRefError(err)", rc.conv)
 	} else {
 		g.p("return nil, err")
@@ -565,25 +574,25 @@ func (rc resourceCode) writeError(g *goFile) {
 	g.p("}")
 }
 
-// refError writes the function that turns a broken owner key into a field
-// error. PostgreSQL checks the key in the write statement itself, so the
-// check needs no extra query.
+// refError writes the function that turns a broken tenant reference into a
+// field error. PostgreSQL checks the reference in the write statement itself,
+// so the check needs no extra query.
 func (rc resourceCode) refError(g *goFile) {
-	if len(rc.spec.ownerRefs) == 0 {
+	if len(rc.spec.tenantRefs) == 0 {
 		return
 	}
 	table := rc.spec.Name.Table()
 	g.p("")
 	g.p("// %sRefError gives the field error of a reference to a row that does not", rc.conv)
-	g.p("// exist or that belongs to another user. Both break the same owner key, so")
-	g.p("// the answer does not show that the row of another user exists.")
+	g.p("// exist or that belongs to another tenant. Both break the same foreign key,")
+	g.p("// so the answer does not show that the row of another tenant exists.")
 	g.p("func %sRefError(err error) error {", rc.conv)
 	g.p("var pgErr *pgconn.PgError")
 	g.p("if !errors.As(err, &pgErr) || pgErr.Code != \"23503\" { // foreign_key_violation")
 	g.p("return err")
 	g.p("}")
 	g.p("switch pgErr.ConstraintName {")
-	for _, r := range rc.spec.ownerRefs {
+	for _, r := range rc.spec.tenantRefs {
 		g.p("case %q:", r.constraint(table))
 		g.p("return invalid([]httpx.FieldError{{Field: %q, Message: %q}})", r.Column, refMessage)
 	}
@@ -658,20 +667,20 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 		parent, _ := fields.ParseName(f.Type.Ref)
 		parentVars[parent.Table()] = parent.Camel() + "ID"
 	}
-	// owned reports whether the test gives the rows of a parent table to a
-	// user, and ownedParent whether any parent is such a table.
-	owned, ownedParent := map[string]bool{}, false
+	// tenant reports whether the test gives the rows of a parent table to a
+	// tenant, and userParent whether a parent row needs its maker.
+	tenant, userParent := map[string]bool{}, false
 	for _, p := range parents {
-		owned[p.Table] = p.Owned
-		ownedParent = ownedParent || p.Owned
+		tenant[p.Table] = p.Tenant()
+		userParent = userParent || len(p.Args) > 0
 	}
-	// otherVars name the rows of user B. User B reuses the rows of tables
-	// without an owner.
-	ownerChecks := rc.spec.Owned && len(rc.spec.ownerRefs) > 0
+	// otherVars name the rows of tenant B. Tenant B reuses the rows of
+	// tables without a tenant.
+	refChecks := rc.spec.Owned && len(rc.spec.tenantRefs) > 0
 	otherVars := map[string]string{}
 	for table, v := range parentVars {
 		otherVars[table] = v
-		if owned[table] {
+		if tenant[table] {
 			otherVars[table] = "other" + strings.ToUpper(v[:1]) + v[1:]
 		}
 	}
@@ -739,24 +748,27 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 		g.p("actorBase.ServeHTTP(w,r.WithContext(authsink.ActorContext(r.Context(),u)))")
 		g.p("})")
 	}
-	if rc.spec.Owned || rc.spec.Shared || ownedParent {
+	if rc.spec.Owned {
+		// The users and tenants of the kit fixture (ADR 0043 section 5.8).
+		g.p("fixture := authtest.TwoTenants(t, pool, roles.Set)")
+		g.p("userA, userB := fixture.AdminA, fixture.AdminB")
+		switch {
+		case rc.spec.Audit.On:
+			g.p("userA.Role, userB.Role = %q, %q", rc.auditTestRole(), rc.auditTestRole())
+		case len(rc.spec.Roles) > 0:
+			role := "roles." + project.RoleConst(rc.spec.Roles[0])
+			g.p("userA.Role, userB.Role = %s, %s", role, role)
+		}
+		g.p("other := authtest.AsUser(handler, userB)")
+		g.p("handler = authtest.AsUser(handler, userA)")
+	}
+	if !rc.spec.Owned && (rc.spec.Shared || userParent) {
 		g.p("var userA int64")
 		g.p("if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-a@example.com', 'test-hash-a') RETURNING id`).Scan(&userA); err != nil {")
 		g.p("t.Fatalf(\"insert user A: %%v\", err)")
 		g.p("}")
 	}
-	if rc.spec.Owned || rc.spec.Shared {
-		if rc.spec.Owned {
-			g.p("var userB int64")
-			g.p("if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-b@example.com', 'test-hash-b') RETURNING id`).Scan(&userB); err != nil {")
-			g.p("t.Fatalf(\"insert user B: %%v\", err)")
-			g.p("}")
-			if len(rc.spec.Roles) > 0 {
-				g.p("other := authtest.AsRole(handler, userB, roles.%s)", project.RoleConst(rc.spec.Roles[0]))
-			} else {
-				g.p("other := authtest.As(handler, userB)")
-			}
-		}
+	if rc.spec.Shared {
 		switch {
 		case rc.spec.Audit.On:
 			g.p(`handler = authtest.AsUser(handler,auth.User{ID:userA,Email:"owner-a@example.com",Role:%q})`, rc.auditTestRole())
@@ -770,14 +782,19 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 		g.p("")
 		g.p("// Rows that the %s refer to.", strings.ReplaceAll(n.PluralSnake(), "_", " "))
 	}
-	insertParents := func(user string, vars map[string]string, onlyOwned bool) {
+	insertParents := func(user string, vars map[string]string, onlyTenant bool) {
 		for _, p := range parents {
-			if onlyOwned && !p.Owned {
+			if onlyTenant && !p.Tenant() {
 				continue
 			}
 			args := ""
-			if p.Owned {
-				args = ", " + user
+			for _, arg := range p.Args {
+				switch arg {
+				case "user":
+					args += ", " + rc.userID(user)
+				case "tenant":
+					args += ", " + user + ".TenantID"
+				}
 			}
 			if v, ok := vars[p.Table]; ok {
 				g.p("var %s int64", v)
@@ -794,9 +811,9 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 		g.p("if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('live-b@example.com', 'test-hash-b') RETURNING id`).Scan(&userB); err != nil {t.Fatal(err)}")
 	}
 	insertParents("userA", parentVars, false)
-	if ownerChecks && ownedParent {
+	if refChecks && len(otherVars) > 0 {
 		g.p("")
-		g.p("// Rows of user B. Owner keys need rows of the same user.")
+		g.p("// Rows of tenant B. A tenant reference needs a row of the same tenant.")
 		insertParents("userB", otherVars, true)
 	}
 	g.p("")
@@ -822,8 +839,8 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 		g.p("otherList := testkit.DecodeJSON[gen.%sList](t, rec)", rc.item)
 		g.p("if otherList.Total != 0 || len(otherList.Items) != 0 { t.Fatalf(\"other user list: got %%+v, want empty\", otherList) }")
 	}
-	if ownerChecks {
-		rc.ownerRefTest(g, base, bodyText, parentVars, otherVars)
+	if refChecks {
+		rc.tenantRefTest(g, base, bodyText, parentVars, otherVars)
 	}
 
 	g.p("")
@@ -877,14 +894,14 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 	if rc.spec.Live {
 		key := fmt.Sprintf("live.SharedKey(%q)", rc.spec.Name.PluralSnake())
 		if rc.spec.Owned {
-			key = fmt.Sprintf("live.OwnedKey(%q, userA)", rc.spec.Name.PluralSnake())
+			key = fmt.Sprintf("live.OwnedKey(%q, %s)", rc.spec.Name.PluralSnake(), rc.userID("userA"))
 		}
 		g.p("var published int64")
 		g.p("if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(%s)).Scan(&published); err != nil {t.Fatal(err)}", key)
 		g.p("if published != 3 {t.Fatalf(\"live patches = %%d, want 3\",published)}")
-		g.p("if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.OwnedKey(%q, userB))).Scan(&published); err != nil {t.Fatal(err)}", rc.spec.Name.PluralSnake())
+		g.p("if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.OwnedKey(%q, %s))).Scan(&published); err != nil {t.Fatal(err)}", rc.spec.Name.PluralSnake(), rc.userID("userB"))
 		wantOther := 0
-		if ownerChecks { // The owner-reference checks deliberately create one row for user B.
+		if refChecks { // The tenant reference checks create one row for user B.
 			wantOther = 1
 		}
 		g.p("if published != %d {t.Fatalf(\"other user live patches = %%d, want %d\",published)}", wantOther, wantOther)
@@ -893,8 +910,8 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 	g.p("if rec.Code != http.StatusNotFound {")
 	g.p("t.Fatalf(\"get after delete: status %%d, want %%d\\n%%s\", rec.Code, http.StatusNotFound, rec.Body)")
 	g.p("}")
-	if ownerChecks {
-		rc.ownerDeleteTest(g, parents, parentVars)
+	if refChecks {
+		rc.tenantDeleteTest(g, parents, parentVars)
 	}
 	if rc.spec.Audit.On {
 		updated := changed != nil
@@ -916,11 +933,7 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 	g.p("handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {")
 	g.p("routes.Register(mux, routes.Deps{})")
 	g.p("})).Handler()")
-	if len(rc.spec.Roles) > 0 {
-		g.p("handler = authtest.AsRole(handler, 1, roles.%s)", project.RoleConst(rc.spec.Roles[0]))
-	} else if rc.spec.Owned || rc.spec.Shared {
-		g.p("handler = authtest.As(handler, 1)")
-	}
+	rc.signedIn(g)
 	g.p("tests := []struct {")
 	g.p("name, method, path, body string")
 	g.p("status int")
@@ -991,11 +1004,7 @@ func (rc resourceCode) handlersTestGo(parents []parentInsert) ([]byte, error) {
 		return nil, err
 	}
 	if rc.spec.Owned || rc.spec.Shared {
-		// The import builder supports local package names without aliases.
-		// Add the kit alias next to the app migrations import.
-		appImport := fmt.Sprintf("%q", rc.module+"/db/migrations")
-		kitImport := fmt.Sprintf("kitmigrations %q\n\t", rc.module+"/db/kit")
-		source = []byte(strings.Replace(string(source), appImport, kitImport+appImport, 1))
+		source = withKitMigrations(source, rc.module)
 	}
 	return source, nil
 }
@@ -1036,11 +1045,7 @@ func (rc resourceCode) requiredFieldsTest(g *goFile, base string) {
 	g.p("handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {")
 	g.p("routes.Register(mux, routes.Deps{})")
 	g.p("})).Handler()")
-	if len(rc.spec.Roles) > 0 {
-		g.p("handler = authtest.AsRole(handler, 1, roles.%s)", project.RoleConst(rc.spec.Roles[0]))
-	} else if rc.spec.Owned || rc.spec.Shared {
-		g.p("handler = authtest.As(handler, 1)")
-	}
+	rc.signedIn(g)
 	g.p("tests := []struct {")
 	g.p("name, body string")
 	g.p("want []httpx.FieldError")
@@ -1127,7 +1132,11 @@ func (rc resourceCode) roleTest(g *goFile, base, body string) {
 	g.p("handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {")
 	g.p("routes.Register(mux, routes.Deps{})")
 	g.p("})).Handler()")
-	g.p("handler = authtest.AsRole(handler, 1, %q)", rc.deniedRole)
+	if rc.spec.Owned {
+		g.p("handler = authtest.AsMember(handler, 1, 1, %q)", rc.deniedRole)
+	} else {
+		g.p("handler = authtest.AsRole(handler, 1, %q)", rc.deniedRole)
+	}
 	g.p("tests := []struct { method, path, body string }{")
 	for _, route := range []struct{ method, suffix, body string }{
 		{"Get", "", ""},
@@ -1148,4 +1157,28 @@ func (rc resourceCode) roleTest(g *goFile, base, body string) {
 	g.p("})")
 	g.p("}")
 	g.p("}")
+}
+
+// userID returns the Go expression of the user ID in the variable v of the
+// CRUD test: a tenant resource holds an auth.User, other resources an ID.
+func (rc resourceCode) userID(v string) string {
+	if rc.spec.Owned {
+		return v + ".ID"
+	}
+	return v
+}
+
+// signedIn writes the user of a test whose requests fail before a query runs.
+// A tenant resource needs an active tenant, and a role guard needs a role.
+func (rc resourceCode) signedIn(g *goFile) {
+	switch {
+	case rc.spec.Owned && len(rc.spec.Roles) > 0:
+		g.p("handler = authtest.AsMember(handler, 1, 1, roles.%s)", project.RoleConst(rc.spec.Roles[0]))
+	case rc.spec.Owned:
+		g.p("handler = authtest.AsUser(handler, auth.User{ID: 1, TenantID: 1})")
+	case len(rc.spec.Roles) > 0:
+		g.p("handler = authtest.AsRole(handler, 1, roles.%s)", project.RoleConst(rc.spec.Roles[0]))
+	case rc.spec.Shared:
+		g.p("handler = authtest.As(handler, 1)")
+	}
 }

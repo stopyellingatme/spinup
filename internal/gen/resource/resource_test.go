@@ -558,13 +558,15 @@ func TestResourceRolesPlan(t *testing.T) {
 		}
 	}
 	test, _ := out.Plan.Get("api/internal/handlers/todos_test.go")
-	for _, want := range []string{"authtest.AsRole", "RejectsForbiddenRoles", "authtest.AsRole(handler, 1, \"staff\")", "http.StatusForbidden"} {
+	for _, want := range []string{"authtest.AsMember(handler, 1, 1, roles.Manager)", "RejectsForbiddenRoles", "authtest.AsMember(handler, 1, 1, \"staff\")", "http.StatusForbidden"} {
 		if !strings.Contains(string(test.Data), want) {
 			t.Errorf("handler test lacks %q:\n%s", want, test.Data)
 		}
 	}
-	if got := strings.Join(out.Next, "\n"); !strings.Contains(got, "add --shared") {
-		t.Fatalf("next = %q, want owner note", got)
+	// A role guard reads the membership role in the tenant, so the guard
+	// needs no note about rows of other users.
+	if got := strings.Join(out.Next, "\n"); strings.Contains(got, "add --shared") {
+		t.Fatalf("next = %q, want no owner note", got)
 	}
 	t.Run("undeclared fallback", func(t *testing.T) {
 		t.Parallel()
@@ -579,7 +581,7 @@ func TestResourceRolesPlan(t *testing.T) {
 			t.Fatal(err)
 		}
 		test, _ := out.Plan.Get("api/internal/handlers/todos_test.go")
-		if !strings.Contains(string(test.Data), `authtest.AsRole(handler, 1, "__spinup_forbidden_role")`) {
+		if !strings.Contains(string(test.Data), `authtest.AsMember(handler, 1, 1, "__spinup_forbidden_role")`) {
 			t.Fatalf("handler test lacks undeclared fallback:\n%s", test.Data)
 		}
 	})

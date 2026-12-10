@@ -284,3 +284,27 @@ func TestRegistration(t *testing.T) {
 		}
 	}
 }
+
+// TestResourceListHandEdit proves that a hand edit of spinup.resources.toml
+// does not make the drift checks report it (ADR 0043 section 7.4). The checks
+// compare the generated OpenAPI and sqlc files with their sources, and the
+// resource list is not one of them.
+func TestResourceListHandEdit(t *testing.T) {
+	t.Parallel()
+	root := app(t, true)
+	write(t, root, "spinup.resources.toml", "# A hand edit of the resource list.\nschema = 1\nconfirmed = false\n\n[[tables]]\nname = \"imports\"\nscope = \"manual\"\nreason = \"the owner moves this table by hand\"\n")
+	before := tree(t, root)
+	for _, check := range []struct {
+		id  string
+		run func(context.Context, *doctor.Context) doctor.Result
+	}{{"openapi-drift", openAPICheck}, {"sqlc-drift", sqlcCheck}} {
+		runner := &toolRunner{t: t, root: root, fresh: "package gen\n"}
+		got := check.run(context.Background(), &doctor.Context{Root: root, Deps: map[string]any{"runner": runner}})
+		if got.Status != doctor.OK || strings.Contains(got.Message, "spinup.resources.toml") {
+			t.Errorf("%s = %+v, want ok", check.id, got)
+		}
+	}
+	if !reflect.DeepEqual(before, tree(t, root)) {
+		t.Fatal("a check changed the app")
+	}
+}
