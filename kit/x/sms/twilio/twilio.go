@@ -3,8 +3,14 @@
 //
 // A send is one request. The adapter sets no idempotency header, so the
 // standard transport sends the write one time (ADR 0045 section 2.7), and the
-// adapter has no retry loop. When no complete answer arrives, the result is
+// send has no retry loop. When no complete answer arrives, the result is
 // sms.Unknown, and the service never sends the text again under its key.
+//
+// The adapter also implements sms.NumberProvider (ADR 0054 section 7). A purchase
+// of a number is one request with no retry, like a send. A purchase is allowed
+// only through a transport of a test, at a fake on a loopback host outside
+// production, or at the vendor in production (ADR 0054 section 5.2). The search,
+// the read, and the release try up to 3 times after a network error, a 429, or a 5xx.
 //
 // The adapter sends no status callback address, so the vendor sends no delivery
 // state. The webhook source checks the signature of each reply over the public
@@ -78,21 +84,42 @@ type Option func(*options)
 
 type options struct {
 	transport http.RoundTripper
+	// network replaces the network for a test of the purchase guard. The guard
+	// does not read it, so the guard of the test is the guard of the base URL.
+	network http.RoundTripper
+	// backoff is the wait between the tries of a read. Zero means the default of httpc.
+	backoff httpc.Backoff
 }
 
 // WithTransport replaces the network. A test passes the transport of the fake.
+// With a transport, a purchase of a number is allowed in each environment
+// (ADR 0054 section 5.2), because the target is the transport of the test.
 func WithTransport(t http.RoundTripper) Option { return func(o *options) { o.transport = t } }
 
-// Provider is the Twilio adapter. It implements sms.Sender and sms.Receiver.
+// withNetwork replaces the network and keeps the purchase guard of the base URL.
+// Only the tests of the package use it.
+func withNetwork(t http.RoundTripper) Option { return func(o *options) { o.network = t } }
+
+// withBackoff sets the wait between the tries of a read. Only the tests of the package use it.
+func withBackoff(b httpc.Backoff) Option { return func(o *options) { o.backoff = b } }
+
+// Provider is the Twilio adapter. It implements sms.Sender, sms.Receiver,
+// sms.NumberProvider, and sms.PurchaseGuard.
 type Provider struct {
 	accountSID string
 	token      string
 	client     *httpc.Client
+	backoff    httpc.Backoff
+	// buyRefusal is the value of the table of ADR 0054 section 5.2. New computes it
+	// one time. Nil means that a purchase is allowed.
+	buyRefusal error
 }
 
 var (
-	_ sms.Sender   = (*Provider)(nil)
-	_ sms.Receiver = (*Provider)(nil)
+	_ sms.Sender         = (*Provider)(nil)
+	_ sms.Receiver       = (*Provider)(nil)
+	_ sms.NumberProvider = (*Provider)(nil)
+	_ sms.PurchaseGuard  = (*Provider)(nil)
 )
 
 // New returns the adapter. It returns sms.ErrNotConfigured when no rule of
@@ -145,17 +172,22 @@ func New(cfg config.Base, env Env, opts ...Option) (*Provider, error) {
 	if !sidPattern.MatchString(sid) {
 		return nil, errors.New("twilio: TWILIO_ACCOUNT_SID is not an account SID: it has a character that is not a letter or a digit\nTry: copy the account SID from the console of the vendor")
 	}
+	transport := o.transport
+	if transport == nil {
+		transport = o.network
+	}
 	client, err := httpc.New(httpc.Options{
 		Name:      Name,
 		BaseURL:   base,
 		Timeout:   sendTimeout,
 		Header:    http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte(sid+":"+token))}},
-		Transport: o.transport,
+		Transport: transport,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("twilio: %w", err)
 	}
-	return &Provider{accountSID: sid, token: token, client: client}, nil
+	return &Provider{accountSID: sid, token: token, client: client, backoff: o.backoff,
+		buyRefusal: purchaseRule(base, cfg.Env, o.transport != nil)}, nil
 }
 
 // sidPattern is the form of an account SID and of a message SID in a path.

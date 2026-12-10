@@ -7,7 +7,7 @@ const (
 	read = "2026-12-10"
 )
 
-// Provenance lists each behavior of the fake (ADR 0050 section 10.5). Each page
+// Provenance lists each behavior of the fake (ADR 0050 section 10.5 and ADR 0054 section 8.5). Each page
 // was read on the date of its entry. No account was made and no vendor API was called.
 var Provenance = []devfakes.Fact{
 	{ID: "T1", Behavior: "The base address of the API is `https://api.twilio.com`. A send is `POST /2010-04-01/Accounts/{AccountSid}/Messages.json` with a form body.",
@@ -70,4 +70,46 @@ var Provenance = []devfakes.Fact{
 		Reason: "In dev no phone sends a text.", Date: read, Status: "control"},
 	{ID: "T18", Behavior: "`GET /_fake/messages` lists the accepted texts.",
 		Reason: "In dev no phone shows a text.", Date: read, Status: "control"},
+	// T19 to T29 are the rows of ADR 0054 section 8.5.
+	{ID: "T19", Behavior: "A search is `GET /2010-04-01/Accounts/{AccountSid}/AvailablePhoneNumbers/{CountryCode}/Local.json` with the filters `AreaCode`, `Contains`, `SmsEnabled`, and `PageSize`. " +
+		"The answer has the list `available_phone_numbers`, and an entry has `phone_number`, `locality`, `region`, `iso_country`, `address_requirements`, and `capabilities` with `voice`, `sms`, and `mms`.",
+		URL: docs + "phone-numbers/api/availablephonenumberlocal-resource",
+		Reason: "The page lists more filters and more properties. The fake reads only these. The page names the values none, any, local, and foreign for `address_requirements`, " +
+			"and the keys of `capabilities` are in lower case in its schema. The adapter decodes the keys with no regard to case.",
+		Date: read, Status: "verified"},
+	{ID: "T20", Behavior: "A search with no match answers 200 with an empty list.",
+		Reason: "The page does not show the answer of a search with no match.", Date: read, Status: "assumed"},
+	{ID: "T21", Behavior: "A purchase is `POST /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers.json` with `PhoneNumber`, `SmsUrl`, `SmsMethod`, and `FriendlyName`. " +
+		"The answer is 201 with `sid` (it starts with `PN`), `phone_number`, `friendly_name`, `capabilities`, and `sms_url`.",
+		URL:    docs + "phone-numbers/api/incomingphonenumber-resource",
+		Reason: "The page states the call and the fields. The status 201 is a guess. The adapter accepts each 2xx status.",
+		Date:   read, Status: "partly"},
+	{ID: "T22", Behavior: "A purchase of a number that the fake does not offer, or that the account has, answers 400 with the code 21422.",
+		URL: docs + "api/errors/21422", Reason: "The page states the code and its cause. The status is a guess.", Date: read, Status: "partly"},
+	{ID: "T23", Behavior: "A list `GET /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers.json` with the filter `PhoneNumber` returns the number of the account with that exact value, " +
+		"in the list `incoming_phone_numbers`. The entry has `sid`, `phone_number`, `friendly_name`, and `sms_url`.",
+		URL: docs + "phone-numbers/api/incomingphonenumber-resource",
+		Reason: "The page shows the filter with an exact value. The name of the list is from the example of the page. " +
+			"The page also lets the filter match a part of a number. The fake does not, and the adapter keeps only an entry with the exact number.",
+		Date: read, Status: "partly"},
+	{ID: "T24", Behavior: "A release is `DELETE /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers/{Sid}.json` and answers 204. An unknown SID answers 404.",
+		URL:    docs + "phone-numbers/api/incomingphonenumber-resource",
+		Reason: "The page states the call. Both statuses are from the general table of usage/twilios-response. The code 20404 is a guess.",
+		Date:   read, Status: "partly"},
+	{ID: "T25", Behavior: "A text to a bought number goes to its `SmsUrl`.",
+		URL: docs + "phone-numbers/api/incomingphonenumber-resource", Reason: "The page states the property `sms_url`.", Date: read, Status: "verified"},
+	{ID: "T26", Behavior: "A bought number is in the list of T23 at once.",
+		Reason: "No page states how fast a new number shows in a read. Rule 4.2 of ADR 0054 does not depend on it: an empty read never closes an order.",
+		Date:   read, Status: "assumed"},
+	{ID: "T27", Behavior: "A released number sends no text and gets none.",
+		URL:    docs + "phone-numbers/api/incomingphonenumber-resource",
+		Reason: "The page says that the vendor can give a released number to another customer. The rest is a guess.",
+		Date:   read, Status: "partly"},
+	{ID: "T28", Behavior: "The fake ignores an idempotency header on a purchase.",
+		Reason: "The pages that were read name no idempotency value for this call.", Date: read, Status: "assumed"},
+	{ID: "T29", Behavior: "The fake offers five fiction numbers by default, and `Offer` and `Owned` are methods.",
+		Reason: "Dev needs numbers with no vendor account, and a test needs the result. They are no HTTP routes. " +
+			"The default numbers end in 5550100 to 5550104 after the area code of the search, or after 555 with no area code. " +
+			"The fake offers them for the countries US and CA only, because the range for fiction is a range of the North American plan.",
+		Date: read, Status: "control"},
 }

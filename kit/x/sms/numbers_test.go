@@ -491,7 +491,9 @@ func TestFailNumberOrder(t *testing.T) {
 	started := f.insertStarted(f.A, "+15555550146", "k6", true)
 	bought := f.buy(f.A, "+15555550147", "k7")
 	f.noBuy()
-	f.nums.own(sms.OwnedNumber{ProviderID: "PNx", Number: ord2, Tag: "", InboundURL: "https://console.example.test"})
+	// The tag and the address of the vendor hold phone markers (REV-M5c1 finding 1).
+	const tagMarker, urlMarker = "+15555550197", "+15555550196"
+	f.nums.own(sms.OwnedNumber{ProviderID: "PNx", Number: ord2, Tag: "label " + tagMarker, InboundURL: "https://console.example.test/" + urlMarker})
 	f.nums.own(sms.OwnedNumber{ProviderID: "PNy", Number: "+15555550144"})
 
 	f.clock.Add(59 * time.Minute)
@@ -510,8 +512,19 @@ func TestFailNumberOrder(t *testing.T) {
 	f.wantStatus(empty.ID, "failed", "closed_by_operator")
 	err := f.svc.FailNumberOrder(ctx, found.ID, false)
 	wantTry(t, err)
-	if !strings.Contains(err.Error(), "https://console.example.test") || !strings.Contains(err.Error(), "--owned") {
-		t.Fatalf("error %q, want the address of the vendor and the flag", err)
+	if !strings.Contains(err.Error(), "--owned") {
+		t.Fatalf("error %q, want the flag", err)
+	}
+	for _, marker := range []string{"5555550197", "5555550196", "console.example.test"} {
+		if strings.Contains(err.Error(), marker) {
+			t.Fatalf("error %q holds the value %q of the vendor", err, marker)
+		}
+	}
+	// The command prints the tag and the address in its own output.
+	out, cmdErr := f.command("numbers", "fail", itoa(found.ID))
+	wantTry(t, cmdErr)
+	if !strings.Contains(out, tagMarker) || !strings.Contains(out, "https://console.example.test/"+urlMarker) || strings.Contains(cmdErr.Error(), "5555550197") {
+		t.Fatalf("sms numbers fail = %q, %v, want the tag and the address in the output only", out, cmdErr)
 	}
 	f.wantStatus(found.ID, "unknown", "timeout")
 	if err := f.svc.FailNumberOrder(ctx, flagFound.ID, true); err != nil {
@@ -527,7 +540,7 @@ func TestFailNumberOrder(t *testing.T) {
 	wantTry(t, f.svc.FailNumberOrder(ctx, 999999, false))
 
 	// The command runs the same function.
-	out, err := f.command("numbers", "fail", itoa(found.ID), "--owned")
+	out, err = f.command("numbers", "fail", itoa(found.ID), "--owned")
 	if err != nil || !strings.Contains(out, "failed (closed_by_operator)") || !strings.Contains(out, "SetNumber") {
 		t.Fatalf("sms numbers fail --owned = %q, %v", out, err)
 	}

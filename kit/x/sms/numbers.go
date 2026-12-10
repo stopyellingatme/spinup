@@ -1071,7 +1071,7 @@ func (s *Service) FailNumberOrder(ctx context.Context, orderID int64, owned bool
 		return &tryError{err: errRead, detail: fmt.Sprintf("order %d, tenant %d: the command closed no order", o.ID, o.TenantID), cause: err,
 			try: "run the command again later, and check the credentials of the adapter"}
 	case !owned:
-		return invalid("sms: the account at the vendor has the number of the number order %d with the tag %q and the inbound address %q, so the order can have bought it.\nTry: check the number in the console of the vendor. When a person takes care of the number, run \"sms numbers fail %d --owned\"", o.ID, found.Tag, found.InboundURL, o.ID)
+		return &ownedNumberError{orderID: o.ID, tag: found.Tag, inboundURL: found.InboundURL}
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE sms_number_orders SET status = 'failed', code = $2, updated_at = $3 WHERE id = $1 AND `+fromUnknown,
 		o.ID, codeClosedByOperator, s.now())
@@ -1083,4 +1083,19 @@ func (s *Service) FailNumberOrder(ctx context.Context, orderID int64, owned bool
 	}
 	s.logger.WarnContext(ctx, "sms: an operator closed an unknown number order", "order_id", o.ID, "tenant_id", o.TenantID, "code", codeClosedByOperator)
 	return nil
+}
+
+// ownedNumberError is the refusal of FailNumberOrder with no flag for a number that
+// the account at the vendor has. Its text holds no tag and no address of the
+// vendor, because either can hold a phone number (ADR 0050 section 4.3). The
+// command prints the two values in its own output (ADR 0054 section 4.7).
+type ownedNumberError struct {
+	orderID         int64
+	tag, inboundURL string
+}
+
+func (e *ownedNumberError) Error() string {
+	return fmt.Sprintf("sms: the account at the vendor has the number of the number order %d, so the order can have bought it.\n"+
+		"Try: compare the tag and the inbound address that \"sms numbers fail %d\" prints with the order, and check the number in the console of the vendor. "+
+		"When a person takes care of the number, run \"sms numbers fail %d --owned\"", e.orderID, e.orderID, e.orderID)
 }
