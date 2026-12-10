@@ -297,10 +297,12 @@ kit/crypt imethod Rotator.Rotate(context.Context, *Keyring) (int64, int64, error
 kit/crypt method Columns.Count(context.Context) (map[string]int64, error)
 kit/crypt method Columns.Name() string
 kit/crypt method Columns.Rotate(context.Context, *Keyring) (int64, int64, error)
+kit/crypt method Env.Format(fmt.State, rune)
 kit/crypt method Env.GoString() string
 kit/crypt method Env.LogValue() slog.Value
 kit/crypt method Env.MarshalJSON() ([]byte, error)
 kit/crypt method Env.String() string
+kit/crypt method Keyring.Format(fmt.State, rune)
 kit/crypt ptrmethod Keyring.GoString() string
 kit/crypt ptrmethod Keyring.IDs() []string
 kit/crypt ptrmethod Keyring.LogValue() slog.Value
