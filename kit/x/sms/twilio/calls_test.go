@@ -152,11 +152,21 @@ func TestRouteCallsDeadline(t *testing.T) {
 	}
 }
 
-// TestRouteCallsNoTrunk checks ADR 0054 section 11.4: no trunk gives ErrCallsNotConfigured and no request.
+// TestRouteCallsNoTrunk checks ADR 0054 section 11.4: no trunk gives ErrCallsNotConfigured and no request,
+// in CheckTrunk and in RouteCalls.
 func TestRouteCallsNoTrunk(t *testing.T) {
 	t.Parallel()
 	rt := newScript(reply(200, `{}`))
-	err := trunkProvider(t, rt, "").RouteCalls(t.Context(), "PN1")
+	p := trunkProvider(t, rt, "")
+	check := p.CheckTrunk()
+	wantTry(t, check)
+	if !errors.Is(check, sms.ErrCallsNotConfigured) || !strings.Contains(check.Error(), "TWILIO_TRUNK_SID") {
+		t.Fatalf("CheckTrunk = %v, want ErrCallsNotConfigured that names TWILIO_TRUNK_SID", check)
+	}
+	if err := trunkProvider(t, rt, testTrunk).CheckTrunk(); err != nil {
+		t.Fatalf("CheckTrunk with a trunk = %v, want nil", err)
+	}
+	err := p.RouteCalls(t.Context(), "PN1")
 	wantTry(t, err)
 	if !errors.Is(err, sms.ErrCallsNotConfigured) {
 		t.Fatalf("error %v, want ErrCallsNotConfigured", err)

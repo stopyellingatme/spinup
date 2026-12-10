@@ -10,6 +10,9 @@ import (
 
 // CallRouter is an optional part of a NumberProvider. It sends the calls of a number to the voice trunk of the account.
 type CallRouter interface {
+	// CheckTrunk returns nil when the adapter has a trunk. With no trunk it returns
+	// an error that wraps ErrCallsNotConfigured. It sends no request.
+	CheckTrunk() error
 	// RouteCalls sends each inbound call of the number with providerID to the trunk. A repeat is safe.
 	RouteCalls(ctx context.Context, providerID string) error
 }
@@ -37,6 +40,9 @@ var (
 
 // BeforeRelease sets a function that runs before the release of a number whose calls are routed.
 // A program calls it one time at its start. fn must be safe to run again.
+// fn must also be safe for a number that the vendor never routed and that the
+// voice vendor never imported: calls_routed_at is set before the route request,
+// and the service never removes it, so a failed route also makes fn run.
 //
 // ReleaseNumber, ReleaseTenantNumbers, and the worker job sms.settle_orders run
 // fn after the first commit of the release and before the release at the
@@ -64,11 +70,23 @@ func (s *Service) hook() releaseHook {
 //
 // It works only for a number with a bought order of the tenant. Each other case
 // is an error with a Try: line, with no write and no request. A provider that is
-// no CallRouter gives ErrCallsNotConfigured before a write. The service first
-// sets calls_routed_at of the order when the column is empty, and then it calls
-// CallRouter.RouteCalls with the provider ID of the order. So a failed call
-// keeps the value: a route request can be at the vendor, and the release reads
-// the column (ADR 0054 sections 11.4 and 11.6). A repeat is safe.
+// no CallRouter, or whose CheckTrunk fails, gives ErrCallsNotConfigured before a
+// write and before a request (ADR 0054 section 11.4).
+//
+// The work has two transactions. The first one locks the order row, checks that
+// the order is bought, sets calls_routed_at when the column is empty, and
+// commits. The second one locks the order row again, checks bought again, and
+// sends CallRouter.RouteCalls with the provider ID of the order while it holds
+// the lock. It commits after the answer. The first transaction of a release
+// updates the same row, so a release waits for the request, or the request sees
+// releasing and is refused. The request holds the row lock and one connection of
+// the pool for at most the time limit of the adapter (30 seconds for the
+// adapter of the kit).
+//
+// The service never removes the value of calls_routed_at: a request can be at
+// the vendor, and the release reads the column (ADR 0054 section 11.6). A value
+// with no successful route only makes the release run the function of
+// BeforeRelease one more time. A repeat is safe.
 func (s *Service) RouteCalls(ctx context.Context, tenantID int64, number string) error {
 	if err := checkTenant(tenantID); err != nil {
 		return err
@@ -80,44 +98,81 @@ func (s *Service) RouteCalls(ctx context.Context, tenantID int64, number string)
 	if !ok {
 		return &tryError{err: ErrCallsNotConfigured, detail: "the number provider does not route calls", try: tryNoRouter}
 	}
+	if err := router.CheckTrunk(); err != nil {
+		return &tryError{err: ErrCallsNotConfigured, detail: fmt.Sprintf("tenant %d: the adapter has no trunk", tenantID), cause: err, try: tryNoRouter}
+	}
 	o, err := s.boughtOrder(ctx, tenantID, number)
 	if err != nil {
 		return err
 	}
-	// The write names the start state bought (ADR 0054 section 3.3).
-	set := s.now()
-	tag, err := s.pool.Exec(ctx, `UPDATE sms_number_orders SET calls_routed_at = $2, updated_at = $2
-WHERE id = $1 AND status = 'bought' AND calls_routed_at IS NULL`, o.ID, set)
+	// Step 1: store the value before the request (ADR 0054 section 11.4).
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		cur, err := lockBoughtOrder(ctx, tx, o)
+		if err != nil {
+			return err
+		}
+		if !cur.CallsRoutedAt.IsZero() {
+			return nil
+		}
+		// The write names the start state bought (ADR 0054 section 3.3).
+		_, err = tx.Exec(ctx, `UPDATE sms_number_orders SET calls_routed_at = $2, updated_at = $2
+WHERE id = $1 AND status = 'bought' AND calls_routed_at IS NULL`, o.ID, s.now())
+		return err
+	})
 	if err != nil {
+		if ownError(err) {
+			return err
+		}
 		return dbError(fmt.Sprintf("store the route of the calls of the number order %d", o.ID), err)
 	}
-	mine := tag.RowsAffected() == 1
-	if !mine {
-		cur, err := s.readOrder(ctx, o.ID)
-		if err != nil {
-			return dbError(fmt.Sprintf("read the number order %d", o.ID), err)
+	// Step 2: the request, with the lock of the order row.
+	var (
+		sent     bool
+		routeErr error
+	)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := lockBoughtOrder(ctx, tx, o); err != nil {
+			return err
 		}
-		if cur.Status != OrderBought {
-			return notBought(cur)
-		}
-	}
-	if err := router.RouteCalls(ctx, o.ProviderID); err != nil {
-		if errors.Is(err, ErrCallsNotConfigured) {
-			// The adapter sent no request, so this call takes back its own value.
-			if mine {
-				if _, err := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE sms_number_orders SET calls_routed_at = NULL
-WHERE id = $1 AND status = 'bought' AND calls_routed_at = $2`, o.ID, set); err != nil {
-					return dbError(fmt.Sprintf("remove the route mark of the number order %d", o.ID), err)
-				}
-			}
-			return &tryError{err: ErrCallsNotConfigured, detail: fmt.Sprintf("order %d, tenant %d: the adapter has no trunk", o.ID, o.TenantID),
-				cause: err, try: tryNoRouter}
-		}
+		sent = true
+		routeErr = router.RouteCalls(ctx, o.ProviderID)
+		return nil
+	})
+	switch {
+	case !sent && ownError(err):
+		return err
+	case !sent && err != nil:
+		return dbError(fmt.Sprintf("lock the number order %d for the route of its calls", o.ID), err)
+	case routeErr != nil && errors.Is(routeErr, ErrCallsNotConfigured):
+		// The value of step 1 stays: the release then runs BeforeRelease one more time.
+		return &tryError{err: ErrCallsNotConfigured, detail: fmt.Sprintf("order %d, tenant %d: the adapter has no trunk", o.ID, o.TenantID),
+			cause: routeErr, try: tryNoRouter}
+	case routeErr != nil:
 		s.logger.WarnContext(ctx, "sms: the route of the calls of a number order failed", "order_id", o.ID, "tenant_id", o.TenantID, "code", "route_calls")
-		return &tryError{err: errRoute, detail: fmt.Sprintf("order %d, tenant %d", o.ID, o.TenantID), cause: err, try: tryRouteAgain}
+		return &tryError{err: errRoute, detail: fmt.Sprintf("order %d, tenant %d", o.ID, o.TenantID), cause: routeErr, try: tryRouteAgain}
+	case err != nil:
+		// The vendor routed the calls, and only the end of the transaction failed. The step wrote nothing.
+		return dbError(fmt.Sprintf("end the route of the calls of the number order %d. The vendor routed the calls", o.ID), err)
 	}
 	s.logger.InfoContext(ctx, "sms: routed the calls of a number order to the voice trunk", "order_id", o.ID, "tenant_id", o.TenantID, "provider_id", o.ProviderID)
 	return nil
+}
+
+// lockBoughtOrder locks the row of the order o of the tenant and returns it. An
+// order that is no longer bought is the refusal of notBought.
+func lockBoughtOrder(ctx context.Context, tx pgx.Tx, o orderRow) (orderRow, error) {
+	cur, err := scanOrder(tx.QueryRow(ctx, `SELECT `+orderColumns+` FROM sms_number_orders
+WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, o.ID, o.TenantID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return orderRow{}, invalid("sms: the number order %d of the tenant %d is gone, so no calls of it can go to the voice trunk.\nTry: list the orders of the tenant with \"sms numbers --tenant %d\"", o.ID, o.TenantID, o.TenantID)
+	}
+	if err != nil {
+		return orderRow{}, err
+	}
+	if cur.Status != OrderBought {
+		return orderRow{}, notBought(cur)
+	}
+	return cur, nil
 }
 
 // boughtOrder returns the bought order of the tenant for the number, or an error with a Try: line.
