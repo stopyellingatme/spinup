@@ -140,6 +140,94 @@ The request bodies of your own clients stay strict with `httpx.DecodeJSON`.
 A real vendor also signs a time, and its check refuses an old request. Follow the rules of the vendor.
 Keep the signing secret in an environment variable or in a file of the secrets directory. Never put it in the code.
 
+## A source that signs the URL or a form body
+
+Some vendors sign more than the body.
+The signature can cover the address that the vendor called, with its query.
+The body can be a form of the type `application/x-www-form-urlencoded`, not JSON.
+The package gives two helpers for these vendors:
+
+| Helper | What it does |
+| --- | --- |
+| `Request.URL` | The public address of the request: the external origin, the escaped path, and the raw query. The handler sets it before it calls `Verify`. |
+| `kitwebhooks.DecodeForm(body)` | Reads a form body from the raw bytes. It keeps each value of a name that is present two or more times, in the order of the body. It refuses a body that does not parse and a body with more than 1000 pairs. |
+| `kitwebhooks.PublicURL(origin, r)` | The function that gives `Request.URL`. Use it in a test of a source. |
+
+The address comes from `WEBHOOK_ORIGIN` (or `PUBLIC_ORIGIN`), never from a header of the request.
+Behind a proxy or a tunnel the API sees a local address, for example `http://127.0.0.1:8080`.
+The vendor signs the external address that you gave it.
+A caller can set `Host`, `X-Forwarded-Host`, or `Forwarded` to any value, so these headers change nothing.
+Set `WEBHOOK_ORIGIN` to the origin that you give the vendor, with no path.
+
+If `Request.URL` is empty, the module has no origin. A source that needs the address refuses each request then.
+`DecodeForm` takes the bytes of `req.Body`. It does not read the request again, and the signature covers those bytes.
+No error of `DecodeForm` holds a part of the body.
+
+This source `example` signs the URL and the form body with HMAC-SHA256 in the header `X-Example-Signature`.
+The signed text is the URL, then each name and value of the form, sorted by name.
+Save it as `api/internal/example/formsource.go`:
+
+```go
+package example
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"slices"
+
+	kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"
+)
+
+type formSource struct{ secret []byte }
+
+// FormSource returns the webhook source of the example vendor for form bodies.
+func FormSource(secret string) kitwebhooks.Source { return formSource{secret: []byte(secret)} }
+
+func (formSource) Name() string { return "example" }
+
+func (s formSource) Verify(req kitwebhooks.Request) error {
+	if req.URL == "" {
+		return kitwebhooks.ErrSignature
+	}
+	got, err := base64.StdEncoding.DecodeString(req.Header.Get("X-Example-Signature"))
+	if err != nil {
+		return kitwebhooks.ErrSignature
+	}
+	form, err := kitwebhooks.DecodeForm(req.Body)
+	if err != nil {
+		return kitwebhooks.ErrSignature
+	}
+	mac := hmac.New(sha256.New, s.secret)
+	mac.Write([]byte(req.URL))
+	names := make([]string, 0, len(form))
+	for name := range form {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		for _, value := range form[name] {
+			mac.Write([]byte(name + value))
+		}
+	}
+	if !hmac.Equal(got, mac.Sum(nil)) {
+		return kitwebhooks.ErrSignature
+	}
+	return nil
+}
+
+func (formSource) Meta(body []byte) (kitwebhooks.Meta, error) {
+	form, err := kitwebhooks.DecodeForm(body)
+	if err != nil {
+		return kitwebhooks.Meta{}, err
+	}
+	return kitwebhooks.Meta{Type: form.Get("EventType"), Key: form.Get("EventId")}, nil
+}
+```
+
+The map of a form has no order, so the source sorts the names. Follow the rules of the vendor for the signed text.
+Keep the signing secret in an environment variable or in a file of the secrets directory.
+
 ## Bind a source
 
 Add a binding to `Bindings` in `api/internal/webhooks/webhooks.go`.

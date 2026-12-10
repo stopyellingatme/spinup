@@ -47,6 +47,9 @@ type Request struct {
 	Body []byte
 	// Now is the time of the check. Tests set it.
 	Now time.Time
+	// URL is the public address of the request, as the vendor called it: the external origin,
+	// the path, and the query. It is empty in a module with no origin.
+	URL string
 }
 
 // Meta names one event.
@@ -278,4 +281,5 @@ func ReadBody(r *http.Request) ([]byte, error) {
 
 func init() {
 	runhook.Pending = func(ctx context.Context, m any) (int, error) { return m.(*Module).runPending(ctx) }
+	runhook.One = func(ctx context.Context, m any, id int64) (bool, error) { return m.(*Module).runOne(ctx, id) }
 }

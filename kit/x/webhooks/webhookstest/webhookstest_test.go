@@ -92,3 +92,58 @@ func TestPostAndRun(t *testing.T) {
 		t.Fatalf("a second Run = %d, want 0", n)
 	}
 }
+
+func TestRunOnly(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("DATABASE_URL") == "" {
+		t.Skip("DATABASE_URL is empty")
+	}
+	pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(packsql.Kit(t, "auth", "jobs", "webhooks")))
+	if err := jobs.MigrationHook(jobs.WithMigrateOutput(io.Discard)).AfterUp(t.Context(), testkit.URL(t, pool)); err != nil {
+		t.Fatal(err)
+	}
+	jc, err := jobs.New(pool, jobs.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	m, err := webhooks.New(pool, []webhooks.Binding{{
+		Source:   webhookstest.Source("test", "secret-a"),
+		Resolver: func(context.Context, pgx.Tx, webhooks.Event) (int64, error) { return 0, nil },
+		Default:  func(_ context.Context, _ pgx.Tx, ev webhooks.Event) error { keys = append(keys, ev.Key); return nil },
+	}}, webhooks.WithJobs(jc), webhooks.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"evt_1", "evt_2", "evt_3"} {
+		if w := webhookstest.Post(t, m, "test", "secret-a", []byte(`{"type":"item_created","id":"`+id+`"}`)); w.Code != http.StatusNoContent {
+			t.Fatalf("Post: %d %s", w.Code, w.Body)
+		}
+	}
+	var second int64
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM webhook_events WHERE event_key = 'evt_2'`).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if !webhookstest.RunOnly(t, m, second) {
+		t.Fatal("RunOnly of a pending event = false")
+	}
+	if len(keys) != 1 || keys[0] != "evt_2" {
+		t.Fatalf("handled %v, want [evt_2]", keys)
+	}
+	var pending int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM webhook_events WHERE status = 'pending'`).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 2 {
+		t.Fatalf("pending events = %d, want 2", pending)
+	}
+	if webhookstest.RunOnly(t, m, second) {
+		t.Fatal("RunOnly of a done event = true")
+	}
+	if webhookstest.RunOnly(t, m, second+1000) {
+		t.Fatal("RunOnly of a missing event = true")
+	}
+	if n := webhookstest.Run(t, m); n != 2 || len(keys) != 3 {
+		t.Fatalf("Run = %d, handled %v", n, keys)
+	}
+}

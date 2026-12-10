@@ -324,3 +324,23 @@ func (m *Module) runPending(ctx context.Context) (int, error) {
 	}
 	return n, nil
 }
+
+// runOne works the pending event id one time and leaves each other pending event
+// as it is. It reports false when the event is not pending. A failed try counts as a worked event.
+func (m *Module) runOne(ctx context.Context, id int64) (bool, error) {
+	var attempts int
+	err := m.pool.QueryRow(ctx, `SELECT attempts FROM webhook_events WHERE id = $1 AND status = 'pending'`, id).Scan(&attempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := m.process(ctx, id, attempts+1); err != nil {
+		var te *tryError
+		if !errors.As(err, &te) {
+			return false, err
+		}
+	}
+	return true, nil
+}
