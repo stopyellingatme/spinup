@@ -461,17 +461,19 @@ type UsageArgs struct{}
 // Kind returns "billing.report_usage".
 func (UsageArgs) Kind() string { return "billing.report_usage" }
 
-// Register registers the sync job and, when a plan has a meter and WithAPIKeys
-// is set, the usage job every 15 minutes.
+// Register registers the sync job. It also registers the usage job every 15
+// minutes when a plan has a meter and WithAPIKeys is set, or when Config.Meters
+// is not empty (ADR 0052 section 11).
 func (s *Service) Register(w *jobs.Worker) {
 	jobs.Register(w, func(ctx context.Context, job jobs.Job[SyncArgs]) error {
 		return s.sync(ctx, job.Args.CustomerID, job.Args.EventID)
 	})
-	if !s.hasMeter() {
-		return
+	keysPart := s.hasMeter()
+	if keysPart && s.keys == nil {
+		s.logger.Warn("billing: a plan has a meter, and the apikeys store is not set, so no API key calls are reported. Try: pass billing.WithAPIKeys(keyStore).")
+		keysPart = false
 	}
-	if s.keys == nil {
-		s.logger.Warn("billing: a plan has a meter, and the apikeys store is not set, so no usage is reported. Try: pass billing.WithAPIKeys(keyStore).")
+	if !keysPart && len(s.cfg.Meters) == 0 {
 		return
 	}
 	jobs.Register(w, func(ctx context.Context, _ jobs.Job[UsageArgs]) error {
