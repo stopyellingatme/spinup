@@ -12,7 +12,7 @@ exec git add -A
 exec git commit -q -m 'todo resource'
 
 # Stale output and a broken query: the step stops the upgrade with a Try line.
-# The output must still compile, because go fix runs before the step.
+# The step runs before go fix, so a failure keeps the status gofix (ADR 0043 section 15.13).
 exec sh -c 'echo "// A hand edit makes the output stale." >> api/internal/store/todos.sql.go'
 cp api/internal/store/todos.sql.go $WORK/stale-store.go
 exec sh -c 'cat $WORK/broken.sql >> api/db/queries/todos.sql'
@@ -22,7 +22,7 @@ stdout '^Regenerate the sqlc output: sqlc generate in api/$'
 stderr 'upgrade sqlc generate failed: run sqlc generate in '
 stderr 'nope'
 stderr 'Try: .*spinup db sqlc.*spinup upgrade --continue'
-grep '"status": "sqlc"' .spinup/upgrade.json
+grep '"status": "gofix"' .spinup/upgrade.json
 
 # --continue runs the step again. It commits the new output on its own.
 cp $WORK/todos.sql .spinup/upgrade/0.0.1/api/db/queries/todos.sql
