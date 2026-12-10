@@ -62,7 +62,9 @@ func planTenantRefs(spec Spec) ([]tenantRef, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
+		// A kit table keeps the plain foreign key, also when it has tenant_id
+		// (section 5.2). The kit owns its keys, and an app migration cannot add one.
+		if !ok || def.Kit {
 			continue
 		}
 		switch tenant := def.tenantKey(); {

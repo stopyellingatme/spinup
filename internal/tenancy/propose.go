@@ -64,6 +64,8 @@ func Propose(root string, lock *manifest.Lock) (List, error) {
 		_, tenant := table.columns["tenant_id"]
 		user, hasUser := table.columns["user_id"]
 		switch {
+		case table.unknown && table.reason != "":
+			entry.Reason = table.reason
 		case table.unknown:
 			entry.Reason = "cannot read the columns and keys of this table form"
 		case tenant && table.key("tenant_id"):
@@ -93,6 +95,25 @@ type proposalTable struct {
 	columns map[string]string
 	keys    map[string][]string
 	unknown bool
+	// reason names the first alteration that the reader cannot apply.
+	reason string
+}
+
+// alteration marks the table as unknown after an ALTER TABLE action that the
+// reader does not apply to its model. A stale model can give a wrong scope.
+func (t *proposalTable) alteration(action string) {
+	if !t.unknown {
+		action = strings.Join(strings.Fields(action), " ")
+		if len(action) > 80 {
+			action = action[:80] + "..."
+		}
+		t.unknown, t.reason = true, "cannot read the alteration "+action
+	}
+}
+
+// proposalRuleColumn reports whether the proposal rules read the column.
+func proposalRuleColumn(name string) bool {
+	return name == "id" || name == "tenant_id" || name == "user_id"
 }
 
 func (t *proposalTable) key(scope string) bool {
@@ -121,7 +142,15 @@ var (
 	proposalRemove     = regexp.MustCompile(`(?is)^DROP\s+(COLUMN|CONSTRAINT)\s+(?:IF\s+EXISTS\s+)?(` + proposalID + `)`)
 	proposalOldUser    = regexp.MustCompile(`(?is)^bigint\s+NOT\s+NULL\s+REFERENCES\s+(?:"?public"?\s*\.\s*)?"?users"?(?:\s*\(\s*"?id"?\s*\))?(?:\s|$)`)
 	proposalNotNull    = regexp.MustCompile(`(?is)^ALTER\s+(?:COLUMN\s+)?(` + proposalID + `)\s+SET\s+NOT\s+NULL\s*$`)
-	proposalDollar     = regexp.MustCompile(`^\$(?:[a-zA-Z_][a-zA-Z_0-9]*)?\$`)
+	proposalNullable   = regexp.MustCompile(`(?is)^ALTER\s+(?:COLUMN\s+)?(` + proposalID + `)\s+DROP\s+NOT\s+NULL\s*$`)
+	proposalNotNullDef = regexp.MustCompile(`(?is)\s*\bNOT\s+NULL\b`)
+	proposalRenameTo   = regexp.MustCompile(`(?is)^RENAME\s+TO\s+` + proposalName + `\s*$`)
+	// An action of these forms changes no column and no key of the rules.
+	proposalHarmless = regexp.MustCompile(`(?is)^(?:(?:ENABLE|DISABLE|FORCE|NO\s+FORCE|OWNER\s+TO|VALIDATE\s+CONSTRAINT|ALTER\s+CONSTRAINT|REPLICA\s+IDENTITY|CLUSTER\s+ON|SET\s+(?:WITHOUT\s+CLUSTER|LOGGED|UNLOGGED|TABLESPACE|ACCESS\s+METHOD|WITHOUT\s+OIDS))\b|(?:SET|RESET)\s*\()`)
+	// An ALTER COLUMN action of these forms changes no column of the rules.
+	proposalAlterColumn  = regexp.MustCompile(`(?is)^ALTER\s+(?:COLUMN\s+)?(` + proposalID + `)\s+(.*)$`)
+	proposalColumnOption = regexp.MustCompile(`(?is)^(?:(?:SET|DROP)\s+DEFAULT|SET\s+(?:STATISTICS|STORAGE|COMPRESSION))\b|^(?:SET|RESET)\s*\(`)
+	proposalDollar       = regexp.MustCompile(`^\$(?:[a-zA-Z_][a-zA-Z_0-9]*)?\$`)
 )
 
 func proposalIdent(s string) string {
@@ -188,8 +217,16 @@ func applyProposal(tables map[string]*proposalTable, stmt string) {
 			}
 		}
 	} else if m := proposalAlter.FindStringSubmatch(stmt); m != nil {
-		t := tables[proposalIdent(m[1])]
+		name := proposalIdent(m[1])
+		t := tables[name]
 		if t == nil {
+			return
+		}
+		if r := proposalRenameTo.FindStringSubmatch(strings.TrimSpace(m[2])); r != nil {
+			// Follow the table to its new name. The rules do not read a renamed table.
+			delete(tables, name)
+			tables[proposalIdent(r[1])] = t
+			t.alteration(m[2])
 			return
 		}
 		for _, action := range proposalParts(m[2], ',') {
@@ -211,10 +248,25 @@ func applyProposal(tables map[string]*proposalTable, stmt string) {
 			} else if a := proposalNotNull.FindStringSubmatch(action); a != nil {
 				name := proposalIdent(a[1])
 				// Place NOT NULL after the type, as in a generated column definition.
-				if def, ok := t.columns[name]; ok {
+				if def, ok := t.columns[name]; ok && !proposalNotNullDef.MatchString(def) {
 					typ, rest, _ := strings.Cut(def, " ")
 					t.columns[name] = typ + " NOT NULL " + rest
 				}
+			} else if a := proposalNullable.FindStringSubmatch(action); a != nil {
+				name := proposalIdent(a[1])
+				if def, ok := t.columns[name]; ok {
+					t.columns[name] = strings.TrimSpace(proposalNotNullDef.ReplaceAllString(def, ""))
+				}
+			} else if proposalHarmless.MatchString(action) {
+				continue
+			} else if a := proposalAlterColumn.FindStringSubmatch(action); a != nil {
+				// A type or an identity change of a rule column can change the scope.
+				if !proposalColumnOption.MatchString(a[2]) && proposalRuleColumn(proposalIdent(a[1])) {
+					t.alteration(action)
+				}
+			} else {
+				// RENAME and each other action that the reader does not apply.
+				t.alteration(action)
 			}
 		}
 	}

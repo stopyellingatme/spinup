@@ -2,6 +2,7 @@ package resource
 
 import (
 	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -266,6 +267,50 @@ func TestHasTenantKey(t *testing.T) {
 			}
 			if got := def.ownerKey(); got != tc.owner {
 				t.Fatalf("ownerKey = %v, want %v (keys %+v)", got, tc.owner, def.keys)
+			}
+		})
+	}
+}
+
+// TestKitTableRefs covers references from a tenant resource to kit tables.
+// A reference to a kit table is a plain foreign key, also when the kit table
+// has tenant_id (ADR 0043 section 5.2).
+func TestKitTableRefs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, pack, field, want string
+	}{
+		{name: "api keys", pack: "apikeys", field: "key:ref:api_key", want: "    key_id bigint NOT NULL REFERENCES api_keys (id),\n"},
+		{name: "billing customers", pack: "billing", field: "customer:ref:billing_customer", want: "    customer_id bigint NOT NULL REFERENCES billing_customers (id),\n"},
+		{name: "users", field: "reviewer:ref:user", want: "    reviewer_id bigint NOT NULL REFERENCES users (id),\n"},
+		{name: "tenants", field: "team:ref:tenant", want: "    team_id bigint NOT NULL REFERENCES tenants (id),\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := tenantApp(t)
+			if tc.pack != "" {
+				kit := filepath.Join("..", "..", "templates", "packs", tc.pack, "files", "api", "db", "kit")
+				files := map[string]string{}
+				entries, err := os.ReadDir(kit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range entries {
+					data, err := os.ReadFile(filepath.Join(kit, e.Name()))
+					if err != nil {
+						t.Fatal(err)
+					}
+					files["api/db/kit/"+e.Name()] = string(data)
+				}
+				write(t, root, files)
+			}
+			out, err := run(t.Context(), gen.Input{Root: root, Args: []string{"note", "title:string", tc.field}, Flags: flagSet(t, "--api-only")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			migration := planFile(t, out.Plan, "_create_notes.sql")
+			if !strings.Contains(migration, tc.want) || strings.Contains(migration, "FOREIGN KEY") {
+				t.Fatalf("migration lacks the plain foreign key %q:\n%s", tc.want, migration)
 			}
 		})
 	}
