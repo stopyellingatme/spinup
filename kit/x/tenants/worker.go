@@ -28,7 +28,7 @@ type dueArgs struct {
 
 func (dueArgs) Kind() string { return "tenants.due" }
 
-// Work registers the due scan and removal jobs. Call it once before the worker starts.
+// Work registers the due scan, removal jobs, and export jobs. Call it once before the worker starts.
 // Register all hooks first. The due scan runs hourly, at minute seven.
 func (s *Service) Work(w *jobs.Worker) {
 	s.mu.Lock()
@@ -40,6 +40,9 @@ func (s *Service) Work(w *jobs.Worker) {
 	s.mu.Unlock()
 	jobs.Register(w, func(ctx context.Context, _ jobs.Job[dueArgs]) error { return s.ScanDue(ctx) })
 	jobs.RegisterTenant(w, func(ctx context.Context, id int64, j jobs.Job[RemoveArgs]) error { return s.remove(ctx, id, j.ID) }, jobs.AnyTenantState())
+	jobs.RegisterTenant(w, func(ctx context.Context, id int64, j jobs.Job[ExportArgs]) error {
+		return s.export(ctx, id, j.Args.ExportID)
+	})
 	jobs.CalendarJob(w, jobs.Hourly(7), func(at time.Time) dueArgs { return dueArgs{At: at} })
 }
 
