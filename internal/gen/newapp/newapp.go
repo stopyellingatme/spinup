@@ -237,6 +237,9 @@ func Generate(ctx context.Context, o Options, prompter Prompter) (*Result, error
 	if err := addPlugins(ctx, o, result, prompter); err != nil {
 		return nil, err
 	}
+	if _, err := checkPlanTarget(result.Dir, result.Plan); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
@@ -355,8 +358,19 @@ func checkTarget(dir string) error {
 	if err != nil {
 		return creationError(err)
 	}
-	if len(entries) > 0 {
-		return fmt.Errorf("cannot create app at %q: target directory is not empty\nTry: choose a new or empty directory", dir)
+	var rejected []string
+	for _, entry := range entries {
+		switch entry.Name() {
+		case ".git", ".gitignore", "README.md", "LICENSE", "docs":
+		default:
+			rejected = append(rejected, entry.Name())
+		}
+	}
+	if len(rejected) > 0 {
+		if len(rejected) > 5 {
+			rejected = rejected[:5]
+		}
+		return fmt.Errorf("cannot create app at %q: disallowed entries: %s; allowed entries: .git, .gitignore, README.md, LICENSE, docs\nTry: remove the disallowed entries or choose another directory", dir, strings.Join(rejected, ", "))
 	}
 	return nil
 }

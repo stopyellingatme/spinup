@@ -23,6 +23,13 @@ func Apply(ctx context.Context, result *Result, o Options, runner run.Runner, pr
 	if result.KitReplace != "" {
 		printer.Infof("Note: using local kit at %s", result.KitReplace)
 	}
+	if err := checkTarget(result.Dir); err != nil {
+		return err
+	}
+	kept, err := checkPlanTarget(result.Dir, result.Plan)
+	if err != nil {
+		return err
+	}
 	if o.DryRun {
 		if !o.JSON {
 			for _, file := range result.Plan.Sorted().Files {
@@ -32,14 +39,21 @@ func Apply(ctx context.Context, result *Result, o Options, runner run.Runner, pr
 			printer.Println(".env (local)")
 		}
 	} else {
-		if err := checkTarget(result.Dir); err != nil {
-			return err
-		}
 		if err := result.Lock.Validate(); err != nil {
 			return err
 		}
 		if err := os.MkdirAll(result.Dir, 0755); err != nil {
 			return creationError(err)
+		}
+		for _, path := range kept {
+			if err := os.Rename(filepath.Join(result.Dir, path), filepath.Join(result.Dir, path+".orig")); err != nil {
+				return creationError(err)
+			}
+			if o.JSON {
+				printer.Warnf("kept %s as %s.orig", path, path)
+			} else {
+				printer.Printf("kept %s as %s.orig\n", path, path)
+			}
 		}
 		if _, err := vfs.Apply(result.Dir, result.Plan, vfs.ApplyOptions{}); err != nil {
 			return creationError(err)
@@ -50,7 +64,8 @@ func Apply(ctx context.Context, result *Result, o Options, runner run.Runner, pr
 		if err := result.Lock.Save(filepath.Join(result.Dir, "spinup.lock")); err != nil {
 			return err
 		}
-		if !o.NoGit {
+		_, gitErr := os.Lstat(filepath.Join(result.Dir, ".git"))
+		if !o.NoGit && os.IsNotExist(gitErr) {
 			initializeGit(ctx, result.Dir, o.Version, runner, printer)
 		}
 	}
@@ -122,4 +137,46 @@ func initializeGit(ctx context.Context, dir, version string, runner run.Runner, 
 			return
 		}
 	}
+}
+
+// checkPlanTarget checks every path before the apply step changes the target.
+func checkPlanTarget(root string, plan vfs.Plan) ([]string, error) {
+	var kept []string
+	for _, file := range plan.Sorted().Files {
+		if file.Delete {
+			continue
+		}
+		path := filepath.FromSlash(file.Path)
+		for parent := filepath.Dir(path); parent != "."; parent = filepath.Dir(parent) {
+			info, err := os.Lstat(filepath.Join(root, parent))
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, creationError(err)
+			}
+			if !info.IsDir() {
+				return nil, fmt.Errorf("cannot create %q: parent %q is not a directory\nTry: remove the conflicting path", file.Path, parent)
+			}
+		}
+		info, err := os.Lstat(filepath.Join(root, path))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, creationError(err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("cannot create %q: the existing path is not a regular file\nTry: remove the conflicting path", file.Path)
+		}
+		_, err = os.Lstat(filepath.Join(root, path+".orig"))
+		if err == nil {
+			return nil, fmt.Errorf("cannot keep %q: %q already exists\nTry: move or remove the existing backup", file.Path, file.Path+".orig")
+		}
+		if !os.IsNotExist(err) {
+			return nil, creationError(err)
+		}
+		kept = append(kept, file.Path)
+	}
+	return kept, nil
 }

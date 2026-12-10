@@ -1,0 +1,35 @@
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+mkdir app
+mkdir app/docs
+exec git -C app init -b prior
+exec git -C app commit --allow-empty -m prior
+cp note.txt app/docs/note.md
+cp note.txt app/README.md
+cp note.txt app/.gitignore
+exec spinup new app --api-only --module example.com/app --non-interactive
+stdout 'kept README.md as README.md.orig'
+stdout 'kept .gitignore as .gitignore.orig'
+cmp note.txt app/README.md.orig
+cmp note.txt app/.gitignore.orig
+cmp note.txt app/docs/note.md
+exec git -C app log --oneline
+stdout 'prior'
+! stdout 'Initial commit'
+exec git -C app branch --show-current
+stdout '^prior$'
+mkdir reject
+cp note.txt reject/other
+! exec spinup new reject --api-only --non-interactive
+stderr 'other'
+stderr 'Try:'
+! exists reject/spinup.toml
+mkdir conflict
+cp note.txt conflict/README.md
+cp note.txt conflict/README.md.orig
+! exec spinup new conflict --api-only --non-interactive
+stderr 'README.md.orig'
+stderr 'Try:'
+cmp note.txt conflict/README.md
+! exists conflict/spinup.toml
+-- note.txt --
+original
