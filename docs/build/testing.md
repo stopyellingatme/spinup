@@ -147,6 +147,39 @@ func TestTodoIsolation(t *testing.T) {
 
 `AsMember` sets the role of the request user. The membership row of the fixture does not need that role.
 
+### Test the tenant schema
+
+`testkit.AssertTenantSchema` reads the catalog of a test database and fails the test for each table that breaks a tenant rule (ADR 0043 section 8.4).
+It reads the real schema, so the form of your migration statements does not matter.
+
+```go
+func TestTenantSchema(t *testing.T) {
+	t.Parallel()
+	pool := testkit.DBWithMigrations(t, migrations.FS, testkit.WithKitMigrations(kitmigrations.FS))
+	testkit.AssertTenantSchema(t, pool,
+		testkit.SkipTablesOf(kitmigrations.FS),
+		testkit.SharedTables("countries"),
+	)
+}
+```
+
+Each table must be a tenant table, or `SharedTables` must name it. A tenant table has:
+
+- the column `tenant_id bigint NOT NULL` with a foreign key to `tenants(id)`,
+- a unique index or constraint on exactly `(tenant_id, id)`,
+- a composite foreign key for each reference to another tenant table, such as `FOREIGN KEY (project_id, tenant_id) REFERENCES projects (id, tenant_id)`.
+
+A table that `SharedTables` names must not have a column `tenant_id`.
+A reference to a shared table or to a kit table stays a plain foreign key.
+
+| Option | What it does |
+| --- | --- |
+| `testkit.SharedTables(names...)` | Names the tables that have no tenant on purpose |
+| `testkit.SkipTablesOf(fsys)` | Skips each table that a migration of `fsys` creates. Pass the kit migrations of the app. |
+
+The assertion always skips `goose_db_version`, `spinup_kit_version`, and each table whose name starts with `river_`.
+Each failure names the table and the rule, and ends with a `Try:` line with the fix.
+
 ## Run the web tests
 
 The web app uses [Vitest](https://vitest.dev) for unit tests and `svelte-check` for types.

@@ -33,7 +33,7 @@ const (
 )
 
 const (
-	usageList   = "audit list --resource TABLE [--id ID] [--actor EMAIL] [--action ACTION] [--since DATE] [--until DATE] [--unattributed] [--limit 100] [--json]"
+	usageList   = "audit list --resource TABLE [--id ID] [--tenant ID] [--actor EMAIL] [--action ACTION] [--since DATE] [--until DATE] [--unattributed] [--limit 100] [--json]"
 	usageExport = "audit export --since DATE --until DATE --format jsonl|csv [--out FILE]"
 	usagePrune  = "audit prune --before DATE --reason TEXT --yes"
 	usageAll    = "audit list --resource TABLE | " + usageExport + " | " + usagePrune
@@ -115,6 +115,7 @@ func listCommand(ctx context.Context, pool *pgxpool.Pool, args []string, out, er
 	flags := newFlagSet("list")
 	resource := flags.String("resource", "", "the table")
 	id := flags.String("id", "", "the record ID")
+	tenant := flags.Int64("tenant", 0, "the tenant ID (0 means each tenant)")
 	actor := flags.String("actor", "", "the actor email")
 	act := flags.String("action", "", "the action")
 	since := flags.String("since", "", "the first date")
@@ -132,7 +133,11 @@ func listCommand(ctx context.Context, pool *pgxpool.Pool, args []string, out, er
 		return cmdError(action, fmt.Sprintf("--limit %d is not from 1 to %d", *limit, cmdMaxLimit),
 			fmt.Sprintf("use --limit %d or less, or read every event with %s", cmdMaxLimit, usageExport))
 	}
-	f := Filter{Table: *resource, RecordID: *id, ActorEmail: *actor, Action: *act, Unattributed: *unattributed}
+	if *tenant < 0 {
+		return cmdError(action, fmt.Sprintf("--tenant %d is not a tenant ID", *tenant),
+			"pass the id of a row of tenants, such as --tenant 7, or leave out --tenant for the events of each tenant")
+	}
+	f := Filter{Table: *resource, RecordID: *id, TenantID: *tenant, ActorEmail: *actor, Action: *act, Unattributed: *unattributed}
 	var err error
 	if *since != "" {
 		if f.Since, err = parseDate(action, "since", *since); err != nil {
@@ -351,7 +356,7 @@ func exportCommand(ctx context.Context, pool *pgxpool.Pool, args []string, out, 
 }
 
 // csvHeader is the first line of a CSV export.
-var csvHeader = []string{"id", "occurred_at", "action", "table_name", "record_id", "owner_id", "actor_kind", "actor_id",
+var csvHeader = []string{"id", "occurred_at", "action", "table_name", "record_id", "owner_id", "tenant_id", "actor_kind", "actor_id",
 	"actor_email", "actor_role", "source", "reason", "request_id", "changes"}
 
 // export writes the events from from (included) to to (not included) in id
@@ -410,7 +415,7 @@ func writeExport(buf *bytes.Buffer, cw *csv.Writer, format string, e Event) erro
 	}
 	return cw.Write([]string{
 		strconv.FormatInt(e.ID, 10), e.OccurredAt.UTC().Format(time.RFC3339Nano), e.Action, e.Table, e.RecordID,
-		optInt(e.OwnerID), e.Actor.Kind, optInt(e.Actor.ID), e.Actor.Email, e.Actor.Role, e.Actor.Source,
+		optInt(e.OwnerID), optInt(e.TenantID), e.Actor.Kind, optInt(e.Actor.ID), e.Actor.Email, e.Actor.Role, e.Actor.Source,
 		e.Actor.Reason, e.Actor.RequestID, string(e.Changes),
 	})
 }

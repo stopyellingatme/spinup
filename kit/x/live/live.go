@@ -9,8 +9,9 @@ import (
 	"strings"
 )
 
-// Key names one feed. A shared feed has the form "notes". An owner-scoped feed
-// has the form "notes:42" (the name, a colon, and the user ID).
+// Key names one feed. A shared feed has the form "notes". An owner-scoped or a
+// tenant-scoped feed has the form "notes:42" (the name, a colon, and the user ID
+// or the tenant ID).
 // The pattern is ^[a-z][a-z0-9_]{0,47}(:[0-9]{1,18})?$.
 type Key string
 
@@ -20,6 +21,16 @@ func SharedKey(feed string) Key { return Key(feed) }
 // OwnedKey returns the key of the feed of one user. It does not validate.
 func OwnedKey(feed string, userID int64) Key {
 	return Key(feed + ":" + strconv.FormatInt(userID, 10))
+}
+
+// TenantKey returns the key of the feed of one tenant (ADR 0043 section 11.1). It
+// does not validate. The wire form is the form of OwnedKey: the name, a colon,
+// and the tenant ID, such as "notes:5".
+//
+// One feed name has one scope. Do not use OwnedKey and TenantKey with the same
+// feed name: user 5 and tenant 5 would then share one feed.
+func TenantKey(feed string, tenantID int64) Key {
+	return OwnedKey(feed, tenantID)
 }
 
 // Valid returns an error that names the pattern when k is not a valid key.

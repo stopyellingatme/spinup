@@ -137,3 +137,14 @@ func TestMarshalChangesPatchBoundary(t *testing.T) {
 		t.Fatal("accepted patch above 64 KiB")
 	}
 }
+
+// TestTenantKey checks the tenant key of ADR 0043 section 11.1: the wire form of OwnedKey.
+func TestTenantKey(t *testing.T) {
+	k := TenantKey("notes", 5)
+	if k != OwnedKey("notes", 5) || k != "notes:5" || k.Feed() != "notes" {
+		t.Fatalf("TenantKey = %q, want %q", k, OwnedKey("notes", 5))
+	}
+	if err := k.Valid(); err != nil {
+		t.Fatal(err)
+	}
+}

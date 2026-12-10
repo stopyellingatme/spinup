@@ -44,6 +44,37 @@ It audits `users`, and `user_identities` when present. It redacts `password_hash
 It does not audit `sessions`, `login_attempts`, or `password_resets`.
 It records no reads and no schema changes. Keep your migration files in Git as the record of schema changes.
 
+## The tenant of an event
+
+Each event has a tenant in the column `tenant_id` of `audit_events`. See [ADR 0043](https://github.com/stopyellingatme/spinup/blob/main/docs/adr/0043-tenancy.md) for tenants.
+
+- A row change takes the tenant from the column `tenant_id` of the row. The trigger needs no argument for it.
+- A table with no column `tenant_id`, such as `users`, gives events with no tenant.
+- A sign-in, a sign-out, and a tenant switch have the active tenant of the session.
+- `audit.Record` writes `Event.TenantID`. A zero value writes an event with no tenant.
+- `owner_id` keeps its meaning: the user that owns or made the row.
+
+An event with no tenant belongs to no tenant. It comes from a shared table, from a flag, or from the time before tenants.
+Only an operator reads it: the `audit` command and the operator routes read each tenant.
+A History page of a tenant never shows it.
+
+The column has no foreign key. An event stays after its tenant is deleted, as it stays after its record is deleted.
+
+`audit.List` with `Filter{TenantID: id}` returns the events of one tenant.
+A zero `TenantID` returns the events of each tenant. Use it only for an operator.
+
+### Events from before tenants
+
+Kit migration 13 gives each old event with an owner the personal tenant of that owner.
+Before tenants, each record with an owner belonged to one user, and the data of that user moved into the personal tenant.
+An old event with no owner keeps no tenant.
+
+The migration turns the guard trigger off for this one update, and on again, in one transaction.
+Run `spinup db migrate up` with the database role that owns `audit_events`.
+If the host refuses `DISABLE TRIGGER` to that role, the migration skips the update, prints the notice `audit: the tenant backfill of old events was skipped`, and continues.
+The old events then have no tenant, and they do not show on a History page.
+The upgrade guide gives the three statements for a role that can run them.
+
 ## Turn it on
 
 ### In a new app
@@ -75,16 +106,16 @@ Add `audit` to `--modules`, as the example above shows. Nothing else is needed.
 5. Run `spinup db migrate up`, then restart the app.
 6. Run `spinup doctor`. The `audit-wired` check confirms the wiring. It reads files only and needs no database.
 
-The module adds the kit migration `api/db/kit/00006_audit_events.sql` and the component `history-list.svelte`.
+The module adds the kit migrations `api/db/kit/00006_audit_events.sql` and `api/db/kit/00013_audit_tenant.sql`, and the component `history-list.svelte`.
 
 {: .note }
 If `audit-wired` warns that `user_identities` has no triggers, run `spinup g audit user_identities`. This happens only in an app whose OIDC migration came from an older spinup version.
 
 ### Migration numbers
 
-The audit migration is a kit migration with the number 6. It lives in `api/db/kit/`.
-The kit migrations have their own version numbers, so your own migration number 6 in `api/db/migrations/` does not clash with it.
-The command `spinup db migrate up` applies the kit migration first.
+The audit migrations are kit migrations with the numbers 6 and 13. They live in `api/db/kit/`.
+The kit migrations have their own version numbers, so your own migration number 6 in `api/db/migrations/` does not clash with them.
+The command `spinup db migrate up` applies the kit migrations first.
 Never rename an applied migration.
 
 ## Audit a resource
@@ -170,6 +201,7 @@ It never prompts. A missing flag gives an error with a `Try:` line.
 | --- | --- | --- |
 | `--resource` | The table to read (required). | `--resource users` |
 | `--id` | One record. | `--id 7` |
+| `--tenant` | The events of one tenant. Without it, the command reads each tenant. | `--tenant 3` |
 | `--actor` | The actor email. | `--actor ada@example.com` |
 | `--action` | `create`, `update`, or `delete`. | `--action delete` |
 | `--since`, `--until` | A date range. | `--since 2026-10-01` |
@@ -190,6 +222,8 @@ An event in `--json` looks like this:
 ```json
 {"id":2,"occurred_at":"2026-11-01T18:23:56.870977Z","action":"update","table_name":"users","record_id":"1","changes":{"email":{"new":"ada@example.org","old":"ada@example.com"}},"actor":{"kind":"unattributed","source":"sql"}}
 ```
+
+An event with a tenant also has the field `tenant_id`. An export in CSV has the column `tenant_id` after `owner_id`, and it is empty for an event with no tenant.
 
 ## Write audited changes
 
