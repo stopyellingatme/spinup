@@ -30,10 +30,11 @@ The commands depend on the modules that are on.
 | [`healthcheck`](#healthcheck) | always | Asks the running server for `/healthz`. |
 | [`migrate`](#migrate) | always | Runs the database migrations. |
 | [`jobs-migrate`](#jobs-migrate) | `jobs` | Runs the migrations of the job queue. |
-| [`user`](#user) | `auth` | Creates accounts and changes roles. |
+| [`user`](#user) | `auth` | Creates accounts, changes roles and members, and names operators. |
 | [`audit`](#audit) | `audit` | Reads, exports, and prunes the audit trail. |
 | [`apikeys`](#apikeys) | `apikeys` | Makes, lists, and revokes API keys, and sets plans. |
 | [`flags`](#flags) | `flags` | Lists and changes feature flags. |
+| [`billing`](#billing) | `billing` | Checks the Stripe setup, and shows and syncs the billing state of a tenant. |
 | [`mail-worker`](#mail-worker) | `mail` and `jobs` | Runs a worker that only sends mail. |
 
 If you give an unknown command, the program lists the commands that your app has:
@@ -53,7 +54,7 @@ Run the commands from the `api/` folder. The program reads `DATABASE_URL` from t
 ```console
 $ cd api
 $ go run ./cmd/api user list
-ada@example.com	manager
+ada@example.com	operator	1	ada@example.com	manager
 ```
 
 `spinup dev` starts PostgreSQL first. Start it before you run a command that uses the database.
@@ -66,7 +67,7 @@ A deployed API runs in a container. Open a shell on the VM and run the command i
 ```console
 $ spinup server ssh --env production
 $ docker exec -i "$(docker ps --filter name=api --format '{{.Names}}' | head -n 1)" /api user list
-ada@example.com	manager
+ada@example.com	operator	1	ada@example.com	manager
 ```
 
 The container already has the database settings. The program inside is `/api`.
@@ -139,7 +140,9 @@ applied  river 002 initial schema
 
 ## user
 
-Manages accounts. The only way to change a role is this command. See [Roles](../build/roles.md) and [Accounts and sign-in](../auth.md).
+Manages accounts, their memberships, and the operator mark. See [Roles](../build/roles.md), [Teams](../build/teams.md), and [Accounts and sign-in](../auth.md).
+Each account has a personal tenant. A role belongs to a membership: one account can have a different role in each tenant.
+An operator is a member of your staff. Only an operator can open the pages under `/admin/`.
 
 | Action | What it does |
 | --- | --- |
@@ -152,14 +155,29 @@ Manages accounts. The only way to change a role is this command. See [Roles](../
 | `user backfill` | Gives `default_role` to each account with no role. It prints the count. |
 
 Each action that changes data also takes `--reason TEXT`. With the [audit trail](../audit.md), the text goes in the event.
+The actions `add-member` and `remove-member` need `--tenant`. `user list` shows the tenant IDs.
+
+The columns of `user list` are the email, the operator mark (`operator` or `-`), the tenant ID, the tenant name, and the role in that tenant.
+An account with no membership has one line with `-`, `-`, and `(none)`.
+A membership with no stored role shows the role that applies, with `(default)`. A role that `[auth]` no longer declares shows `(undeclared)`.
 
 <!-- doctest: skip -->
 ```console
 $ printf '%s' 'correct horse battery' | go run ./cmd/api user create --email ada@example.com --role manager --password-stdin
 created ada@example.com	manager
-$ go run ./cmd/api user set-role --email ada@example.com --role staff --reason 'moved to support'
-user set-role: the change would remove the last account with role "manager".
-Try: give the role "manager" to another account first.
+$ go run ./cmd/api user set-operator --email ada@example.com --reason 'support lead'
+operator on ada@example.com
+$ go run ./cmd/api user add-member --email bo@example.com --tenant 1 --role staff
+added bo@example.com to tenant 1	staff
+$ go run ./cmd/api user list
+ada@example.com	operator	1	ada@example.com	manager
+bo@example.com	-	1	ada@example.com	staff
+bo@example.com	-	2	bo@example.com	manager
+$ go run ./cmd/api user set-role --email ada@example.com --role staff --tenant 1 --reason 'moved to support'
+user set-role: the change would remove the last account with role "manager" from tenant 1.
+Try: give the role "manager" to another member of the tenant first.
+$ go run ./cmd/api user remove-member --email bo@example.com --tenant 1
+removed bo@example.com from tenant 1
 ```
 
 The password needs at least 12 characters. The command never prompts for it, so pipe it in.
@@ -170,11 +188,12 @@ Reads the [audit trail](../audit.md). It has three actions.
 
 | Action | What it does | Example |
 | --- | --- | --- |
-| `audit list --resource TABLE` | Prints the events of one table. Filters: `--id`, `--actor`, `--action`, `--since`, `--until`, `--unattributed`, `--limit`. Add `--json` for one JSON object on each line. | `audit list --resource users --limit 20` |
+| `audit list --resource TABLE` | Prints the events of one table. Filters: `--id`, `--tenant`, `--actor`, `--action`, `--since`, `--until`, `--unattributed`, `--limit`. Add `--json` for one JSON object on each line. | `audit list --resource notes --tenant 7 --limit 20` |
 | `audit export --since D --until D --format jsonl\|csv` | Writes the events of a date range. Add `--out FILE` to write a file. The command prints the number of events and a SHA-256 hash of the output. | `audit export --since 2026-01-01 --until 2026-02-01 --format csv --out jan.csv` |
 | `audit prune --before D --reason TEXT --yes` | Deletes the events before a date. | `audit prune --before 2025-01-01 --reason 'retention policy' --yes` |
 
 Dates are `YYYY-MM-DD`. The end date of a range is not included.
+Without `--tenant`, `audit list` prints the events of each tenant. An event of a shared table or a flag has no tenant, so only a list without `--tenant` shows it.
 
 <!-- doctest: skip -->
 ```console
@@ -248,6 +267,33 @@ Try: flags prune --yes
 With the [audit trail](../audit.md), each change writes an event. The actor is the operator of the shell.
 `flags prune` is the only action that deletes a row. It never deletes a declared flag.
 
+## billing
+
+Checks the [billing](../build/billing.md) setup and acts for one tenant. The tenant is the Stripe customer. The command never prompts.
+
+| Action | What it does |
+| --- | --- |
+| `billing check` | Checks the Stripe key, the prices, the meters, and the webhook secret. It prints `ok`, `warn`, or `FAIL` on each line, and fails when a check fails. |
+| `billing status --tenant ID` | Prints the tenant, its Stripe customer, each subscription, and the entitlement. |
+| `billing sync --tenant ID` | Reads the subscriptions of the customer of the tenant from Stripe again, then prints the plan. |
+| `billing report-usage` | Sends the API key usage of the metered plans to Stripe, then prints the number of meter events. |
+
+`status` and `sync` take `--tenant ID` in place of an email. `user list` shows the tenant IDs.
+
+<!-- doctest: skip -->
+```console
+$ go run ./cmd/api billing status --tenant 1
+tenant	1	ada@example.com
+customer	cus_123
+subscription	sub_123	active	team	team_monthly	period_end=2027-01-01T00:00:00Z	cancel_at_period_end=false
+entitlement	team	status=active	features=reports
+$ go run ./cmd/api billing sync --tenant 1
+synced tenant 1	cus_123	plan=team
+$ go run ./cmd/api billing status ada@example.com
+billing status: unexpected argument ada@example.com: the action takes --tenant <id> in place of an email, and user list shows the tenant IDs.
+Try: billing check | billing status --tenant <id> | billing sync --tenant <id> | billing report-usage
+```
+
 ## mail-worker
 
 Runs a worker for the `mail` queue only. Use it when you want mail capacity that is separate from the other jobs.
@@ -286,7 +332,8 @@ The ones you meet most:
 | `cannot run command "x": unknown command` | The module for the command is off. | Run `spinup module add <name>`, or use a listed command. |
 | `DATABASE_URL` error | The database URL is missing. | Run from `api/` with a `.env` file, or export `DATABASE_URL`. |
 | `user create: --password-stdin is required` | The command does not prompt. | Pipe the password in and add `--password-stdin`. |
-| `the change would remove the last account with role` | The command would leave no administrator. | Give the role to another account first. |
+| `the change would remove the last account with role` | The command would leave a tenant with no administrator. | Give the role to another member of the tenant first. |
+| `--tenant is required` | The action acts on one tenant. | Run `user list` to see the tenant IDs. |
 | `audit prune: --yes is required` | A prune is permanent. | Check the date, then add `--yes`. |
 | `healthcheck: ... connection refused` | The server is not running. | Start the server, or read the container logs. |
 
@@ -294,6 +341,8 @@ The ones you meet most:
 
 - [Accounts and sign-in](../auth.md): the `user` command in use
 - [Audit trail](../audit.md): the `audit` command in use
+- [Teams](../build/teams.md): tenants, members, and invitations
+- [Move an app to tenants](../upgrade/tenancy.md): the operator step after the upgrade
 - [Background jobs](../build/jobs.md): the worker and its queue
 - [The db command guide](../commands/db.md): `spinup db migrate` and related commands
 - [The kit library](kit.md): the packages behind these commands

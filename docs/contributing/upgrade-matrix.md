@@ -304,9 +304,33 @@ An app with no `auth` module, or with no table in the app space, needs no list.
 The codemod writes nothing for it.
 The migration has a `Down` part. It refuses the rollback when a row is in a tenant that is not the personal tenant of its maker.
 
+The codemod `0010_tenancy_report` runs after the merge, with the same version window.
+It never fails the upgrade and writes no file. It prints one `Manual step:` line for each of these:
+
+- The maintenance stop for the deploy of this release.
+- The operators: the SQL statement that lists the accounts with the admin role, and the command `user set-operator`.
+- Each generated file of a `tenant` or `shared` table that has edits. It finds the files again with the lock hashes, as `0009_tenancy` does.
+- Each table with the scope `manual`.
+- The three statements of the audit backfill, only with the `audit` module.
+- Each billing plan with the key `role`.
+
+No state passes from `0009_tenancy` to `0010_tenancy_report`.
+The two codemods split the lines:
+
+| Line | Codemod |
+| --- | --- |
+| An edited resource file or a `manual` table, in the preview and in `--plan` | `0009_tenancy` |
+| An edited resource file or a `manual` table, after the merge | `0010_tenancy_report` |
+| `api/openapi/schemas/audit_event.yaml` and `tenant_schema_test.go` with edits | `0009_tenancy` only |
+| The stop, the operators, the audit backfill, and billing | `0010_tenancy_report` only |
+
+The preview before the confirmation hides each `Manual step:` line of `0010_tenancy_report`, as it does for `0008_remove_node_report` (`internal/upgrade/run_plan.go`).
+So a run prints the line of an edited file or a `manual` table one time before the merge and one time after it.
+`spinup upgrade --plan` prints the lines of both codemods.
+
 The tests start from the frozen files of `testdata/corpus/tenancy/old/`.
 The harness gives each script `TENANCY_SINCE` and `TENANCY_BEFORE`, the version just below it.
-The script `upgrade_tenancy` makes the app, runs both runs, and checks the data with a database.
+The script `upgrade_tenancy` makes an app with every module, runs both runs, checks the report lines, and checks the data with a database.
 
 Run the checks:
 

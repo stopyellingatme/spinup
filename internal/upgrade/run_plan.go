@@ -356,7 +356,9 @@ func (r *Runner) previewMigrations(c *migrate.Ctx, stage migrate.Stage) error {
 	for _, m := range pending {
 		changes, planErr := m.Plan(c)
 		for _, change := range changes {
-			if r.skipManualSteps && m.ID == migrate.RemoveNodeReportID && strings.HasPrefix(change.Desc, "Manual step: ") {
+			// The Apply step of a report codemod prints its manual steps after the merge.
+			report := m.ID == migrate.RemoveNodeReportID || m.ID == migrate.TenancyReportID
+			if r.skipManualSteps && report && strings.HasPrefix(change.Desc, "Manual step: ") {
 				continue
 			}
 			if _, err := fmt.Fprintf(r.Out, "Migration %s: %s: %s\n", m.ID, change.Path, change.Desc); err != nil {

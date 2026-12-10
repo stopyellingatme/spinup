@@ -1,0 +1,32 @@
+# The spinup.toml of the report cases: the frozen app with its own admin role and a
+# billing plan with the key role.
+behavior_version = 1
+modules = [ "auth", "audit", "live", "apikeys", "mcp", "billing" ]
+
+[app]
+name = "old"
+module = "example.com/old"
+
+[auth]
+roles = [ "owner", "member" ]
+admin_role = "owner"
+default_role = "member"
+
+[monitoring]
+profile = "lite"
+
+[billing]
+default_plan = "free"
+
+[[billing.plans]]
+name = "free"
+
+[[billing.plans]]
+name = "team"
+prices = [ "price_team_month" ]
+role = "owner"
+
+[[billing.plans]]
+name = "large"
+prices = [ "price_large_month" ]
+role = "owner"
