@@ -26,6 +26,7 @@ type BillingPlan struct {
 	APIKeysPlan string   `toml:"apikeys_plan"`
 	Role        string   `toml:"role"`
 	Meter       string   `toml:"meter"`
+	SetupPrice  string   `toml:"setup_price"`
 }
 
 // BillingDecl is the [billing] table of spinup.toml. The plans are in rank
@@ -35,6 +36,7 @@ type BillingDecl struct {
 	TrialDays           int           `toml:"trial_days"`
 	AutomaticTax        bool          `toml:"automatic_tax"`
 	AllowPromotionCodes bool          `toml:"allow_promotion_codes"`
+	Meters              []string      `toml:"meters"`
 	Plans               []BillingPlan `toml:"plans"`
 }
 
@@ -45,6 +47,7 @@ func (c *Config) BillingConfig() BillingDecl {
 	if d.DefaultPlan == "" {
 		d.DefaultPlan = DefaultBillingPlan
 	}
+	d.Meters = slices.Clone(d.Meters)
 	plans := make([]BillingPlan, 0, max(1, len(d.Plans)))
 	for _, plan := range d.Plans {
 		plan.Prices = slices.Clone(plan.Prices)
@@ -72,8 +75,8 @@ var (
 	billingNamePattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	billingPricePattern  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,200}$`)
 	billingMeterPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,99}$`)
-	billingFieldsAllowed = "default_plan, trial_days, automatic_tax, allow_promotion_codes, plans"
-	billingPlanAllowed   = "name, prices, features, apikeys_plan, role, meter"
+	billingFieldsAllowed = "default_plan, trial_days, automatic_tax, allow_promotion_codes, meters, plans"
+	billingPlanAllowed   = "name, prices, features, apikeys_plan, role, meter, setup_price"
 )
 
 const billingHint = "\nTry: correct [billing] in spinup.toml and run spinup g billing."
@@ -181,6 +184,37 @@ func (d BillingDecl) Validate(bc BillingContext) error {
 				fail("%s sets meter, and the app does not have the apikeys module. Run spinup module add apikeys, or remove meter", label)
 			}
 		}
+		if plan.SetupPrice != "" {
+			switch {
+			case isDefault:
+				fail("%s is the default plan, so it must have no setup_price", label)
+			case !billingPricePattern.MatchString(plan.SetupPrice):
+				fail("%s: the setup_price lookup key %q does not match %s", label, plan.SetupPrice, billingPricePattern.String())
+			}
+		}
+	}
+	for _, plan := range d.Plans {
+		if other, ok := prices[plan.SetupPrice]; ok && plan.SetupPrice != "" {
+			fail("plan %q: the setup_price %q is also a price of plan %q. A setup price is a one-time price with its own lookup key", plan.Name, plan.SetupPrice, other)
+		}
+	}
+	if len(d.Meters) > 16 {
+		fail("meters has %d names, and the limit is 16", len(d.Meters))
+	}
+	seenMeters := map[string]bool{}
+	for _, meter := range d.Meters {
+		switch {
+		case !billingMeterPattern.MatchString(meter):
+			fail("meters: the name %q does not match %s", meter, billingMeterPattern.String())
+		case seenMeters[meter]:
+			fail("meters lists %q more than once", meter)
+		}
+		seenMeters[meter] = true
+		for _, plan := range d.Plans {
+			if plan.Meter == meter {
+				fail("meters: %q is also the meter of plan %q, which counts API key calls. Use another name for the meter that the app records", meter, plan.Name)
+			}
+		}
 	}
 	if !foundDefault {
 		declared := make([]string, 0, len(d.Plans))
@@ -220,6 +254,9 @@ func RenderBillingFile(d BillingDecl) []byte {
 	if d.AllowPromotionCodes {
 		out.WriteString("AllowPromotionCodes: true,\n")
 	}
+	if len(d.Meters) > 0 {
+		fmt.Fprintf(&out, "Meters: %s,\n", goStrings(d.Meters))
+	}
 	out.WriteString("Plans: []kitbilling.Plan{\n")
 	for _, plan := range d.Plans {
 		fmt.Fprintf(&out, "{Name: %q", plan.Name)
@@ -230,7 +267,7 @@ func RenderBillingFile(d BillingDecl) []byte {
 			fmt.Fprintf(&out, ", Features: %s", goStrings(plan.Features))
 		}
 		// A plan role has no effect since ADR 0043 section 12.5, so the file does not write it.
-		for _, field := range [][2]string{{"APIKeysPlan", plan.APIKeysPlan}, {"Meter", plan.Meter}} {
+		for _, field := range [][2]string{{"APIKeysPlan", plan.APIKeysPlan}, {"Meter", plan.Meter}, {"SetupPrice", plan.SetupPrice}} {
 			if field[1] != "" {
 				fmt.Fprintf(&out, ", %s: %q", field[0], field[1])
 			}
@@ -303,7 +340,7 @@ func checkBillingFields(raw any) error {
 	}
 	for _, field := range sortedKeys(table) {
 		switch field {
-		case "default_plan", "trial_days", "automatic_tax", "allow_promotion_codes":
+		case "default_plan", "trial_days", "automatic_tax", "allow_promotion_codes", "meters":
 		case "plans":
 			plans, ok := table[field].([]any)
 			if !ok {
@@ -316,7 +353,7 @@ func checkBillingFields(raw any) error {
 				}
 				for _, key := range sortedKeys(plan) {
 					switch key {
-					case "name", "prices", "features", "apikeys_plan", "role", "meter":
+					case "name", "prices", "features", "apikeys_plan", "role", "meter", "setup_price":
 					default:
 						return fmt.Errorf("billing: plan %d: unknown key %q (allowed: %s)%s", i+1, key, billingPlanAllowed, billingHint)
 					}
