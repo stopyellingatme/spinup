@@ -68,6 +68,8 @@ If your app uses an [executable plugin](../plugins-exec.md), the plugin can add 
 | [`ports`](#ports) | yes | The development ports are free. | Another program uses port 8080, or port 5173 for an app with a web app. |
 | [`env-file`](#env-file) | yes | The file `.env` exists. | `.env` is missing. |
 | [`compose-security`](#compose-security) | yes | The Compose files follow safe settings. | A service has an unsafe setting. |
+| [`tenant-filter`](#tenant-filter) | no | Each sqlc statement has the required tenant boundary. | A tenant predicate or an annotation is missing. |
+| [`tenant-schema`](#tenant-schema) | no | App migrations follow the tenant schema rules. | A table, key, or foreign key breaks a rule. |
 | [`roles-drift`](#roles-drift) | yes | The roles file matches `[auth]`. | The two differ. |
 | [`audit-wired`](#audit-wired) | yes | The audit module is wired into the API. | `main.go` or a migration lacks the wiring. |
 | [`lock-valid`](#lock-valid) | no | `spinup.lock` is valid. | The file is damaged. |
@@ -153,6 +155,83 @@ image: ${API_IMAGE} # spinup:allow unpinned-image spinup deploy sets the release
 ```
 
 A comment with no reason is itself a finding (`bad-suppression`).
+
+### tenant-filter
+
+This local check reads `api/db/queries/*.sql`, app migrations, and `spinup.resources.toml`.
+It checks each statement after a `-- name:` line.
+A table has tenant scope when its list entry says `tenant` or its migration adds `tenant_id`.
+
+Each table name or alias in a read, update, or delete needs a tenant predicate.
+The predicate must appear in `WHERE` or a join `ON` clause.
+It must compare `tenant_id` with a bound argument.
+The accepted arguments are `$1`, `sqlc.arg(tenant_id)`, `sqlc.narg(tenant_id)`, and `@tenant_id`.
+Either side can appear first.
+A join can instead equate its tenant column with another name that has a bound predicate.
+
+An insert must include `tenant_id` in its column list.
+An update must not change `tenant_id`.
+A shared table needs an `operator` annotation for each write.
+Reads of shared tables need no annotation.
+A statement on a manual table gives a warning.
+
+Place an annotation directly after the statement name.
+Use `resolver` when the statement finds the tenant itself.
+Use `operator` when an operator guard protects the route.
+Give a reason with at least 10 characters.
+The annotation permits a tenant query without a bound predicate, including a literal or a change to `tenant_id`.
+
+```sql
+-- name: FindNoteByShareToken :one
+-- spinup:tenant-scope resolver: the share token finds the tenant before a session exists
+SELECT id, tenant_id, title FROM notes WHERE share_token = $1;
+
+-- name: CountNotesOfAllTenants :one
+-- spinup:tenant-scope operator: the admin dashboard counts across tenants
+SELECT count(*) FROM notes;
+```
+
+The success message counts the annotated statements.
+An unknown annotation, a missing reason, a short reason, or another position fails the check.
+
+This text check proves only that a bound predicate exists.
+It does not prove that the argument contains the active tenant.
+It does not evaluate clause logic, including an `OR` beside the predicate.
+The generated isolation test checks the behavior.
+The check does not prove that an operator guard protects an annotated route.
+A reviewer must check that guard.
+
+**Fix:** add the tenant filter, or add an annotation with a reason.
+For a shared write, add the `operator` annotation and protect the route with an operator guard.
+
+### tenant-schema
+
+This local check reads only the `Up` parts of `api/db/migrations/*.sql` in file order.
+It builds the final schema from the forms that the generator and tenancy migration write.
+It does not check kit tables as app tables.
+
+Each app table needs an entry in `spinup.resources.toml`.
+A tenant table needs `tenant_id bigint NOT NULL` with a foreign key to `tenants(id)`.
+It also needs a unique key on exactly `(tenant_id, id)`.
+A foreign key between tenant tables must use `(<ref>, tenant_id) REFERENCES <parent> (id, tenant_id)`.
+A shared table must have no `tenant_id` column.
+A table that a later migration drops needs no entry.
+
+A manual table gives a warning.
+An unsupported constraint change gives a warning with the file and line.
+This text check cannot verify an arbitrary SQL form.
+Use `testkit.AssertTenantSchema` to check the schema in a database.
+
+Both tenant checks skip an app without the auth module or `api/db/migrations`.
+Neither check runs with `spinup doctor --quick`.
+Both checks run during the verification of `spinup upgrade`.
+If the lock has the auth pack but lacks `api/db/kit/00012_tenants.sql`, each check gives one warning.
+The warning tells you to run `spinup upgrade`.
+This rule uses the lock entry and compares no version.
+
+**Fix:** run `spinup g tenancy` and review `spinup.resources.toml`.
+Then correct the schema with an app migration.
+If the list does not parse, correct the error that the check reports.
 
 ### roles-drift
 
