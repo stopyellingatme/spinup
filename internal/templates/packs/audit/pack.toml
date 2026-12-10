@@ -18,6 +18,11 @@ source = "files/api/db/kit/00013_audit_tenant.sql"
 class = "seed"
 
 [[files]]
+path = "api/db/kit/00026_audit_tenant_prune.sql"
+source = "files/api/db/kit/00026_audit_tenant_prune.sql"
+class = "seed"
+
+[[files]]
 path = "web/src/lib/components/app/history-list.svelte"
 source = "files/web/src/lib/components/app/history-list.svelte"
 class = "managed"
