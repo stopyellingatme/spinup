@@ -224,19 +224,20 @@ It writes to the database, and each running process reads the change within `FLA
 | `flags list [--json]` | Prints one line for each flag. `--json` prints the entries with the declared roles. |
 | `flags enable KEY` | Turns the global switch on. |
 | `flags disable KEY` | Turns the global switch off. |
-| `flags set KEY [--roles a,b] [--percent N]` | Sets the roles or the percentage. One of the two flags is required. `--roles ""` clears the roles. `--percent 0` clears the percentage. |
+| `flags set KEY [--roles a,b] [--percent N] [--operators=true\|false]` | Sets the roles, the percentage, or the operator rule. One of the three flags is required. `--roles ""` clears the roles. `--percent 0` clears the percentage. |
 | `flags user KEY --email E (--on \| --off \| --clear)` | Sets or removes the rule of one account. Exactly one of the three flags is required. |
+| `flags tenant KEY --tenant ID (--on \| --off \| --clear)` | Sets or removes the rule of one tenant. Exactly one of the three flags is required. |
 | `flags prune --yes` | Deletes the rows that have no declaration. |
 
-The columns of `flags list` are the key, the state, the roles, the percentage, the number of user rules, and notes.
-The notes are `public`, `default on`, `expires` or `expired` with a date, and `stale`.
+The columns of `flags list` are the key, the state, the roles, the percentage, the number of user rules, the number of tenant rules, and notes.
+The notes are `operators`, `public`, `default on`, `expires` or `expired` with a date, and `stale`.
 A stale row has no declaration in `spinup.toml`. A role that `[auth]` no longer declares shows `(undeclared)`.
 
 <!-- doctest: skip -->
 ```console
 $ go run ./cmd/api flags list
-KEY           STATE  ROLES    PERCENT  USERS  NOTES
-new_checkout  on     manager  50       1      public,expires 2027-03-31
+KEY           STATE  ROLES    PERCENT  USERS  TENANTS  NOTES
+new_checkout  on     manager  50       1      0        public,expires 2027-03-31
 $ go run ./cmd/api flags disable new_checkout
 updated new_checkout	off
 $ go run ./cmd/api flags prune
