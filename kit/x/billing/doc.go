@@ -6,6 +6,8 @@
 // sync sets the effective plan of the tenant and the apikeys plan of the
 // tenant. A plan grants no role. [Service.Require] and [Service.Has] gate
 // features by the effective plan of the active tenant, for a session and for
-// an API key. [Service.ReportUsage] sends the API key calls of each metered
-// tenant to Stripe Billing Meters.
+// an API key. [Service.RecordUsage] records one use of a tenant on a meter of
+// the app, in the transaction of the work. [Service.ReportUsage] sends the API
+// key calls and the billable use of the app of each tenant to Stripe Billing
+// Meters (ADR 0052 part 3).
 package billing
