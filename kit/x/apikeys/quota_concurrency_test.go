@@ -42,8 +42,8 @@ func TestQuotaDatabaseWaitWithoutSocket(t *testing.T) {
 			now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 			s := dbStore(t, pool, testConfig(), WithClock(func() time.Time { return now }))
 			req := testRequest()
-			who := userDay{req.Key.UserID, utcDay(now)}
-			pendingKey := keyDay{req.Key.ID, req.Key.UserID, who.day}
+			who := tenantDay{req.Key.TenantID, utcDay(now)}
+			pendingKey := keyDay{req.Key.ID, req.Key.TenantID, who.day}
 			s.days[who] = &dayUsage{base: 10, local: 1}
 			s.pending[pendingKey] = 1
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -56,7 +56,7 @@ func TestQuotaDatabaseWaitWithoutSocket(t *testing.T) {
 				} else {
 					cold := req
 					cold.Key.ID++
-					cold.Key.UserID++
+					cold.Key.TenantID++
 					quotaCall(s, ctx, cold)
 				}
 			}()
@@ -185,7 +185,7 @@ func TestStoreFlushDoesNotBlockRequests(t *testing.T) {
 			}()
 			waitQuotaQuery(t, pool, "INSERT INTO api_key_usage")
 			assertQuotaCallUnblocked(t, s, req)
-			who := userDay{id, utcDay(now)}
+			who := tenantDay{k.TenantID, utcDay(now)}
 			if used := s.cachedUsed(who); used != 3 {
 				t.Fatalf("usage during flush = %d, want 3", used)
 			}
@@ -200,7 +200,7 @@ func TestStoreFlushDoesNotBlockRequests(t *testing.T) {
 			}
 			s.quotaMu.Lock()
 			d := *s.days[who]
-			pending := s.pending[keyDay{k.ID, id, who.day}]
+			pending := s.pending[keyDay{k.ID, k.TenantID, who.day}]
 			s.quotaMu.Unlock()
 			wantBase, wantLocal := int64(2), int64(1)
 			if fail {
@@ -213,7 +213,7 @@ func TestStoreFlushDoesNotBlockRequests(t *testing.T) {
 			if err := s.flush(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			usage, err := s.Usage(t.Context(), id, 1)
+			usage, err := s.Usage(t.Context(), k.TenantID, 1)
 			if err != nil || len(usage) != 1 || usage[0].Count != 3 || s.cachedUsed(who) != 3 {
 				t.Fatalf("retried usage = %v, error = %v", usage, err)
 			}

@@ -10,8 +10,8 @@
 		pendingKey,
 		rawCreateInput,
 		revokeKey,
-		type ApiKey,
-		type ApiKeyErrors
+		type ApiKeyErrors,
+		type TenantKey
 	} from '#lib/apikeys.js';
 	import { session } from '#lib/session.svelte.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
@@ -93,9 +93,11 @@
 	let name = $state('');
 	let scope = $state('read');
 	let days = $state('');
+	// An empty role gives the key your role. The list holds only your role and the roles below it.
+	let role = $state('');
 	let createErrors: Record<string, string> = $state({});
 	let createMessage: string | undefined = $state();
-	const createInputs = ['name', 'scope', 'expires_in_days'];
+	const createInputs = ['name', 'scope', 'expires_in_days', 'role'];
 
 	// failure shows the field errors of the API at their inputs. Any other problem shows above the form.
 	function failure(errors: ApiKeyErrors) {
@@ -110,7 +112,7 @@
 		const id = pendingKey('create');
 		if (pending[id]) return;
 		created = null;
-		const parsed = createSchema.safeParse(rawCreateInput(name, scope, days));
+		const parsed = createSchema.safeParse(rawCreateInput(name, scope, days, role));
 		if (!parsed.success) {
 			const fields: Record<string, string> = {};
 			for (const issue of parsed.error.issues) fields[String(issue.path[0])] ??= issue.message;
@@ -133,6 +135,7 @@
 			name = '';
 			scope = 'read';
 			days = '';
+			role = '';
 			created = { name: result.data.key.name, token: result.data.token };
 			await invalidate(APIKEYS_DEP);
 		} finally {
@@ -141,12 +144,12 @@
 	}
 
 	// The key that the revoke dialog asks about. It stays set while the dialog closes.
-	let target = $state<ApiKey | null>(null);
+	let target = $state<TenantKey | null>(null);
 	let confirming = $state(false);
 	let revokeError: string | undefined = $state();
 	const revoking = $derived(target !== null && pending[pendingKey('revoke', target.id)] === true);
 
-	function confirmRevoke(key: ApiKey) {
+	function confirmRevoke(key: TenantKey) {
 		target = key;
 		confirming = true;
 	}
@@ -189,7 +192,7 @@
 
 <PageHeader
 	title="API keys"
-	description="Use a key to call the API from a program. Send it in the header Authorization: Bearer your-key."
+	description="Use a key to call the API from a program. Send it in the header Authorization: Bearer your-key. A key acts in this tenant with its own role."
 />
 
 <div class="grid gap-6">
@@ -222,8 +225,8 @@
 				Plan <Badge variant="secondary" data-testid="plan-name">{plan.name}</Badge>
 			</Card.Title>
 			<Card.Description>
-				{plan.per_minute} requests a minute and {plan.per_day} requests a day for all your keys together. Requests
-				from this web app do not count.
+				{plan.per_minute} requests a minute and {plan.per_day} requests a day for all keys of this tenant together.
+				Requests from this web app do not count.
 			</Card.Description>
 		</Card.Header>
 		<Card.Content class="grid gap-2">
@@ -248,7 +251,8 @@
 		<Card.Header>
 			<Card.Title>Keys</Card.Title>
 			<Card.Description>
-				{overview.keys.length} of {overview.max_keys} keys. A revoked key stops working at once.
+				{overview.keys.length} of {overview.max_keys} keys of this tenant. A revoked key stops working at once. A key
+				keeps working when its maker leaves the tenant, until a member with the admin role revokes it.
 			</Card.Description>
 		</Card.Header>
 		<Card.Content class="grid gap-4">
@@ -264,6 +268,8 @@
 							<Table.Row>
 								<Table.Head>Name</Table.Head>
 								<Table.Head>Scope</Table.Head>
+								<Table.Head>Role</Table.Head>
+								<Table.Head>Made by</Table.Head>
 								<Table.Head>Key</Table.Head>
 								<Table.Head>Created</Table.Head>
 								<Table.Head>Last used</Table.Head>
@@ -278,6 +284,8 @@
 									<Table.Cell>
 										<Badge variant={key.scope === 'write' ? 'default' : 'secondary'}>{key.scope}</Badge>
 									</Table.Cell>
+									<Table.Cell><Badge variant="outline">{key.role}</Badge></Table.Cell>
+									<Table.Cell>{key.mine ? 'you' : (key.maker_email ?? 'unknown')}</Table.Cell>
 									<Table.Cell><code>{key.display}…</code></Table.Cell>
 									<Table.Cell>{when(key.created_at)}</Table.Cell>
 									<Table.Cell>{when(key.last_used_at)}</Table.Cell>
@@ -300,7 +308,8 @@
 		<Card.Header>
 			<Card.Title>Create a key</Card.Title>
 			<Card.Description>
-				A read key can call GET and HEAD. A write key can call all methods. A key has the role of your account.
+				A read key can call GET and HEAD. A write key can call all methods. A key acts in this tenant with the role
+				that you select: your role or a lower one. The role of a key never changes.
 			</Card.Description>
 		</Card.Header>
 		<Card.Content>
@@ -333,6 +342,22 @@
 						<option value="write">write</option>
 					</select>
 					{#if createErrors.scope}<p class="text-destructive text-sm">{createErrors.scope}</p>{/if}
+				</div>
+				<div class="grid gap-2">
+					<label for="key-role" class="text-sm font-medium">Role</label>
+					<select
+						id="key-role"
+						name="role"
+						class="border-input dark:bg-input/30 h-8 rounded-lg border bg-transparent px-2.5 text-sm"
+						bind:value={role}
+						aria-invalid={createErrors.role ? true : undefined}
+					>
+						<option value="">My role</option>
+						{#each overview.assignable_roles as option (option)}
+							<option value={option}>{option}</option>
+						{/each}
+					</select>
+					{#if createErrors.role}<p class="text-destructive text-sm">{createErrors.role}</p>{/if}
 				</div>
 				<div class="grid gap-2">
 					<label for="key-days" class="text-sm font-medium">Expires after (days, optional)</label>
@@ -384,7 +409,7 @@
 	<Card.Root>
 		<Card.Header>
 			<Card.Title>Use in the last 30 days</Card.Title>
-			<Card.Description>The requests of your keys for each UTC day.</Card.Description>
+			<Card.Description>The requests of the keys in the list above for each UTC day.</Card.Description>
 		</Card.Header>
 		<Card.Content>
 			{#if usage.length === 0}

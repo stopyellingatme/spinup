@@ -96,7 +96,9 @@ func TestEmbedApikeys(t *testing.T) {
 				"observedFetch(fetch)(path",
 				"export function rawCreateInput(",
 				"export function pendingKey(",
-				"encodeURIComponent(email)",
+				"`/api/admin/apikeys/tenants/${tenantId}/plan`",
+				"if (input.role) body.role = input.role;",
+				"assignable_roles: result.data.assignable_roles ?? []",
 				"'The server is not available. Try again later.'",
 			},
 			"web/src/routes/settings/api-keys/+page.ts": {
@@ -107,6 +109,7 @@ func TestEmbedApikeys(t *testing.T) {
 			},
 			"web/src/routes/admin/apikeys/+page.ts": {
 				"depends(ADMIN_APIKEYS_DEP);",
+				// M1g-2 changes this guard to the operator mark.
 				"const { user } = await parent();",
 				"requireRole(user, url, adminRole);",
 				"import { adminRole } from '#lib/apikeys.gen.js';",
@@ -115,7 +118,11 @@ func TestEmbedApikeys(t *testing.T) {
 				"onDestroy(",
 				"onpagehide",
 				"session.generation",
-				"createSchema.safeParse(rawCreateInput(name, scope, days))",
+				"createSchema.safeParse(rawCreateInput(name, scope, days, role))",
+				"{#each overview.assignable_roles as option (option)}",
+				`<option value="">My role</option>`,
+				"{key.role}",
+				"key.maker_email",
 				"invalidate(APIKEYS_DEP)",
 				"'Key revoked.'",
 				"'Key copied.'",
@@ -128,12 +135,15 @@ func TestEmbedApikeys(t *testing.T) {
 				`role="alert"`,
 			},
 			"web/src/routes/admin/apikeys/+page.svelte": {
-				"planSchema.safeParse({ email, plan })",
-				"pendingKey('plan', parsed.data.email)",
+				"planSchema.safeParse({ tenant_id: Number(tenant), plan })",
+				"pendingKey('plan', parsed.data.tenant_id)",
+				"setPlan(fetch, parsed.data.tenant_id, parsed.data.plan)",
 				"invalidate(ADMIN_APIKEYS_DEP)",
 				"'Plan saved.'",
 				"'Key revoked.'",
-				`<datalist id="plan-emails">`,
+				`id="plan-tenant"`,
+				"{#each admin.accounts as account (account.tenant_id)}",
+				"{key.role}",
 			},
 		})
 		// The token never reaches a toast: each toast has a fixed text.

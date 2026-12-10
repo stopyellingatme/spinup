@@ -18,7 +18,7 @@ import (
 )
 
 func TestStoreFailurePreservesSentinels(t *testing.T) {
-	for _, sentinel := range []error{ErrUnknownPlan, ErrKeyNotFound, ErrUserNotFound, ErrTooManyKeys, ErrInvalidKey} {
+	for _, sentinel := range sentinels {
 		for _, err := range []error{sentinel, fmt.Errorf("transaction: %w", sentinel)} {
 			got := storeFailure("change the key", err)
 			if got.Error() != err.Error() || !errors.Is(got, sentinel) || strings.Count(got.Error(), "Try:") != 1 {
@@ -36,6 +36,7 @@ func TestStoreFailurePreservesSentinels(t *testing.T) {
 func TestStoreSentinelMessages(t *testing.T) {
 	pool := keyDB(t, false)
 	id := keyUser(t, pool, "sentinel@example.com")
+	tenant := personalTenant(t, pool, id)
 	cfg := testConfig()
 	cfg.MaxKeys = 1
 	s := dbStore(t, pool, cfg)
@@ -59,9 +60,17 @@ func TestStoreSentinelMessages(t *testing.T) {
 			_, _, err := s.Create(t.Context(), -1, CreateInput{Name: "missing", Scope: ScopeRead})
 			return err
 		}},
-		{"missing key", ErrKeyNotFound, func() error { return s.Revoke(t.Context(), id, -1) }},
-		{"unknown plan", ErrUnknownPlan, func() error { return s.SetPlan(t.Context(), "sentinel@example.com", "missing") }},
-		{"plan missing user", ErrUserNotFound, func() error { return s.SetPlan(t.Context(), "missing@example.com", "free") }},
+		{"missing key", ErrKeyNotFound, func() error { return s.Revoke(t.Context(), tenant, id, -1) }},
+		{"unknown plan", ErrUnknownPlan, func() error { return s.SetPlan(t.Context(), tenant, "missing") }},
+		{"plan missing tenant", ErrTenantNotFound, func() error { return s.SetPlan(t.Context(), 999999, "free") }},
+		{"create missing tenant", ErrTenantNotFound, func() error {
+			_, _, err := s.Create(t.Context(), id, CreateInput{TenantID: 999999, Name: "missing", Scope: ScopeRead})
+			return err
+		}},
+		{"create unknown role", ErrUnknownRole, func() error {
+			_, _, err := s.Create(t.Context(), id, CreateInput{Role: "owner", Name: "missing", Scope: ScopeRead})
+			return err
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.call()
@@ -123,7 +132,9 @@ func TestPrefixChangeKeepsKeys(t *testing.T) {
 func TestStoreKeys(t *testing.T) {
 	pool := keyDB(t, false)
 	id := keyUser(t, pool, "owner@example.com")
+	tenant := personalTenant(t, pool, id)
 	other := keyUser(t, pool, "other@example.com")
+	otherTenant := personalTenant(t, pool, other)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	cfg := testConfig()
 	cfg.MaxKeys = 2
@@ -133,13 +144,13 @@ func TestStoreKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.ID == 0 || k.UserID != id || k.Display != token[:10] || k.ExpiresAt == nil || !k.ExpiresAt.Equal(now.Add(24*time.Hour)) {
+	if k.ID == 0 || k.UserID != id || k.TenantID != tenant || k.Role != "manager" || k.MakerEmail != "owner@example.com" || k.Display != token[:10] || k.ExpiresAt == nil || !k.ExpiresAt.Equal(now.Add(24*time.Hour)) {
 		t.Fatalf("key=%+v", k)
 	}
 	marked := context.WithValue(ctx, requestKey{}, "old marker")
 	gotCtx, u, err := s.AuthenticateBearer(marked, token)
 	req, ok := KeyFrom(gotCtx)
-	if err != nil || !ok || u.ID != id || u.Role != "manager" || req.Key.ID != k.ID || req.PlanName != "free" {
+	if err != nil || !ok || u != (auth.User{ID: id, Role: "manager", TenantID: tenant}) || req.Key.ID != k.ID || req.Key.TenantID != tenant || req.PlanName != "free" {
 		t.Fatalf("auth: %+v %+v %v", u, req, err)
 	}
 	second, _, err := s.Create(ctx, id, CreateInput{Name: "second", Scope: ScopeWrite})
@@ -149,26 +160,35 @@ func TestStoreKeys(t *testing.T) {
 	if _, _, err := s.Create(ctx, id, CreateInput{Name: "third", Scope: ScopeRead}); !errors.Is(err, ErrTooManyKeys) {
 		t.Fatal(err)
 	}
-	keys, err := s.List(ctx, id)
+	keys, err := s.List(ctx, tenant, 0)
 	if err != nil || len(keys) != 2 || keys[0].ID != k.ID {
 		t.Fatalf("list=%v %v", keys, err)
 	}
-	if err := s.Revoke(ctx, other, k.ID); !errors.Is(err, ErrKeyNotFound) {
+	if keys, err := s.List(ctx, tenant, other); err != nil || len(keys) != 0 {
+		t.Fatalf("list of another maker=%v %v", keys, err)
+	}
+	if keys, err := s.List(ctx, otherTenant, 0); err != nil || len(keys) != 0 {
+		t.Fatalf("list of another tenant=%v %v", keys, err)
+	}
+	if err := s.Revoke(ctx, otherTenant, 0, k.ID); !errors.Is(err, ErrKeyNotFound) {
 		t.Fatal(err)
 	}
-	if err := s.Revoke(ctx, 0, k.ID); err != nil {
+	if err := s.Revoke(ctx, tenant, other, k.ID); !errors.Is(err, ErrKeyNotFound) {
+		t.Fatal(err)
+	}
+	if err := s.Revoke(ctx, 0, 0, k.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.AuthenticateBearer(ctx, token); !errors.Is(err, auth.ErrBearerInvalid) {
 		t.Fatal(err)
 	}
-	if err := s.Revoke(ctx, id, k.ID); !errors.Is(err, ErrKeyNotFound) {
+	if err := s.Revoke(ctx, tenant, id, k.ID); !errors.Is(err, ErrKeyNotFound) {
 		t.Fatal(err)
 	}
-	if err := s.Revoke(ctx, id, 999999); !errors.Is(err, ErrKeyNotFound) {
+	if err := s.Revoke(ctx, tenant, id, 999999); !errors.Is(err, ErrKeyNotFound) {
 		t.Fatal(err)
 	}
-	keys, err = s.List(ctx, id)
+	keys, err = s.List(ctx, tenant, id)
 	if err != nil || len(keys) != 1 || keys[0].ID != second.ID {
 		t.Fatalf("list=%v %v", keys, err)
 	}
@@ -220,6 +240,7 @@ func TestStoreConcurrentMaxKeys(t *testing.T) {
 func TestStorePlansAndAccounts(t *testing.T) {
 	pool := keyDB(t, false)
 	id := keyUser(t, pool, "plan@example.com")
+	tenant := personalTenant(t, pool, id)
 	cfg := testConfig()
 	cfg.Plans["pro"] = Plan{PerMinute: 600, PerDay: 100000}
 	var logs bytes.Buffer
@@ -228,7 +249,10 @@ func TestStorePlansAndAccounts(t *testing.T) {
 	if name, _, err := s.PlanOf(ctx, id); err != nil || name != "free" {
 		t.Fatalf("%s %v", name, err)
 	}
-	if err := s.SetPlan(ctx, " PLAN@example.com ", "pro"); err != nil {
+	if name, _, err := s.PlanOfTenant(ctx, tenant); err != nil || name != "free" {
+		t.Fatalf("%s %v", name, err)
+	}
+	if err := s.SetPlan(ctx, tenant, "pro"); err != nil {
 		t.Fatal(err)
 	}
 	if name, p, err := s.PlanOf(ctx, id); err != nil || name != "pro" || p.PerDay != 100000 {
@@ -247,19 +271,22 @@ func TestStorePlansAndAccounts(t *testing.T) {
 		t.Fatal(r)
 	}
 	accounts, err := s.Accounts(ctx)
-	if err != nil || len(accounts) != 1 || accounts[0].Plan != "pro" || len(accounts[0].Keys) != 1 || accounts[0].Keys[0].ID != k.ID {
+	if err != nil || len(accounts) != 1 || accounts[0].TenantID != tenant || accounts[0].Name != "plan@example.com" || accounts[0].Plan != "pro" || len(accounts[0].Keys) != 1 || accounts[0].Keys[0].ID != k.ID {
 		t.Fatalf("accounts=%+v %v", accounts, err)
 	}
-	if err := s.SetPlan(ctx, "missing@example.com", "pro"); !errors.Is(err, ErrUserNotFound) {
+	if err := s.SetPlan(ctx, 999999, "pro"); !errors.Is(err, ErrTenantNotFound) {
 		t.Fatal(err)
 	}
-	if err := s.SetPlan(ctx, "plan@example.com", "missing"); !errors.Is(err, ErrUnknownPlan) {
+	if err := s.SetPlan(ctx, tenant, "missing"); !errors.Is(err, ErrUnknownPlan) {
 		t.Fatal(err)
 	}
 	if _, _, err := s.PlanOf(ctx, 999999); !errors.Is(err, ErrUserNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE api_key_plans SET plan='retired' WHERE user_id=$1`, id); err != nil {
+	if _, _, err := s.PlanOfTenant(ctx, 999999); !errors.Is(err, ErrTenantNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE api_key_plans SET plan='retired' WHERE tenant_id=$1`, tenant); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
@@ -295,6 +322,7 @@ func serveKey(t *testing.T, s *Store, token string) int {
 func TestStoreUsageAndSharedDay(t *testing.T) {
 	pool := keyDB(t, false)
 	id := keyUser(t, pool, "quota@example.com")
+	tenant := personalTenant(t, pool, id)
 	cfg := testConfig()
 	cfg.Plans["free"] = Plan{PerMinute: 2, PerDay: 3}
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -333,11 +361,11 @@ func TestStoreUsageAndSharedDay(t *testing.T) {
 	if serveKey(t, other, token) != 429 {
 		t.Fatal("replica did not enforce shared day budget")
 	}
-	usage, err := s.Usage(t.Context(), id, 30)
+	usage, err := s.Usage(t.Context(), tenant, 30)
 	if err != nil || len(usage) != 1 || usage[0].Count != 3 || usage[0].KeyID != k.ID {
 		t.Fatalf("usage=%v %v", usage, err)
 	}
-	keys, err := s.List(t.Context(), id)
+	keys, err := s.List(t.Context(), tenant, 0)
 	if err != nil || keys[0].LastUsedAt == nil {
 		t.Fatalf("last used missing: %v", err)
 	}
@@ -350,6 +378,7 @@ func TestStoreUsageAndSharedDay(t *testing.T) {
 func TestStoreMidnightAndFlushFailure(t *testing.T) {
 	pool := keyDB(t, false)
 	id := keyUser(t, pool, "midnight@example.com")
+	tenant := personalTenant(t, pool, id)
 	now := utcDay(time.Now()).Add(24*time.Hour - time.Second)
 	s := dbStore(t, pool, testConfig(), WithClock(func() time.Time { return now }))
 	_, token, err := s.Create(t.Context(), id, CreateInput{Name: "midnight", Scope: ScopeRead})
@@ -378,7 +407,7 @@ func TestStoreMidnightAndFlushFailure(t *testing.T) {
 	if err := s.Ready(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	usage, err := s.Usage(t.Context(), id, 30)
+	usage, err := s.Usage(t.Context(), tenant, 30)
 	if err != nil || len(usage) != 2 || usage[0].Day != oldDay || usage[0].Count != 1 || usage[1].Count != 1 {
 		t.Fatalf("usage=%v %v", usage, err)
 	}
@@ -387,6 +416,7 @@ func TestStoreMidnightAndFlushFailure(t *testing.T) {
 func TestStoreStartAndClose(t *testing.T) {
 	pool := keyDB(t, false)
 	id := keyUser(t, pool, "close@example.com")
+	tenant := personalTenant(t, pool, id)
 	s := dbStore(t, pool, testConfig())
 	if s.Ready(t.Context()) == nil {
 		t.Fatal("ready before first flush")
@@ -410,7 +440,7 @@ func TestStoreStartAndClose(t *testing.T) {
 	if err := s.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	usage, err := s.Usage(t.Context(), id, 1)
+	usage, err := s.Usage(t.Context(), tenant, 1)
 	if err != nil || len(usage) != 1 || usage[0].Count != 1 {
 		t.Fatalf("usage=%v %v", usage, err)
 	}
@@ -419,6 +449,7 @@ func TestStoreStartAndClose(t *testing.T) {
 func TestStorePruneAndAudit(t *testing.T) {
 	pool := keyDB(t, true)
 	id := keyUser(t, pool, "audit@example.com")
+	tenant := personalTenant(t, pool, id)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s := dbStore(t, pool, testConfig(), WithClock(func() time.Time { return now }))
 	ctx := audit.WithActor(t.Context(), audit.Actor{Kind: audit.KindUser, ID: id, Email: "audit@example.com", Source: audit.SourceAPI, Reason: "test"})
@@ -426,10 +457,10 @@ func TestStorePruneAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetPlan(ctx, "audit@example.com", "free"); err != nil {
+	if err := s.SetPlan(ctx, tenant, "free"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Revoke(ctx, id, k.ID); err != nil {
+	if err := s.Revoke(ctx, tenant, id, k.ID); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -438,6 +469,10 @@ func TestStorePruneAndAudit(t *testing.T) {
 	}
 	if count != 3 {
 		t.Fatalf("audit events=%d", count)
+	}
+	// Each event has the tenant of its row.
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE table_name IN ('api_keys','api_key_plans') AND reason='test' AND tenant_id=$1`, tenant).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("audit events of the tenant=%d %v", count, err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO api_key_usage(key_id,day,count) VALUES($1,$2,1)`, k.ID, utcDay(now)); err != nil {
 		t.Fatal(err)
@@ -470,6 +505,7 @@ func TestStoreStartDatabaseFailure(t *testing.T) {
 func TestStoreFlushLoop(t *testing.T) {
 	pool := keyDB(t, false)
 	id := keyUser(t, pool, "loop@example.com")
+	tenant := personalTenant(t, pool, id)
 	s := dbStore(t, pool, testConfig())
 	if err := s.Start(t.Context(), 10*time.Millisecond); err != nil {
 		t.Fatal(err)
@@ -491,7 +527,7 @@ func TestStoreFlushLoop(t *testing.T) {
 		case <-deadline.C:
 			t.Fatal("flush loop did not persist the request")
 		case <-poll.C:
-			usage, err := s.Usage(t.Context(), id, 1)
+			usage, err := s.Usage(t.Context(), tenant, 1)
 			if err != nil {
 				t.Fatal(err)
 			}

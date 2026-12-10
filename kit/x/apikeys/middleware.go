@@ -33,7 +33,7 @@ func (s *Store) Middleware() httpx.Middleware {
 				return
 			}
 			now := s.now()
-			who := userDay{req.Key.UserID, utcDay(now)}
+			who := tenantDay{req.Key.TenantID, utcDay(now)}
 			quotaHeaders(w, req.Plan, s.cachedUsed(who), now)
 			if strings.HasPrefix(r.URL.Path, "/api/me/keys") || strings.HasPrefix(r.URL.Path, "/api/admin/") {
 				s.record(r.Context(), req.PlanName, "forbidden")
@@ -52,7 +52,7 @@ func (s *Store) Middleware() httpx.Middleware {
 				return
 			}
 			s.quotaMu.Lock()
-			wait := s.takeMinute(req.Key.UserID, req.Plan.PerMinute, now)
+			wait := s.takeMinute(req.Key.TenantID, req.Plan.PerMinute, now)
 			if wait > 0 {
 				s.quotaMu.Unlock()
 				seconds := max(1, int64((wait+time.Second-1)/time.Second))
@@ -65,7 +65,7 @@ func (s *Store) Middleware() httpx.Middleware {
 			if d == nil {
 				s.quotaMu.Unlock()
 				var base int64
-				err := s.pool.QueryRow(r.Context(), totalSQL, who.userID, who.day).Scan(&base)
+				err := s.pool.QueryRow(r.Context(), totalSQL, who.tenantID, who.day).Scan(&base)
 				s.quotaMu.Lock()
 				if err != nil {
 					s.quotaMu.Unlock()
@@ -90,7 +90,7 @@ func (s *Store) Middleware() httpx.Middleware {
 				return
 			}
 			d.local++
-			s.pending[keyDay{req.Key.ID, req.Key.UserID, who.day}]++
+			s.pending[keyDay{req.Key.ID, req.Key.TenantID, who.day}]++
 			s.quotaMu.Unlock()
 			quotaHeaders(w, req.Plan, used+1, now)
 			ctx := r.Context()

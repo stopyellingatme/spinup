@@ -35,6 +35,7 @@ func TestGoldenApikeys(t *testing.T) {
 	apikeysOnly := []string{
 		"api/cmd/api/main.go",
 		"api/db/kit/00009_api_keys.sql",
+		"api/db/kit/00014_api_keys_tenant.sql",
 		"api/internal/apikeys/apikeys.gen.go",
 		"api/openapi/openapi.yaml",
 		"web/src/lib/apikeys.gen.ts",

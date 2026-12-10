@@ -19,6 +19,7 @@ stdout 'A read key can call only read-only tools\.'
 exists .spinup/upgrade/0.0.0-dev/api/internal/mcp/server.go
 exists .spinup/upgrade/0.0.0-dev/api/internal/mcp/tools_gen.go
 exists .spinup/upgrade/0.0.0-dev/api/internal/mcp/whoami.go
+grep 'json:"tenant_id"' .spinup/upgrade/0.0.0-dev/api/internal/mcp/whoami.go
 grep '^modules = .*mcp' .spinup/upgrade/0.0.0-dev/spinup.toml
 grep 'apikeys.WithRPCPath\(kitmcp.Path\)' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
 grep 'app.WithRoutes\(mcpServer.Routes\(web.PublicOrigin\)\),' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go

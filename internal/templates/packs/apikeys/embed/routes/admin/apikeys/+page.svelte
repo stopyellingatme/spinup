@@ -16,7 +16,6 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { planSchema, revokeSchema } from './schema';
 	import type { PageProps } from './$types';
@@ -36,14 +35,15 @@
 	// The forms that wait for the API. A form clears its entry on every outcome.
 	let pending: Record<string, true> = $state({});
 
-	// The plan form. The values stay in component state, so a save keeps them.
-	let email = $state('');
+	// The plan form. A plan belongs to a tenant (ADR 0043 section 9.6). The values stay in component
+	// state, so a save keeps them. The select gives the tenant id as text.
+	let tenant = $state('');
 	let chosen: string | undefined = $state();
 	const plan = $derived(chosen ?? admin.default_plan);
 	let planErrors: Record<string, string> = $state({});
 	let planMessage: string | undefined = $state();
-	const planInputs = ['email', 'plan'];
-	const saving = $derived(pending[pendingKey('plan', email)] === true);
+	const planInputs = ['tenant_id', 'plan'];
+	const saving = $derived(pending[pendingKey('plan', tenant)] === true);
 
 	// failure shows the field errors of the API at their inputs. Any other problem shows above the form.
 	function failure(errors: ApiKeyErrors) {
@@ -55,7 +55,7 @@
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
-		const parsed = planSchema.safeParse({ email, plan });
+		const parsed = planSchema.safeParse({ tenant_id: Number(tenant), plan });
 		if (!parsed.success) {
 			const fields: Record<string, string> = {};
 			for (const issue of parsed.error.issues) fields[String(issue.path[0])] ??= issue.message;
@@ -63,13 +63,13 @@
 			planMessage = undefined;
 			return;
 		}
-		// Two quick writes for one account wait for each other: the second one does not start.
-		const id = pendingKey('plan', parsed.data.email);
+		// Two quick writes for one tenant wait for each other: the second one does not start.
+		const id = pendingKey('plan', parsed.data.tenant_id);
 		if (pending[id]) return;
 		const started = session.generation;
 		pending[id] = true;
 		try {
-			const result = await setPlan(fetch, parsed.data.email, parsed.data.plan);
+			const result = await setPlan(fetch, parsed.data.tenant_id, parsed.data.plan);
 			// A sign-out or a departure started during the call: the answer belongs to the old session.
 			if (started !== session.generation) return;
 			if (!result.ok) {
@@ -86,13 +86,13 @@
 	}
 
 	// The key that the revoke dialog asks about. It stays set while the dialog closes.
-	let target = $state<{ key: ApiKey; email: string } | null>(null);
+	let target = $state<{ key: ApiKey; tenant: string } | null>(null);
 	let confirming = $state(false);
 	let revokeError: string | undefined = $state();
 	const revoking = $derived(target !== null && pending[pendingKey('adminRevoke', target.key.id)] === true);
 
-	function confirmRevoke(key: ApiKey, email: string) {
-		target = { key, email };
+	function confirmRevoke(key: ApiKey, tenant: string) {
+		target = { key, tenant };
 		confirming = true;
 	}
 
@@ -132,7 +132,7 @@
 
 <PageHeader
 	title="API plans"
-	description="Change the plan of an account, and revoke keys. A plan applies to all keys of the account."
+	description="Change the plan of a tenant, and revoke keys. A plan applies to all keys of the tenant."
 />
 
 <div class="grid gap-6">
@@ -169,9 +169,7 @@
 	<Card.Root>
 		<Card.Header>
 			<Card.Title>Set a plan</Card.Title>
-			<Card.Description>
-				Enter the email address of any account. An account without a plan has the default plan.
-			</Card.Description>
+			<Card.Description>Select a tenant. A tenant without a plan has the default plan.</Card.Description>
 		</Card.Header>
 		<Card.Content>
 			<form method="POST" onsubmit={save} class="flex flex-wrap items-start gap-4">
@@ -179,22 +177,21 @@
 					<p role="alert" class="text-destructive w-full text-sm">{planMessage}</p>
 				{/if}
 				<div class="grid gap-2">
-					<label for="plan-email" class="text-sm font-medium">Email address</label>
-					<Input
-						id="plan-email"
-						name="email"
-						type="email"
+					<label for="plan-tenant" class="text-sm font-medium">Tenant</label>
+					<select
+						id="plan-tenant"
+						name="tenant_id"
 						required
-						list="plan-emails"
-						bind:value={email}
-						aria-invalid={planErrors.email ? true : undefined}
-					/>
-					<datalist id="plan-emails">
-						{#each admin.accounts as account (account.user_id)}
-							<option value={account.email}></option>
+						class="border-input dark:bg-input/30 h-8 rounded-lg border bg-transparent px-2.5 text-sm"
+						bind:value={tenant}
+						aria-invalid={planErrors.tenant_id ? true : undefined}
+					>
+						<option value="">Select a tenant</option>
+						{#each admin.accounts as account (account.tenant_id)}
+							<option value={String(account.tenant_id)}>{account.name} (#{account.tenant_id})</option>
 						{/each}
-					</datalist>
-					{#if planErrors.email}<p class="text-destructive text-sm">{planErrors.email}</p>{/if}
+					</select>
+					{#if planErrors.tenant_id}<p class="text-destructive text-sm">{planErrors.tenant_id}</p>{/if}
 				</div>
 				<div class="grid gap-2">
 					<label for="plan-name" class="text-sm font-medium">Plan</label>
@@ -225,23 +222,23 @@
 
 	<Card.Root>
 		<Card.Header>
-			<Card.Title>Accounts</Card.Title>
-			<Card.Description>The accounts that have a key or a plan. Use is for today, UTC.</Card.Description>
+			<Card.Title>Tenants</Card.Title>
+			<Card.Description>Each tenant with its plan and its keys. Use is for today, UTC.</Card.Description>
 		</Card.Header>
 		<Card.Content class="grid gap-4">
 			{#if revokeError}
 				<p role="alert" class="text-destructive text-sm">{revokeError}</p>
 			{/if}
 			{#if admin.accounts.length === 0}
-				<p class="text-muted-foreground text-sm">No account has a key or a plan yet.</p>
+				<p class="text-muted-foreground text-sm">There is no tenant yet.</p>
 			{:else}
 				<div class="grid gap-4">
-					{#each admin.accounts as account (account.user_id)}
+					{#each admin.accounts as account (account.tenant_id)}
 						{@const limit = limits.get(account.plan)}
+						{@const label = `${account.name} (#${account.tenant_id})`}
 						<div class="grid gap-2 rounded-lg border p-3">
 							<div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-								<span class="font-medium">{account.email}</span>
-								<Badge variant="outline">{account.role}</Badge>
+								<span class="font-medium">{label}</span>
 								<span>Plan <Badge variant="secondary">{account.plan}</Badge></span>
 								<span>
 									Use today {account.today}{#if limit} of {limit.per_day}{/if}
@@ -256,6 +253,8 @@
 											<Table.Row>
 												<Table.Head>Name</Table.Head>
 												<Table.Head>Scope</Table.Head>
+												<Table.Head>Role</Table.Head>
+												<Table.Head>Made by</Table.Head>
 												<Table.Head>Key</Table.Head>
 												<Table.Head>Last used</Table.Head>
 												<Table.Head class="text-right"><span class="sr-only">Actions</span></Table.Head>
@@ -268,6 +267,8 @@
 													<Table.Cell>
 														<Badge variant={key.scope === 'write' ? 'default' : 'secondary'}>{key.scope}</Badge>
 													</Table.Cell>
+													<Table.Cell><Badge variant="outline">{key.role}</Badge></Table.Cell>
+													<Table.Cell>{key.maker_email ?? 'unknown'}</Table.Cell>
 													<Table.Cell><code>{key.display}…</code></Table.Cell>
 													<Table.Cell>{when(key.last_used_at)}</Table.Cell>
 													<Table.Cell class="text-right">
@@ -275,9 +276,9 @@
 															type="button"
 															variant="outline"
 															size="sm"
-															onclick={() => confirmRevoke(key, account.email)}
+															onclick={() => confirmRevoke(key, label)}
 														>
-															Revoke<span class="sr-only"> the key {key.name} of {account.email}</span>
+															Revoke<span class="sr-only"> the key {key.name} of {label}</span>
 														</Button>
 													</Table.Cell>
 												</Table.Row>
@@ -300,7 +301,7 @@
 			<AlertDialog.Header>
 				<AlertDialog.Title>Revoke this key?</AlertDialog.Title>
 				<AlertDialog.Description>
-					The key “{target?.key.name}” of {target?.email} stops working at once. You cannot undo this.
+					The key “{target?.key.name}” of {target?.tenant} stops working at once. You cannot undo this.
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			<AlertDialog.Footer>

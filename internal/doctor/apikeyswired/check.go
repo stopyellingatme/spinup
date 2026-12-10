@@ -3,6 +3,7 @@ package apikeyswired
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -226,6 +227,20 @@ var (
 	keyTruncate   = regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+api_keys_audit_truncate\b[^;]+\bON\s+(?:public\.)?api_keys\b[^;]+audit_truncate\s*\(`)
 	planRow       = regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+api_key_plans_audit\b[^;]+\bON\s+(?:public\.)?api_key_plans\b[^;]+audit_row_change\s*\(\s*'user_id'\s*,\s*'user_id'\s*\)`)
 	planTruncate  = regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+api_key_plans_audit_truncate\b[^;]+\bON\s+(?:public\.)?api_key_plans\b[^;]+audit_truncate\s*\(`)
+	// After kit migration 00014 a plan belongs to a tenant. The plan row trigger
+	// then takes the tenant from the row and has no owner column (ADR 0043 section 3.4).
+	planTenant    = regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:public\.)?api_key_plans\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?tenant_id\b`)
+	planTenantRow = regexp.MustCompile(`(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+api_key_plans_audit\b[^;]+\bON\s+(?:public\.)?api_key_plans\b[^;]+audit_row_change\s*\(\s*''\s*,\s*'tenant_id'\s*\)`)
+)
+
+const (
+	keyTry = `add a migration with:
+CREATE TRIGGER api_keys_audit AFTER INSERT OR UPDATE OR DELETE ON public.api_keys FOR EACH ROW EXECUTE FUNCTION audit_row_change('user_id', 'id', 'token_hash');
+CREATE TRIGGER api_keys_audit_truncate AFTER TRUNCATE ON public.api_keys FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();
+CREATE TRIGGER api_key_plans_audit AFTER INSERT OR UPDATE OR DELETE ON public.api_key_plans FOR EACH ROW EXECUTE FUNCTION audit_row_change(%s);
+CREATE TRIGGER api_key_plans_audit_truncate AFTER TRUNCATE ON public.api_key_plans FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();`
+	userPlanArgs   = `'user_id', 'user_id'`
+	tenantPlanArgs = `'', 'tenant_id'`
 )
 
 type migration struct {
@@ -272,10 +287,15 @@ func checkTriggers(root string) doctor.Result {
 		}
 		return strings.Compare(a.name, b.name)
 	})
-	var functions bool
+	var functions, tenant bool
 	attached := [4]bool{}
 	patterns := []*regexp.Regexp{keyRow, keyTruncate, planRow, planTruncate}
 	for _, m := range migrations {
+		if planTenant.MatchString(m.sql) {
+			// The move to tenants replaces the plan row trigger. Only a trigger in the
+			// tenant form, in this migration or a later one, counts from here.
+			tenant, attached[2], patterns[2] = true, false, planTenantRow
+		}
 		functions = functions || auditFunction.MatchString(m.sql)
 		sql := m.sql
 		if !functions {
@@ -292,11 +312,11 @@ func checkTriggers(root string) doctor.Result {
 	}
 	for _, present := range attached {
 		if !present {
-			return warn("API keys audit triggers are missing or may not have been attached.", `add a migration with:
-CREATE TRIGGER api_keys_audit AFTER INSERT OR UPDATE OR DELETE ON public.api_keys FOR EACH ROW EXECUTE FUNCTION audit_row_change('user_id', 'id', 'token_hash');
-CREATE TRIGGER api_keys_audit_truncate AFTER TRUNCATE ON public.api_keys FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();
-CREATE TRIGGER api_key_plans_audit AFTER INSERT OR UPDATE OR DELETE ON public.api_key_plans FOR EACH ROW EXECUTE FUNCTION audit_row_change('user_id', 'user_id');
-CREATE TRIGGER api_key_plans_audit_truncate AFTER TRUNCATE ON public.api_key_plans FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();`)
+			args := userPlanArgs
+			if tenant {
+				args = tenantPlanArgs
+			}
+			return warn("API keys audit triggers are missing or may not have been attached.", fmt.Sprintf(keyTry, args))
 		}
 	}
 	return doctor.Result{Status: doctor.OK, Message: "apikeys wiring is present"}
