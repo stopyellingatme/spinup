@@ -346,8 +346,10 @@ type sessionEntry struct {
 }
 
 type sessionResponse struct {
-	Entry *sessionEntry `json:"entry"`
-	User  User          `json:"user"`
+	TenantState string        `json:"tenant_state"`
+	DeleteAfter *time.Time    `json:"delete_after"`
+	Entry       *sessionEntry `json:"entry"`
+	User        User          `json:"user"`
 	// Tenant is the active tenant, or null when the request has none.
 	Tenant *Tenant `json:"tenant"`
 	// Tenants lists the memberships of the user in the order of section 4.5.
@@ -358,13 +360,22 @@ type sessionResponse struct {
 // API key gets only the tenant of the key, with the role of the key, and the kit
 // reads no membership for it.
 func (a *Auth) sessionBody(ctx context.Context, user User) (sessionResponse, error) {
-	body := sessionResponse{User: user, Tenants: []Membership{}}
+	body := sessionResponse{User: user, Tenants: []Membership{}, TenantState: "active"}
+	if user.TenantID != 0 {
+		if l := lookupFrom(ctx); l != nil && l.member && l.user.TenantID == user.TenantID {
+			body.TenantState, body.DeleteAfter = l.tenantState, l.deleteAfter
+		} else if !viaBearer(ctx) {
+			if err := a.pool.QueryRow(ctx, `SELECT state, delete_after FROM tenants WHERE id=$1`, user.TenantID).Scan(&body.TenantState, &body.DeleteAfter); err != nil {
+				return sessionResponse{}, schemaHint(err)
+			}
+		}
+	}
 	if viaBearer(ctx) {
 		if user.TenantID == 0 {
 			return body, nil
 		}
 		tenant := Tenant{ID: user.TenantID}
-		err := a.pool.QueryRow(ctx, `SELECT name, coalesce(personal_user_id = $2, false) FROM tenants WHERE id = $1`, user.TenantID, user.ID).Scan(&tenant.Name, &tenant.Personal)
+		err := a.pool.QueryRow(ctx, `SELECT name, coalesce(personal_user_id = $2, false), state, delete_after FROM tenants WHERE id = $1`, user.TenantID, user.ID).Scan(&tenant.Name, &tenant.Personal, &body.TenantState, &body.DeleteAfter)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return body, nil
 		}

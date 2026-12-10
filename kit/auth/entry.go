@@ -54,7 +54,7 @@ func RefuseInEntry(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := EntryFrom(r.Context()); ok {
 			if l := lookupFrom(r.Context()); l != nil {
-				l.entryReadOnly = true
+				l.readOnly = true
 			}
 			entryProblem(w, r, 403, "An operator in a tenant cannot do this. Try: exit the tenant, and ask an admin of the tenant to do it.")
 			return
@@ -95,7 +95,7 @@ func (a *Auth) entryMiddleware(next http.Handler) http.Handler {
 		safe := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
 		write := e.Write(a.now())
 		if !safe && !write && !entryControl(r) {
-			lookupFrom(r.Context()).entryReadOnly = true
+			lookupFrom(r.Context()).readOnly = true
 			noStore(w)
 			httpx.WriteProblem(w, r, httpx.Problem{Status: 403, Type: "urn:auth:entry_read_only", Detail: "An operator in a tenant can only read. Try: start the write mode with a reason, or exit the tenant."})
 			return

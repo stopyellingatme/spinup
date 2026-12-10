@@ -279,7 +279,7 @@ func (a *Auth) switchTenant(w http.ResponseWriter, r *http.Request) {
 	var personal bool
 	err := a.pool.QueryRow(ctx, `SELECT m.role, coalesce(t.personal_user_id = m.user_id, false)
 FROM memberships AS m JOIN tenants AS t ON t.id = m.tenant_id
-WHERE m.tenant_id = $1 AND m.user_id = $2`, tenantID, user.ID).Scan(&role, &personal)
+WHERE m.tenant_id = $1 AND m.user_id = $2 AND t.state <> 'removing'`, tenantID, user.ID).Scan(&role, &personal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusNotFound, Detail: "You are not a member of this tenant. Try: ask an admin of the tenant for an invitation."})
 		return

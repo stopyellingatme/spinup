@@ -247,6 +247,7 @@ func bindActor(ctx context.Context, tx pgx.Tx, user User) error {
 type openInvitation struct {
 	id, tenantID        int64
 	email, role, tenant string
+	state               string
 	expires             time.Time
 	accepted            *time.Time
 	accountExists       bool
@@ -257,10 +258,10 @@ func (i openInvitation) valid(now time.Time) bool {
 	return i.accepted == nil && now.Before(i.expires)
 }
 
-const readInvitationSQL = `SELECT i.id, i.tenant_id, i.email, i.role, i.expires_at, i.accepted_at, t.name,
+const readInvitationSQL = `SELECT i.id, i.tenant_id, i.email, i.role, i.expires_at, i.accepted_at, t.name, t.state,
     EXISTS (SELECT 1 FROM users AS u WHERE u.email = i.email)
 FROM invitations AS i JOIN tenants AS t ON t.id = i.tenant_id
-WHERE i.token_hash = $1`
+WHERE i.token_hash = $1 AND t.state <> 'removing'`
 
 // rowQuerier runs a query that returns one row. A *pgxpool.Pool and a pgx.Tx
 // satisfy it.
@@ -273,10 +274,10 @@ type rowQuerier interface {
 func readInvitation(ctx context.Context, q rowQuerier, digest []byte, lock bool) (openInvitation, error) {
 	query := readInvitationSQL
 	if lock {
-		query += ` FOR UPDATE OF i`
+		query += ` FOR UPDATE OF i FOR SHARE OF t`
 	}
 	var i openInvitation
-	err := q.QueryRow(ctx, query, digest).Scan(&i.id, &i.tenantID, &i.email, &i.role, &i.expires, &i.accepted, &i.tenant, &i.accountExists)
+	err := q.QueryRow(ctx, query, digest).Scan(&i.id, &i.tenantID, &i.email, &i.role, &i.expires, &i.accepted, &i.tenant, &i.state, &i.accountExists)
 	return i, inviteHint(err)
 }
 
@@ -325,6 +326,7 @@ func (h *teamHandler) lookup(w http.ResponseWriter, r *http.Request) {
 // errInviteInvalid, errInviteOtherEmail, and errInviteSignIn end an accept
 // transaction with no change.
 var (
+	errInviteMarked     = errors.New("auth: the tenant is marked for removal")
 	errInviteInvalid    = errors.New("auth: the invitation is not valid")
 	errInviteOtherEmail = errors.New("auth: the invitation is for another email")
 	errInviteSignIn     = errors.New("auth: the invitation needs a sign-in")
@@ -352,13 +354,14 @@ func (h *teamHandler) accept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	inv, err := readInvitation(ctx, h.auth.pool, digest, false)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !inv.valid(h.auth.now())) {
-		inviteInvalid(w, r)
-		return
-	}
+	var inv openInvitation
+	err := h.auth.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		inv, err = h.readAcceptInvitation(ctx, tx, digest)
+		return err
+	})
 	if err != nil {
-		h.auth.internalError(w, r, "read an invitation", err)
+		h.acceptError(w, r, err)
 		return
 	}
 	if inv.accountExists {
@@ -385,10 +388,7 @@ func (h *teamHandler) accept(w http.ResponseWriter, r *http.Request) {
 		if err := lockUsers(ctx, tx); err != nil {
 			return err
 		}
-		inv, err := readInvitation(ctx, tx, digest, true)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !inv.valid(h.auth.now())) {
-			return errInviteInvalid
-		}
+		inv, err := h.readAcceptInvitation(ctx, tx, digest)
 		if err != nil {
 			return err
 		}
@@ -426,10 +426,7 @@ func (h *teamHandler) acceptSignedIn(w http.ResponseWriter, r *http.Request, dig
 		if err := lockUsers(ctx, tx); err != nil {
 			return err
 		}
-		inv, err := readInvitation(ctx, tx, digest, true)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !inv.valid(h.auth.now())) {
-			return errInviteInvalid
-		}
+		inv, err := h.readAcceptInvitation(ctx, tx, digest)
 		if err != nil {
 			return err
 		}
@@ -507,6 +504,8 @@ func (a *Auth) joinTenant(ctx context.Context, tx pgx.Tx, inv openInvitation, us
 // acceptError answers an error of the accept transaction.
 func (h *teamHandler) acceptError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, errInviteMarked):
+		httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusConflict, Detail: inviteMarkedDetail})
 	case errors.Is(err, errInviteInvalid):
 		inviteInvalid(w, r)
 	case errors.Is(err, errInviteOtherEmail):
@@ -527,4 +526,19 @@ func inviteHint(err error) error {
 		return fmt.Errorf("auth: the database lacks the table of the auth migration 00018_invitations.sql: %w\nTry: run spinup db migrate up, then start the API again", err)
 	}
 	return schemaHint(err)
+}
+
+// readAcceptInvitation locks the invitation and tenant before it checks admission.
+func (h *teamHandler) readAcceptInvitation(ctx context.Context, tx pgx.Tx, digest []byte) (openInvitation, error) {
+	inv, err := readInvitation(ctx, tx, digest, true)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !inv.valid(h.auth.now())) {
+		return inv, errInviteInvalid
+	}
+	if err != nil {
+		return inv, err
+	}
+	if inv.state == "marked" {
+		return inv, errInviteMarked
+	}
+	return inv, nil
 }
