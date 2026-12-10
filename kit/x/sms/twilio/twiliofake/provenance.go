@@ -112,4 +112,22 @@ var Provenance = []devfakes.Fact{
 			"The default numbers end in 5550100 to 5550104 after the area code of the search, or after 555 with no area code. " +
 			"The fake offers them for the countries US and CA only, because the range for fiction is a range of the North American plan.",
 		Date: read, Status: "control"},
+	// T30 to T33 are the rows of ADR 0054 section 11.8.
+	{ID: "T30", Behavior: "An update is `POST /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers/{Sid}.json` with a form body. " +
+		"With `TrunkSid` the fake stores the trunk of the number and answers 200 with the number. The fake supports no other field of the update.",
+		URL: docs + "phone-numbers/api/incomingphonenumber-resource",
+		Reason: "The page states the call and the parameter `TrunkSid`, and that the trunk then handles each call to the number. " +
+			"The status is a guess: the page shows the body of the answer and no status.",
+		Date: read, Status: "partly"},
+	{ID: "T31", Behavior: "An update of an unknown SID answers 404.",
+		URL:    docs + "usage/twilios-response",
+		Reason: "The status is from the general table. The page of the call states no error. The code 20404 is a guess.",
+		Date:   read, Status: "partly"},
+	{ID: "T32", Behavior: "A number with a trunk sends and gets texts as before: a text to it goes to its `SmsUrl`, and a send from it works.",
+		URL: docs + "sip-trunking/api/phonenumber-resource",
+		Reason: "The page lists `sms_url` as the address that the vendor calls for a text to a number of a trunk. " +
+			"No page says in a sentence that a send works for such a number.",
+		Date: read, Status: "partly"},
+	{ID: "T33", Behavior: "`Trunk` is a method of the fake.",
+		Reason: "A test needs the result. It is no HTTP route.", Date: read, Status: "control"},
 }

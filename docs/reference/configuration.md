@@ -424,13 +424,14 @@ Outside dev, an empty `DATA_KEYS` does not stop the app. The API logs one warnin
 ## Texts
 
 The [sms](../build/texts.md) module has no table in `spinup.toml`.
-It reads seven variables of its own:
+It reads eight variables of its own:
 
 | Variable | Secret | Default | What it does |
 | --- | --- | --- | --- |
 | `TWILIO_ACCOUNT_SID` | no | none | The account ID at the vendor. |
 | `TWILIO_AUTH_TOKEN` | yes | none | The token for each send and for the signature check of each reply. |
 | `TWILIO_API_BASE` | no | empty | The base URL of a fake. Empty means the real API. A value in production stops the start. |
+| `TWILIO_TRUNK_SID` | no | empty | The ID of the phone trunk at the vendor. `RouteCalls` sends the calls of a bought number to it. Empty means no trunk: `RouteCalls` returns `ErrCallsNotConfigured`. A value that is not 1 to 64 letters and digits stops the start. |
 | `SMS_VENDOR_STORAGE` | no | none. With no value no text goes out. | `keep` or `remove`: what happens to the body of a sent text at the vendor. |
 | `SMS_MAX_PER_DAY` | no | `100` | The send limit of each tenant for 24 hours. The range is 1 to 100000. |
 | `SMS_RETENTION_DAYS` | no | `30` | The age in days at which the worker removes the body and the number of a finished text. `0` keeps them. The range is 0 to 3650. |

@@ -150,6 +150,7 @@ var routes = []route{
 	{"POST " + numbersPath, "POST " + numbersPath, false, (*Fake).buy},
 	{"GET " + numbersPath, "GET " + numbersPath, false, (*Fake).listNumbers},
 	{"DELETE " + numberPath, "DELETE /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers/{file}", false, (*Fake).release},
+	{"POST " + numberPath, "POST /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers/{file}", false, (*Fake).update},
 }
 
 // routeNames returns "METHOD path" for each route of Handler, in the form of the vendor page.

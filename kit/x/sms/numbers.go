@@ -835,6 +835,12 @@ WHERE status IN ('started', 'unknown', 'releasing') ORDER BY id`)
 	for _, o := range list {
 		switch o.Status {
 		case OrderReleasing:
+			if s.routedWithNoHook(o) != nil {
+				// 11.6: the worker does not touch the order, and it writes one error line in each run.
+				s.logger.ErrorContext(ctx, fmt.Sprintf("sms: the number order %d is releasing, its calls go to the voice trunk, and the service has no function of BeforeRelease, so the worker does not release it. Try: %s", o.ID, tryNoHook),
+					"order_id", o.ID, "tenant_id", o.TenantID, "code", "no_before_release")
+				continue
+			}
 			if s.now().Sub(o.UpdatedAt) >= orderSettleAge {
 				if err := s.finishRelease(ctx, o); err != nil {
 					errs = append(errs, err)
@@ -866,6 +872,11 @@ WHERE status IN ('started', 'unknown', 'releasing') ORDER BY id`)
 // adapter releases the number, and a second transaction sets released. When the
 // adapter fails, the order stays releasing: a new call, or the worker job
 // sms.settle_orders, finishes it. A release cannot be undone (ADR 0054 section 3.10).
+//
+// For an order whose calls go to the voice trunk (RouteCalls), the function of
+// BeforeRelease runs after the first transaction and before the release at the
+// vendor. With no function, the call is refused before the first transaction
+// (ADR 0054 section 11.6).
 func (s *Service) ReleaseNumber(ctx context.Context, tenantID int64, number string) error {
 	if err := checkTenant(tenantID); err != nil {
 		return err
@@ -896,6 +907,10 @@ WHERE tenant_id = $1 AND number = $2 AND status IN ('bought', 'releasing')`, ten
 
 // releaseOrder is ADR 0054 section 3.9 for an order in bought or in releasing.
 func (s *Service) releaseOrder(ctx context.Context, o orderRow) error {
+	// A process with no function of BeforeRelease refuses an order with routed calls before its first transaction (11.6).
+	if err := s.routedWithNoHook(o); err != nil {
+		return err
+	}
 	if o.Status == OrderBought {
 		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			if err := lockNumber(ctx, tx, o.Number); err != nil {
@@ -927,10 +942,14 @@ func (s *Service) releaseOrder(ctx context.Context, o orderRow) error {
 	}
 }
 
-// finishRelease is the part of 3.9 after the first commit: the release at the vendor and released.
+// finishRelease is the part of 3.9 after the first commit: the function of
+// BeforeRelease for an order with routed calls (11.6), the release at the vendor, and released.
 func (s *Service) finishRelease(ctx context.Context, o orderRow) error {
 	if s.numbers == nil {
 		return &tryError{err: ErrNotConfigured, detail: fmt.Sprintf("order %d, tenant %d: the service has no number provider", o.ID, o.TenantID), try: tryNoNumbers}
+	}
+	if err := s.runBeforeRelease(ctx, o); err != nil {
+		return err
 	}
 	if err := s.numbers.ReleaseNumber(ctx, o.ProviderID); err != nil {
 		s.logger.WarnContext(ctx, "sms: the release of the number of a number order failed, and the order stays releasing", "order_id", o.ID, "tenant_id", o.TenantID, "code", "release")
