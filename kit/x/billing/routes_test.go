@@ -302,6 +302,65 @@ func TestSyncRouteRefusesAUserReference(t *testing.T) {
 	}
 }
 
+// TestSyncRouteNeedsTheTenantMetadata checks that the return check reads the
+// metadata tenant_id of the Checkout, not only its reference (ADR 0043 section
+// 12.3). A Checkout from before the move has a user ID as its reference. When
+// that user ID equals the tenant ID, the reference alone passes.
+func TestSyncRouteNeedsTheTenantMetadata(t *testing.T) {
+	f := newFixture(t, fixtureOptions{})
+	uid, cookie := f.register("equal@example.com")
+	tenant := f.tenant(uid)
+	customer := f.customer(tenant)
+	ref := strconv.FormatInt(tenant, 10)
+	syncCall := func(id string) *httptest.ResponseRecorder {
+		return f.do(call{method: "POST", path: SessionPrefix + "/sync", body: `{"session_id":"` + id + `"}`, cookie: cookie})
+	}
+	missing := syncCall("cs_test_404")
+	expect(t, missing, http.StatusNotFound)
+	for _, tc := range []struct {
+		name     string
+		metadata map[string]string
+	}{
+		{"an old Checkout with the user metadata", map[string]string{"user_id": ref}},
+		{"no metadata", nil},
+		{"another tenant", map[string]string{"tenant_id": strconv.FormatInt(tenant+1, 10)}},
+	} {
+		session, err := f.client.CreateCheckoutSession(t.Context(), stripe.CheckoutParams{Customer: customer, Price: "price_pro_m", ClientReferenceID: ref,
+			SuccessURL: testOrigin + "/settings/billing", CancelURL: testOrigin + "/pricing", Metadata: tc.metadata}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.fake.CompleteCheckout(session.ID); err != nil {
+			t.Fatal(err)
+		}
+		w := syncCall(session.ID)
+		expect(t, w, http.StatusNotFound)
+		if got, want := problemDetail(t, w), problemDetail(t, missing); got != want {
+			t.Errorf("%s: detail %q, want %q", tc.name, got, want)
+		}
+	}
+	// A Checkout of the route sets the metadata, so its return passes.
+	w := f.do(call{method: "POST", path: SessionPrefix + "/checkout", body: `{"price":"pro_monthly"}`, cookie: cookie})
+	expect(t, w, http.StatusOK)
+	url, _ := decode(t, w)["url"].(string)
+	session := url[strings.LastIndex(url, "/")+1:]
+	if _, err := f.fake.CompleteCheckout(session); err != nil {
+		t.Fatal(err)
+	}
+	w = syncCall(session)
+	expect(t, w, http.StatusOK)
+	if out := decode(t, w); out["plan"] != "pro" {
+		t.Fatalf("sync of a new Checkout = %v", out)
+	}
+}
+
+// problemDetail returns the detail of the problem body of w.
+func problemDetail(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	detail, _ := decode(t, w)["detail"].(string)
+	return detail
+}
+
 func TestSessionRoutesRejectAPIKeys(t *testing.T) {
 	for _, sessionOnly := range []bool{false, true} {
 		f := newFixture(t, fixtureOptions{sessionOnly: sessionOnly})

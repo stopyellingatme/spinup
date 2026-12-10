@@ -64,6 +64,8 @@ type CheckoutSession struct {
 	PaymentStatus string `json:"payment_status"`
 	// Subscription identifies the resulting subscription.
 	Subscription string `json:"subscription"`
+	// Metadata contains application fields, such as tenant_id.
+	Metadata map[string]string `json:"metadata"`
 }
 
 // PortalSession is a hosted Customer Portal session.

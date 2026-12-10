@@ -37,6 +37,7 @@ The Stripe customer gets the tenant name, and its metadata `tenant_id` holds the
 The active tenant of the session decides which tenant a request reads and pays for. See [Roles](roles.md) for tenants and memberships.
 
 Only a member with the admin role of `[auth]` can start Checkout, open the Customer Portal, or run the sync of a Checkout session.
+The sync of a Checkout session answers 404 unless the reference and the metadata `tenant_id` of the session are both the active tenant ID.
 Other members see the plan and its features. The summary field `can_manage` tells the pages which buttons to show.
 A plan grants no role. The key `role` of a plan has no effect, and the doctor check `billing-drift` warns about it.
 
