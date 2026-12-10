@@ -1,6 +1,6 @@
 # The apikeys migration lives in api/db/kit, so it clashes with no app migration (ADR 0028).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/bun
+exec chmod +x tools/go tools/bun tools/bunx
 env PATH=$WORK/tools:$PATH
 
 # An app with auth and its own migrations.
@@ -50,5 +50,8 @@ esac
 exit 0
 
 -- tools/bun --
+#!/bin/sh
+exit 0
+-- tools/bunx --
 #!/bin/sh
 exit 0

@@ -1,6 +1,6 @@
 # The pack and module flow need no network or database.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/bun
+exec chmod +x tools/go tools/bun tools/bunx
 env PATH=$WORK/tools:$PATH
 
 # New audit apps include auth and the exact kit wiring.
@@ -52,5 +52,8 @@ esac
 exit 0
 
 -- tools/bun --
+#!/bin/sh
+exit 0
+-- tools/bunx --
 #!/bin/sh
 exit 0

@@ -1,6 +1,6 @@
 # spinup module add mcp on an app with auth and apikeys (ADR 0031 §12).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/bun
+exec chmod +x tools/go tools/bun tools/bunx
 env PATH=$WORK/tools:$PATH
 
 exec spinup new retrofit --modules auth,apikeys --module example.com/retrofit --non-interactive
@@ -44,5 +44,8 @@ esac
 exit 0
 
 -- tools/bun --
+#!/bin/sh
+exit 0
+-- tools/bunx --
 #!/bin/sh
 exit 0
