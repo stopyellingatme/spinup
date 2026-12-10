@@ -53,6 +53,7 @@ Reason for reads in `marked`: the members can check the data and export it befor
 
 2.3 The write rule of `marked` is in `Auth.Middleware` of `kit/auth`, at the place of the rule of ADR 0055 section 4.2. It applies to the session path and to the bearer path of ADR 0030. The session join reads the state with the tenant. The bearer path reads the state of the tenant of the key with one query, only for a method other than `GET`, `HEAD`, and `OPTIONS`.
 Reason: an API key must not write when the session cannot, and a read with a key needs no extra query. The answer is problem JSON with the type suffix `tenant_marked` and the detail "This tenant is marked for removal on <date>. Try: cancel the removal in the settings, or export the data.". The date is `delete_after` in UTC, as `YYYY-MM-DD`.
+Known limit: the rule reads the state at the start of the request. A write that passed the check can still finish after a concurrent mark. This is accepted. The mark only starts the grace period, and the removal of section 4 waits for the drain time and for each running job of the tenant. A side effect at a vendor uses `db.TenantActive` with `FOR SHARE` (section 2.6).
 
 2.4 `jobs.AllTenants` of ADR 0047 and `jobs.AllTenantsIn` of ADR 0051 list only tenants with the state `active`.
 Reason: a scheduled job for a tenant that will go makes data that the removal deletes again.
