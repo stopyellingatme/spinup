@@ -31,6 +31,7 @@ var smsGoldenFiles = []string{
 	"api/cmd/api/main.go",
 	"api/cmd/worker/main.go",
 	"api/db/kit/00021_sms.sql",
+	"api/db/kit/00022_sms_number_orders.sql",
 	"api/internal/sms/sms.go",
 }
 
@@ -88,15 +89,16 @@ func TestSMSPack(t *testing.T) {
 		classes[file.Path] = file.Class
 	}
 	for path, want := range map[string]string{
-		"api/db/kit/00021_sms.sql": "seed",
-		"api/internal/sms/sms.go":  "scaffold",
+		"api/db/kit/00021_sms.sql":               "seed",
+		"api/db/kit/00022_sms_number_orders.sql": "seed",
+		"api/internal/sms/sms.go":                "scaffold",
 	} {
 		if got := classes[path]; got != want {
 			t.Errorf("%s has the class %q, want %q", path, got, want)
 		}
 	}
-	if len(classes) != 2 {
-		t.Errorf("the pack has %d files, want 2: %v", len(classes), classes)
+	if len(classes) != 3 {
+		t.Errorf("the pack has %d files, want 3: %v", len(classes), classes)
 	}
 	if _, err := fs.Stat(pack.FS, "fragments/agents-rows.md.tmpl"); err != nil {
 		t.Errorf("the pack has no agents rows fragment: %v", err)

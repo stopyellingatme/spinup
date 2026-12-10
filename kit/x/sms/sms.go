@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -251,6 +252,11 @@ type Service struct {
 	retention time.Duration
 	logger    *slog.Logger
 	now       func() time.Time
+	// numbers is the number side of the adapter (ADR 0054). It can be nil.
+	numbers    NumberProvider
+	maxNumbers int
+	// inbound is the address of UseInboundURL. It is nil until a call succeeds.
+	inbound atomic.Pointer[string]
 }
 
 // Option changes the service.
@@ -294,7 +300,7 @@ func New(pool *pgxpool.Pool, sender Sender, opts ...Option) (*Service, error) {
 		return nil, fmt.Errorf("sms: the database pool allows %d connection, and the service needs at least %d: the binding takes a second connection while the event holds one.\nTry: set DATABASE_MAX_CONNS to %d or more, or remove pool_max_conns from DATABASE_URL", n, minPoolConns, minPoolConns)
 	}
 	s := &Service{pool: pool, sender: sender, maxPerDay: defaultMaxPerDay, retention: defaultRetention,
-		logger: slog.Default(), now: time.Now}
+		logger: slog.Default(), now: time.Now, maxNumbers: defaultMaxNumbers}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -307,6 +313,8 @@ func New(pool *pgxpool.Pool, sender Sender, opts ...Option) (*Service, error) {
 	switch {
 	case s.maxPerDay < 1 || s.maxPerDay > maxMaxPerDay:
 		return nil, fmt.Errorf("sms: the send limit %d is outside the range 1 to %d.\nTry: pass a value from 1 to %d to WithMaxPerDay (SMS_MAX_PER_DAY)", s.maxPerDay, maxMaxPerDay, maxMaxPerDay)
+	case s.maxNumbers < 1 || s.maxNumbers > maxMaxNumbers:
+		return nil, fmt.Errorf("sms: the maximum of live number orders %d is outside the range 1 to %d.\nTry: pass a value from 1 to %d to WithMaxNumbers (SMS_MAX_NUMBERS)", s.maxNumbers, maxMaxNumbers, maxMaxNumbers)
 	case s.retention < 0:
 		return nil, fmt.Errorf("sms: the retention %s is negative.\nTry: pass zero or a positive retention to WithRetention (SMS_RETENTION_DAYS)", s.retention)
 	case s.storage != "" && s.storage != KeepAtVendor && s.storage != RemoveAtVendor:
@@ -320,6 +328,8 @@ type Env struct {
 	VendorStorage string `env:"SMS_VENDOR_STORAGE"`
 	MaxPerDay     int    `env:"SMS_MAX_PER_DAY" default:"100"`
 	RetentionDays int    `env:"SMS_RETENTION_DAYS" default:"30"`
+	// MaxNumbers is the maximum number of live number orders of one tenant (ADR 0054 section 9.2).
+	MaxNumbers int `env:"SMS_MAX_NUMBERS" default:"1"`
 }
 
 // Options checks the values and returns the options for them. An empty storage value gives no option.
@@ -330,7 +340,10 @@ func (e Env) Options() ([]Option, error) {
 	if e.RetentionDays < 0 || e.RetentionDays > maxRetentionDays {
 		return nil, fmt.Errorf("sms: SMS_RETENTION_DAYS %d is outside the range 0 to %d.\nTry: set SMS_RETENTION_DAYS to a number of days from 0 to %d, or remove it for the default 30", e.RetentionDays, maxRetentionDays, maxRetentionDays)
 	}
-	opts := []Option{WithMaxPerDay(e.MaxPerDay), WithRetention(time.Duration(e.RetentionDays) * 24 * time.Hour)}
+	if e.MaxNumbers < 1 || e.MaxNumbers > maxMaxNumbers {
+		return nil, fmt.Errorf("sms: SMS_MAX_NUMBERS %d is outside the range 1 to %d.\nTry: set SMS_MAX_NUMBERS to a number from 1 to %d, or remove it for the default 1", e.MaxNumbers, maxMaxNumbers, maxMaxNumbers)
+	}
+	opts := []Option{WithMaxPerDay(e.MaxPerDay), WithRetention(time.Duration(e.RetentionDays) * 24 * time.Hour), WithMaxNumbers(e.MaxNumbers)}
 	switch v := strings.TrimSpace(e.VendorStorage); v {
 	case "":
 	case string(KeepAtVendor), string(RemoveAtVendor):

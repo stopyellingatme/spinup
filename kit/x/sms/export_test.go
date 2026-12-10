@@ -10,8 +10,9 @@ import (
 
 // The constants that the tests read.
 const (
-	KindUpkeep   = kindUpkeep
-	ClaimTimeout = claimTimeout
+	KindUpkeep       = kindUpkeep
+	ClaimTimeout     = claimTimeout
+	KindSettleOrders = kindSettleOrders
 )
 
 // KeywordOf returns the keyword of a body by 6.3.
@@ -23,10 +24,13 @@ func KeywordFor(in Inbound) Keyword { return keywordFor(in) }
 // Upkeep runs the job sms_upkeep one time.
 func (s *Service) Upkeep(ctx context.Context) error { return s.upkeep(ctx) }
 
-// WorkWith registers the job as Work does, with periodic in place of PeriodicOnStart.
+// WorkWith registers the jobs as Work does, with periodic in place of PeriodicOnStart and of Periodic.
 func (s *Service) WorkWith(w *jobs.Worker, periodic func(time.Duration, jobs.Args)) {
-	s.work(w, periodic)
+	s.work(w, periodic, periodic)
 }
+
+// SettleOrders runs the job sms.settle_orders one time.
+func (s *Service) SettleOrders(ctx context.Context) error { return s.settleOrders(ctx) }
 
 // RunCommand runs the app command with out as the standard output.
 func (s *Service) RunCommand(ctx context.Context, args []string, out io.Writer) error {

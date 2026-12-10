@@ -3,6 +3,7 @@ package sms
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,12 +25,19 @@ type upkeepArgs struct{}
 func (upkeepArgs) Kind() string { return kindUpkeep }
 
 // Work registers the upkeep job of the module on the worker (8.5). The job runs
-// when the worker starts and then each hour.
-func (s *Service) Work(w *jobs.Worker) { s.work(w, w.PeriodicOnStart) }
+// when the worker starts and then each hour. When the service has a
+// NumberProvider, Work also registers the job sms.settle_orders, which runs
+// each 15 minutes (ADR 0054 section 4.5).
+func (s *Service) Work(w *jobs.Worker) { s.work(w, w.PeriodicOnStart, w.Periodic) }
 
-func (s *Service) work(w *jobs.Worker, periodic func(time.Duration, jobs.Args)) {
+func (s *Service) work(w *jobs.Worker, onStart, periodic func(time.Duration, jobs.Args)) {
 	jobs.Register(w, func(ctx context.Context, _ jobs.Job[upkeepArgs]) error { return s.upkeep(ctx) })
-	periodic(upkeepEvery, upkeepArgs{})
+	onStart(upkeepEvery, upkeepArgs{})
+	if s.numbers == nil {
+		return
+	}
+	jobs.Register(w, func(ctx context.Context, _ jobs.Job[settleArgs]) error { return s.settleOrders(ctx) })
+	periodic(settleEvery, settleArgs{})
 }
 
 // upkeep is one run of the job sms_upkeep. It marks each lost claim as unknown,
@@ -92,9 +100,19 @@ WHERE pruned_at IS NOT NULL AND provider_id <> '' AND vendor_redacted_at IS NULL
 // PurgeTenant removes at the vendor the body of each text of a tenant that the policy covers (8.6, 8.10).
 // With RemoveAtVendor it calls Redact for each text of the tenant with a provider ID that is not removed yet.
 // With KeepAtVendor, or with no policy, it does nothing and returns 0. It returns the number of removed bodies.
+// A tenant with a live number order gives ErrNumberHasOrder (ADR 0054 section 3.12).
+// Call ReleaseTenantNumbers first.
 func (s *Service) PurgeTenant(ctx context.Context, tenantID int64) (int, error) {
 	if err := checkTenant(tenantID); err != nil {
 		return 0, err
+	}
+	var live bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sms_number_orders WHERE tenant_id = $1 AND `+liveStatuses+`)`, tenantID).Scan(&live); err != nil {
+		return 0, dbError("read the number orders of the tenant", err)
+	}
+	if live {
+		return 0, &tryError{err: ErrNumberHasOrder, detail: "tenant " + strconv.FormatInt(tenantID, 10),
+			try: "call ReleaseTenantNumbers for the tenant first: it releases the numbers that the kit bought. Then call PurgeTenant again"}
 	}
 	if s.storage != RemoveAtVendor {
 		return 0, nil

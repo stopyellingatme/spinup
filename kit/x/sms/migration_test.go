@@ -26,8 +26,8 @@ func TestMigrationFileMarkers(t *testing.T) {
 	if !ok {
 		t.Fatalf("the sms pack has no kit migration %s", migrationFile)
 	}
-	if len(kit) != 1 {
-		t.Errorf("the sms pack has %d kit migrations, want 1", len(kit))
+	if len(kit) != 2 {
+		t.Errorf("the sms pack has %d kit migrations, want 2 (00021 and 00022)", len(kit))
 	}
 	up, down, found := strings.Cut(string(file.Data), "-- +goose Down")
 	if !found {
@@ -62,7 +62,7 @@ func TestMigrationFileMarkers(t *testing.T) {
 func TestMigrationSMS(t *testing.T) {
 	t.Parallel()
 	needDB(t)
-	kit := packsql.Kit(t, "auth", "jobs", "webhooks", "sms")
+	kit := packsql.Before(packsql.Kit(t, "auth", "jobs", "webhooks", "sms"), "00022")
 	pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(packsql.Before(kit, "00021")))
 	ctx := t.Context()
 	m, err := db.NewMigrator(testkit.URL(t, pool), fstest.MapFS{}, db.WithKitMigrations(kit), db.WithOutput(io.Discard))
