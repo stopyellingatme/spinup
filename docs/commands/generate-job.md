@@ -46,6 +46,9 @@ A name with spaces or a leading digit fails with a `Try:` line.
 
 The generator builds `register_gen.go` from every Go file in `api/internal/jobs/`.
 It lists each `<Name>Args` type that has a `Kind` method and a `<Name>` function.
+A constructor that returns a tenant handler uses `jobs.RegisterTenant`.
+If the package registers a constructor with `jobs.Register` or `jobs.RegisterTenant`, the generator skips it.
+
 The `jobs` module itself adds `api/cmd/worker/main.go` (the worker process), `api/internal/jobs/deps.go` (what the jobs may use, such as the database pool), and `register.go`.
 
 The job file looks like this:
