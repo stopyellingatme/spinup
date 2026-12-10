@@ -498,7 +498,7 @@ func (l *List) Put(t Table)
 The proposal rules are in `func Propose(root string, lock *manifest.Lock) (List, error)` of new: `internal/tenancy`:
 
 - A table with `tenant_id` and a unique key on `(tenant_id, id)` gets the scope `tenant`.
-- A table in the form before this ADR, with `user_id bigint NOT NULL REFERENCES users` and a unique key on `(user_id, id)`, gets the scope `tenant`.
+- A table in the form before this ADR, with `user_id bigint NOT NULL REFERENCES users`, gets the scope `tenant` when `id` alone is its primary key or when it has a unique key on `(user_id, id)`. Reason: an older resource generator made a plain index on `(user_id, id)` and no unique key. A primary key on `id` already makes each pair `(user_id, id)` unique, and the codemod adds the key `(tenant_id, id)` itself (15.3).
 - A generated table with no `user_id` and no `tenant_id` gets the scope `shared` and the reason `generated with --shared`.
 - Each other table gets the scope `manual` and a reason that names what the rules did not find.
 - `generated` is true when the lock holds the query file of the table (`api/db/queries/<table>.sql`) as a file of the resource generator.
