@@ -5,7 +5,9 @@ exec spinup new demo --modules auth,jobs,deploy,billing --module example.com/dem
 cd demo
 exists api/db/kit/00010_billing.sql
 exists api/db/kit/00017_billing_tenant.sql
+exists api/db/kit/00023_billing_usage.sql
 exists api/internal/billing/billing.gen.go
+exists api/internal/billing/hooks.go
 exists web/src/lib/billing.gen.ts
 exists web/src/lib/billing.ts
 exists web/src/routes/pricing/+page.svelte
@@ -15,6 +17,10 @@ exists web/src/routes/settings/billing/+page.ts
 grep 'STRIPE_SECRET_KEY_FILE: /run/secrets/STRIPE_SECRET_KEY' deploy/compose.yml
 grep 'kitbilling.New\(pool, appbilling.Config, stripeClient,' api/cmd/api/main.go
 grep 'billingSvc.Register\(w\)' api/cmd/worker/main.go
+# Both programs call the hooks of the app one time (ADR 0052 section 17.2).
+exec sh -c 'test "$(grep -c "appbilling.Hooks(billingSvc)" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "appbilling.Hooks(billingSvc)" api/cmd/worker/main.go)" -eq 1'
+grep 'func Hooks\(s \*kitbilling.Service\)' api/internal/billing/hooks.go
 # A plan grants no role since ADR 0043 section 12.5.
 ! grep 'kitbilling.WithRoles' api/cmd/api/main.go
 ! grep 'kitbilling.WithRoles' api/cmd/worker/main.go
@@ -39,8 +45,9 @@ exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "billing-drift",\s+"status": "ok"'
 stdout '(?s)"id": "billing-wired",\s+"status": "ok"'
 
-# The API and the worker compile with the service.
+# The API, the worker, and the scaffold file of the hooks compile with the service.
 cd api
+exec go build ./...
 exec go build -o $WORK/demo-api ./cmd/api
 exec go build -o $WORK/demo-worker ./cmd/worker
 
@@ -49,6 +56,7 @@ exec go build -o $WORK/demo-worker ./cmd/worker
 # Stripe secrets at start, so the fake starts before the migration.
 [env:DATABASE_URL] stripefake start whsec_module http://127.0.0.1:9/api/billing/webhook
 [env:DATABASE_URL] exec $WORK/demo-api migrate up
+[env:DATABASE_URL] stdout 'applied  kit 00023_billing_usage\.sql'
 [env:DATABASE_URL] exec $WORK/demo-api billing check
 [env:DATABASE_URL] stdout '^ok  '
 [env:DATABASE_URL] stdout 'pro_monthly'

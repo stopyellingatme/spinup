@@ -22,7 +22,8 @@ const usageDays = 30
 // that the app recorded with [Service.RecordUsage], for each meter of
 // [billing] meters. A failed send stops the pass for that tenant, and
 // ReportUsage returns the error after the other tenants. The pass also deletes
-// the usage keys that are older than 90 days, at most 5,000 in one pass.
+// the usage keys that are older than 90 days, at most 5,000 in one pass, and
+// it sweeps the hook events of ADR 0052 section 13.5.
 func (s *Service) ReportUsage(ctx context.Context) error {
 	_, err := s.reportUsage(ctx)
 	return err
@@ -45,7 +46,7 @@ type usageTenant struct {
 func (s *Service) reportUsage(ctx context.Context) (int, error) {
 	keysPart := s.hasMeter()
 	if keysPart && s.keys == nil {
-		if len(s.cfg.Meters) == 0 {
+		if len(s.cfg.Meters) == 0 && !s.hasHooks() {
 			return 0, errors.New("billing: cannot report usage: the apikeys store is not set.\nTry: pass billing.WithAPIKeys(keyStore)")
 		}
 		// The pass skips the API key part and does the meters of the app (ADR 0052 section 11.1).
@@ -80,6 +81,10 @@ func (s *Service) reportUsage(ctx context.Context) (int, error) {
 		if err != nil {
 			failures = append(failures, err)
 		}
+	}
+	// The sweep of the hook events runs after the meters, outside the lock of a tenant (ADR 0052 section 13.5).
+	if err := s.sweepHooks(ctx); err != nil {
+		failures = append(failures, err)
 	}
 	return sent, errors.Join(failures...)
 }

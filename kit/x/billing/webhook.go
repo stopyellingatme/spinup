@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -63,7 +64,8 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) {
 		problem(w, r, http.StatusBadRequest, "The webhook signature is not valid. Try: check the webhook signing secret in the Stripe Dashboard.")
 		return
 	}
-	if !handledTypes[event.Type] {
+	// A type outside the list of ADR 0032 with no handler stores nothing (ADR 0052 section 12.1).
+	if !handledTypes[event.Type] && !s.hooked(event.Type) {
 		received(w)
 		return
 	}
@@ -76,7 +78,11 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) {
 	received(w)
 }
 
-// recordEvent inserts the event row and, for a new row, the sync job.
+// recordEvent does the work of one event in one transaction (ADR 0052 section
+// 13.1): the event row, the sync job for a type of the list of ADR 0032, the
+// hook row and its delivery job for a type with a handler, and the step of
+// section 8.10 for a completed Checkout session with a one-time item. A repeat
+// of the event finds its row and adds nothing.
 func (s *Service) recordEvent(ctx context.Context, event stripe.Event, customer string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		reason := ""
@@ -90,11 +96,43 @@ func (s *Service) recordEvent(ctx context.Context, event stripe.Event, customer 
 		if tag.RowsAffected() == 0 {
 			return nil
 		}
+		hook := s.hooked(event.Type)
+		session := setupSession(event)
 		if customer == "" {
-			s.logger.WarnContext(ctx, "billing: a webhook event has no customer, so no sync runs", "event_id", event.ID, "type", event.Type)
+			if hook {
+				s.logger.WarnContext(ctx, "billing: a webhook event has no customer, so no sync runs and no hook runs", "event_id", event.ID, "type", event.Type)
+			} else {
+				s.logger.WarnContext(ctx, "billing: a webhook event has no customer, so no sync runs", "event_id", event.ID, "type", event.Type)
+			}
 			return nil
 		}
-		_, err = s.jobs.InsertTx(ctx, tx, SyncArgs{CustomerID: customer, EventID: event.ID}, jobs.Queue(jobs.DefaultQueue), jobs.MaxAttempts(syncAttempts))
-		return err
+		if handledTypes[event.Type] {
+			if _, err := s.jobs.InsertTx(ctx, tx, SyncArgs{CustomerID: customer, EventID: event.ID}, jobs.Queue(jobs.DefaultQueue), jobs.MaxAttempts(syncAttempts)); err != nil {
+				return err
+			}
+		}
+		if !hook && session == "" {
+			return nil
+		}
+		var tenantID int64
+		err = tx.QueryRow(ctx, `SELECT tenant_id FROM billing_customers WHERE customer_id=$1`, customer).Scan(&tenantID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// A handler with no tenant would have to guess one (ADR 0052 section 12.5).
+			s.logger.WarnContext(ctx, "billing: the customer of a webhook event belongs to no tenant, so no hook runs and no one-time item is marked. Try: check that the customer was created by this app.", "event_id", event.ID, "type", event.Type)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if hook {
+			if err := s.insertHook(ctx, tx, hookRow{id: event.ID, eventType: event.Type, version: event.APIVersion, tenantID: tenantID,
+				createdAt: time.Unix(event.Created, 0).UTC(), object: event.Data.Object}); err != nil {
+				return err
+			}
+		}
+		if session != "" {
+			return s.setupPaid(ctx, tx, event, tenantID, session)
+		}
+		return nil
 	})
 }

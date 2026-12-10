@@ -35,8 +35,10 @@ const bodyLimit = 16 << 10
 // webhook. The session routes act on the active tenant (ADR 0043 section 12.3).
 // GET answers for each member. Checkout, the portal, and the sync need the
 // admin role of a.Roles() in the tenant. Without a jobs client or a webhook
-// secret, it does not register the webhook and logs an error once.
+// secret, it does not register the webhook and logs an error once. After
+// Routes, a handler of the app cannot be added (ADR 0052 section 12).
 func (s *Service) Routes(a *auth.Auth) func(*http.ServeMux) {
+	s.seal("Routes")
 	admin := a.Roles().Admin
 	return func(m *http.ServeMux) {
 		session := func(pattern string, manage bool, h func(http.ResponseWriter, *http.Request, auth.User)) {

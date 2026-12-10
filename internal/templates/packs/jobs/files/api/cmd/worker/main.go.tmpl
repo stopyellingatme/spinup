@@ -148,6 +148,8 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if has "webhooks" .modu
 [[- end ]]
  )
  if err != nil { return nil, err }
+ // The handlers of the app for billing events (ADR 0052 part 4). The API calls it too.
+ appbilling.Hooks(billingSvc)
  billingSvc.Register(w)
 [[- end ]]
 [[- if has "webhooks" .modules ]]

@@ -22,6 +22,12 @@ path = "api/internal/billing/billing.gen.go"
 source = "files/api/internal/billing/billing.gen.go"
 class = "managed"
 
+# The handlers of the app for billing events (ADR 0052 section 17.2).
+[[files]]
+path = "api/internal/billing/hooks.go"
+source = "files/api/internal/billing/hooks.go"
+class = "scaffold"
+
 [[files]]
 path = "web/src/lib/billing.gen.ts"
 source = "files/web/src/lib/billing.gen.ts"
