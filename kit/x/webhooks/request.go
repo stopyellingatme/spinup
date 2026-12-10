@@ -91,7 +91,7 @@ func (m *Module) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The check runs before any database call (ADR 0044 section 3.4).
-	if err := b.Source.Verify(Request{Header: r.Header.Clone(), Body: body, Now: m.now()}); err != nil {
+	if err := b.Source.Verify(Request{Header: r.Header.Clone(), Body: body, Now: m.now(), URL: PublicURL(m.origin, r)}); err != nil {
 		m.logger.WarnContext(ctx, "webhooks: refused a request with a signature that is not valid",
 			"source", name, "request_id", httpx.RequestIDFrom(ctx))
 		problem(w, r, http.StatusBadRequest, "The signature of the request is not valid. Try: check the signing secret of the source.")

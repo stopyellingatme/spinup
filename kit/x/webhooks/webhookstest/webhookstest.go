@@ -5,6 +5,7 @@
 //	m, _ := webhooks.New(pool, []webhooks.Binding{{Source: src, Resolver: resolve, Default: handle}}, webhooks.WithJobs(client))
 //	w := webhookstest.Post(t, m, "test", "secret", []byte(`{"type":"item_created","id":"evt_1"}`))
 //	n := webhookstest.Run(t, m)
+//	ok := webhookstest.RunOnly(t, m, id)
 package webhookstest
 
 import (
@@ -90,4 +91,16 @@ func Run(t testing.TB, m *webhooks.Module) int {
 		t.Fatalf("webhookstest: work the pending events: %v\nTry: apply the kit migration 00019 to the test database", err)
 	}
 	return n
+}
+
+// RunOnly works the pending event id of the module one time, with no worker process.
+// Each other pending event stays pending. It reports false when the event is not pending.
+// A failed try counts. The job rows of River stay as they are.
+func RunOnly(t testing.TB, m *webhooks.Module, id int64) bool {
+	t.Helper()
+	ok, err := runhook.One(t.Context(), m, id)
+	if err != nil {
+		t.Fatalf("webhookstest: work the event %d: %v\nTry: apply the kit migration 00019 to the test database", id, err)
+	}
+	return ok
 }
