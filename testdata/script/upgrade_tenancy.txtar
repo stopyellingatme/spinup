@@ -2,7 +2,8 @@
 # module that spinup new accepts and the files of the frozen app from before tenants
 # (testdata/corpus/tenancy/old): the tenant resource note (--audit --live --mcp, a reference
 # to project), the tenant resource project, the shared resource announcement, and a
-# handwritten table. A billing plan has the key role, which has no effect after the move.
+# handwritten table. A billing plan has the key role, which has no effect after the move. An
+# earlier app migration already has the index notes_user_id_idx that the move needs.
 [!exec:go] skip 'go is missing'
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 mkversion $TENANCY_BEFORE
@@ -12,6 +13,7 @@ exec spinup new old --module example.com/old --modules apikeys,audit,auth,backup
 cd old
 exec go run ../legacy.go $SPINUP_REPO/testdata/corpus/tenancy/old $TENANCY_BEFORE
 cp ../imports.sql api/db/migrations/00015_create_imports.sql
+cp ../notes_index.sql api/db/migrations/00016_notes_by_maker.sql
 exec sh -c 'cat ../billing.toml >> spinup.toml'
 exec git add -A
 exec git commit -q -m 'app before tenants'
@@ -81,6 +83,9 @@ migration TENANCY tenancy
 grep 'ALTER TABLE notes ADD COLUMN tenant_id bigint REFERENCES tenants\(id\) ON DELETE CASCADE;' $TENANCY
 grep 'ALTER TABLE notes ADD CONSTRAINT notes_project_id_fkey FOREIGN KEY \(project_id, tenant_id\) REFERENCES projects \(id, tenant_id\);' $TENANCY
 ! grep 'imports|announcements' $TENANCY
+# The migration makes no second notes_user_id_idx, and its Down part keeps the index.
+! grep 'notes_user_id_idx' $TENANCY
+grep 'CREATE INDEX projects_user_id_idx ON projects \(user_id\);' $TENANCY
 grep 'tenant_id = ' api/db/queries/notes.sql
 grep '    tenant_id:\n      type: integer\n      format: int64' api/openapi/schemas/audit_event.yaml
 exists api/internal/handlers/notes_tenant_test.go api/internal/handlers/projects_tenant_test.go api/internal/handlers/tenant_schema_test.go
@@ -104,6 +109,7 @@ rm doctor.json
 [env:DATABASE_URL] stdout '^projects 2 0$'
 [env:DATABASE_URL] stdout '^events true$'
 [env:DATABASE_URL] stdout '^index notes_tenant_id_id_idx$'
+[env:DATABASE_URL] stdout '^index notes_user_id_idx$'
 [env:DATABASE_URL] ! stdout 'notes_user_id_id_idx'
 [env:DATABASE_URL] stdout '^keys 2 0 manager,staff$'
 [env:DATABASE_URL] stdout '^api_key_plans 2 0$'
@@ -123,6 +129,8 @@ rm doctor.json
 [env:DATABASE_URL] exec go run $WORK/sql.go down $TENANCY
 [env:DATABASE_URL] exec psql $DATABASE_URL -X -At -v ON_ERROR_STOP=1 -f $WORK/column.sql
 [env:DATABASE_URL] stdout '^0$'
+[env:DATABASE_URL] exec psql $DATABASE_URL -X -At -v ON_ERROR_STOP=1 -f $WORK/maker.sql
+[env:DATABASE_URL] stdout '^maker index 1$'
 # The Down part refuses when a note is in the tenant of another user, and changes nothing.
 [env:DATABASE_URL] exec go run $WORK/sql.go up $TENANCY
 [env:DATABASE_URL] exec psql $DATABASE_URL -X -q -v ON_ERROR_STOP=1 -f $WORK/move.sql
@@ -430,6 +438,14 @@ CREATE TABLE imports (
 
 -- +goose Down
 DROP TABLE imports;
+-- notes_index.sql --
+-- +goose Up
+CREATE INDEX notes_user_id_idx ON notes (user_id);
+
+-- +goose Down
+DROP INDEX notes_user_id_idx;
+-- maker.sql --
+SELECT 'maker index ' || count(*) FROM pg_indexes WHERE indexname = 'notes_user_id_idx';
 -- reports.sql --
 -- name: NotesOfUser :many
 SELECT id, title FROM notes WHERE user_id = $1 ORDER BY id;

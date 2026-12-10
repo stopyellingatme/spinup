@@ -105,6 +105,11 @@ The codemod `0009_tenancy` runs before the merge. For each table with the scope 
 - The files of each generated table that you did not change: the query file, the handler, the CRUD test, and the OpenAPI files. With them, the History handler, the live feed, and the MCP tool of the table, if the table has them.
 - The isolation test `<table>_tenant_test.go` of each generated table, and `tenant_schema_test.go`.
 
+An earlier app migration can already have an index that the migration needs, such as `notes_user_id_idx` on `notes (user_id)`.
+The migration then does not make the index again, and its `Down` part does not drop it. An index of another name on the same columns also counts.
+If an object of another shape has the name, the codemod stops with an error that names the object. Rename the object in a new app migration, or give the table the scope `manual`.
+The migration quotes the name of a table, a column, an index, or a constraint when PostgreSQL needs quotes for it, such as `"Imports"`.
+
 For a generated table with the scope `shared`, it writes the shared form: each write operation needs an operator.
 The upgrade then writes the OpenAPI output, the Go types, the TypeScript client, and the sqlc output again.
 
@@ -125,6 +130,9 @@ The preview and the report name each such file:
 ```text
 Manual step: move api/db/queries/notes.sql to tenants by hand: the file has edits, so the upgrade did not replace it (see docs/upgrade/tenancy.md, "edited files")
 ```
+
+The report also names `api/openapi/schemas/audit_event.yaml` and `api/internal/handlers/tenant_schema_test.go` when you changed them.
+In `audit_event.yaml`, add the property `tenant_id` (type `integer`, format `int64`) to `AuditEvent`. In `tenant_schema_test.go`, name each shared table of `spinup.resources.toml`.
 
 An edited file fails closed:
 
@@ -149,6 +157,24 @@ $ spinup upgrade --continue
 ```
 
 The isolation test `<table>_tenant_test.go` proves the file that you moved. It reads a row of one tenant with an account of another tenant and expects 404.
+
+## Isolation tests
+
+The codemod renders the isolation test `<table>_tenant_test.go` of each generated tenant table from the app after the migration.
+If it cannot render the test, it writes no file. The preview and the report name the test and the reason:
+
+```text
+Manual step: write the isolation test api/internal/handlers/projects_tenant_test.go of projects by hand: spinup cannot render it: cannot read the Get guard for projects (see docs/upgrade/tenancy.md, "isolation tests")
+```
+
+Write the test by hand in the upgrade worktree, or after the merge:
+
+1. Correct the cause that the line names. In this example, the handler of `projects` has no function `GetProject`.
+2. Copy the isolation test of another tenant table, such as `notes_tenant_test.go`. Change the table, the routes, and the fields.
+3. Run the test with a database: `go test ./internal/handlers/ -run TenantIsolation` in `api/`.
+
+The test makes a row in one tenant, reads the row with an account of another tenant, and expects 404.
+If the codemod cannot render the other files of a table, the preview names each file. Move each file by hand, as for an edited file.
 
 ## Manual tables
 
