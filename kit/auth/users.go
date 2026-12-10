@@ -132,8 +132,10 @@ func (a *Auth) SetRole(ctx context.Context, email, role string) error {
 	personal := true
 	if len(members) == 1 {
 		m := members[0]
-		user.TenantID, personal = m.tenantID, m.personal
-		if a.memberRole(m.role, m.personal) == a.roles.Admin && role != a.roles.Admin {
+		// The event holds the resolved role of the membership before the change,
+		// as the events of SetMemberRole and RemoveMember do (ADR 0043 section 4.17).
+		user.TenantID, user.Role, personal = m.tenantID, a.memberRole(m.role, m.personal), m.personal
+		if user.Role == a.roles.Admin && role != a.roles.Admin {
 			if err := a.checkLastAdmin(ctx, tx, user, false); err != nil {
 				return err
 			}

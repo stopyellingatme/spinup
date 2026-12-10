@@ -48,6 +48,7 @@ authn, err := auth.New(pool,
 
 - Sign-in and registration rotate the session token. The old token stops working.
 - Sign-out deletes the session from the store and expires the cookie.
+- An ended token stays dead. The store keeps an empty row for it until the background task deletes the row, so a slow request with the old token cannot bring the session back.
 - The session of a deleted user ends at its next request.
 - Each account has an auth version, the column `users.auth_version`. A session keeps the version of its sign-in.
 - A password reset and an OIDC link increment the version. Every older session of the account ends at its next request.

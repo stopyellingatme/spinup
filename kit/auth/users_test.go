@@ -229,3 +229,25 @@ func TestEmptyRolesNeverCountAsAdministrators(t *testing.T) {
 		t.Fatalf("assigning an empty legacy role = %v", err)
 	}
 }
+
+// The event of SetRole holds the resolved role of the membership before the
+// change, not users.role (ADR 0043 sections 2.3, 4.1, and 4.17).
+func TestSetRoleEventHasMembershipRole(t *testing.T) {
+	t.Parallel()
+	rec := &recorder{}
+	f := newFixture(t, WithEvents(rec.sink))
+	roles := f.auth.roles
+	// users.role of each account is the admin role. The stored membership roles differ.
+	team := teamOf(t, f, map[string]string{"boss@example.com": roles.Admin, "hand@example.com": roles.Default, "crew@example.com": ""})
+	rec.take()
+	for _, email := range []string{"hand@example.com", "crew@example.com"} {
+		if err := f.auth.SetRole(t.Context(), email, roles.Admin); err != nil {
+			t.Fatalf("SetRole %s: %v", email, err)
+		}
+		calls := rec.take()
+		want := User{ID: f.userID(t, email), Email: email, Role: roles.Default, TenantID: team}
+		if names(calls) != EventRoleChange || calls[0].User != want {
+			t.Fatalf("events of SetRole %s = %+v, want one %s with %+v", email, calls, EventRoleChange, want)
+		}
+	}
+}
