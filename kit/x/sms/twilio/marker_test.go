@@ -3,6 +3,7 @@ package twilio_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -72,14 +73,15 @@ func TestMarkers(t *testing.T) {
 	other.From = "+15555550198"
 	_, err = p.Send(ctx, other)
 	keep(err)
-	// Transports that fail, with the marker in the text of the cause.
+	// Transports that fail, with the markers in the text of the cause.
+	cause := "refused " + markerNumber + " " + markerBody + " " + markerToken
 	for _, rt := range []http.RoundTripper{
 		roundTrip(func(*http.Request) (*http.Response, error) {
-			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("refused")}
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New(cause)}
 		}),
 		roundTrip(func(r *http.Request) (*http.Response, error) {
 			_, _ = io.ReadAll(r.Body)
-			return nil, &net.OpError{Op: "read", Net: "tcp", Err: io.ErrUnexpectedEOF}
+			return nil, &net.OpError{Op: "read", Net: "tcp", Err: fmt.Errorf("%s: %w", cause, io.ErrUnexpectedEOF)}
 		}),
 		roundTrip(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusCreated, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"to":"` + markerNumber + `","body":"` + markerBody + `"}`)), Request: r}, nil

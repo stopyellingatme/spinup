@@ -65,13 +65,13 @@ func (s *Service) runCommand(ctx context.Context, args []string, out io.Writer) 
 	case "prune":
 		f.DurationVar(&before, "before", 0, "age")
 	default:
-		return commandError("sms", fmt.Sprintf("unknown action %q", name))
+		return commandError("sms", "the action is not list, consent, or prune")
 	}
 	if err := f.Parse(rest); err != nil {
-		return commandError(action, err.Error())
+		return commandError(action, parseError(f, err))
 	}
 	if f.NArg() > 0 {
-		return commandError(action, "unexpected argument "+f.Arg(0))
+		return commandError(action, "an argument follows the flags, and the action takes flags only")
 	}
 	ctx = audit.WithActor(ctx, audit.Operator())
 	switch name {
@@ -80,9 +80,9 @@ func (s *Service) runCommand(ctx context.Context, args []string, out io.Writer) 
 		case tenant < 0:
 			return commandError(action, "--tenant must be a positive tenant ID")
 		case status != "" && !slices.Contains(listStatuses, status):
-			return commandError(action, fmt.Sprintf("--status %q is not one of %s", status, strings.Join(listStatuses, ", ")))
+			return commandError(action, "--status is not one of "+strings.Join(listStatuses, ", "))
 		case limit < 1 || limit > maxListLimit:
-			return commandError(action, fmt.Sprintf("--limit %d is outside the range 1 to %d", limit, maxListLimit))
+			return commandError(action, fmt.Sprintf("--limit is outside the range 1 to %d", maxListLimit))
 		}
 		return s.list(ctx, out, tenant, status, limit)
 	case "consent":
@@ -104,6 +104,27 @@ func (s *Service) runCommand(ctx context.Context, args []string, out io.Writer) 
 		_, err = fmt.Fprintf(out, "pruned %d texts\n", n)
 		return err
 	}
+}
+
+// parseError names the flag of a parse error of f. It never holds the value or
+// the text of an argument, because an argument can be a number of a person (4.3).
+func parseError(f *flag.FlagSet, err error) string {
+	text := err.Error()
+	why := ""
+	var names []string
+	f.VisitAll(func(fl *flag.Flag) {
+		names = append(names, "--"+fl.Name)
+		switch {
+		case text == "flag needs an argument: -"+fl.Name:
+			why = "--" + fl.Name + " needs a value"
+		case strings.HasSuffix(text, "for flag -"+fl.Name) || strings.Contains(text, " for flag -"+fl.Name+": "):
+			why = "the value of --" + fl.Name + " does not parse"
+		}
+	})
+	if why == "" {
+		why = "a flag is not known, and the flags of this action are " + strings.Join(names, ", ")
+	}
+	return why
 }
 
 // timeText prints a time in UTC, or "-" for no time.

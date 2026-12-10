@@ -49,7 +49,10 @@ var Provenance = []devfakes.Fact{
 	{ID: "T12", Behavior: "The reply has the header `X-Twilio-Signature`: the base64 of the HMAC-SHA1, with the auth token, of the full URL followed by each form name and value in the order of the names.",
 		URL: docs + "usage/webhooks/webhooks-security",
 		Reason: "The page states the full URL, each parameter sorted by name and appended to the URL, HMAC-SHA1, and the auth token as the key. " +
-			"It does not state the join of a name and its value, the byte order of the sort, the base64 encoding, or the rule for a name that is present two times.",
+			"It does not state the join of a name and its value, the byte order of the sort, the base64 encoding, or the rule for a name that is present two times. " +
+			"The source refuses a reply with a name that is present two times. " +
+			"The source checks the address with and without the default port of its scheme (443 for https, 80 for http), " +
+			"because the validator of the vendor checks both forms: https://github.com/twilio/twilio-python/blob/main/twilio/request_validator.py. The adapter tests both forms with the fake, not with the vendor.",
 		Date: read, Status: "partly"},
 	{ID: "T13", Behavior: "The fake sends `OptOutType` only when the input names it.",
 		URL: docs + "messaging/tutorials/advanced-opt-out", Reason: "The page states the values `START`, `STOP`, and `HELP` when a reply matches a keyword of the opt-out service of the vendor.",

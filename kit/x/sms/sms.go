@@ -275,10 +275,23 @@ func WithLogger(l *slog.Logger) Option { return func(s *Service) { s.logger = l 
 // WithClock sets the clock. Tests use it.
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
 
+// minPoolConns is the smallest pool that the service takes.
+const minPoolConns = 2
+
 // New returns the service. sender can be nil: then Send returns ErrNotConfigured, and each other function works.
+//
+// The pool must allow at least two connections. The resolver and the handler of
+// the binding commit the key of a reply and the ledger row of a keyword on the
+// pool, while the event holds one connection (7.5, 6.4). They take the second
+// connection with the context of the event. When the pool has no free
+// connection until that context ends, the try fails, and the retry of the
+// webhooks module runs it again.
 func New(pool *pgxpool.Pool, sender Sender, opts ...Option) (*Service, error) {
 	if pool == nil {
 		return nil, errors.New("sms: the database pool is nil.\nTry: pass the pool from db.Open to sms.New")
+	}
+	if n := pool.Config().MaxConns; n < minPoolConns {
+		return nil, fmt.Errorf("sms: the database pool allows %d connection, and the service needs at least %d: the binding takes a second connection while the event holds one.\nTry: set DATABASE_MAX_CONNS to %d or more, or remove pool_max_conns from DATABASE_URL", n, minPoolConns, minPoolConns)
 	}
 	s := &Service{pool: pool, sender: sender, maxPerDay: defaultMaxPerDay, retention: defaultRetention,
 		logger: slog.Default(), now: time.Now}
@@ -370,10 +383,10 @@ func checkMessage(tenantID int64, m Message) error {
 // checkSource refuses a source outside the pattern and a reserved source (6.2).
 func checkSource(source string) error {
 	if !sourcePattern.MatchString(source) {
-		return invalid("sms: the source %q does not match %s.\nTry: name the source with lower-case letters, digits, and '_', for example call or form", source, sourcePattern)
+		return invalid("sms: the source does not match %s.\nTry: name the source with lower-case letters, digits, and '_', for example call or form", sourcePattern)
 	}
 	if source == sourceInbound || source == sourceProvider {
-		return invalid("sms: the source %q is reserved for the kit.\nTry: name the source of the app, for example call or form", source)
+		return invalid("sms: the source is %s or %s, and these sources are reserved for the kit.\nTry: name the source of the app, for example call or form", sourceInbound, sourceProvider)
 	}
 	return nil
 }
