@@ -93,6 +93,8 @@ import (
 	_ "github.com/stopyellingatme/spinup/internal/doctor/webbundle"
 
 	// Tenancy (ADR 0043)
+	_ "github.com/stopyellingatme/spinup/internal/doctor/connectwired"
+	_ "github.com/stopyellingatme/spinup/internal/doctor/smswired"
 	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantfilter"
 	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantschema"
 	_ "github.com/stopyellingatme/spinup/internal/doctor/webhookswired"
