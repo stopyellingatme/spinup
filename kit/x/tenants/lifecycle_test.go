@@ -197,14 +197,44 @@ func TestLifecycleRoutes(t *testing.T) {
 			if w := request(t, entry, method, route, "{}"); w.Code != 403 {
 				t.Fatalf("entry: %d %s", w.Code, w.Body)
 			}
+		}
+	}
+}
+
+func TestLifecycleBearerRefusal(t *testing.T) {
+	p, f := lifecycleDB(t)
+	s := service(t, p)
+	h := lifecycleRoutes(t, p, s)
+	u := f.AdminA
+	u.Operator = true
+	operator := authtest.AsUser(h, u)
+	for _, route := range []string{"/api/tenant/delete", fmt.Sprintf("/api/admin/tenants/%d/delete", f.TenantA)} {
+		t.Run(route, func(t *testing.T) {
+			body := `{"name":"Tenant A","reason":"Synthetic reason"}`
 			key := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				r.Header.Set("Authorization", "Bearer synthetic")
-				member.ServeHTTP(w, r)
+				operator.ServeHTTP(w, r)
 			})
-			if w := request(t, key, method, route, "{}"); w.Code != 403 {
-				t.Fatalf("key: %d %s", w.Code, w.Body)
+			for _, method := range []string{"POST", "DELETE"} {
+				if method == "DELETE" {
+					if _, err := s.Mark(t.Context(), f.TenantA, "command:test", "Synthetic reason"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				w := request(t, key, method, route, body)
+				if w.Code != 403 || !strings.Contains(w.Body.String(), "An API key cannot manage tenant data.") || !strings.Contains(w.Body.String(), "Try:") {
+					t.Fatalf("bearer %s: %d %s", method, w.Code, w.Body)
+				}
+				if w := request(t, operator, method, route, body); w.Code != 200 {
+					t.Fatalf("session %s: %d %s", method, w.Code, w.Body)
+				}
+				if method == "POST" {
+					if err := s.Cancel(t.Context(), f.TenantA, "command:test", "Synthetic cancel"); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
-		}
+		})
 	}
 }
 

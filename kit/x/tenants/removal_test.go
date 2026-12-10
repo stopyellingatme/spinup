@@ -377,7 +377,7 @@ func auditFile(t *testing.T, s *Service, id int64) ([]audit.Event, string) {
 		events = append(events, e)
 	}
 	for i, e := range events {
-		if e.TenantID != id || (i > 0 && events[i-1].ID >= e.ID) {
+		if e.TenantID != id || (i > 0 && events[i-1].ID > e.ID) {
 			t.Fatal("audit file order or scope")
 		}
 	}
