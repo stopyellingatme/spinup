@@ -213,8 +213,8 @@ END $$;`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The real auth pack holds kit migrations up to 00012_tenants.sql.
-	if file.Path != "api/db/migrations/00014_audit_widgets.sql" || !strings.Contains(string(file.Data), "DROP TRIGGER IF EXISTS widgets_audit") {
+	// The real auth pack holds kit migrations up to 00018_invitations.sql.
+	if file.Path != "api/db/migrations/00019_audit_widgets.sql" || !strings.Contains(string(file.Data), "DROP TRIGGER IF EXISTS widgets_audit") {
 		t.Fatalf("migration = %+v", file)
 	}
 }
