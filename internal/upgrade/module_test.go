@@ -364,3 +364,22 @@ func TestModuleConnectNextSteps(t *testing.T) {
 		t.Fatalf("output does not name the module path of the app: %s", out)
 	}
 }
+
+// TestModuleSMSNextSteps prints the next steps of the sms module (ADR 0050 section 11.4).
+func TestModuleSMSNextSteps(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["sms/pack.toml"] = &fstest.MapFile{Data: []byte("name='sms'\nrequires=['api']\n[[files]]\npath='api/internal/sms/sms.go'\nsource='sms.go'\nclass='scaffold'\n")}
+	fsys["sms/sms.go"] = &fstest.MapFile{Data: []byte("package sms\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"sms"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	if !strings.Contains(out, strings.ReplaceAll(modules.SMSNextSteps(), "<module>", "example.com/demo")) {
+		t.Fatalf("output=%s", out)
+	}
+	if !strings.Contains(out, `appsms "example.com/demo/api/internal/sms"`) || strings.Contains(out, "<module>") {
+		t.Fatalf("output does not name the module path of the app: %s", out)
+	}
+}

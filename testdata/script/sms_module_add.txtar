@@ -1,0 +1,86 @@
+# Add sms to an app with auth, jobs, and webhooks whose owner edited both main.go files
+# (ADR 0050 section 11.4, ADR 0044 section 11.4). module add merges an edited tracked file with a
+# three-way merge, so the merge keeps the line of the owner and adds the wiring one time.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec chmod +x tools/go tools/bun tools/bunx
+env PATH=$WORK/tools:$PATH
+
+exec spinup new retrofit --modules auth,jobs,webhooks --module example.com/retrofit --non-interactive
+cd retrofit
+! exists api/internal/sms/sms.go
+! grep 'kitsms' api/cmd/api/main.go
+! grep 'kitsms' api/cmd/worker/main.go
+
+# The owner adds one line to each main.go file, at a place that no branch touches.
+exec sh -c 'printf "\n// The owner keeps this line.\n" >> api/cmd/api/main.go'
+exec sh -c 'printf "\n// The owner keeps this line.\n" >> api/cmd/worker/main.go'
+exec git commit -q -am 'Add a line of the owner'
+
+# The review branch holds the pack, and the command prints the next steps.
+exec spinup module add sms --yes --non-interactive
+stdout 'git merge spinup/module-sms'
+stdout 'Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing\.'
+stdout 'spinup module add webhooks first'
+stdout 'appsms "example.com/retrofit/api/internal/sms"'
+stdout 'kitsms "github.com/stopyellingatme/spinup/kit/x/sms"'
+stdout 'smsBinding, err := smsSvc.Binding\(appsms.HandleInbound\)'
+stdout 'app.WithCommand\("sms", smsSvc.Command\(\)\),'
+stdout 'smsSvc.Work\(w\)'
+stdout 'TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN'
+stdout 'SMS_VENDOR_STORAGE'
+stdout 'WEBHOOK_ORIGIN'
+stdout 'api/cmd/fakes/main.go'
+stdout 'Next: run spinup db migrate\. It applies the kit migration 00021_sms\.sql\.'
+stdout 'Next: run spinup doctor and read the sms-wired check\.'
+stdout 'build/texts.md'
+! stdout '<module>'
+exists .spinup/upgrade/0.0.0-dev/api/db/kit/00021_sms.sql
+exists .spinup/upgrade/0.0.0-dev/api/internal/sms/sms.go
+grep '^modules = .*sms' .spinup/upgrade/0.0.0-dev/spinup.toml
+grep 'The owner keeps this line\.' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+grep 'app.WithCommand\("sms", smsSvc.Command\(\)\)' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+grep 'The owner keeps this line\.' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+grep 'smsSvc.Work\(w\)' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+! grep '^<<<<<<<|^>>>>>>>' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+! grep '^<<<<<<<|^>>>>>>>' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+
+# The main checkout stays clean until the merge.
+! exists api/internal/sms/sms.go
+exec git status --porcelain
+! stdout .
+exec git merge spinup/module-sms
+exists api/db/kit/00021_sms.sql
+exists api/internal/sms/sms.go
+
+# Each file holds the line of the owner and the wiring one time, with no edit by hand.
+exec sh -c 'test "$(grep -c "The owner keeps this line." api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "The owner keeps this line." api/cmd/worker/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "smsSvc.Binding(appsms.HandleInbound)" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "smsSvc.Binding(appsms.HandleInbound)" api/cmd/worker/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "app.WithCommand(\"sms\", smsSvc.Command())" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "smsSvc.Work(w)" api/cmd/worker/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "hookBindings := appwebhooks.Bindings()" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "hookBindings := appwebhooks.Bindings()" api/cmd/worker/main.go)" -eq 1'
+
+# The doctor checks pass. webhooks-wired warns only because Bindings in
+# api/internal/webhooks/webhooks.go holds no source: the binding of texts is in main.go.
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'ok\tsms-wired\tsms wiring is present'
+! stdout 'fail\tsms-wired'
+! stdout 'fail\twebhooks-wired'
+
+-- tools/go --
+#!/bin/sh
+case "$*" in
+  'mod edit -json') printf '%s\n' '{"Require":[]}' ;;
+  'version') printf '%s\n' 'go version go1.27.2 darwin/arm64' ;;
+esac
+exit 0
+
+-- tools/bun --
+#!/bin/sh
+exit 0
+
+-- tools/bunx --
+#!/bin/sh
+exit 0

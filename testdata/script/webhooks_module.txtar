@@ -18,7 +18,8 @@ grep 'href: ./admin/webhooks., label: .Webhooks.' web/src/routes/+layout.svelte
 # The wiring of ADR 11.2 in the two main.go files.
 grep 'appwebhooks "example.com/demo/api/internal/webhooks"' api/cmd/api/main.go
 grep 'kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"' api/cmd/api/main.go
-grep 'hooks, err := kitwebhooks.New\(pool, appwebhooks.Bindings\(\), append\(hooksOptions, kitwebhooks.WithJobs\(jobsClient\)\)\.\.\.\)' api/cmd/api/main.go
+grep 'hookBindings := appwebhooks.Bindings\(\)' api/cmd/api/main.go
+grep 'hooks, err := kitwebhooks.New\(pool, hookBindings, append\(hooksOptions, kitwebhooks.WithJobs\(jobsClient\)\)\.\.\.\)' api/cmd/api/main.go
 grep 'app.WithPublicRoute\(kitwebhooks.Pattern, hooks, app.PublicMaxBody\(hooks.MaxBody\(\)\)\),' api/cmd/api/main.go
 grep 'app.WithRoutes\(hooks.Routes\(authn\)\),' api/cmd/api/main.go
 grep 'app.WithCommand\("webhooks", hooks.Command\(\)\),' api/cmd/api/main.go

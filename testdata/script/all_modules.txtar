@@ -5,7 +5,7 @@
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 
 # Every module accepted by spinup new. Dependencies are present in this list.
-exec spinup new allmodules --modules apikeys,audit,auth,backups,billing,ci,connect,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,teams,tofu,webhooks --module example.com/allmodules --no-git --non-interactive
+exec spinup new allmodules --modules apikeys,audit,auth,backups,billing,ci,connect,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,sms,teams,tofu,webhooks --module example.com/allmodules --no-git --non-interactive
 cd allmodules
 cd api
 exec go build ./...
@@ -23,6 +23,7 @@ stdout '(?s)"id": "live-wired",\s+"status": "ok"'
 stdout '(?s)"id": "webhooks-wired",\s+"status": "warn"'
 # A new app has no provider, so connect-wired warns and does not fail.
 stdout '(?s)"id": "connect-wired",\s+"status": "warn"'
+stdout '(?s)"id": "sms-wired",\s+"status": "ok"'
 ! exec grep '\[\[ \.' .
 cd $WORK
 
@@ -52,6 +53,9 @@ exec git merge spinup/module-webhooks
 exec git worktree remove .spinup/upgrade/0.0.0-dev
 exec spinup module add connect --yes --non-interactive
 exec git merge spinup/module-connect
+exec git worktree remove .spinup/upgrade/0.0.0-dev
+exec spinup module add sms --yes --non-interactive
+exec git merge spinup/module-sms
 exec git worktree remove .spinup/upgrade/0.0.0-dev
 exec spinup module add live --yes --non-interactive
 exec git merge spinup/module-live
@@ -88,4 +92,5 @@ exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
 stdout 'ok\tlive-wired\tlive wiring is present'
 stdout 'warn\twebhooks-wired\twebhooks wiring is present, but Bindings'
 stdout 'warn\tconnect-wired\tconnect wiring is present, but Providers'
+stdout 'ok\tsms-wired\tsms wiring is present'
 ! exec grep '\[\[ \.' .

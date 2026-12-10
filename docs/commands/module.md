@@ -14,7 +14,7 @@ $ spinup new todo --api-only --module example.com/todo --no-git --non-interactiv
 ...
 $ cd todo
 $ spinup module list
-NAME        STATE  REQUIRES      DESCRIPTION
+NAME        STATE  REQUIRES            DESCRIPTION
 ...
 $ spinup module add jobs --dry-run --yes --non-interactive
 ...
@@ -43,6 +43,7 @@ Add `--json` for a structured list.
 | `flags` | Feature flags for a feature, a role, a user, or a percentage of users | [Feature flags](../build/flags.md) |
 | `webhooks` | Signed vendor webhooks: a public route, an event store, a job for each event, and an operator page | [Signed webhooks](../build/webhooks.md) |
 | `connect` | Outside accounts of a team, connected with OAuth, with sealed tokens and a settings page | [Connected accounts](../build/connected-accounts.md) |
+| `sms` | Texts of a tenant: a send at most one time, a consent ledger, the replies of a person, and a Twilio adapter | [Texts](../build/texts.md) |
 | `jobs` | Background jobs with a worker process | [Background jobs](../build/jobs.md) |
 | `mail` | Email templates and SMTP delivery | [Mail](../mail.md) |
 | `teams` | Team pages: members, roles, invitations, and a tenant switcher | [Teams](../build/teams.md) |
@@ -270,6 +271,29 @@ After the merge, review `api/cmd/api/main.go`. Check that each line of the wirin
 Add only a line that is missing, for example after a conflict.
 Set `DATA_KEYS` outside dev, then run `spinup db migrate up` and `spinup doctor`. The check `connect-wired` proves the wiring.
 [Connected accounts](../build/connected-accounts.md#add-connected-accounts-to-an-existing-app) shows each step.
+
+## Add the sms module to an existing app
+
+`sms` needs `auth`, `jobs`, and `webhooks`. Add the webhooks module first, and merge its branch.
+Upgrade the app first, so that the locked template version holds the pack.
+
+<!-- doctest: skip -->
+```console
+$ spinup upgrade --yes
+$ spinup module add sms --yes --non-interactive
+...
+Next: git merge spinup/module-sms
+...
+Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing. ...
+```
+
+The branch holds the kit migration and `api/internal/sms/sms.go`. The module has no page.
+It also brings the wiring into both `main.go` files, with the rule of an upgrade, as for the webhooks module above.
+
+After the merge, review both `main.go` files. Check that each line of the wiring is present one time.
+Add only a line that is missing, for example after a conflict.
+Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `SMS_VENDOR_STORAGE`, then run `spinup db migrate up` and `spinup doctor`. The check `sms-wired` proves the wiring.
+[Texts](../build/texts.md#add-texts-to-an-existing-app) shows each step.
 
 ## Troubleshooting
 

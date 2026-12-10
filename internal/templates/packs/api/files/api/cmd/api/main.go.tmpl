@@ -4,7 +4,7 @@ import (
  "context"
  "errors"
  "fmt"
-[[- if or (has "billing" .modules) (has "connect" .modules) ]]
+[[- if or (has "billing" .modules) (has "connect" .modules) (has "sms" .modules) ]]
  "log/slog"
 [[- end ]]
  "net/http"
@@ -39,6 +39,11 @@ import (
 [[- if has "webhooks" .modules ]]
  appwebhooks "[[ .module ]]/api/internal/webhooks"
  kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"
+[[- end ]]
+[[- if has "sms" .modules ]]
+ appsms "[[ .module ]]/api/internal/sms"
+ kitsms "github.com/stopyellingatme/spinup/kit/x/sms"
+ "github.com/stopyellingatme/spinup/kit/x/sms/twilio"
 [[- end ]]
 [[- if has "connect" .modules ]]
  appconnect "[[ .module ]]/api/internal/connect"
@@ -236,7 +241,39 @@ func run() (err error) {
  jobsClient, err := jobs.New(pool)
  if err != nil { return err }
 [[- end ]]
- hooks, err := kitwebhooks.New(pool, appwebhooks.Bindings(), append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
+ // A module that adds a vendor source appends its binding to this list (ADR 0050 section 11.3).
+ hookBindings := appwebhooks.Bindings()
+[[- if has "sms" .modules ]]
+ // The texts module sends the texts of a tenant and keeps the consent ledger
+ // (ADR 0050). With no credential the app still starts: no text goes out, and
+ // no reply arrives.
+ var twilioEnv twilio.Env
+ if err := config.Load(&twilioEnv); err != nil { return err }
+ var smsEnv kitsms.Env
+ if err := config.Load(&smsEnv); err != nil { return err }
+ smsOptions, err := smsEnv.Options()
+ if err != nil { return err }
+ var smsSender kitsms.Sender
+ smsProvider, err := twilio.New(cfg, twilioEnv)
+ switch {
+ case errors.Is(err, kitsms.ErrNotConfigured):
+  slog.Warn("sms: TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are not set, so no text goes out and no reply arrives. Try: set both variables, then restart the API and the worker. Read [[ docurl "build/texts.md" ]]")
+ case err != nil:
+  return err
+ default:
+  smsSender = smsProvider
+  smsOptions = append(smsOptions, kitsms.WithReceiver(smsProvider))
+ }
+ smsSvc, err := kitsms.New(pool, smsSender, append(smsOptions, kitsms.WithLogger(slog.Default()))...)
+ if err != nil { return err }
+ if smsSender != nil {
+  // The worker adds the same binding (ADR 0044 section 4.7).
+  smsBinding, err := smsSvc.Binding(appsms.HandleInbound)
+  if err != nil { return err }
+  hookBindings = append(hookBindings, smsBinding)
+ }
+[[- end ]]
+ hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
  if err != nil { return err }
 [[- end ]]
 [[- if has "connect" .modules ]]
@@ -314,6 +351,9 @@ func run() (err error) {
   app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),
   app.WithRoutes(hooks.Routes(authn)),
   app.WithCommand("webhooks", hooks.Command()),
+[[- end ]]
+[[- if has "sms" .modules ]]
+  app.WithCommand("sms", smsSvc.Command()),
 [[- end ]]
 [[- if has "connect" .modules ]]
   // The connect routes need a session. Never mount them with app.WithPublicRoute.

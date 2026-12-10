@@ -37,6 +37,7 @@ The commands depend on the modules that are on.
 | [`billing`](#billing) | `billing` | Checks the Stripe setup, and shows and syncs the billing state of a tenant. |
 | [`crypt`](#crypt) | `connect` | Shows the key IDs of the sealed values, and seals each value again with the primary key. |
 | [`webhooks`](#webhooks) | `webhooks` | Lists, shows, replays, and prunes the stored vendor events, and prints the address of each source. |
+| [`sms`](#sms) | `sms` | Lists the texts, shows the consent of a number, and prunes old texts. |
 | [`mail-worker`](#mail-worker) | `mail` and `jobs` | Runs a worker that only sends mail. |
 
 If you give an unknown command, the program lists the commands that your app has:
@@ -354,6 +355,31 @@ received_at	2026-01-02T03:04:05Z
 processed_at	-
 $ go run ./cmd/api webhooks replay 12
 replayed 12
+```
+
+## sms
+
+Reads the texts and the consent ledger of the [sms](../build/texts.md) module. The command never prompts.
+No output holds the body of a text, and `sms list` prints no number.
+
+| Action | What it does |
+| --- | --- |
+| `sms list [--tenant ID] [--status S] [--limit N]` | Prints one line for each text, newest first: the row ID, the tenant, the status, the code, the provider ID, and the times. The status is `sending`, `sent`, `failed`, or `unknown`. The default limit is 50, and the largest is 1000. |
+| `sms consent --tenant ID --number NUMBER` | Prints the consent state of the number in the tenant, then each ledger row: the ID, the kind, the source, the reference, and the time. |
+| `sms prune --before DURATION` | Removes the body and the number of each finished text that is older than that age, such as `720h`. It keeps each row, and prints `pruned N texts`. |
+
+The worker also prunes one time each hour, after `SMS_RETENTION_DAYS`.
+Each error ends with a `Try:` line.
+
+<!-- doctest: skip -->
+```console
+$ go run ./cmd/api sms list --status unknown
+41 tenant=3 status=unknown code=lost provider_id=- created=2026-12-10T09:00:00Z finished=2026-12-10T09:02:00Z pruned=-
+$ go run ./cmd/api sms consent --tenant 3 --number +15555550123
+state: allowed (opt_in at 2026-12-10T09:00:00Z)
+1 opt_in source=call ref=call_1 at=2026-12-10T09:00:00Z
+$ go run ./cmd/api sms prune --before 720h
+pruned 0 texts
 ```
 
 ## mail-worker

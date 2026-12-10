@@ -174,6 +174,8 @@ func moduleNextSteps(added []string, module string) string {
 		{"webhooks", modules.WebhooksNextSteps},
 		// Only the API main.go gets the wiring of connect (ADR 0049 section 11.5).
 		{"connect", modules.ConnectNextSteps},
+		// module add writes the wiring of texts into both main.go files (ADR 0050 section 11.4).
+		{"sms", modules.SMSNextSteps},
 	} {
 		if slices.Contains(added, step.name) {
 			b.WriteString(strings.ReplaceAll(step.steps(), "<module>", module))
