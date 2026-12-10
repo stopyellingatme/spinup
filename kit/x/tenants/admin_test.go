@@ -133,7 +133,7 @@ func TestListFieldsSearchAndPages(t *testing.T) {
 
 func TestListAuditAndFailure(t *testing.T) {
 	pool, f, _ := fixture(t)
-	h := authtest.AsUser(handler(t, pool), auth.User{ID: f.AdminA.ID, Email: "operator@example.com", TenantID: f.TenantA, Operator: true})
+	h := authtest.AsUser(handler(t, pool, tenants.WithAudit()), auth.User{ID: f.AdminA.ID, Email: "operator@example.com", TenantID: f.TenantA, Operator: true})
 	q := "Écho@example.com"
 	w, _ := get(t, h, "?q="+url.QueryEscape(q)+"&state=active")
 	if w.Code != 200 {
@@ -247,5 +247,26 @@ func TestListHeadAndEmptyResult(t *testing.T) {
 		if string(row["plan"]) != "null" {
 			t.Errorf("plan: %s", row["plan"])
 		}
+	}
+}
+
+func TestListWithoutAudit(t *testing.T) {
+	pool, f, _ := fixture(t)
+	h := authtest.AsOperator(handler(t, pool), f.AdminA.ID, f.TenantA)
+	w, out := get(t, h, "")
+	if w.Code != 200 || len(out.Tenants) != 3 {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	events, err := audit.List(t.Context(), pool, audit.Filter{Action: "admin.tenants.listed"})
+	if err != nil || len(events) != 0 {
+		t.Fatalf("events: %v %v", events, err)
+	}
+	_, err = pool.Exec(t.Context(), `DROP TABLE audit_events CASCADE`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ = get(t, h, "")
+	if w.Code != 200 {
+		t.Fatalf("list without audit table: %d %s", w.Code, w.Body)
 	}
 }
