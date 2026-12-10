@@ -153,7 +153,7 @@ var ErrNotConfigured = errors.New("voice: the adapter has no API key")
 
 2.2 `AgentRef.Parts` exists because an agent can be more than one object at a vendor. The app stores the ref as one JSON value. Reason: the app then needs no column for each vendor object.
 
-2.3 `Greeting` is required. Reason: what a vendor does with no first sentence is not verified, and an app with a legal notice at the start of a call always sets one.
+2.3 `Greeting` is required. Reason: an app with a legal notice at the start of a call always sets one. The vendor page of 2026-12-10 says that an empty first sentence makes the agent wait for the caller, and that a missing one lets the agent write its own. The fake does not model the two cases (6.6).
 
 2.4 `Call` has no field for the audio of a call. Reason: the first app keeps no audio. The missing field does not stop the vendor: a vendor can record a call and keep the recording by its own default. The storage policy of 2.7 controls what the vendor keeps.
 
@@ -438,7 +438,7 @@ var Provenance []Fact
 | F20 | `POST /_fake/numbers` makes a phone number. | none | control. Reason: an owner with no vendor account needs a number in dev. The vendor sells a number in its dashboard. |
 | F21 | `POST /_fake/calls` runs one synthetic call and sends its events. | none | control. Reason: an owner with no vendor account needs a call in dev. At the vendor a person makes the call. |
 
-6.6 Not verified, and so not in the fake: the signature of a function call during a call, the full field list of `call_analyzed`, the size of an event with a long transcript, an idempotency value for a create call, the behavior of an empty first sentence, the list of voice names, which version of an agent takes an inbound call, and if an event of an agent with `basic_attributes_only` holds the transcript and the summary (3.13).
+6.6 Not verified, and so not in the fake: the signature of a function call during a call, the full field list of `call_analyzed`, the size of an event with a long transcript, an idempotency value for a create call, the behavior of an empty first sentence (the page `api-references/create-retell-llm` of 2026-12-10 now states it, and the adapter never sends one, 2.3), the list of voice names, which version of an agent takes an inbound call, and if an event of an agent with `basic_attributes_only` holds the transcript and the summary (3.13).
 
 6.7 The body limit of the source is the limit of the webhooks module, 1 MiB by default. Reason: the size of an event with a long transcript is not verified. An owner raises `WEBHOOKS_MAX_BODY` when a real event is refused with 413. The access log shows that status.
 
