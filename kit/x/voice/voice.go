@@ -8,6 +8,11 @@
 // verifies and stores each event, the resolver finds the tenant of the agent,
 // and the handler gets each call event in the neutral form.
 //
+// An agent can call a function of the app during a call ([ToolSpec]). An
+// adapter that implements [ToolCaller] verifies and reads each tool request, and
+// [ToolHandler] serves the public tool route. The tenant of a tool comes from
+// the signed agent ID, never from the arguments (ADR 0049 Part 2).
+//
 // Each agent has a storage policy ([Storage]): what the vendor keeps of a call,
 // and for how many days. The policy is required, and no value means "for ever".
 package voice
@@ -53,6 +58,10 @@ type AgentSpec struct {
 	EventsURL string
 	// Storage states what the vendor keeps of each call, and for how long. Required.
 	Storage Storage
+	// Tools lists the functions that the agent can call during a call (ADR 0049 section T1).
+	// An empty list means an agent with no tool. PutAgent sends the list with each call,
+	// so a tool that leaves the spec leaves the agent.
+	Tools []ToolSpec
 }
 
 // StorageMode states what a vendor keeps of a call.

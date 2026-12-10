@@ -59,6 +59,43 @@ type Agent struct {
 	DataStorageRetentionDays int
 	Version                  int
 	Published                bool
+	// Tools holds the general_tools of the response engine of the agent (F22).
+	Tools []Tool
+}
+
+// Tool is one entry of general_tools of a response engine (F22).
+type Tool struct {
+	Type        string
+	Name        string
+	Description string
+	URL         string
+	Parameters  json.RawMessage
+	Method      string
+	// TimeoutMS is 0 when the call had no timeout_ms.
+	TimeoutMS int
+	// MaxRetry and ArgsAtRoot are nil when the call did not send the field.
+	MaxRetry   *int
+	ArgsAtRoot *bool
+}
+
+func cloneTools(in []Tool) []Tool {
+	if in == nil {
+		return nil
+	}
+	out := make([]Tool, len(in))
+	for i, t := range in {
+		out[i] = t
+		out[i].Parameters = slices.Clone(t.Parameters)
+		if t.MaxRetry != nil {
+			n := *t.MaxRetry
+			out[i].MaxRetry = &n
+		}
+		if t.ArgsAtRoot != nil {
+			b := *t.ArgsAtRoot
+			out[i].ArgsAtRoot = &b
+		}
+	}
+	return out
 }
 
 // CallInput describes a synthetic call.
@@ -75,6 +112,7 @@ type CallInput struct {
 
 type llm struct {
 	id, prompt, begin string
+	tools             []Tool
 }
 
 type failure struct {
@@ -125,6 +163,7 @@ var routes = []route{
 	{http.MethodPatch, "/update-phone-number/{phone_number}", false, (*Fake).updateNumber},
 	{http.MethodPost, "/_fake/numbers", true, (*Fake).controlNumber},
 	{http.MethodPost, "/_fake/calls", true, (*Fake).controlCall},
+	{http.MethodPost, "/_fake/tool-calls", true, (*Fake).controlToolCall},
 }
 
 // routeNames returns "METHOD pattern" for each route.
@@ -234,7 +273,7 @@ func (f *Fake) view(a *Agent) Agent {
 	out := *a
 	out.WebhookEvents = slices.Clone(a.WebhookEvents)
 	if l := f.llms[a.LLMID]; l != nil {
-		out.GeneralPrompt, out.BeginMessage = l.prompt, l.begin
+		out.GeneralPrompt, out.BeginMessage, out.Tools = l.prompt, l.begin, cloneTools(l.tools)
 	}
 	return out
 }
@@ -303,32 +342,77 @@ func decode(body []byte, dst any) error {
 	return json.Unmarshal(body, dst)
 }
 
-// F3.
+// toolFields is one entry of general_tools (F22).
+type toolFields struct {
+	Type        string          `json:"type"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	URL         string          `json:"url"`
+	Parameters  json.RawMessage `json:"parameters"`
+	Method      string          `json:"method"`
+	TimeoutMS   int             `json:"timeout_ms"`
+	MaxRetry    *int            `json:"max_retry"`
+	ArgsAtRoot  *bool           `json:"args_at_root"`
+}
+
+// readTools reads general_tools (F22, F23). A custom tool needs type, name,
+// and url. Each entry needs a type. It returns a refusal text for a missing field.
+func readTools(in []toolFields) ([]Tool, string) {
+	out := make([]Tool, 0, len(in))
+	for i, t := range in {
+		if t.Type == "" {
+			return nil, fmt.Sprintf("general_tools[%d] has no type", i)
+		}
+		if t.Type == "custom" && (t.Name == "" || t.URL == "") {
+			return nil, fmt.Sprintf("general_tools[%d] is a custom tool with no name or no url", i)
+		}
+		out = append(out, Tool{Type: t.Type, Name: t.Name, Description: t.Description, URL: t.URL,
+			Parameters: slices.Clone(t.Parameters), Method: t.Method, TimeoutMS: t.TimeoutMS, MaxRetry: t.MaxRetry, ArgsAtRoot: t.ArgsAtRoot})
+	}
+	return out, ""
+}
+
+// F3, F22, F23.
 func (f *Fake) createLLM(w http.ResponseWriter, _ *http.Request, body []byte) {
 	var in struct {
-		GeneralPrompt string `json:"general_prompt"`
-		BeginMessage  string `json:"begin_message"`
+		GeneralPrompt string       `json:"general_prompt"`
+		BeginMessage  string       `json:"begin_message"`
+		GeneralTools  []toolFields `json:"general_tools"`
 	}
 	if err := decode(body, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "the body is not valid JSON")
+		return
+	}
+	tools, refused := readTools(in.GeneralTools)
+	if refused != "" {
+		writeError(w, http.StatusBadRequest, refused)
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	l := &llm{id: f.id("llm_"), prompt: in.GeneralPrompt, begin: in.BeginMessage}
+	l := &llm{id: f.id("llm_"), prompt: in.GeneralPrompt, begin: in.BeginMessage, tools: tools}
 	f.llms[l.id] = l
 	writeJSON(w, http.StatusCreated, map[string]any{"llm_id": l.id, "general_prompt": l.prompt, "begin_message": l.begin, "version": 0})
 }
 
-// F4, F9.
+// F4, F9, F22, F23.
 func (f *Fake) updateLLM(w http.ResponseWriter, r *http.Request, body []byte) {
 	var in struct {
-		GeneralPrompt *string `json:"general_prompt"`
-		BeginMessage  *string `json:"begin_message"`
+		GeneralPrompt *string       `json:"general_prompt"`
+		BeginMessage  *string       `json:"begin_message"`
+		GeneralTools  *[]toolFields `json:"general_tools"`
 	}
 	if err := decode(body, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "the body is not valid JSON")
 		return
+	}
+	var tools []Tool
+	if in.GeneralTools != nil {
+		var refused string
+		if tools, refused = readTools(*in.GeneralTools); refused != "" {
+			writeError(w, http.StatusBadRequest, refused)
+			return
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -342,6 +426,9 @@ func (f *Fake) updateLLM(w http.ResponseWriter, r *http.Request, body []byte) {
 	}
 	if in.BeginMessage != nil {
 		l.begin = *in.BeginMessage
+	}
+	if in.GeneralTools != nil {
+		l.tools = tools
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"llm_id": l.id, "general_prompt": l.prompt, "begin_message": l.begin})
 }

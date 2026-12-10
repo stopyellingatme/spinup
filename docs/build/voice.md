@@ -11,7 +11,7 @@ The kit holds three packages for this work:
 
 | Package | What it holds |
 | --- | --- |
-| `kit/x/voice` | The neutral interface `voice.Provider` and the binding helper `voice.Binding`. |
+| `kit/x/voice` | The neutral interface `voice.Provider`, the binding helper `voice.Binding`, and the tool route `voice.ToolHandler`. |
 | `kit/x/voice/retell` | The adapter for Retell. It is a thin client on `kit/httpc` with no vendor SDK. |
 | `kit/x/voice/retell/retellfake` | An in-memory fake of the vendor API. Tests and dev use it with no vendor account. |
 
@@ -361,17 +361,234 @@ Each behavior of the fake has an entry in `retellfake.Provenance`: the page of t
 The status `partly` or `assumed` marks a guess.
 Before a real user depends on such a behavior, a test with the real vendor must prove it.
 
+## Tools during a call
+
+An agent can call a function of the app during a call, for example to read the status of an order.
+The kit names such a function a tool.
+The decisions are in ADR 0049 Part 2.
+
+The vendor calls the tool route of the app: `POST /api/voice/tools/<name>`.
+The request has a signature and no session.
+The handler checks the signature, finds the tenant of the agent, runs the tool, and answers with the result.
+The answer goes to the agent, and the agent can speak it.
+
+Tools are not proven against the real vendor.
+The vendor page states the header `X-Retell-Signature`, the hash HMAC-SHA256, the API key, and the raw body.
+It does not state the form of the header value for a tool call, or a time window.
+The adapter uses the form of an event: `v=<milliseconds>,d=<hex>` with a window of 5 minutes.
+One unexported function of the adapter holds this check (entry F25 of `retellfake.Provenance`).
+Before a real user depends on a tool, a test with the real vendor must prove the form.
+
+### Give the agent a tool
+
+`voice.ToolSpec` describes one tool:
+
+| Field | Meaning |
+| --- | --- |
+| `Name` | The name. It matches `^[a-z][a-z0-9_]{0,63}$` and is unique in one agent. |
+| `Description` | When the agent calls the tool. Required. |
+| `Parameters` | A JSON Schema object for the arguments. Empty means a tool with no argument. |
+| `URL` | The address that the vendor calls. Required. Build it with `voice.ToolURL`. |
+| `Timeout` | How long the vendor waits for the answer. Zero means 10 seconds. The range is 1 to 120 seconds. |
+
+Put the tools in `AgentSpec.Tools`.
+`PutAgent` sends the list with each call, so a tool that leaves the list leaves the agent.
+An empty list gives an agent with no tool.
+The adapter refuses a tool with no description, no URL, a name outside the pattern, a name that another tool has, or a time limit outside 1 to 120 seconds.
+It refuses the spec before it sends a call.
+
+The adapter sends each tool with `max_retry` 0, so the vendor sends each tool request one time.
+It sends `args_at_root` false, so the body holds the name, the call, and the arguments.
+
+Save this file as `api/internal/calls/tools.go`:
+
+```go
+package calls
+
+import (
+    "context"
+    "encoding/json"
+    "errors"
+    "net/http"
+    "time"
+
+    "github.com/jackc/pgx/v5"
+    "github.com/jackc/pgx/v5/pgxpool"
+
+    "github.com/stopyellingatme/spinup/kit/x/voice"
+)
+
+// ToolSpecs returns the tools of each agent. origin is the value of webhooks.Origin.
+func ToolSpecs(origin string) ([]voice.ToolSpec, error) {
+    u, err := voice.ToolURL(origin, "lookup_order")
+    if err != nil {
+        return nil, err
+    }
+    return []voice.ToolSpec{{
+        Name:        "lookup_order",
+        Description: "Read the status of an order. Call it when the caller says an order number.",
+        Parameters:  json.RawMessage(`{"type":"object","properties":{"number":{"type":"string"}},"required":["number"]}`),
+        URL:         u,
+        Timeout:     10 * time.Second,
+    }}, nil
+}
+
+// ToolHandler returns the handler of the tool route.
+func ToolHandler(p voice.ToolCaller, db *pgxpool.Pool) (http.Handler, error) {
+    return voice.ToolHandler(p, db, resolveAgent, map[string]voice.Tool{
+        "lookup_order": lookupOrder(db),
+    })
+}
+
+// lookupOrder reads one order of the tenant of the agent.
+func lookupOrder(db *pgxpool.Pool) voice.Tool {
+    return func(ctx context.Context, tenantID int64, call voice.ToolCall) (map[string]any, error) {
+        var args struct {
+            Number string `json:"number"`
+        }
+        if err := json.Unmarshal(call.Args, &args); err != nil || args.Number == "" {
+            return map[string]any{"found": false, "say": "I did not get the order number. Please say it again."}, nil
+        }
+        var status string
+        err := db.QueryRow(ctx, `SELECT status FROM orders WHERE tenant_id = $1 AND number = $2`,
+            tenantID, args.Number).Scan(&status)
+        if errors.Is(err, pgx.ErrNoRows) {
+            return map[string]any{"found": false, "say": "I cannot find an order with this number."}, nil
+        }
+        if err != nil {
+            return nil, err
+        }
+        return map[string]any{"found": true, "status": status}, nil
+    }
+}
+```
+
+The table `orders` is a table of the app with a `tenant_id` column.
+`resolveAgent` is the resolver of the call events in `events.go`.
+Add the result of `ToolSpecs` to `AgentSpec.Tools` in `PutAgent`.
+
+### Mount the tool route
+
+Mount the handler in `api/cmd/api/main.go` as a public route:
+
+```go
+app.WithPublicRoute(voice.ToolPattern, tools, app.PublicMaxBody(voice.ToolMaxBody)),
+```
+
+`tools` is the handler of `calls.ToolHandler`.
+The adapter of `retell.New` implements `voice.ToolCaller`, so pass it to `calls.ToolHandler`.
+A public route is outside the session middleware and the API key middleware.
+The handler uses no session guard. The signature is the only proof of the sender.
+The body limit is `voice.ToolMaxBody`, 1 MiB.
+
+The handler does these steps in this order:
+
+| Step | Action | Answer when it fails |
+| --- | --- | --- |
+| 1 | Read the body. | 413 over the limit, 400 for a read error |
+| 2 | Check the signature, before any database call. | 400 |
+| 3 | Read the body. The name of the body must be the name of the path, and a tool with that name must exist. | 400 for a body that is not a tool call or a name that differs, 404 for an unknown tool |
+| 4 | Run the resolver in a read transaction with the agent ID of the body. | 404 for `webhooks.ErrUnresolved`, 500 for each other error |
+| 5 | Run the tool with the tenant of step 4, under the time limit. | 500 for an error, a panic, or a passed time limit |
+| 6 | Encode the result. | 500 for a result over 15000 bytes |
+| 7 | Answer 200 with `Content-Type: application/json` and the result. | |
+
+The time limit of a tool in the handler is 10 seconds. Change it with `voice.WithToolTimeout`.
+The handler stores no tool request in `webhook_events`. A person waits on the phone for the answer, so the route is synchronous.
+
+### The tenant of a tool
+
+The tenant comes from the agent ID of the signed body, through the resolver of the app.
+The tenant never comes from the arguments.
+The speech model writes the arguments from what a caller says, so a caller can say the ID of another tenant.
+Do not read a tenant, a user, or a role from `call.Args`.
+Put the tenant predicate with `tenantID` in each query of a tool.
+
+The resolver query carries the annotation of the tenant-scope check:
+
+```sql
+-- name: TenantOfAgent :one
+-- spinup:tenant-scope resolver: the signed agent ID of a call finds the tenant
+SELECT tenant_id FROM voice_agents WHERE agent_id = $1;
+```
+
+### A tool that writes
+
+The kit gives a tool call no deduplication.
+The vendor page states no ID of one tool call, and a retry or a second request can run the tool two times.
+A tool that writes must be safe for a second copy by a key of its own.
+Make the key from the call ID and the values that name the thing, and put a unique constraint on it.
+
+This example stores one callback request for each call and each number:
+
+```sql
+CREATE TABLE callback_requests (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id bigint NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+    call_id text NOT NULL,
+    number text NOT NULL,
+    UNIQUE (tenant_id, id),
+    UNIQUE (tenant_id, call_id, number)
+);
+```
+
+```go
+_, err := db.Exec(ctx, `INSERT INTO callback_requests (tenant_id, call_id, number)
+VALUES ($1, $2, $3) ON CONFLICT (tenant_id, call_id, number) DO NOTHING`,
+    tenantID, call.Call.ID, args.Number)
+```
+
+A second copy of the request adds no row.
+A tool that records a consent of the person passes one reference for one act of the person, for example the call ID.
+
+### The answer of a tool
+
+A tool returns a map, and the handler sends it as one JSON object.
+A nil map gives `{}`.
+The vendor fills the variables of the agent only from a JSON object.
+The adapter refuses a result over 15000 bytes. The vendor page states a limit of 15000 characters.
+
+The vendor treats each 2xx status as a success, and each other status as a failed call.
+What the agent says after a failed call is not verified.
+When the caller must hear a fixed sentence, return it in the result, for example in a field `say`.
+Use an error of the tool only for a fault of the app.
+
+An error, a panic, and a passed time limit each give 500.
+No answer and no log line holds the text of an error of a tool, a panic value, or a part of the body.
+The log line holds a code, the tool name, the request ID, and the Go type of the cause.
+
+| Code | Meaning |
+| --- | --- |
+| `tool_error` | The tool returned an error. |
+| `panic` | The tool or the resolver panicked. |
+| `timeout` | The tool ran past the time limit. |
+| `resolver_error` | The resolver returned an error that is not `webhooks.ErrUnresolved`. |
+| `result_error` | The result could not be encoded, or it is over 15000 bytes. |
+
+### Test a tool with the fake
+
+The fake stores the tools of each agent. `Fake.Agent` returns them in `Tools`.
+`retellfake.ToolPayload` builds the body of one tool request, and `retellfake.Sign` signs it.
+A test posts the body straight to the handler.
+`Fake.ToolCall` signs one tool request and posts it to the URL of the tool of the agent. It returns the status and the body of the answer.
+The fake sends the request one time, also after an answer outside 2xx.
+
+In dev, the control route `POST /_fake/tool-calls` runs one tool call.
+The body holds `agent_id`, `name`, and the optional fields `args` and `call_id`.
+The answer holds the status and the body of the answer of the app.
+The vendor does not have this route. At the vendor a caller makes a tool call by speaking.
+
 ## Limits
 
 - The adapter repeats no call, and it sends no idempotency header. The vendor documents no idempotency value. After a failure the caller stores the ref that came back and calls `PutAgent` again. A create call whose answer was lost can leave one object with no owner at the vendor. Delete such an object in the dashboard of the vendor.
 - An update call or a number call that gets 404 returns an error that wraps `voice.ErrNotFound`. Put the agent again with a zero ref. The fake in dev forgets its objects at each start.
 - The adapter never publishes a version of an agent. The vendor refuses an update of a published version. Do not publish a version by hand in the dashboard of the vendor.
 - Which version of an agent takes an inbound call when no version is published is not verified. A test with the real vendor must prove it.
-- The interface does not cover a function that the agent calls during a call, a web call, an outbound call, the purchase of a number, or the audio of a call. Buy or import a number in the dashboard of the vendor.
+- The interface does not cover a web call, an outbound call, the purchase of a number, or the audio of a call. Buy or import a number in the dashboard of the vendor.
 
 These facts are not verified, so the fake does not hold them:
 
-- the signature of a function call during a call
+- the form of the signature of a tool call (see [Tools during a call](#tools-during-a-call))
 - the full field list of `call_analyzed`
 - the size of an event with a long transcript
 - an idempotency value for a create call

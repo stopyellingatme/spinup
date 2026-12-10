@@ -28,6 +28,14 @@ var adrTable = []struct{ id, page, status string }{
 	{"F19", "api-references/create-agent", "partly"},
 	{"F20", "", "control"},
 	{"F21", "", "control"},
+	// ADR 0049 section T4.2.
+	{"F22", "api-references/create-retell-llm", "verified"},
+	{"F23", "api-references/create-retell-llm", "partly"},
+	{"F24", "build/conversation-flow/custom-function", "verified"},
+	{"F25", "build/conversation-flow/custom-function", "partly"},
+	{"F26", "build/conversation-flow/custom-function", "verified"},
+	{"F27", "build/conversation-flow/custom-function", "partly"},
+	{"F28", "", "control"},
 }
 
 func TestProvenance(t *testing.T) {
@@ -53,7 +61,7 @@ func TestProvenance(t *testing.T) {
 			t.Errorf("%s has no reason", got.ID)
 		}
 	}
-	for _, r := range []string{"POST /_fake/numbers", "POST /_fake/calls"} {
+	for _, r := range []string{"POST /_fake/numbers", "POST /_fake/calls", "POST /_fake/tool-calls"} {
 		f := factOf(t, r)
 		if f.Status != "control" || f.URL != "" {
 			t.Errorf("the route %s has the entry %+v, want the status control and no page", r, f)
@@ -64,6 +72,9 @@ func TestProvenance(t *testing.T) {
 	}
 	if f := factOf(t, "POST /_fake/calls"); f.ID != "F21" {
 		t.Errorf("POST /_fake/calls has %s, want F21", f.ID)
+	}
+	if f := factOf(t, "POST /_fake/tool-calls"); f.ID != "F28" {
+		t.Errorf("POST /_fake/tool-calls has %s, want F28", f.ID)
 	}
 }
 
@@ -97,6 +108,7 @@ func TestProvenanceCheckFails(t *testing.T) {
 		{"a control entry with a page", func(l []Fact) []Fact { l[19].URL = docs + "features/webhook"; return l }, routes, "page"},
 		{"a route that no entry names", func(l []Fact) []Fact { return l }, append(routes, "DELETE /delete-agent/{agent_id}"), "DELETE /delete-agent/{agent_id}"},
 		{"a control route with no entry", func(l []Fact) []Fact { return append(l[:20:20], l[21:]...) }, routes, "POST /_fake/calls"},
+		{"the tool control route with no entry", func(l []Fact) []Fact { return l[:27:27] }, routes, "POST /_fake/tool-calls"},
 		{"an ID twice", func(l []Fact) []Fact { l[1].ID = "F1"; return l }, routes, "F1"},
 		{"no ID", func(l []Fact) []Fact { l[1].ID = ""; return l }, routes, "ID"},
 		{"no behavior", func(l []Fact) []Fact { l[1].Behavior = ""; return l }, routes, "behavior"},
