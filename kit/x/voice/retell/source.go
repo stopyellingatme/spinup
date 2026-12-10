@@ -12,7 +12,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/x/webhooks"
 )
 
-// SignatureHeader is the header of the signature of an event.
+// SignatureHeader is the header of the signature of an event and of a tool call.
 const SignatureHeader = "X-Retell-Signature"
 
 // window is the largest distance between the time of a signature and the time of the check.
@@ -28,10 +28,23 @@ type source struct {
 
 func (s source) Name() string { return Name }
 
-// Verify checks the header v=<milliseconds>,d=<hex>: HMAC-SHA256 with the API
-// key over the raw body followed by the timestamp text. It refuses a timestamp
-// that is more than 5 minutes from Request.Now.
-func (s source) Verify(req webhooks.Request) error {
+// Verify checks the signature of an event with verify.
+func (s source) Verify(req webhooks.Request) error { return verify(s.key, s.now, req) }
+
+// verify checks the header X-Retell-Signature of an event and of a tool call
+// (ADR 0046 section 3.10, ADR 0049 section T3.4). The value has the form
+// v=<milliseconds>,d=<hex>: HMAC-SHA256 with the API key over the raw body
+// followed by the timestamp text. It compares in constant time, and it refuses
+// a timestamp that is more than 5 minutes from Request.Now. With a zero
+// Request.Now it uses now. It makes no database call and no network call.
+//
+// Not verified for a tool call (Provenance entry F25): the vendor page states
+// the header, the hash, the API key, the raw body, and the same verify function
+// of the vendor library as for an event. It does not state that the header value
+// of a tool call has the form v=<milliseconds>,d=<hex>, or that it has a
+// timestamp and a window. This function takes the form of an event. When a test
+// with the real vendor shows another form, only this function changes.
+func verify(key string, now func() time.Time, req webhooks.Request) error {
 	m := signaturePattern.FindStringSubmatch(req.Header.Get(SignatureHeader))
 	if m == nil {
 		return webhooks.ErrSignature
@@ -44,14 +57,14 @@ func (s source) Verify(req webhooks.Request) error {
 	if err != nil {
 		return webhooks.ErrSignature
 	}
-	now := req.Now
-	if now.IsZero() {
-		now = s.now()
+	at := req.Now
+	if at.IsZero() {
+		at = now()
 	}
-	if d := now.Sub(time.UnixMilli(ms)); d > window || d < -window {
+	if d := at.Sub(time.UnixMilli(ms)); d > window || d < -window {
 		return webhooks.ErrSignature
 	}
-	mac := hmac.New(sha256.New, []byte(s.key))
+	mac := hmac.New(sha256.New, []byte(key))
 	mac.Write(req.Body)
 	mac.Write([]byte(m[1]))
 	if !hmac.Equal(got, mac.Sum(nil)) {

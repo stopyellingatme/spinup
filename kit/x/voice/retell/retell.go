@@ -13,6 +13,10 @@
 // The adapter never publishes a version of an agent. The vendor refuses an
 // update of a published version.
 //
+// The adapter sends the tools of the spec as general_tools with each call that
+// makes or changes the response engine, and an empty list with no tool. The
+// [Provider] also implements voice.ToolCaller for the tool route.
+//
 // The adapter sends the storage policy of the spec with each call that makes
 // or changes an agent. With no storage field the vendor keeps each transcript,
 // each recording, and each log for ever.
@@ -139,6 +143,8 @@ var webhookEvents = []string{"call_started", "call_ended", "call_analyzed"}
 type llmBody struct {
 	GeneralPrompt string `json:"general_prompt"`
 	BeginMessage  string `json:"begin_message"`
+	// GeneralTools is never nil: an empty list removes each old tool (ADR 0049 section T3.2).
+	GeneralTools []customTool `json:"general_tools"`
 }
 
 type responseEngine struct {
@@ -166,11 +172,15 @@ func (p *Provider) PutAgent(ctx context.Context, ref voice.AgentRef, spec voice.
 	if err != nil {
 		return ref, err
 	}
+	general, err := tools(spec.Tools)
+	if err != nil {
+		return ref, err
+	}
 	llmID := ref.Parts[PartLLM]
 	if llmID == "" && ref.ID != "" {
 		return ref, fmt.Errorf("retell: put the agent %q: the ref has no part %q\nTry: put the agent with a zero ref, and store the ref that comes back", ref.ID, PartLLM)
 	}
-	engine := llmBody{GeneralPrompt: spec.Instructions, BeginMessage: spec.Greeting}
+	engine := llmBody{GeneralPrompt: spec.Instructions, BeginMessage: spec.Greeting, GeneralTools: general}
 	if llmID == "" {
 		var out struct {
 			LLMID string `json:"llm_id"`

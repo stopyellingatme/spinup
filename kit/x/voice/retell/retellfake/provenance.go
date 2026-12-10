@@ -24,7 +24,7 @@ const (
 	read = "2026-12-10"
 )
 
-// Provenance lists each behavior of the fake (ADR 0046 section 6.5). Each page
+// Provenance lists each behavior of the fake (ADR 0046 section 6.5 and ADR 0049 section T4.2). Each page
 // was read on the date of its entry. No account was made and no vendor API was called.
 var Provenance = []Fact{
 	{ID: "F1", Behavior: "Each API call needs the header `Authorization: Bearer <key>`.",
@@ -75,6 +75,29 @@ var Provenance = []Fact{
 	{ID: "F21", Behavior: "`POST /_fake/calls` runs one synthetic call and sends its events. It refuses an agent with `basic_attributes_only`: " +
 		"if an event of such an agent holds the transcript and the summary is not verified, so it is not in the fake (ADR 0046 section 6.6).",
 		Reason: "An owner with no vendor account needs a call in dev. At the vendor a person makes the call.", Date: read, Status: "control"},
+	// F22 to F28: the tool call of an agent (ADR 0049 section T4.2).
+	{ID: "F22", Behavior: "`create-retell-llm` and `update-retell-llm` accept `general_tools`. A custom tool needs `type`, `name`, and `url`. " +
+		"It accepts `description`, `parameters`, `method`, `timeout_ms`, `max_retry`, and `args_at_root`.",
+		URL: docs + "api-references/create-retell-llm", Reason: "The page also states timeout_ms from 1000 to 600000 with the default 120000, " +
+			"and max_retry from 0 to 5 with the default 0. The fake does not refuse a value outside these ranges.", Date: read, Status: "verified"},
+	{ID: "F23", Behavior: "A create or an update call with a custom tool that has a required field missing answers 400.",
+		URL: docs + "api-references/create-retell-llm", Reason: "The page states the required fields. The status is a guess.", Date: read, Status: "partly"},
+	{ID: "F24", Behavior: "A tool request is a `POST` with a JSON body that has `name`, `call`, and `args`.",
+		URL: docs + "build/conversation-flow/custom-function", Reason: "The page also states that with args_at_root the body holds only the arguments. " +
+			"The fake does so, and the adapter always sends args_at_root false.", Date: read, Status: "verified"},
+	{ID: "F25", Behavior: "The tool request has the header `X-Retell-Signature`, an HMAC-SHA256 of the body with the API key.",
+		URL: docs + "build/conversation-flow/custom-function", Reason: "The page states the header, the hash, the key, the raw body, and the same verify function " +
+			"of the vendor library as for an event. The form v=<milliseconds>,d=<hex> of the value is taken from the event signature (F15) and is a guess for a tool call.",
+		Date: read, Status: "partly"},
+	{ID: "F26", Behavior: "The fake treats a 2xx answer as a success and returns the body. It sends the request one time.",
+		URL: docs + "build/conversation-flow/custom-function", Reason: "Verified for the 2xx rule and for the retry default of 0. " +
+			"The fake sends one time also for a tool with max_retry above 0, which the adapter never sends.", Date: read, Status: "verified"},
+	{ID: "F27", Behavior: "The `call` object of a tool request has `call_id`, `agent_id`, `direction`, `from_number`, and `to_number`.",
+		URL: docs + "build/conversation-flow/custom-function", Reason: "The page says that the body holds the call object, and the field list is that of F13. " +
+			"The page also says that the call object holds the metadata, the dynamic variables, and the transcript up to the moment of the tool call. " +
+			"The fake sends none of these.", Date: read, Status: "partly"},
+	{ID: "F28", Behavior: "`POST /_fake/tool-calls` runs one synthetic tool call.",
+		Reason: "A developer with no vendor account needs a tool call in dev. At the vendor a caller makes it by speaking.", Date: read, Status: "control"},
 }
 
 var datePattern = regexp.MustCompile(`^20[0-9]{2}-[01][0-9]-[0-3][0-9]$`)
