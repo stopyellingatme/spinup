@@ -170,7 +170,16 @@ Either side can appear first.
 A join can instead equate its tenant column with another name that has a bound predicate.
 
 An insert must include `tenant_id` in its column list.
-An update must not change `tenant_id`.
+An update must not change `tenant_id`, including through a tuple assignment.
+A modifying CTE needs its own tenant predicate.
+An alias resolves only within its statement scope.
+The check reads `FROM ONLY`, comma joins, `DELETE ... USING`, and `UPDATE ... FROM`.
+
+An `ON CONFLICT ... DO UPDATE` action needs its own bound tenant predicate.
+Its conflict target must include the plain `tenant_id` column.
+Its assignments must not change `tenant_id`.
+An `ON CONFLICT ... DO NOTHING` action needs no update predicate.
+
 A shared table needs an `operator` annotation for each write.
 Reads of shared tables need no annotation.
 A statement on a manual table gives a warning.
@@ -191,6 +200,11 @@ SELECT id, tenant_id, title FROM notes WHERE share_token = $1;
 SELECT count(*) FROM notes;
 ```
 
+Only actual line comments can name a statement or give an annotation.
+The comment must start its line after only whitespace.
+Text inside strings and block comments has no effect.
+The check reads escape strings, dollar quotes, and doubled quotes as complete values.
+
 The success message counts the annotated statements.
 An unknown annotation, a missing reason, a short reason, or another position fails the check.
 
@@ -201,7 +215,12 @@ The generated isolation test checks the behavior.
 The check does not prove that an operator guard protects an annotated route.
 A reviewer must check that guard.
 
-**Fix:** add the tenant filter, or add an annotation with a reason.
+An unsupported statement fails with `cannot check this statement`.
+These forms include relation functions, `LATERAL`, grouped relations, `MERGE`, `TABLE`, set operations, and multiple statements under one name.
+Named conflict constraints and conflict expressions also need simpler SQL or an annotation.
+Unfinished strings, comments, or parentheses cannot pass the check.
+
+**Fix:** add the tenant filter, use simpler SQL, or add an annotation with a reason.
 For a shared write, add the `operator` annotation and protect the route with an operator guard.
 
 ### tenant-schema
@@ -216,6 +235,11 @@ It also needs a unique key on exactly `(tenant_id, id)`.
 A foreign key between tenant tables must use `(<ref>, tenant_id) REFERENCES <parent> (id, tenant_id)`.
 A shared table must have no `tenant_id` column.
 A table that a later migration drops needs no entry.
+
+The check reads unlogged tables, `IF NOT EXISTS`, and names with a schema prefix.
+Temporary tables create no entry.
+An unsupported table declaration gives a warning with the file and line.
+These declarations include `AS SELECT`, `LIKE`, inherited tables, and partitions.
 
 A manual table gives a warning.
 An unsupported constraint change gives a warning with the file and line.

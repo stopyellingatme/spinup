@@ -64,14 +64,19 @@ func Read(root string) (Schema, error) {
 		if err != nil {
 			return schema, fmt.Errorf("cannot read %s: %w", path, err)
 		}
-		lines := strings.Split(string(data), "\n")
-		for i, line := range lines {
-			if strings.TrimSpace(line) == "-- +goose Down" {
-				lines = lines[:i]
+		source := string(data)
+		_, comments, _ := Scan(source)
+		for _, comment := range comments {
+			if strings.TrimSpace(comment.Text) == "-- +goose Down" {
+				source = source[:comment.Start]
 				break
 			}
 		}
-		tokens := Tokens(strings.Join(lines, "\n"))
+		tokens, _, complete := Scan(source)
+		if !complete {
+			rel, _ := filepath.Rel(root, path)
+			schema.Warnings = append(schema.Warnings, fmt.Sprintf("%s:%d: cannot read unfinished SQL", filepath.ToSlash(rel), strings.Count(source, "\n")+1))
+		}
 		for len(tokens) > 0 {
 			end := 0
 			for end < len(tokens) && tokens[end].Text != ";" {
@@ -84,7 +89,11 @@ func Read(root string) (Schema, error) {
 				}
 				if !schema.apply(words, indexes) {
 					rel, _ := filepath.Rel(root, path)
-					schema.Warnings = append(schema.Warnings, fmt.Sprintf("%s:%d: cannot read the constraint change", filepath.ToSlash(rel), tokens[0].Line))
+					form := "constraint change"
+					if words[0] == "create" && slices.Contains(words[:min(5, len(words))], "table") {
+						form = "table declaration"
+					}
+					schema.Warnings = append(schema.Warnings, fmt.Sprintf("%s:%d: cannot read the %s", filepath.ToSlash(rel), tokens[0].Line, form))
 				}
 			}
 			if end == len(tokens) {
@@ -220,18 +229,35 @@ func (t *Table) definition(words []string) bool {
 }
 
 func (s *Schema) apply(words []string, indexes map[string]string) bool {
-	if sequence(words, "create", "table") == 0 {
-		i := 2
-		if at(words, i) == "if" {
+	if at(words, 0) == "create" && slices.Contains(words[:min(5, len(words))], "table") {
+		i := 1
+		if at(words, i) == "global" || at(words, i) == "local" {
+			i++
+		}
+		if at(words, i) == "temp" || at(words, i) == "temporary" {
+			return true
+		}
+		i = 1
+		if at(words, i) == "unlogged" {
+			i++
+		}
+		if at(words, i) != "table" {
+			return false
+		}
+		i++
+		if sequence(words[i:], "if", "not", "exists") == 0 {
 			i += 3
 		}
 		tableName, next := name(words, i)
-		body, _ := parens(words, next)
+		if tableName == "" || tableName == "(" || tableName == "if" {
+			return false
+		}
+		body, end := parens(words, next)
 		table := &Table{Columns: map[string]Column{}, Constraints: map[string]Constraint{}}
 		s.Tables[tableName] = table
-		known := len(body) > 0
+		known := len(body) > 0 && end == len(words) && at(words, end-1) == ")"
 		for _, part := range parts(body) {
-			if !table.definition(part) {
+			if at(part, 0) == "like" || !table.definition(part) {
 				known = false
 			}
 		}

@@ -115,8 +115,11 @@ func runCheck(_ context.Context, c *doctor.Context) doctor.Result {
 			}
 		}
 	}
+	slices.Sort(warnings)
 	if len(failures) > 0 {
-		return doctor.Result{Status: doctor.Fail, Message: strings.Join(append(failures, warnings...), "\n"), Try: "run spinup g tenancy. Review spinup.resources.toml. Then correct the schema with an app migration."}
+		failures = append(failures, warnings...)
+		slices.Sort(failures)
+		return doctor.Result{Status: doctor.Fail, Message: strings.Join(failures, "\n"), Try: "run spinup g tenancy. Review spinup.resources.toml. Then correct the schema with an app migration."}
 	}
 	if len(warnings) > 0 {
 		return doctor.Result{Status: doctor.Warn, Message: strings.Join(warnings, "\n"), Try: "review the named tables and migrations. Then verify the schema with testkit.AssertTenantSchema."}
