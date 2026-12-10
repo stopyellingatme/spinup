@@ -263,23 +263,42 @@ func TestEntryEventsFailClosed(t *testing.T) {
 		return nil
 	}
 	f, home, target := entryFixture(t, sink)
-	entryMux(t, f, nil)
+	calls := 0
+	entryMux(t, f, func(mux *http.ServeMux) {
+		mux.HandleFunc("/api/counted", func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusNoContent)
+		})
+	})
 	cookie, e := enterTenant(t, f, home, target)
 	fail = "admin.tenant.viewed"
-	res := f.do(t, request{method: "GET", path: "/api/test?secret=synthetic", cookie: cookie})
+	res := f.do(t, request{method: "GET", path: "/api/counted?secret=synthetic", cookie: cookie})
 	if res.Code != 503 {
 		t.Fatalf("failed view = %d %s", res.Code, res.Body)
 	}
-	fail = ""
-	f.do(t, request{method: "GET", path: "/api/test?secret=synthetic", cookie: cookie})
-	f.do(t, request{method: "GET", path: "/api/session", cookie: cookie})
-	f.do(t, request{method: "POST", path: "/api/admin/entry/write", cookie: cookie, body: map[string]any{"reason": "Change a test record"}})
-	fail = "admin.tenant.write"
-	if res := f.do(t, request{method: "PATCH", path: "/api/test", cookie: cookie}); res.Code != 503 {
-		t.Fatalf("failed write = %d", res.Code)
+	if calls != 0 {
+		t.Fatalf("handler calls after failed view = %d, want 0", calls)
 	}
 	fail = ""
-	f.do(t, request{method: "PATCH", path: "/api/test?secret=synthetic", cookie: cookie})
+	f.do(t, request{method: "GET", path: "/api/counted?secret=synthetic", cookie: cookie})
+	f.do(t, request{method: "GET", path: "/api/session", cookie: cookie})
+	f.do(t, request{method: "POST", path: "/api/admin/entry/write", cookie: cookie, body: map[string]any{"reason": "Change a test record"}})
+	if calls != 1 {
+		t.Fatalf("handler calls after successful view = %d, want 1", calls)
+	}
+	calls = 0
+	fail = "admin.tenant.write"
+	if res := f.do(t, request{method: "PATCH", path: "/api/counted", cookie: cookie}); res.Code != 503 {
+		t.Fatalf("failed write = %d", res.Code)
+	}
+	if calls != 0 {
+		t.Fatalf("handler calls after failed write = %d, want 0", calls)
+	}
+	fail = ""
+	f.do(t, request{method: "PATCH", path: "/api/counted?secret=synthetic", cookie: cookie})
+	if calls != 1 {
+		t.Fatalf("handler calls after successful write = %d, want 1", calls)
+	}
 	f.do(t, request{method: "POST", path: "/api/admin/entry/exit", cookie: cookie})
 	var got []string
 	for _, ev := range events {

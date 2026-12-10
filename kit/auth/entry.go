@@ -53,6 +53,9 @@ func WithEntry() Option { return func(o *options) { o.entry = true } }
 func RefuseInEntry(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := EntryFrom(r.Context()); ok {
+			if l := lookupFrom(r.Context()); l != nil {
+				l.entryReadOnly = true
+			}
 			entryProblem(w, r, 403, "An operator in a tenant cannot do this. Try: exit the tenant, and ask an admin of the tenant to do it.")
 			return
 		}

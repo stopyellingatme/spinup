@@ -93,8 +93,8 @@ func (a *Auth) ResetRoutes(mux *http.ServeMux, opts ...ResetOption) error {
 		return fmt.Errorf("auth: cannot enable password reset: %w\nTry: check MAIL_FROM and the reset templates", err)
 	}
 	h := &resetHandler{auth: a, opts: o, requests: make(chan string, 64)}
-	mux.Handle("POST "+pathResetRequest, a.endpoint(h.request))
-	mux.Handle("POST "+pathResetConfirm, a.endpoint(h.confirm))
+	mux.Handle("POST "+pathResetRequest, RefuseInEntry(a.endpoint(h.request)))
+	mux.Handle("POST "+pathResetConfirm, RefuseInEntry(a.endpoint(h.confirm)))
 	go h.deliverLoop()
 	return nil
 }

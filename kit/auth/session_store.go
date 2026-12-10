@@ -29,6 +29,16 @@ type sessionStore struct {
 	a *Auth
 }
 
+type entryRenewalKey struct{}
+
+// entryRenewal keeps the session renewal in the transaction of the entry.
+type entryRenewal struct {
+	tx           pgx.Tx
+	user         User
+	sourceExpiry time.Time
+	aborted      bool
+}
+
 // sessionLookup is the result of FindCtx for one request. Middleware puts an
 // empty lookup into the request context, FindCtx fills it, and loadUser reads it.
 type sessionLookup struct {
@@ -120,7 +130,7 @@ func (s sessionStore) FindCtx(ctx context.Context, token string) ([]byte, bool, 
 // It updates only a live row: a row that is expired, or a dead row of
 // DeleteCtx, stays as it is.
 func (s sessionStore) CommitCtx(ctx context.Context, token string, data []byte, expiry time.Time) error {
-	// A refused write must not refresh the idle expiry or make another query.
+	// An entry refusal must not refresh the idle expiry or make another query.
 	if l := lookupFrom(ctx); l != nil && l.entryReadOnly {
 		return nil
 	}
@@ -139,7 +149,11 @@ func (s sessionStore) CommitCtx(ctx context.Context, token string, data []byte, 
 	if id, ok := values[sessionEntryKey].(int64); ok {
 		entryID = &id
 	}
-	_, err = s.a.pool.Exec(ctx, `INSERT INTO sessions (token, data, expiry, user_id, tenant_id, entry_id) VALUES ($1, $2, $3, $4, $5, $7)
+	var q Execer = s.a.pool
+	if renewal, _ := ctx.Value(entryRenewalKey{}).(*entryRenewal); renewal != nil {
+		q = renewal.tx
+	}
+	_, err = q.Exec(ctx, `INSERT INTO sessions (token, data, expiry, user_id, tenant_id, entry_id) VALUES ($1, $2, $3, $4, $5, $7)
 ON CONFLICT (token) DO UPDATE SET data = EXCLUDED.data, expiry = EXCLUDED.expiry, user_id = EXCLUDED.user_id,
     entry_id = EXCLUDED.entry_id,
     tenant_id = CASE WHEN $6::boolean THEN EXCLUDED.tenant_id ELSE sessions.tenant_id END
@@ -157,6 +171,26 @@ ON CONFLICT (token) DO UPDATE SET data = EXCLUDED.data, user_id = NULL, tenant_i
 // DeleteCtx ends the session with token. It keeps a dead row for the token, so a
 // later CommitCtx of the same token makes no session that FindCtx returns.
 func (s sessionStore) DeleteCtx(ctx context.Context, token string) error {
+	if renewal, _ := ctx.Value(entryRenewalKey{}).(*entryRenewal); renewal != nil {
+		if renewal.aborted {
+			// Destroy clears the cookie after a rollback without changing the store.
+			return nil
+		}
+		// Lock and consume the source. A dead, replaced, or expired token cannot renew.
+		err := renewal.tx.QueryRow(ctx, `WITH source AS MATERIALIZED (
+ SELECT token, expiry FROM sessions
+ WHERE token=$1 AND user_id=$2 AND tenant_id=$3 AND entry_id IS NULL AND octet_length(data)>0
+ FOR UPDATE
+)
+UPDATE sessions AS s SET data='\x'::bytea, user_id=NULL, tenant_id=NULL, entry_id=NULL,
+ expiry=greatest(s.expiry, clock_timestamp()+interval '1 hour')
+FROM source WHERE s.token=source.token AND clock_timestamp()<source.expiry
+RETURNING source.expiry`, token, renewal.user.ID, renewal.user.TenantID).Scan(&renewal.sourceExpiry)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrSessionChanged
+		}
+		return schemaHint(err)
+	}
 	if end, _ := ctx.Value(entryEndKey{}).(bool); end {
 		user, _ := UserFrom(ctx)
 		entry, _ := EntryFrom(ctx)
