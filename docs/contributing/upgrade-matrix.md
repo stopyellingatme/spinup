@@ -263,6 +263,58 @@ go test -race ./internal/migrate/... ./internal/upgrade/... -run 'RemoveNode'
 make script RUN='upgrade_remove_node*'
 ```
 
+## Upgrade an app to tenants
+
+The codemod `0009_tenancy` moves the app tables to tenants (ADR 0043 section 15).
+It runs before the merge when an upgrade crosses `migrate.TenancySince`.
+The upgrade also runs it in the preview, before the worktree exists.
+
+The codemod reads these inputs:
+
+- The resource list `spinup.resources.toml`, through `internal/tenancy`. It never writes the list.
+- The app migrations and the kit migrations of the new template version, for the tables and the migration number.
+- The lock hashes, which tell it if the owner changed a generated file.
+- The resource files, through `resource.ExistingFiles`, `resource.TenantTestFile`, and `resource.TenantSchemaTestFile`.
+
+The codemod writes these files:
+
+- One app migration `api/db/migrations/<n>_tenancy.sql`. `<n>` is one more than the highest app or kit number, and at least 00019.
+- The files of each generated table that the owner did not change, with the bytes of `resource.ExistingFiles`.
+- The isolation test `<table>_tenant_test.go` of each generated tenant table, and `tenant_schema_test.go`.
+- The audit event schema `api/openapi/schemas/audit_event.yaml` with `tenant_id`, when the file has the old bytes or the hash of the lock. If the owner changed the file, the file stays, and the plan has a `Manual step:` line for it.
+
+The upgrade writes the OpenAPI output and the sqlc output again before `go fix` and before the lock commit.
+
+| Table | What the codemod does |
+| --- | --- |
+| Generated, scope `tenant` | The migration adds `tenant_id` and fills it with the personal tenant of `user_id`. The codemod replaces the resource files and adds the isolation test. |
+| Generated, scope `shared` | The migration does not change the table. The codemod replaces the resource files with the shared form: writes need an operator. |
+| Handwritten, scope `tenant` | The migration holds its statements. The codemod changes no code file of it. |
+| Scope `manual` | The codemod changes nothing for the table. The plan has a `Manual step:` line for it. |
+| Edited generated file | The file stays as a whole, byte for byte. The plan has a `Manual step:` line for it. The other files of the table change. |
+
+The codemod stops the upgrade with an error in these cases:
+
+- The resource list is missing. Run `spinup g tenancy`, check each scope, set `confirmed = true`, and commit the list.
+- The list has `confirmed = false`.
+- The list has no entry for a table of the app space.
+- A table with the scope `tenant` has no `user_id` column. Give it the scope `manual`.
+
+An app with no `auth` module, or with no table in the app space, needs no list.
+The codemod writes nothing for it.
+The migration has a `Down` part. It refuses the rollback when a row is in a tenant that is not the personal tenant of its maker.
+
+The tests start from the frozen files of `testdata/corpus/tenancy/old/`.
+The harness gives each script `TENANCY_SINCE` and `TENANCY_BEFORE`, the version just below it.
+The script `upgrade_tenancy` makes the app, runs both runs, and checks the data with a database.
+
+Run the checks:
+
+```sh
+go test -race ./internal/migrate/... ./internal/upgrade/... -run 'Tenancy'
+make script RUN='upgrade_tenancy'
+```
+
 ## See also
 
 - [Upgrade](../upgrading.md), the user steps of an upgrade

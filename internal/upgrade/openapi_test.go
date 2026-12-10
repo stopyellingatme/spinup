@@ -180,14 +180,15 @@ func TestRunOpenAPIBeforeSqlcAndContinue(t *testing.T) {
 	oldAPI, oldSQL := openapiPhase, sqlcPhase
 	defer func() { openapiPhase, sqlcPhase = oldAPI, oldSQL }()
 	var calls []string
-	failed := false
+	count := map[string]int{}
 	openapiPhase = func(_ context.Context, s *Step) (bool, error) {
 		calls = append(calls, "openapi "+s.To.Version)
-		if s.To.Version == "0.3.0" && !failed {
-			failed = true
+		count[s.To.Version]++
+		// The first call of a step runs before go fix. The second call runs in the status sqlc.
+		if s.To.Version == "0.3.0" && count["0.3.0"] == 2 {
 			return false, errors.New("invalid schema\nTry: fix the schema, then run spinup upgrade --continue")
 		}
-		if s.To.Version == "0.2.0" {
+		if s.To.Version == "0.2.0" && count["0.2.0"] == 1 {
 			writePlanFile(t, s.Worktree, "api/openapi/bundle.gen.yaml", "bundle\n", 0644)
 			return true, nil
 		}
@@ -210,11 +211,12 @@ func TestRunOpenAPIBeforeSqlcAndContinue(t *testing.T) {
 	if err := r.Continue(context.Background(), Options{Yes: true, NoVerify: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(calls, ", "); got != "openapi 0.2.0, sqlc 0.2.0, openapi 0.3.0, openapi 0.3.0, sqlc 0.3.0" {
+	if got := strings.Join(calls, ", "); got != "openapi 0.2.0, sqlc 0.2.0, openapi 0.2.0, sqlc 0.2.0, openapi 0.3.0, sqlc 0.3.0, openapi 0.3.0, openapi 0.3.0, sqlc 0.3.0" {
 		t.Fatalf("calls = %s", got)
 	}
+	// The OpenAPI output of 0.2.0 changes before go fix, so its commit comes before the lock.
 	log := testGit(t, filepath.Join(root, ".spinup/upgrade/0.3.0"), "log", "--format=%s")
-	if strings.Count(log, "spinup upgrade: g openapi") != 1 || !strings.Contains(log, "spinup upgrade: g openapi\nspinup upgrade: lock 0.2.0") {
+	if strings.Count(log, "spinup upgrade: g openapi") != 1 || !strings.Contains(log, "spinup upgrade: lock 0.2.0\nspinup upgrade: g openapi\nspinup upgrade 0.1.0 -> 0.2.0") {
 		t.Fatalf("log = %s", log)
 	}
 }

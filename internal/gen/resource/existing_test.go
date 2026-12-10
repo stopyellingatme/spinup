@@ -242,7 +242,8 @@ func movedApp(t *testing.T, moved bool) string {
 // TestExistingFilesMovedTable starts from the files of the generator of
 // commit c1632d14 and the tenancy migration (ADR 0043 section 15.5). The
 // result is byte-equal to the files that spinup g resource of this branch
-// writes.
+// writes, except the column lists of the query file: the moved table has
+// tenant_id last, and the query file follows the order of the table.
 func TestExistingFilesMovedTable(t *testing.T) {
 	t.Parallel()
 	root := movedApp(t, true)
@@ -255,7 +256,9 @@ func TestExistingFilesMovedTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkFiles(t, got, resourceFiles(out.Plan))
+	want := resourceFiles(out.Plan)
+	want[movedQueries] = movedColumnOrder(t, want[movedQueries])
+	checkFiles(t, got, want)
 
 	// The isolation test of the moved table is the test of a new table.
 	path, data, err := TenantTestFile(root, "notes")

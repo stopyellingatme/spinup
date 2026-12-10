@@ -81,6 +81,10 @@ type Spec struct {
 	pagesOnly bool
 	// tenantRefs are the ref fields that must refer to rows of the same tenant.
 	tenantRefs []tenantRef
+	// columnOrder holds the columns of the table in the order of the migrated schema, when
+	// a migration creates the table. The query file lists its columns in this order, so
+	// sqlc maps a row of a moved table to the model (ADR 0043 section 15.5).
+	columnOrder []string
 }
 
 // Part plans extra files for each resource, such as web pages.
@@ -237,6 +241,9 @@ func PlanModel(spec Spec, force bool) (vfs.Plan, error) {
 		if err := CheckAuditMigration(spec.Root, migration); err != nil {
 			return vfs.Plan{}, err
 		}
+	}
+	if ok {
+		spec.columnOrder = existing.columnNames()
 	}
 	files := []vfs.File{
 		{Path: QueriesPath(spec.Name), Data: queriesSQL(spec), Class: string(manifest.Scaffold)},

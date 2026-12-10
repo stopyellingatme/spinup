@@ -56,7 +56,7 @@ func ExistingFiles(root, table string) ([]vfs.File, error) {
 	if err != nil {
 		return nil, fail("%s: %v\nTry: restore the file that spinup g resource wrote, or treat the files of the resource as edited", SchemasPath(name), err)
 	}
-	spec := Spec{Root: root, Name: name, Fields: fs}
+	spec := Spec{Root: root, Name: name, Fields: fs, columnOrder: def.columnNames()}
 
 	authenticated, err := hasAuth(root)
 	if err != nil {

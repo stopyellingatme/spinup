@@ -424,6 +424,40 @@ func TestTenantTestFile(t *testing.T) {
 	}
 }
 
+func TestTenantSchemaTestFile(t *testing.T) {
+	t.Parallel()
+	root := tenantApp(t)
+	if _, _, err := TenantSchemaTestFile(root); err != nil {
+		t.Fatalf("TenantSchemaTestFile before a resource: %v", err)
+	}
+	for _, args := range [][]string{{"--api-only"}, {"--api-only", "--shared"}} {
+		name := "note"
+		if len(args) > 1 {
+			name = "bulletin"
+		}
+		out, err := run(t.Context(), gen.Input{Root: root, Args: []string{name, "title:string"}, Flags: flagSet(t, args...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply(t, root, out.Plan)
+		path, data, err := TenantSchemaTestFile(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, ok := out.Plan.Get(path)
+		if path != "api/internal/handlers/tenant_schema_test.go" || !ok || string(data) != string(want.Data) {
+			t.Fatalf("TenantSchemaTestFile(%v) = %s:\n%s\nwant the file of the generator:\n%s", args, path, data, want.Data)
+		}
+	}
+	_, data, err := TenantSchemaTestFile(root)
+	if err != nil || !strings.Contains(string(data), `testkit.SharedTables("bulletins")`) {
+		t.Fatalf("TenantSchemaTestFile = %v:\n%s\nwant the shared table bulletins", err, data)
+	}
+	if _, _, err := TenantSchemaTestFile(t.TempDir()); err == nil || !strings.Contains(err.Error(), "\nTry: ") {
+		t.Fatalf("TenantSchemaTestFile(empty dir) = %v, want an error with a Try: line", err)
+	}
+}
+
 func TestResourceList(t *testing.T) {
 	t.Parallel()
 	root := tenantApp(t)
