@@ -82,6 +82,17 @@ func TestEmbedFlagsLive(t *testing.T) {
 			"export function clearUser(fetch: typeof globalThis.fetch, key: string, email: string): Promise<FlagResult<void>>",
 			"'GET', '/api/admin/flags'",
 			"encodeURIComponent(email)",
+			// ADR 0043 section 10.4: the operator rule and the tenant overrides.
+			"operators: boolean;",
+			"tenant_rules: TenantRule[];",
+			"export function putTenant(fetch: typeof globalThis.fetch, key: string, tenantId: number, enabled: boolean): Promise<FlagResult<FlagEntry>>",
+			"export function clearTenant(fetch: typeof globalThis.fetch, key: string, tenantId: number): Promise<FlagResult<void>>",
+			"/tenants/${tenantId}`",
+		},
+		"web/src/routes/admin/flags/schema.ts": {
+			"operators: z.boolean().default(false)",
+			"export const tenantSchema = z.object({",
+			"export const clearTenantSchema = z.object({",
 		},
 		"web/src/routes/admin/flags/+page.ts": {
 			"depends(FLAGS_ADMIN_DEP);",
@@ -98,6 +109,14 @@ func TestEmbedFlagsLive(t *testing.T) {
 			"Add user rule",
 			"User rules",
 			"Stale flags",
+			`name="operators"`,
+			"On for operators of this app",
+			"Tenant rules",
+			"{#each flag.tenant_rules as rule (rule.tenant_id)}",
+			"Add tenant rule",
+			"submit(e, 'clearTenant')",
+			"putTenant(fetch, v.key, v.tenant_id, v.enabled)",
+			"clearTenant(fetch, v.key, v.tenant_id)",
 		},
 		"web/src/lib/live.svelte.ts": {
 			"onSessionPause(",

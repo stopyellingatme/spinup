@@ -22,6 +22,7 @@ func TestGoldenFlags(t *testing.T) {
 		for _, path := range []string{
 			"api/cmd/api/main.go",
 			"api/db/kit/00008_feature_flags.sql",
+			"api/db/kit/00015_flags_tenant.sql",
 			"api/internal/flags/flags.gen.go",
 			"web/src/lib/flags.gen.ts",
 			"web/src/lib/flags.ts",

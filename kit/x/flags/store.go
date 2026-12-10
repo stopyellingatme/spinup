@@ -27,6 +27,8 @@ var (
 	ErrPercentage = &storeError{message: "flags: the percentage is not from 0 to 100.\nTry: use a whole number from 0 to 100."}
 	// ErrUserNotFound means no account has the normalized email.
 	ErrUserNotFound = &storeError{message: "flags: no account has this email.\nTry: run \"user list\" to see the accounts."}
+	// ErrTenantNotFound means no tenant has the ID.
+	ErrTenantNotFound = &storeError{message: "flags: no tenant has this ID.\nTry: run \"user list\" to see the tenants and their IDs."}
 )
 
 type storeError struct {
@@ -43,18 +45,20 @@ func storeFailure(action string, err error) error {
 
 // Entry is one flag and its declarations, stored rules, and status.
 type Entry struct {
-	Key         string     `json:"key"`
-	Description string     `json:"description"`
-	Default     bool       `json:"default"`
-	Public      bool       `json:"public"`
-	Expires     string     `json:"expires,omitempty"`
-	Enabled     bool       `json:"enabled"`
-	Roles       []string   `json:"roles"`
-	Percentage  int        `json:"percentage"`
-	Users       []UserRule `json:"users"`
-	Stale       bool       `json:"stale"`
-	Expired     bool       `json:"expired"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	Key         string       `json:"key"`
+	Description string       `json:"description"`
+	Default     bool         `json:"default"`
+	Public      bool         `json:"public"`
+	Expires     string       `json:"expires,omitempty"`
+	Enabled     bool         `json:"enabled"`
+	Operators   bool         `json:"operators"`
+	Roles       []string     `json:"roles"`
+	Percentage  int          `json:"percentage"`
+	Users       []UserRule   `json:"users"`
+	TenantRules []TenantRule `json:"tenant_rules"`
+	Stale       bool         `json:"stale"`
+	Expired     bool         `json:"expired"`
+	UpdatedAt   time.Time    `json:"updated_at"`
 }
 
 // UserRule is an explicit on or off rule for one account.
@@ -62,6 +66,13 @@ type UserRule struct {
 	UserID  int64  `json:"user_id"`
 	Email   string `json:"email"`
 	Enabled bool   `json:"enabled"`
+}
+
+// TenantRule is an explicit on or off rule for one tenant (ADR 0043 section 10.4).
+type TenantRule struct {
+	TenantID   int64  `json:"tenant_id"`
+	TenantName string `json:"tenant_name"`
+	Enabled    bool   `json:"enabled"`
 }
 
 // Store reads and changes the Postgres rules and refreshes a Flags provider.
@@ -149,7 +160,7 @@ func (s *Store) Sync(ctx context.Context) (stale []string, err error) {
 	return stale, nil
 }
 
-// readEntries reads the rules and emails in one database snapshot.
+// readEntries reads the rules, the emails, and the tenant names in one database snapshot.
 func (s *Store) readEntries(ctx context.Context) (map[string]*Entry, time.Time, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -161,13 +172,13 @@ func (s *Store) readEntries(ctx context.Context) (map[string]*Entry, time.Time, 
 		return nil, time.Time{}, err
 	}
 	entries := map[string]*Entry{}
-	rows, err := tx.Query(ctx, `SELECT key, enabled, roles, percentage, updated_at FROM feature_flags ORDER BY key`)
+	rows, err := tx.Query(ctx, `SELECT key, enabled, roles, percentage, updated_at, operators FROM feature_flags ORDER BY key`)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
 	for rows.Next() {
-		e := &Entry{Users: []UserRule{}}
-		if err := rows.Scan(&e.Key, &e.Enabled, &e.Roles, &e.Percentage, &e.UpdatedAt); err != nil {
+		e := &Entry{Users: []UserRule{}, TenantRules: []TenantRule{}}
+		if err := rows.Scan(&e.Key, &e.Enabled, &e.Roles, &e.Percentage, &e.UpdatedAt, &e.Operators); err != nil {
 			rows.Close()
 			return nil, time.Time{}, err
 		}
@@ -198,13 +209,32 @@ func (s *Store) readEntries(ctx context.Context) (map[string]*Entry, time.Time, 
 	if err := rows.Err(); err != nil {
 		return nil, time.Time{}, err
 	}
+	rows, err = tx.Query(ctx, `SELECT f.flag_key, f.tenant_id, t.name, f.enabled FROM feature_flag_tenants f JOIN tenants t ON t.id = f.tenant_id ORDER BY t.name, t.id, f.flag_key`)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	for rows.Next() {
+		var key string
+		var tr TenantRule
+		if err := rows.Scan(&key, &tr.TenantID, &tr.TenantName, &tr.Enabled); err != nil {
+			rows.Close()
+			return nil, time.Time{}, err
+		}
+		if e := entries[key]; e != nil {
+			e.TenantRules = append(e.TenantRules, tr)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, time.Time{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, time.Time{}, err
 	}
 	return entries, loadedAt.UTC(), nil
 }
 
-// Load reads both tables in one REPEATABLE READ, READ ONLY transaction.
+// Load reads the flags, the user overrides, and the tenant overrides in one
+// REPEATABLE READ, READ ONLY transaction.
 // LoadedAt is the transaction time from Postgres. Stale rules are included.
 func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 	entries, loadedAt, err := s.readEntries(ctx)
@@ -213,9 +243,15 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 	}
 	rules := make(map[string]Rule, len(entries))
 	for key, e := range entries {
-		r := Rule{Enabled: e.Enabled, Roles: e.Roles, Percentage: e.Percentage, Users: make(map[int64]bool, len(e.Users))}
+		r := Rule{
+			Enabled: e.Enabled, Operators: e.Operators, Roles: e.Roles, Percentage: e.Percentage,
+			Users: make(map[int64]bool, len(e.Users)), Tenants: make(map[int64]bool, len(e.TenantRules)),
+		}
 		for _, u := range e.Users {
 			r.Users[u.UserID] = u.Enabled
+		}
+		for _, tr := range e.TenantRules {
+			r.Tenants[tr.TenantID] = tr.Enabled
 		}
 		rules[key] = r
 	}
@@ -279,7 +315,7 @@ func checkPercentage(pct int) error {
 // write commits a mutation with the actor, then attempts a local refresh.
 func (s *Store) write(ctx context.Context, fn func(pgx.Tx) error) error {
 	if err := audit.InTx(ctx, s.pool, fn); err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, ErrUserNotFound) || errors.Is(err, ErrTenantNotFound) {
 			return err
 		}
 		return storeFailure("write the flag rules", err)
@@ -341,8 +377,14 @@ func (s *Store) SetPercentage(ctx context.Context, key string, percentage int) e
 	return s.update(ctx, key, `UPDATE feature_flags SET percentage = $2, updated_at = now() WHERE key = $1`, percentage)
 }
 
-// SetRule replaces the global switch, roles, and percentage. It ignores r.Users.
+// SetRule replaces the global switch, the operator rule, the roles, and the
+// percentage. It ignores r.Users and r.Tenants.
 func (s *Store) SetRule(ctx context.Context, key string, r Rule) error {
+	return s.setRule(ctx, key, r, true)
+}
+
+// setRule is SetRule. With operators false it keeps the stored operator rule.
+func (s *Store) setRule(ctx context.Context, key string, r Rule, operators bool) error {
 	if err := s.checkKey(key); err != nil {
 		return err
 	}
@@ -353,7 +395,56 @@ func (s *Store) SetRule(ctx context.Context, key string, r Rule) error {
 	if err := checkPercentage(r.Percentage); err != nil {
 		return err
 	}
-	return s.update(ctx, key, `UPDATE feature_flags SET enabled = $2, roles = $3, percentage = $4, updated_at = now() WHERE key = $1`, r.Enabled, roles, r.Percentage)
+	if !operators {
+		return s.update(ctx, key, `UPDATE feature_flags SET enabled = $2, roles = $3, percentage = $4, updated_at = now() WHERE key = $1`, r.Enabled, roles, r.Percentage)
+	}
+	return s.update(ctx, key, `UPDATE feature_flags SET enabled = $2, roles = $3, percentage = $4, operators = $5, updated_at = now() WHERE key = $1`, r.Enabled, roles, r.Percentage, r.Operators)
+}
+
+// SetOperators turns the operator rule of key on or off. With the rule on, a
+// subject with the operator mark gets true (ADR 0043 section 10.3, step 5).
+func (s *Store) SetOperators(ctx context.Context, key string, on bool) error {
+	return s.update(ctx, key, `UPDATE feature_flags SET operators = $2, updated_at = now() WHERE key = $1`, on)
+}
+
+// SetTenant creates or replaces the explicit rule for the tenant with the ID.
+// A missing tenant returns ErrTenantNotFound.
+func (s *Store) SetTenant(ctx context.Context, key string, tenantID int64, enabled bool) error {
+	return s.tenantWrite(ctx, key, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO feature_flag_tenants (flag_key, tenant_id, enabled) VALUES ($1, $2, $3) ON CONFLICT (flag_key, tenant_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()`, key, tenantID, enabled)
+		return err
+	})
+}
+
+// ClearTenant removes the explicit rule for the tenant with the ID.
+// A missing rule succeeds. A missing tenant returns ErrTenantNotFound.
+func (s *Store) ClearTenant(ctx context.Context, key string, tenantID int64) error {
+	return s.tenantWrite(ctx, key, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM feature_flag_tenants WHERE flag_key = $1 AND tenant_id = $2`, key, tenantID)
+		return err
+	})
+}
+
+func (s *Store) tenantWrite(ctx context.Context, key string, tenantID int64, fn func(pgx.Tx) error) error {
+	if err := s.checkKey(key); err != nil {
+		return err
+	}
+	if tenantID <= 0 {
+		return ErrTenantNotFound
+	}
+	return s.write(ctx, func(tx pgx.Tx) error {
+		var found bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1)`, tenantID).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			return ErrTenantNotFound
+		}
+		if err := s.ensureRow(ctx, tx, key); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
 }
 
 // SetUser creates or replaces the explicit rule for the account with email.
@@ -393,7 +484,7 @@ func (s *Store) userWrite(ctx context.Context, key, email string, fn func(pgx.Tx
 	})
 }
 
-// Prune deletes stale flags and their user rules and returns the sorted keys.
+// Prune deletes stale flags with their user and tenant rules, and returns the sorted keys.
 func (s *Store) Prune(ctx context.Context) (deleted []string, err error) {
 	deleted = []string{}
 	err = s.write(ctx, func(tx pgx.Tx) error {
@@ -412,7 +503,8 @@ func (s *Store) Prune(ctx context.Context) (deleted []string, err error) {
 }
 
 // List reads the stored flags and includes missing declared flags with their defaults.
-// It sorts flags by key and user rules by email. Roles and Users are never nil.
+// It sorts flags by key, user rules by email, and tenant rules by tenant name
+// and ID. Roles, Users, and TenantRules are never nil.
 func (s *Store) List(ctx context.Context, now time.Time) ([]Entry, error) {
 	entries, _, err := s.readEntries(ctx)
 	if err != nil {
@@ -421,7 +513,7 @@ func (s *Store) List(ctx context.Context, now time.Time) ([]Entry, error) {
 	declared := s.flags.Declared()
 	for key, d := range declared {
 		if entries[key] == nil {
-			entries[key] = &Entry{Key: key, Enabled: d.Default, Roles: []string{}, Users: []UserRule{}}
+			entries[key] = &Entry{Key: key, Enabled: d.Default, Roles: []string{}, Users: []UserRule{}, TenantRules: []TenantRule{}}
 		}
 	}
 	out := make([]Entry, 0, len(entries))
@@ -472,23 +564,27 @@ func (s *Store) syncOnce(ctx context.Context) {
 	s.warnAuditGap(ctx)
 }
 
-// auditGapQuery is true when the audit functions exist but feature_flags has no
-// audit trigger. That happens when the audit module came after the flags
-// migration ran, because the migration attaches the triggers only when the
-// functions already exist (ADR 0029 decision 6.1).
-const auditGapQuery = `SELECT to_regprocedure('public.audit_row_change()') IS NOT NULL
-	AND to_regclass('public.feature_flags') IS NOT NULL
+// auditGapQuery names each flag table that has no audit row trigger while the
+// audit functions exist. That happens when the audit module came after the flags
+// migrations ran, because they attach the triggers only when the functions
+// already exist (ADR 0029 decision 6.1, ADR 0043 section 3.4).
+const auditGapQuery = `SELECT coalesce(array_agg(t.name ORDER BY t.name), '{}') FROM (VALUES
+		('feature_flags', 'feature_flags_audit'), ('feature_flag_tenants', 'feature_flag_tenants_audit')) AS t(name, trigger)
+	WHERE to_regprocedure('public.audit_row_change()') IS NOT NULL
+	AND to_regclass('public.' || t.name) IS NOT NULL
 	AND NOT EXISTS (SELECT 1 FROM pg_trigger
-		WHERE tgrelid = to_regclass('public.feature_flags') AND tgname = 'feature_flags_audit')`
+		WHERE tgrelid = to_regclass('public.' || t.name) AND tgname = t.trigger)`
 
-// warnAuditGap logs a warning when flag changes are not audited although the
-// audit module is on. The doctor check reads only files, so it cannot see this.
+// warnAuditGap logs a warning for each flag table whose changes are not audited
+// although the audit module is on. The doctor check reads only files, so it cannot see this.
 func (s *Store) warnAuditGap(ctx context.Context) {
-	var gap bool
-	if err := s.pool.QueryRow(ctx, auditGapQuery).Scan(&gap); err != nil || !gap {
+	var tables []string
+	if err := s.pool.QueryRow(ctx, auditGapQuery).Scan(&tables); err != nil {
 		return
 	}
-	s.logger.WarnContext(ctx, "flags: the audit module is on, but feature_flags has no audit triggers, so flag changes are not audited. Try: run spinup db new audit_feature_flags, paste the CREATE TRIGGER statements from docs/build/flags.md, then run spinup db migrate up.")
+	for _, table := range tables {
+		s.logger.WarnContext(ctx, "flags: the audit module is on, but "+table+" has no audit triggers, so its changes are not audited. Try: run spinup db new audit_feature_flags, paste the CREATE TRIGGER statements of "+table+" from docs/build/flags.md, then run spinup db migrate up.")
+	}
 }
 
 func (s *Store) refreshWithTimeout(ctx context.Context, timeout time.Duration) {

@@ -57,7 +57,7 @@ func TestContextDrivesHandler(t *testing.T) {
 }
 
 func TestContextAs(t *testing.T) {
-	subject := flags.Subject{UserID: 5, Role: "manager"}
+	subject := flags.Subject{UserID: 5, TenantID: 900, Role: "manager", Operator: true}
 	ctx := flagstest.ContextAs(context.Background(), map[string]bool{"beta": true}, subject)
 	if s, _ := flags.SubjectFrom(ctx); s != subject {
 		t.Fatalf("subject = %+v", s)
@@ -67,5 +67,31 @@ func TestContextAs(t *testing.T) {
 	}
 	if got := flags.Evaluate(ctx, "other"); got.Reason != flags.ReasonError {
 		t.Fatalf("undeclared = %+v", got)
+	}
+}
+
+// A test sets each field of the subject and each part of a rule, so it can
+// drive the tenant rule and the operator rule of ADR 0043 section 10.3.
+func TestContextRules(t *testing.T) {
+	rules := map[string]flags.Rule{
+		"beta":    {Tenants: map[int64]bool{900: true}},
+		"ops":     {Operators: true},
+		"default": {},
+	}
+	for _, tc := range []struct {
+		subject         flags.Subject
+		beta, ops, dflt bool
+	}{
+		{flags.Subject{UserID: 5, TenantID: 900, Role: "staff"}, true, false, false},
+		{flags.Subject{UserID: 6, TenantID: 901, Role: "staff", Operator: true}, false, true, false},
+		{flags.Subject{Anonymous: true}, false, false, false},
+	} {
+		ctx := flagstest.ContextRules(context.Background(), rules, tc.subject)
+		if s, _ := flags.SubjectFrom(ctx); s != tc.subject {
+			t.Fatalf("subject = %+v, want %+v", s, tc.subject)
+		}
+		if flags.Enabled(ctx, "beta") != tc.beta || flags.Enabled(ctx, "ops") != tc.ops || flags.Enabled(ctx, "default") != tc.dflt {
+			t.Fatalf("%+v: beta %v ops %v default %v", tc.subject, flags.Enabled(ctx, "beta"), flags.Enabled(ctx, "ops"), flags.Enabled(ctx, "default"))
+		}
 	}
 }

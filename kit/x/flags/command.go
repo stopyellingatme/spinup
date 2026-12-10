@@ -15,7 +15,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/auth"
 )
 
-const commandUsage = "flags list [--json] | flags enable KEY | flags disable KEY | flags set KEY [--roles a,b] [--percent N] | flags user KEY --email E (--on|--off|--clear) | flags prune --yes"
+const commandUsage = "flags list [--json] | flags enable KEY | flags disable KEY | flags set KEY [--roles a,b] [--percent N] [--operators=true|false] | flags user KEY --email E (--on|--off|--clear) | flags tenant KEY --tenant ID (--on|--off|--clear) | flags prune --yes"
 
 // Command returns the operator command for flag rules. It never prompts.
 // Register it with app.WithCommand("flags", flagStore.Command()).
@@ -42,7 +42,7 @@ func (s *Store) runCommand(ctx context.Context, args []string, out io.Writer) er
 	f.Usage = func() {}
 	var key string
 	switch name {
-	case "enable", "disable", "set", "user":
+	case "enable", "disable", "set", "user", "tenant":
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 			return commandError(action, "a key is required")
 		}
@@ -51,9 +51,10 @@ func (s *Store) runCommand(ctx context.Context, args []string, out io.Writer) er
 	default:
 		return commandError("flags", fmt.Sprintf("unknown action %q", name))
 	}
-	var asJSON, yes, on, off, clear bool
+	var asJSON, yes, on, off, clear, operators bool
 	var roles, email string
 	var percent int
+	var tenant int64
 	switch name {
 	case "list":
 		f.BoolVar(&asJSON, "json", false, "print JSON")
@@ -62,11 +63,17 @@ func (s *Store) runCommand(ctx context.Context, args []string, out io.Writer) er
 	case "set":
 		f.StringVar(&roles, "roles", "", "allowed roles, separated by commas")
 		f.IntVar(&percent, "percent", 0, "percentage of signed-in users")
+		f.BoolVar(&operators, "operators", false, "turn the operator rule on or off")
 	case "user":
 		f.StringVar(&email, "email", "", "account email")
 		f.BoolVar(&on, "on", false, "enable for this account")
 		f.BoolVar(&off, "off", false, "disable for this account")
 		f.BoolVar(&clear, "clear", false, "remove the account rule")
+	case "tenant":
+		f.Int64Var(&tenant, "tenant", 0, "tenant ID")
+		f.BoolVar(&on, "on", false, "enable for this tenant")
+		f.BoolVar(&off, "off", false, "disable for this tenant")
+		f.BoolVar(&clear, "clear", false, "remove the tenant rule")
 	}
 	if err := f.Parse(args); err != nil {
 		return commandError(action, err.Error())
@@ -91,19 +98,30 @@ func (s *Store) runCommand(ctx context.Context, args []string, out io.Writer) er
 		}
 		text = "updated " + key + "\t" + onOff(name == "enable") + "\n"
 	case "set":
-		return s.setCommand(ctx, key, f, roles, percent, out)
+		return s.setCommand(ctx, key, f, setChange{roles: roles, percent: percent, operators: operators}, out)
+	case "tenant":
+		switch {
+		case tenant == 0:
+			return commandError(action, "--tenant is required")
+		case tenant < 0:
+			return commandError(action, "--tenant must be a positive tenant ID")
+		case !exactlyOne(on, off, clear):
+			return commandError(action, "exactly one of --on, --off, or --clear is required")
+		}
+		state := onOff(on)
+		if clear {
+			err = s.ClearTenant(ctx, key, tenant)
+			state = "clear"
+		} else {
+			err = s.SetTenant(ctx, key, tenant, on)
+		}
+		text = fmt.Sprintf("updated %s\ttenant %d %s\n", key, tenant, state)
 	case "user":
 		email = strings.ToLower(strings.TrimSpace(email))
 		if email == "" {
 			return commandError(action, "--email is required")
 		}
-		count := 0
-		for _, v := range []bool{on, off, clear} {
-			if v {
-				count++
-			}
-		}
-		if count != 1 {
+		if !exactlyOne(on, off, clear) {
 			return commandError(action, "exactly one of --on, --off, or --clear is required")
 		}
 		state := onOff(on)
@@ -133,27 +151,36 @@ func (s *Store) runCommand(ctx context.Context, args []string, out io.Writer) er
 	return writeCommand(out, action, text)
 }
 
-func (s *Store) setCommand(ctx context.Context, key string, f *flag.FlagSet, roles string, percent int, out io.Writer) error {
+// setChange holds the values of the flags of "flags set".
+type setChange struct {
+	roles     string
+	percent   int
+	operators bool
+}
+
+func (s *Store) setCommand(ctx context.Context, key string, f *flag.FlagSet, c setChange, out io.Writer) error {
 	const action = "flags set"
-	var hasRoles, hasPercent bool
+	var hasRoles, hasPercent, hasOperators bool
 	f.Visit(func(f *flag.Flag) {
-		if f.Name == "roles" {
+		switch f.Name {
+		case "roles":
 			hasRoles = true
-		}
-		if f.Name == "percent" {
+		case "percent":
 			hasPercent = true
+		case "operators":
+			hasOperators = true
 		}
 	})
-	if !hasRoles && !hasPercent {
-		return commandError(action, "at least one of --roles or --percent is required")
+	if !hasRoles && !hasPercent && !hasOperators {
+		return commandError(action, "at least one of --roles, --percent, or --operators is required")
 	}
-	// Validate both changes before the first write.
+	// Validate each change before the first write.
 	if err := s.checkKey(key); err != nil {
 		return fmt.Errorf("%s: %w", action, err)
 	}
 	names := []string{}
-	if roles != "" {
-		names = strings.Split(roles, ",")
+	if c.roles != "" {
+		names = strings.Split(c.roles, ",")
 	}
 	if hasRoles {
 		var err error
@@ -163,7 +190,7 @@ func (s *Store) setCommand(ctx context.Context, key string, f *flag.FlagSet, rol
 		}
 	}
 	if hasPercent {
-		if err := checkPercentage(percent); err != nil {
+		if err := checkPercentage(c.percent); err != nil {
 			return fmt.Errorf("%s: %w", action, err)
 		}
 	}
@@ -173,7 +200,12 @@ func (s *Store) setCommand(ctx context.Context, key string, f *flag.FlagSet, rol
 		}
 	}
 	if hasPercent {
-		if err := s.SetPercentage(ctx, key, percent); err != nil {
+		if err := s.SetPercentage(ctx, key, c.percent); err != nil {
+			return fmt.Errorf("%s: %w", action, err)
+		}
+	}
+	if hasOperators {
+		if err := s.SetOperators(ctx, key, c.operators); err != nil {
 			return fmt.Errorf("%s: %w", action, err)
 		}
 	}
@@ -183,10 +215,21 @@ func (s *Store) setCommand(ctx context.Context, key string, f *flag.FlagSet, rol
 	}
 	for _, e := range entries {
 		if e.Key == key {
-			return writeCommand(out, action, fmt.Sprintf("updated %s\troles=%s percent=%d\n", key, strings.Join(e.Roles, ","), e.Percentage))
+			return writeCommand(out, action, fmt.Sprintf("updated %s\troles=%s percent=%d operators=%t\n", key, strings.Join(e.Roles, ","), e.Percentage, e.Operators))
 		}
 	}
 	return fmt.Errorf("%s: %w", action, ErrUnknownKey)
+}
+
+// exactlyOne reports whether exactly one of the values is true.
+func exactlyOne(values ...bool) bool {
+	count := 0
+	for _, v := range values {
+		if v {
+			count++
+		}
+	}
+	return count == 1
 }
 
 func onOff(value bool) string {
@@ -216,7 +259,7 @@ func writeFlagList(out io.Writer, entries []Entry, roles auth.Roles, asJSON bool
 	}
 	var text strings.Builder
 	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "KEY\tSTATE\tROLES\tPERCENT\tUSERS\tNOTES")
+	_, _ = fmt.Fprintln(w, "KEY\tSTATE\tROLES\tPERCENT\tUSERS\tTENANTS\tNOTES")
 	for _, e := range entries {
 		names := make([]string, 0, len(e.Roles))
 		for _, role := range e.Roles {
@@ -230,6 +273,9 @@ func writeFlagList(out io.Writer, entries []Entry, roles auth.Roles, asJSON bool
 			roleText = "-"
 		}
 		notes := []string{}
+		if e.Operators {
+			notes = append(notes, "operators")
+		}
 		if e.Public {
 			notes = append(notes, "public")
 		}
@@ -246,7 +292,7 @@ func writeFlagList(out io.Writer, entries []Entry, roles auth.Roles, asJSON bool
 		if e.Stale {
 			notes = append(notes, "stale")
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\n", e.Key, onOff(e.Enabled), roleText, e.Percentage, len(e.Users), strings.Join(notes, ","))
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%s\n", e.Key, onOff(e.Enabled), roleText, e.Percentage, len(e.Users), len(e.TenantRules), strings.Join(notes, ","))
 	}
 	_ = w.Flush()
 	return writeCommand(out, "flags list", text.String())

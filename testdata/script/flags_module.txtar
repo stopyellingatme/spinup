@@ -3,6 +3,7 @@ env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec spinup new demo --modules auth,flags --module example.com/demo --no-git --non-interactive
 cd demo
 exists api/db/kit/00008_feature_flags.sql
+exists api/db/kit/00015_flags_tenant.sql
 exists api/internal/roles/roles.gen.go
 exists api/internal/flags/flags.gen.go
 exec sh -c 'cat "$WORK/declaration.toml" >> spinup.toml'
@@ -20,9 +21,29 @@ exec go build -o $WORK/demo-api ./cmd/api
 [env:DATABASE_URL] stdout 'new_checkout +off'
 [env:DATABASE_URL] exec $WORK/demo-api flags list --json
 [env:DATABASE_URL] stdout '"key":"new_checkout"'
+[env:DATABASE_URL] stdout '"operators":false'
+[env:DATABASE_URL] stdout '"tenant_rules":\[\]'
+# The operator rule and the tenant override of ADR 0043 section 10.
+[env:DATABASE_URL] exec $WORK/demo-api flags set new_checkout --operators=true
+[env:DATABASE_URL] stdout 'updated new_checkout\s+roles= percent=0 operators=true'
+[env:DATABASE_URL] exec $WORK/demo-api flags list
+[env:DATABASE_URL] stdout 'new_checkout +off +- +0 +0 +0 +operators,public'
+[env:DATABASE_URL] ! exec $WORK/demo-api flags tenant new_checkout --tenant 999999 --on
+[env:DATABASE_URL] stderr 'no tenant has this ID'
+[env:DATABASE_URL] stderr 'Try:'
+# A new account gets a personal tenant. The tenant override uses its ID from user list.
+[env:DATABASE_URL] stdin $WORK/password.txt
+[env:DATABASE_URL] exec $WORK/demo-api user create --email ana@example.com --role staff --password-stdin
+[env:DATABASE_URL] exec sh -c 'id=$("$0" user list | cut -f3); "$0" flags tenant new_checkout --tenant "$id" --off' $WORK/demo-api
+[env:DATABASE_URL] stdout 'updated new_checkout\s+tenant [0-9]+ off'
+[env:DATABASE_URL] exec $WORK/demo-api flags list --json
+[env:DATABASE_URL] stdout '"tenant_rules":\[\{"tenant_id":[0-9]+,"tenant_name":"ana@example.com","enabled":false\}\]'
 
 -- declaration.toml --
 
 [flags.new_checkout]
 description = "The new checkout flow"
 public = true
+
+-- password.txt --
+script password 1
