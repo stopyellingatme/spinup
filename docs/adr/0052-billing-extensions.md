@@ -118,7 +118,7 @@ Reason for no volume mode: the first user needs included units, which the gradua
 
 3.2 `CompleteCheckout` now makes the first invoice. It has the reason `subscription_create`, one line for each licensed price of the subscription, and one line for each one-time item. It has no line for a metered price. Its status is `paid`. After the events that it sends today, the fake sends `invoice.paid` with that invoice.
 
-3.3 With trial days, the first invoice holds only the one-time lines. With no one-time item its total is zero, and the fake still sends `invoice.paid`.
+3.3 With trial days, the first invoice holds one line with the amount zero for each licensed price, and the one-time lines. Stripe describes the trial in such lines (https://docs.stripe.com/billing/subscriptions/trials/free-trials, read 2026-12-10). With no one-time item its total is zero, and the fake still sends `invoice.paid`. Review REV-M6c2 finding 4 changed this rule.
 
 3.4 A one-time item is on no later invoice.
 
