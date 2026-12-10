@@ -35,6 +35,7 @@ The commands depend on the modules that are on.
 | [`apikeys`](#apikeys) | `apikeys` | Makes, lists, and revokes API keys, and sets plans. |
 | [`flags`](#flags) | `flags` | Lists and changes feature flags. |
 | [`billing`](#billing) | `billing` | Checks the Stripe setup, and shows and syncs the billing state of a tenant. |
+| [`crypt`](#crypt) | `connect` | Shows the key IDs of the sealed values, and seals each value again with the primary key. |
 | [`webhooks`](#webhooks) | `webhooks` | Lists, shows, replays, and prunes the stored vendor events, and prints the address of each source. |
 | [`mail-worker`](#mail-worker) | `mail` and `jobs` | Runs a worker that only sends mail. |
 
@@ -295,6 +296,29 @@ billing status: unexpected argument ada@example.com: the action takes --tenant <
 Try: billing check | billing status --tenant <id> | billing sync --tenant <id> | billing report-usage
 ```
 
+## crypt
+
+Shows and rotates the sealed values of [encryption at rest](../build/encryption.md). The command never prompts.
+The module `connect` mounts it. An app with its own sealed column adds its rotator to that call.
+
+| Action | What it does |
+| --- | --- |
+| `crypt status` | Prints the primary key ID, then one line for each rotator and key ID with the number of values. With no `DATA_KEYS`, it prints that no key is set, and it still counts. |
+| `crypt rotate` | Seals each value that does not use the primary key again, and prints `<name>: <changed> changed, <failed> failed` for each rotator. It fails when a value did not open. With no `DATA_KEYS`, it fails. |
+
+`crypt rotate` is safe to run two times and safe to stop. A second run changes only what is left.
+For each value that does not open, it prints the table, the row ID, and the column. It never prints a value.
+
+<!-- doctest: skip -->
+```console
+$ go run ./cmd/api crypt status
+primary key: k2
+connect k2: 4
+connect k1: 2
+$ go run ./cmd/api crypt rotate
+connect: 2 changed, 0 failed
+```
+
 ## webhooks
 
 Reads and replays the events of the [webhooks](../build/webhooks.md) module. The command never prompts.
@@ -365,6 +389,7 @@ The ones you meet most:
 | `WEBHOOK_ORIGIN` | see [the configuration](configuration.md#the-webhooks-module) | With the `webhooks` module: the address that a vendor calls. `webhooks urls` prints it. |
 | `WEBHOOKS_MAX_BODY` | `1048576` | With the `webhooks` module: the body limit in bytes of each source with no limit of its own. |
 | `WEBHOOKS_RETENTION_DAYS` | `30` | With the `webhooks` module: the age at which the worker removes the payload of a finished event. `0` keeps each payload. |
+| `DATA_KEYS` | none | The data keys of [encryption at rest](../build/encryption.md). In dev, a public dev key. It is a secret: set it with `spinup secrets`. |
 
 ## Troubleshooting
 
