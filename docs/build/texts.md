@@ -398,6 +398,10 @@ When the call to the vendor fails, the order stays `releasing`. A new call, or t
 
 A tenant with a number order cannot be deleted before `ReleaseTenantNumbers` released its numbers and deleted its orders.
 
+A bought number can also take calls through a voice vendor. `RouteCalls(ctx, tenantID, number)` sends each call of the number to the phone trunk of `TWILIO_TRUNK_SID`.
+The release of such a number then needs a function of `BeforeRelease` that removes the number at the voice vendor first.
+See [One number for calls and texts](voice.md#one-number-for-calls-and-texts) for the trunk, the order of the calls, and the lines for both programs.
+
 ### Dev with the fiction numbers
 
 In dev, the fake answers a search with five numbers of the range for fiction.
@@ -476,6 +480,7 @@ The upkeep also gives the status `unknown` with the code `lost` to each `sending
 | `TWILIO_ACCOUNT_SID` | no | none | The account ID at the vendor. |
 | `TWILIO_AUTH_TOKEN` | yes | none | The token for each send and for the signature check of each reply. |
 | `TWILIO_API_BASE` | no | empty | The base URL of a fake. Empty means the real API. A value in production stops the start. |
+| `TWILIO_TRUNK_SID` | no | empty | The ID of the phone trunk at the vendor. `RouteCalls` sends the calls of a bought number to it. Empty means no trunk: `RouteCalls` returns `ErrCallsNotConfigured`. A value that is not 1 to 64 letters and digits stops the start. |
 | `SMS_VENDOR_STORAGE` | no | none. With no value no text goes out. | `keep` or `remove`. |
 | `SMS_MAX_PER_DAY` | no | `100` | The send limit of each tenant for 24 hours. The range is 1 to 100000. |
 | `SMS_RETENTION_DAYS` | no | `30` | The age at which the worker removes the body and the number of a finished text. `0` keeps them. The range is 0 to 3650. |

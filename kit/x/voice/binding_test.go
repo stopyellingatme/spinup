@@ -28,6 +28,10 @@ func (fakeProvider) BindNumber(context.Context, string, voice.AgentRef) error {
 	return errors.New("not used")
 }
 
+func (fakeProvider) ImportNumber(context.Context, string) error { return errors.New("not used") }
+
+func (fakeProvider) ForgetNumber(context.Context, string) error { return errors.New("not used") }
+
 func (fakeProvider) Source() webhooks.Source { return webhookstest.Source("testvoice", "secret") }
 
 func (fakeProvider) EventTypes() []string { return []string{"began", "finished"} }

@@ -17,6 +17,11 @@
 // makes or changes the response engine, and an empty list with no tool. The
 // [Provider] also implements voice.ToolCaller for the tool route.
 //
+// [Provider.ImportNumber] and [Provider.ForgetNumber] hand over a number that
+// the account bought at the texts vendor (ADR 0054 section 11). Each one reads
+// the number first, with up to 3 tries. The import and the delete are one call
+// each, with no retry.
+//
 // The adapter sends the storage policy of the spec with each call that makes
 // or changes an agent. With no storage field the vendor keeps each transcript,
 // each recording, and each log for ever.
@@ -58,6 +63,14 @@ type Env struct {
 	APIBase  string `env:"RETELL_API_BASE"`
 	VoiceID  string `env:"RETELL_VOICE_ID"`
 	DevFakes string `env:"SPINUP_DEV_FAKES"`
+	// SIPTerminationURI is the termination address of the phone trunk at the texts
+	// vendor, as a host name (ADR 0054 section 11.5). Empty means no trunk:
+	// ImportNumber returns voice.ErrTrunkNotConfigured.
+	SIPTerminationURI string `env:"RETELL_SIP_TERMINATION_URI"`
+	// SIPUsername and SIPPassword are the credential of the trunk. Set both or
+	// neither. Leave both empty for a trunk with an allowlist. The password is a secret.
+	SIPUsername string `env:"RETELL_SIP_USERNAME"`
+	SIPPassword string `env:"RETELL_SIP_PASSWORD"`
 }
 
 // Option configures the adapter.
@@ -66,6 +79,8 @@ type Option func(*options)
 type options struct {
 	transport http.RoundTripper
 	now       func() time.Time
+	// backoff is the wait between the tries of a read. Zero means the default of httpc.
+	backoff httpc.Backoff
 }
 
 // WithTransport replaces the network. A test passes the transport of the fake.
@@ -74,12 +89,18 @@ func WithTransport(t http.RoundTripper) Option { return func(o *options) { o.tra
 // WithClock sets the clock of the signature check. The check uses it when Request.Now is zero.
 func WithClock(now func() time.Time) Option { return func(o *options) { o.now = now } }
 
+// withBackoff sets the wait between the tries of a read. Only the tests of the package use it.
+func withBackoff(b httpc.Backoff) Option { return func(o *options) { o.backoff = b } }
+
 // Provider is the Retell adapter. It implements voice.Provider.
 type Provider struct {
 	key     string
 	voiceID string
 	client  *httpc.Client
 	now     func() time.Time
+	backoff httpc.Backoff
+	// trunk holds the values of the import (ADR 0054 section 11.5).
+	trunk trunk
 }
 
 var _ voice.Provider = (*Provider)(nil)
@@ -92,10 +113,18 @@ var _ voice.Provider = (*Provider)(nil)
 //   - RETELL_API_KEY is set: the real API with that key.
 //   - cfg.Env is dev and SPINUP_DEV_FAKES is set: <SPINUP_DEV_FAKES>/retell with DevKey.
 //   - Each other case: voice.ErrNotConfigured.
+//
+// Before these rules New checks the trunk values: a user name with no
+// password, a password with no user name, and a termination address that is
+// not a host name fail the start.
 func New(cfg config.Base, env Env, opts ...Option) (*Provider, error) {
 	o := options{now: time.Now}
 	for _, opt := range opts {
 		opt(&o)
+	}
+	tr, err := newTrunk(env)
+	if err != nil {
+		return nil, err
 	}
 	var base, key string
 	switch {
@@ -128,7 +157,7 @@ func New(cfg config.Base, env Env, opts ...Option) (*Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("retell: %w", err)
 	}
-	return &Provider{key: key, voiceID: env.VoiceID, client: client, now: o.now}, nil
+	return &Provider{key: key, voiceID: env.VoiceID, client: client, now: o.now, backoff: o.backoff, trunk: tr}, nil
 }
 
 // Name returns "retell".

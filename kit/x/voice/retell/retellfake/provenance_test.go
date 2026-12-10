@@ -36,6 +36,16 @@ var adrTable = []struct{ id, page, status string }{
 	{"F26", "build/conversation-flow/custom-function", "verified"},
 	{"F27", "build/conversation-flow/custom-function", "partly"},
 	{"F28", "", "control"},
+	// ADR 0054 section 11.8.
+	{"F29", "api-references/import-phone-number", "partly"},
+	{"F30", "api-references/import-phone-number", "partly"},
+	{"F31", "", "assumed"},
+	{"F32", "api-references/get-phone-number", "verified"},
+	{"F33", "", "assumed"},
+	{"F34", "api-references/delete-phone-number", "partly"},
+	{"F35", "", "assumed"},
+	{"F36", "", "assumed"},
+	{"F37", "", "control"},
 }
 
 func TestProvenance(t *testing.T) {
@@ -75,6 +85,26 @@ func TestProvenance(t *testing.T) {
 	}
 	if f := factOf(t, "POST /_fake/tool-calls"); f.ID != "F28" {
 		t.Errorf("POST /_fake/tool-calls has %s, want F28", f.ID)
+	}
+	// The number routes of ADR 0054 section 11.7.
+	for route, id := range map[string]string{
+		"POST /import-phone-number":            "F29",
+		"GET /get-phone-number/{number}":       "F32",
+		"DELETE /delete-phone-number/{number}": "F34",
+	} {
+		if f := factOf(t, route); f.ID != id {
+			t.Errorf("%s has %s, want %s", route, f.ID, id)
+		}
+	}
+	// The fake has no new control route.
+	var control []string
+	for _, r := range routes {
+		if r.control {
+			control = append(control, r.method+" "+r.pattern)
+		}
+	}
+	if strings.Join(control, ",") != "POST /_fake/numbers,POST /_fake/calls,POST /_fake/tool-calls" {
+		t.Errorf("the control routes are %v, want the three of F20, F21, and F28", control)
 	}
 }
 

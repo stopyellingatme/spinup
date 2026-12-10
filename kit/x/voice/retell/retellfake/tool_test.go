@@ -145,6 +145,25 @@ func TestToolCall(t *testing.T) {
 	if n := target.count(); n != 3 || !strings.Contains(string(target.bodies[2]), `"order":"A-101"`) {
 		t.Fatalf("the target got %d requests", n)
 	}
+	// The control route sends from_number as the caller number of the call object.
+	if !strings.Contains(string(target.bodies[2]), `"from_number":""`) {
+		t.Fatalf("a call with no from_number sent %s", target.bodies[2])
+	}
+	w = do(t, f, "POST", "/_fake/tool-calls", "", `{"agent_id":"`+id+`","name":"lookup_order","from_number":"`+caller+`"}`)
+	if w.Code != 200 {
+		t.Fatalf("POST /_fake/tool-calls with from_number = %d %s", w.Code, w.Body)
+	}
+	var sent struct {
+		Call struct {
+			FromNumber string `json:"from_number"`
+		} `json:"call"`
+	}
+	if n := target.count(); n != 4 {
+		t.Fatalf("the target got %d requests, want 4", n)
+	}
+	if err := json.Unmarshal(target.bodies[3], &sent); err != nil || sent.Call.FromNumber != caller {
+		t.Fatalf("the tool request = %s, want from_number %s", target.bodies[3], caller)
+	}
 	for body, want := range map[string]int{
 		`{"agent_id":"` + id + `"}`: 400,
 		`not json`:                  400,
