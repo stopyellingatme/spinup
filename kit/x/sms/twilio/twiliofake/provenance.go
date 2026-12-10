@@ -44,7 +44,10 @@ var Provenance = []devfakes.Fact{
 			"The page messaging/tutorials/advanced-opt-out lists the same stop words and names START and UNSTOP as reserved opt-in words.",
 		Date: read, Status: "partly"},
 	{ID: "T11", Behavior: "A reply is a `POST` with a form body: `MessageSid`, `AccountSid`, `From`, `To`, `Body`, `NumMedia`, and `NumSegments`.",
-		URL: docs + "messaging/guides/webhook-request", Reason: "The page states the form encoding and the fields. The method is a setting of the number at the vendor, and the fake always sends `POST`.",
+		URL: docs + "messaging/guides/webhook-request",
+		Reason: "The page states the form encoding and the fields. The method is a setting of the number at the vendor, and the fake always sends `POST`. " +
+			"Each name of a reply on the page is a capital letter followed by letters and digits, for example `MediaUrl0`. " +
+			"The source refuses a reply with a name of another form.",
 		Date: read, Status: "partly"},
 	{ID: "T12", Behavior: "The reply has the header `X-Twilio-Signature`: the base64 of the HMAC-SHA1, with the auth token, of the full URL followed by each form name and value in the order of the names.",
 		URL: docs + "usage/webhooks/webhooks-security",

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -39,8 +40,12 @@ func (s source) Verify(req webhooks.Request) error {
 	// The vendor sends one value for each name of a reply. The signature text of
 	// a name with two values is the same as the text of one value that joins
 	// them, so a repeated name can change the keyword and keep the signature.
-	for _, values := range form {
-		if len(values) > 1 {
+	// The text of a value can also hold a name: "Body=Start Doing it" has the
+	// same text as "Body=Start " with the name "Doing it". Each name on the page
+	// of the vendor matches namePattern, so the check refuses each other form of
+	// a name. It does not refuse a name only because it is unknown (ADR 0050 section 9.6).
+	for name, values := range form {
+		if len(values) > 1 || !namePattern.MatchString(name) {
 			return webhooks.ErrSignature
 		}
 	}
@@ -51,6 +56,11 @@ func (s source) Verify(req webhooks.Request) error {
 	}
 	return webhooks.ErrSignature
 }
+
+// namePattern is the form of each name of a reply on the page
+// messaging/guides/webhook-request of the vendor (read 2026-12-10, entry T11 of
+// twiliofake.Provenance): a capital letter, then letters and digits.
+var namePattern = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 
 // defaultPorts are the ports that the vendor can add to the address or remove from it.
 var defaultPorts = map[string]string{"https": "443", "http": "80"}

@@ -74,6 +74,46 @@ VALUES ($1, 'open', $2, $3, $4, $5, $5), ($1, 'lost', $2, $3, $4, $6, $6)`, f.A,
 	errs = append(errs, f.svc.OptIn(t.Context(), f.pool, f.A, markerDigits, "form", "x"))
 	errs = append(errs, f.svc.SetNumber(t.Context(), f.pool, f.A, numB1))
 
+	// The options of New and the values of Env.Options with a marker in a value (4.5).
+	const markerInt = 5555550199
+	for _, env := range []sms.Env{
+		{VendorStorage: markerNumber, MaxPerDay: 100, RetentionDays: 30, MaxNumbers: 1},
+		{VendorStorage: markerBody, MaxPerDay: 100, RetentionDays: 30, MaxNumbers: 1},
+		{MaxPerDay: markerInt, RetentionDays: 30, MaxNumbers: 1},
+		{MaxPerDay: -markerInt, RetentionDays: 30, MaxNumbers: 1},
+		{MaxPerDay: 100, RetentionDays: markerInt, MaxNumbers: 1},
+		{MaxPerDay: 100, RetentionDays: 30, MaxNumbers: markerInt},
+	} {
+		_, err := env.Options()
+		wantTry(t, err)
+		errs = append(errs, err)
+	}
+	retention := -time.Duration(markerInt) * time.Second
+	for _, opt := range []sms.Option{
+		sms.WithVendorStorage(sms.VendorStorage(markerNumber)),
+		sms.WithVendorStorage(sms.VendorStorage(markerBody)),
+		sms.WithMaxPerDay(markerInt),
+		sms.WithMaxNumbers(markerInt),
+		sms.WithRetention(retention),
+	} {
+		_, err := sms.New(f.pool, f.sender, opt)
+		wantTry(t, err)
+		if strings.Contains(err.Error(), retention.String()) {
+			t.Errorf("the error text repeats the retention: %q", err)
+		}
+		errs = append(errs, err)
+	}
+	// The checks of an ID and of a limit with a marker in the value.
+	errs = append(errs, f.svc.OptIn(t.Context(), f.pool, -markerInt, person1, "form", "x"))
+	errs = append(errs, f.svc.FailNumberOrder(t.Context(), -markerInt, false))
+	withNumbers, err := sms.New(f.pool, f.sender, sms.WithNumbers(newNumbersFake()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = withNumbers.SearchNumbers(t.Context(), f.A, sms.NumberSearch{Country: "US", Limit: markerInt})
+	wantTry(t, err)
+	errs = append(errs, err)
+
 	// A source with a marker in OptIn and OptOut.
 	for _, source := range []string{markerNumber, markerDigits, markerBody} {
 		errs = append(errs, f.svc.OptIn(t.Context(), f.pool, f.A, person1, source, "x"))
@@ -116,7 +156,7 @@ VALUES ($1, 'open', $2, $3, $4, $5, $5), ($1, 'lost', $2, $3, $4, $6, $6)`, f.A,
 	h.run()
 	f.sender.FailRedact(cause)
 	f.clock.Add(time.Hour)
-	_, err := f.svc.Prune(t.Context(), f.clock.Now())
+	_, err = f.svc.Prune(t.Context(), f.clock.Now())
 	errs = append(errs, err)
 	_, err = f.svc.PurgeTenant(t.Context(), f.A)
 	errs = append(errs, err)

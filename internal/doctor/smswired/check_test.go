@@ -180,6 +180,22 @@ func TestCheck(t *testing.T) {
 	onlyAPI := generated()
 	onlyAPI[workerPath] = plainMain
 
+	// A var declaration that infers the type from kitsms.New, in both processes.
+	varDecl := generated()
+	varDecl[apiPath] = strings.Replace(apiMain, "smsSvc, err := kitsms.New(pool, smsSender)\n\tif err != nil {\n\t\treturn err\n\t}",
+		"var smsSvc, buildErr = kitsms.New(pool, smsSender)\n\tif buildErr != nil {\n\t\treturn buildErr\n\t}", 1)
+	varDecl[workerPath] = strings.Replace(workerMain, "smsSvc, err := kitsms.New(pool, nil)\n\tif err != nil {\n\t\treturn nil, err\n\t}",
+		"var smsSvc, buildErr = kitsms.New(pool, nil)\n\tif buildErr != nil {\n\t\treturn nil, buildErr\n\t}", 1)
+
+	// A short declaration with other names, in both processes.
+	shortDecl := generated()
+	shortDecl[apiPath] = strings.ReplaceAll(strings.Replace(apiMain, "smsSvc, err := kitsms.New", "texts, textsErr := kitsms.New", 1), "smsSvc.", "texts.")
+	shortDecl[workerPath] = strings.ReplaceAll(strings.Replace(workerMain, "smsSvc, err := kitsms.New", "texts, textsErr := kitsms.New", 1), "smsSvc.", "texts.")
+
+	// A var declaration of another package call does not count.
+	varOther := generated()
+	varOther[workerPath] = strings.Replace(workerMain, "smsSvc, err := kitsms.New(pool, nil)", "var smsSvc, err = other.New(pool, nil)", 1)
+
 	noScaffold := generated()
 	delete(noScaffold, scaffoldPath)
 
@@ -198,6 +214,9 @@ func TestCheck(t *testing.T) {
 	}{
 		{"generated wiring", generated(), doctor.OK, okMessage, ""},
 		{"wiring in a helper package", withHelper, doctor.OK, okMessage, ""},
+		{"a var declaration in both processes", varDecl, doctor.OK, okMessage, ""},
+		{"a short declaration with other names", shortDecl, doctor.OK, okMessage, ""},
+		{"a var declaration of another package", varOther, doctor.Fail, "api/cmd/worker/ or api/internal/ calls the method Binding", workerPath},
 		{"no binding in the API", noAPIBinding, doctor.Fail, "api/cmd/api/ or api/internal/ calls the method Binding", apiPath},
 		{"a binding of another value", otherBinding, doctor.Fail, "api/cmd/api/ or api/internal/ calls the method Binding", apiPath},
 		{"no binding in the worker", noWorkerBinding, doctor.Fail, "api/cmd/worker/ or api/internal/ calls the method Binding", workerPath},

@@ -166,8 +166,8 @@ func selector(expr ast.Expr, receiver, name string) bool {
 }
 
 // serviceCall returns a check that reports whether a file calls method on a value of the texts
-// service: a variable that holds the result of sms.New, or a variable, a parameter, or a field of
-// the type *sms.Service.
+// service: a variable that holds the result of sms.New (from an assignment, a short declaration,
+// or a var declaration), or a variable, a parameter, or a field of the type *sms.Service.
 func serviceCall(method string) func(*ast.File) bool {
 	return func(file *ast.File) bool {
 		pkg := importName(file, smsPkg, "sms")
@@ -199,6 +199,12 @@ func serviceCall(method string) func(*ast.File) bool {
 				if decl.Type != nil && serviceType(decl.Type) {
 					for _, name := range decl.Names {
 						services[name.Name] = true
+					}
+				}
+				// var x, err = sms.New(...) infers the type: the first name holds the service.
+				for i, expr := range decl.Values {
+					if c, ok := expr.(*ast.CallExpr); ok && selector(c.Fun, pkg, "New") && i < len(decl.Names) {
+						services[decl.Names[i].Name] = true
 					}
 				}
 			}
