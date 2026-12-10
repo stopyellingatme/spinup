@@ -349,8 +349,28 @@ func TestHookOneTransaction(t *testing.T) {
 	if _, ok := f.hookRow("evt_tx"); ok {
 		t.Fatal("a hook row exists after a failed job insert")
 	}
-	// The vendor sends the event again, and now it is stored.
 	f.svc.hooks.stop = nil
+
+	// A failure after the job insert rolls back the event, the hook row, and the
+	// job. A deferred trigger fails the commit of the transaction, so the job
+	// must live in that transaction. A job that a second connection inserted
+	// would stay.
+	f.exec(`CREATE FUNCTION billing_test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the test fails the commit'; END $$`)
+	f.exec(`CREATE CONSTRAINT TRIGGER billing_test_fail_commit AFTER INSERT ON billing_hook_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION billing_test_fail_commit()`)
+	expect(t, f.send(body), http.StatusInternalServerError)
+	f.exec(`DROP TRIGGER billing_test_fail_commit ON billing_hook_events`)
+	f.exec(`DROP FUNCTION billing_test_fail_commit()`)
+	if n := f.count(`SELECT count(*) FROM billing_events WHERE event_id='evt_tx'`); n != 0 {
+		t.Fatalf("%d event rows after a failed commit", n)
+	}
+	if _, ok := f.hookRow("evt_tx"); ok {
+		t.Fatal("a hook row exists after a failed commit")
+	}
+	if n := f.count(`SELECT count(*) FROM river_job WHERE args->>'event_id'='evt_tx'`); n != 0 {
+		t.Fatalf("%d jobs after a failed commit, want 0: the job is outside the transaction", n)
+	}
+
+	// The vendor sends the event again, and now it is stored.
 	expect(t, f.send(body), http.StatusOK)
 	f.mustHookRow("evt_tx")
 	// A repeat adds no second row and no second job.
@@ -979,5 +999,46 @@ func TestRegisterHooks(t *testing.T) {
 	noKeys.OnEvent(hookOutsideType, ok)
 	if err := noKeys.ReportUsage(t.Context()); err != nil {
 		t.Fatalf("pass = %v", err)
+	}
+}
+
+// TestRegisterHooksSchedule checks that Register adds the periodic usage job
+// every 15 minutes, and that this job queues an old, undelivered hook event
+// again (ADR 0052 sections 11 and 13.5).
+func TestRegisterHooksSchedule(t *testing.T) {
+	var calls seen
+	f := newHookFixture(t, func(s *Service) { s.OnEvent(hookOutsideType, calls.handler(nil)) })
+	w, err := jobs.NewWorker(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Register(w)
+	schedules := periodicSchedules(t, w)
+	if len(schedules) != 1 || schedules[0].every != 15*time.Minute || schedules[0].args.Kind() != (UsageArgs{}).Kind() {
+		t.Fatalf("periodic schedules = %+v, want one usage job every 15 minutes", schedules)
+	}
+
+	// An event of 25 hours that no worker delivered. It has no delivery job.
+	old := f.clock.Now().Add(-25 * time.Hour)
+	f.exec(`INSERT INTO billing_hook_events(event_id,type,tenant_id,created_at,received_at,queued_at,api_version,object) VALUES('evt_aged',$1,$2,$3,$3,$3,$4,'{}')`,
+		hookOutsideType, f.fx.TenantA, old, stripe.APIVersion)
+
+	// The job of the schedule runs in a worker and queues the event again.
+	if err := w.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Stop(context.Background()) })
+	if _, err := f.svc.jobs.Insert(t.Context(), schedules[0].args); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for len(f.jobsOf("evt_aged")) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the periodic job did not queue the old hook event again")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if h := f.mustHookRow("evt_aged"); !h.queuedAt.Equal(f.clock.Now()) {
+		t.Fatalf("queued_at = %s, want %s", h.queuedAt, f.clock.Now())
 	}
 }
