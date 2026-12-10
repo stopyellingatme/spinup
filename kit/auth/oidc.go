@@ -62,6 +62,8 @@ type oidcHandler struct {
 	err       error
 	client    *http.Client
 	user      func(context.Context, string, string, string, bool) (User, int64, error)
+	// tenant picks the active tenant of the new session (ADR 0043 section 4.5).
+	tenant func(context.Context, User) (User, error)
 }
 
 type oidcFlow struct {
@@ -76,7 +78,7 @@ type oidcFlow struct {
 // oidcRoutes reads configuration without contacting providers. Discovery errors
 // affect only the provider route, and never prevent the application from starting.
 func (a *Auth) oidcRoutes(mux *http.ServeMux) {
-	h := &oidcHandler{auth: a, client: &http.Client{Timeout: 15 * time.Second}, user: a.oidcUser}
+	h := &oidcHandler{auth: a, client: &http.Client{Timeout: 15 * time.Second}, user: a.oidcUser, tenant: a.sessionTenant}
 	var settings oidcSettings
 	h.err = config.Load(&settings)
 	if strings.TrimSpace(settings.Names) == "" && h.err == nil {
@@ -393,7 +395,10 @@ func (h *oidcHandler) callback(w http.ResponseWriter, r *http.Request) {
 		h.auth.internalError(w, r, "link the OIDC identity", err)
 		return
 	}
-	if err := h.auth.startSession(ctx, user, version); err != nil {
+	if user, err = h.tenant(ctx, user); err == nil {
+		err = h.auth.putSession(ctx, user, version)
+	}
+	if err != nil {
 		h.auth.internalError(w, r, "start the OIDC session", err)
 		return
 	}

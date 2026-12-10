@@ -21,6 +21,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/audit"
 	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/db"
+	"github.com/stopyellingatme/spinup/kit/internal/packsql"
 	"github.com/stopyellingatme/spinup/kit/testkit"
 )
 
@@ -78,24 +79,11 @@ func requireStoreDB(t *testing.T) {
 
 func flagMigrations(t *testing.T, withAudit bool) fstest.MapFS {
 	t.Helper()
-	fsys := fstest.MapFS{}
-	files := map[string][]string{
-		"auth":  {"00002_create_auth.sql", "00005_users_role.sql", "00007_users_auth_version.sql"},
-		"flags": {"00008_feature_flags.sql"},
-	}
+	packs := []string{"auth", "flags"}
 	if withAudit {
-		files["audit"] = []string{"00006_audit_events.sql"}
+		packs = append(packs, "audit")
 	}
-	for pack, names := range files {
-		for _, name := range names {
-			data, err := os.ReadFile("../../../internal/templates/packs/" + pack + "/files/api/db/kit/" + name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fsys[name] = &fstest.MapFile{Data: data, Mode: 0o644}
-		}
-	}
-	return fsys
+	return packsql.Kit(t, packs...)
 }
 
 func flagDB(t *testing.T, withAudit bool) *pgxpool.Pool {

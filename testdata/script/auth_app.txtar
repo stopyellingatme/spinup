@@ -6,6 +6,7 @@ cd todo
 
 # The browser auth files of ADR 0039 and their classes.
 exists api/db/kit/00002_create_auth.sql
+exists api/db/kit/00012_tenants.sql
 exists web/src/lib/auth.ts web/src/lib/auth.test.ts web/src/lib/session.svelte.ts web/src/lib/sign-out.ts
 exists web/src/routes/login/+page.svelte web/src/routes/login/+page.ts
 exists web/src/routes/register/+page.svelte web/src/routes/register/+page.ts

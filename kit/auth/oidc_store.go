@@ -9,7 +9,9 @@ import (
 
 // oidcUser resolves an identity before considering its email. A provider cannot
 // move an identity to another account by changing the email claim. It also
-// returns the auth version that the new session stores.
+// returns the auth version that the new session stores. The role of the user
+// comes from its membership when the session starts, and the returned user has
+// no tenant.
 func (a *Auth) oidcUser(ctx context.Context, provider, subject, email string, verified bool) (User, int64, error) {
 	if !verified {
 		return User{}, 0, errors.New("auth: cannot link an unverified OIDC email\nTry: verify the email with the provider")
@@ -25,9 +27,8 @@ func (a *Auth) oidcUser(ctx context.Context, provider, subject, email string, ve
 	}
 	var user User
 	var version int64
-	err = tx.QueryRow(ctx, `SELECT `+userColumnsU+`, u.auth_version FROM users u JOIN user_identities i ON i.user_id = u.id WHERE i.provider = $1 AND i.subject = $2`, provider, subject).Scan(&user.ID, &user.Email, &user.Role, &version)
+	err = tx.QueryRow(ctx, `SELECT `+userColumnsU+`, u.auth_version FROM users u JOIN user_identities i ON i.user_id = u.id WHERE i.provider = $1 AND i.subject = $2`, provider, subject).Scan(&user.ID, &user.Email, &user.Role, &user.Operator, &version)
 	if err == nil {
-		user.Role = a.effectiveRole(user.Role)
 		return user, version, tx.Commit(ctx)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -35,7 +36,7 @@ func (a *Auth) oidcUser(ctx context.Context, provider, subject, email string, ve
 	}
 	// The unique email key serializes different identities that share an email.
 	// Lock an existing account before removing its password and sessions.
-	err = tx.QueryRow(ctx, `SELECT id, email, role, auth_version FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Role, &version)
+	err = tx.QueryRow(ctx, `SELECT `+userColumns+`, auth_version FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Role, &user.Operator, &version)
 	existing := err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Linking a verified email to an existing account remains available.
@@ -47,10 +48,14 @@ func (a *Auth) oidcUser(ctx context.Context, provider, subject, email string, ve
 		if err := a.rowEvent(ctx, tx, Event{Name: EventRegister, User: User{Email: email, Role: role}, Method: "oidc"}); err != nil {
 			return User{}, 0, err
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO users (email, password_hash, role) VALUES ($1, NULL, $2) ON CONFLICT (email) DO NOTHING RETURNING id, email, role, auth_version`, email, role).Scan(&user.ID, &user.Email, &user.Role, &version)
+		// users.role mirrors the role of the personal membership (ADR 0043 section 4.14).
+		err = tx.QueryRow(ctx, `INSERT INTO users (email, password_hash, role) VALUES ($1, NULL, $2) ON CONFLICT (email) DO NOTHING RETURNING `+userColumns+`, auth_version`, email, role).Scan(&user.ID, &user.Email, &user.Role, &user.Operator, &version)
 		existing = errors.Is(err, pgx.ErrNoRows)
 		if existing {
-			err = tx.QueryRow(ctx, `SELECT id, email, role, auth_version FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Role, &version)
+			err = tx.QueryRow(ctx, `SELECT `+userColumns+`, auth_version FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Role, &user.Operator, &version)
+		} else if err == nil {
+			// The new account gets its personal tenant in this transaction (ADR 0043 section 4.6).
+			_, err = createPersonalTenant(ctx, tx, user.ID, user.Email, role)
 		}
 	}
 	if err != nil {
@@ -71,6 +76,5 @@ func (a *Auth) oidcUser(ctx context.Context, provider, subject, email string, ve
 	if _, err := tx.Exec(ctx, `INSERT INTO user_identities (provider,subject,user_id,email) VALUES ($1,$2,$3,$4)`, provider, subject, user.ID, email); err != nil {
 		return User{}, 0, err
 	}
-	user.Role = a.effectiveRole(user.Role)
 	return user, version, tx.Commit(ctx)
 }

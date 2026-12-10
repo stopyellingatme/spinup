@@ -19,10 +19,12 @@ const actionPrefix = "auth."
 
 // New returns the auth.EventSink of the audit trail (ADR 0025 decision 4.6).
 //
-// For a row change of users (register, user_create, role_change,
-// password_reset, password_rehash), the sink binds the actor to the
-// transaction q with audit.Bind. The trigger on users then writes the event.
-// For sign_in, sign_out, and lockout, it writes one event auth.<name> on the
+// For a row change of users or memberships (register, user_create,
+// role_change, password_reset, password_rehash, member_added, member_removed,
+// member_role_changed, operator_set, operator_cleared, invitation_accepted),
+// the sink binds the actor to the transaction q with audit.Bind. The trigger
+// of the table then writes the event. For sign_in, sign_out, lockout,
+// tenant_switched, and invitation_sent, it writes one event auth.<name> on the
 // table users with audit.Record. When q is nil, it uses pool.
 func New(pool *pgxpool.Pool) auth.EventSink {
 	return func(ctx context.Context, q auth.Execer, e auth.Event) error {
@@ -34,9 +36,11 @@ func New(pool *pgxpool.Pool) auth.EventSink {
 			x = pool
 		}
 		switch e.Name {
-		case auth.EventRegister, auth.EventUserCreate, auth.EventRoleChange, auth.EventPasswordReset, auth.EventPasswordRehash:
+		case auth.EventRegister, auth.EventUserCreate, auth.EventRoleChange, auth.EventPasswordReset, auth.EventPasswordRehash,
+			auth.EventMemberAdd, auth.EventMemberRemove, auth.EventMemberRoleChange, auth.EventOperatorSet, auth.EventOperatorClear,
+			auth.EventInvitationAccept:
 			return audit.Bind(audit.WithActor(ctx, rowActor(ctx, e)), x)
-		case auth.EventSignIn, auth.EventSignOut, auth.EventLockout:
+		case auth.EventSignIn, auth.EventSignOut, auth.EventLockout, auth.EventTenantSwitch, auth.EventInvitationSend:
 			return audit.Record(ctx, x, recordEvent(ctx, e))
 		default:
 			return fmt.Errorf("authsink: unknown auth event %q\nTry: update kit/audit/authsink together with kit/auth", e.Name)
@@ -81,7 +85,7 @@ func rowActor(ctx context.Context, e auth.Event) audit.Actor {
 		}
 		return userActor(ctx, e.User, reason)
 	}
-	// user_create and role_change.
+	// user_create, role_change, and the membership, operator, and invitation changes.
 	if e.Actor != "" {
 		return audit.Actor{Kind: audit.KindOperator, Email: e.Actor, Source: audit.SourceCLI, Reason: reason}
 	}

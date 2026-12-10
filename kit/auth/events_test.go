@@ -84,7 +84,7 @@ func TestEventsOfTheHandlers(t *testing.T) {
 
 	cookie := f.register(t, "ana@example.com")
 	calls := rec.take()
-	if names(calls) != "register,sign_in" || !calls[0].inTx || calls[0].User.Email != "ana@example.com" || calls[0].User.Role != "staff" || calls[0].User.ID != 0 {
+	if names(calls) != "register,sign_in" || !calls[0].inTx || calls[0].User.Email != "ana@example.com" || calls[0].User.Role != "manager" || calls[0].User.ID != 0 {
 		t.Fatalf("register calls = %+v", calls)
 	}
 	if !calls[1].onPool || calls[1].Method != "password" || calls[1].User.ID == 0 {
@@ -250,7 +250,8 @@ func TestUserCommandOperator(t *testing.T) {
 	run([]string{"create", "--email", "boss@example.com", "--role", "manager", "--password-stdin", "--reason", "first manager"}, goodPassword+"\n")
 	run([]string{"create", "--email", "cook@example.com", "--role", "staff", "--password-stdin"}, goodPassword+"\n")
 	run([]string{"set-role", "--email", "cook@example.com", "--role", "manager", "--reason", "TICKET-7"}, "")
-	run([]string{"set-role", "--email", "cook@example.com", "--role", "staff"}, "")
+	// The cook is the one member of its personal tenant: a demotion is refused.
+	run([]string{"set-role", "--email", "boss@example.com", "--role", "manager"}, "")
 	if _, err := f.pool.Exec(t.Context(), `INSERT INTO users (email, password_hash, role) VALUES ('legacy@example.com', 'h', '')`); err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +321,7 @@ func TestEventsPasswordReset(t *testing.T) {
 		t.Fatalf("confirm: %d %s", r.Code, r.Body)
 	}
 	calls := rec.take()
-	if names(calls) != "password_reset" || !calls[0].inTx || calls[0].User.Email != "reset@example.com" || calls[0].User.ID == 0 || calls[0].User.Role != "staff" {
+	if names(calls) != "password_reset" || !calls[0].inTx || calls[0].User.Email != "reset@example.com" || calls[0].User.ID == 0 || calls[0].User.Role != "manager" {
 		t.Fatalf("calls = %+v", calls)
 	}
 }

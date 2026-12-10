@@ -57,10 +57,67 @@ authn, err := auth.New(pool,
 - With an idle timeout, the browser cookie can expire before the server session, because server-side calls do not refresh the browser cookie.
 
 {: .note }
-The auth version and the session user come from the migration `api/db/kit/00007_users_auth_version.sql`. `spinup upgrade` adds it to an older app. Run `spinup db migrate up` before you start the new API. Without the migration, each request with a session gets 500, and the API log says `Try: run spinup db migrate up`. A session from before the migration keeps working. It costs one more query until it ends.
+The auth version and the session user come from the migration `api/db/kit/00007_users_auth_version.sql`. `spinup upgrade` adds it to an older app. Run `spinup db migrate up` before you start the new API. Without the migration, each request with a session gets 500, and the API log says `Try: run spinup db migrate up`. A session from before the migration has no session user. It ends at its next request after the migration `00012_tenants.sql`, and the user signs in again.
 
 If `SPINUP_ENV` is not set, the API assumes `production`. Cookies stay `Secure`, and the `/_dev` routes stay off.
 The generated `Dockerfile.api` sets `SPINUP_ENV=production`. `spinup dev` and `.env.example` select `dev`.
+
+## Tenants
+
+A tenant is a group of accounts that share data. An account is a member of a tenant, and each membership has a role.
+The migration `api/db/kit/00012_tenants.sql` adds the tables `tenants` and `memberships`, the column `users.operator`, and the column `sessions.tenant_id`.
+
+```console
+$ spinup new team --module example.com/team --modules auth --no-git --non-interactive
+...
+$ ls team/api/db/kit | grep tenants
+00012_tenants.sql
+```
+
+- Each new account gets a personal tenant. The name of the tenant is the email of the account. The account is a member with the admin role of `[auth]`.
+- Register, the first OIDC sign-in, and `user create` make the account and its personal tenant in one transaction.
+- The migration gives each existing account a personal tenant. An open session moves into the personal tenant of its user, so the user stays signed in.
+- `users.role` keeps a copy of the role in the personal tenant. Do not read it in new code. Read the role of the request user.
+
+### The active tenant
+
+Each session has one active tenant. A sign-in picks it in this order:
+
+1. The personal tenant, when the account is a member of it.
+2. The oldest membership of the account.
+3. A new personal tenant, when the account has no membership.
+
+`User.Role` is the role of the membership in the active tenant. `RequireRole` reads this role.
+If the membership ends, the session ends at its next request.
+`GET /api/session` returns the fields `tenant_id` and `operator` in `user`.
+
+Read the active tenant with `auth.TenantFrom`. Do not read it from a request body or a query parameter:
+
+```go
+tenantID, ok := auth.TenantFrom(r.Context())
+if !ok {
+	httpx.WriteProblem(w, r, http.StatusUnauthorized, "No user is signed in.")
+	return
+}
+rows, err := queries.ListTodos(ctx, tenantID)
+```
+
+### The operator mark
+
+An operator runs the app. The operator mark is the column `users.operator`. The mark is not a role, and `RequireRole` ignores it.
+No route and no migration sets the mark. Only the operator command of the app binary sets it.
+Each route under `/api/admin/` needs the mark:
+
+```go
+mux.Handle("GET /api/admin/report", authn.RequireOperator(reportHandler))
+```
+
+| Request | Answer |
+| --- | --- |
+| No user is signed in | 401 |
+| The user has no operator mark | 403 `This route needs an operator account. Try: ask an operator of this app.` |
+| The request has an API key | 403. An API key never acts as an operator. |
+| The user has the operator mark | The handler runs |
 
 ## Passwords
 

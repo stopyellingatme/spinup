@@ -82,10 +82,13 @@ func (f *routeFixture) register(email, role string) string {
 	if w.Code != http.StatusCreated {
 		f.t.Fatalf("register %s: %d %s", email, w.Code, w.Body)
 	}
-	if role != "" {
-		if _, err := f.pool.Exec(f.t.Context(), `UPDATE users SET role=$2 WHERE email=$1`, email, role); err != nil {
-			f.t.Fatal(err)
-		}
+	// A new account is the admin of its personal tenant (ADR 0043 section 4.6).
+	// With no role, these tests start from the default role.
+	if role == "" {
+		role = "staff"
+	}
+	if _, err := f.pool.Exec(f.t.Context(), `WITH u AS (UPDATE users SET role=$2 WHERE email=$1 RETURNING id) UPDATE memberships SET role=$2 WHERE user_id=(SELECT id FROM u)`, email, role); err != nil {
+		f.t.Fatal(err)
 	}
 	for _, c := range w.Result().Cookies() {
 		if c.Name == auth.CookieName {

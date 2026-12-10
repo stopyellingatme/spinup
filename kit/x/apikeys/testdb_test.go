@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/stopyellingatme/spinup/kit/internal/packsql"
 	"github.com/stopyellingatme/spinup/kit/testkit"
 )
 
@@ -26,23 +27,11 @@ func keyDB(t *testing.T, withAudit bool) *pgxpool.Pool {
 		t.Skipf("PostgreSQL is unavailable: %v", err)
 	}
 	_ = conn.Close(ctx)
-	files := map[string][]string{
-		"auth":    {"00002_create_auth.sql", "00005_users_role.sql", "00007_users_auth_version.sql"},
-		"apikeys": {"00009_api_keys.sql"},
-	}
+	packs := []string{"auth", "apikeys"}
 	if withAudit {
-		files["audit"] = []string{"00006_audit_events.sql"}
+		packs = append(packs, "audit")
 	}
-	fsys := fstest.MapFS{}
-	for pack, names := range files {
-		for _, name := range names {
-			data, err := os.ReadFile("../../../internal/templates/packs/" + pack + "/files/api/db/kit/" + name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fsys[name] = &fstest.MapFile{Data: data, Mode: 0o644}
-		}
-	}
+	fsys := packsql.Kit(t, packs...)
 	return testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(fsys))
 }
 
