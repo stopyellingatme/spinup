@@ -256,3 +256,56 @@ func TestLazyTemplatesRender(t *testing.T) {
 		t.Fatalf("got %d generated files, want 3", len(out.Plan.Files))
 	}
 }
+
+func TestPlanRegistersHandlerKinds(t *testing.T) {
+	t.Parallel()
+	const plain = `type AlphaArgs struct{}
+func (AlphaArgs) Kind() string { return "alpha" }
+func Alpha(d Deps) func(context.Context, jobs.Job[AlphaArgs]) error { return nil }
+`
+	const tenant = `type ZetaArgs struct{}
+func (ZetaArgs) Kind() string { return "zeta" }
+func Zeta(d Deps) func(context.Context, int64, jobs.Job[ZetaArgs]) error { return nil }
+`
+	const self = `type sweepArgs struct{}
+func (sweepArgs) Kind() string { return "sweep" }
+func sweep(d Deps) func(context.Context, int64, jobs.Job[sweepArgs]) error { return nil }
+`
+	for _, tc := range []struct{ name, source, schedule, want string }{
+		{"tenant", tenant, "", "\tjobs.RegisterTenant(w, Zeta(d))\n"},
+		{"mixed", tenant + plain, "", "\tjobs.Register(w, Alpha(d))\n\tjobs.Register(w, NewJob(d))\n\tjobs.RegisterTenant(w, Zeta(d))\n"},
+		{"self plain", plain + self, "jobs.Register(w, sweep(d))", "\tjobs.Register(w, Alpha(d))\n\tjobs.Register(w, NewJob(d))\n"},
+		{"self tenant", plain + self, "jobs.RegisterTenant(w, sweep(d))", "\tjobs.Register(w, Alpha(d))\n\tjobs.Register(w, NewJob(d))\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "api", "internal", "jobs")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "handlers.go"), []byte("package jobs\n"+tc.source), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.schedule != "" {
+				if err := os.WriteFile(filepath.Join(dir, "schedule.go"), []byte("package jobs\nfunc schedule(w *jobs.Worker, d Deps) { "+tc.schedule+" }\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := generator(t).Run(t.Context(), gen.Input{Root: root, Lock: lock("jobs"), Args: []string{"new_job"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range out.Plan.Files {
+				if f.Path != job.RegisterFile {
+					continue
+				}
+				got := string(f.Data)
+				if !strings.Contains(got, tc.want) || strings.Contains(got, "sweep(d)") {
+					t.Fatalf("register source:\n%s\nwant lines:\n%s", got, tc.want)
+				}
+				return
+			}
+			t.Fatal("register source missing")
+		})
+	}
+}
