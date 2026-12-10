@@ -100,10 +100,14 @@ func (s *Server) ListTodos(ctx context.Context, req gen.ListTodosRequestObject) 
 
 // CreateTodo inserts a todo.
 func (s *Server) CreateTodo(ctx context.Context, req gen.CreateTodoRequestObject) (gen.CreateTodoResponseObject, error) {
-	_, ok := auth.UserFrom(ctx)
+	user, ok := auth.UserFrom(ctx)
 	if !ok {
 		detail := "A signed-in user is required."
 		return gen.CreateTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
+	}
+	if !user.Operator {
+		detail := "Only an operator can change todos. Try: ask an operator of this app."
+		return gen.CreateTodo403ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusForbidden, Title: http.StatusText(http.StatusForbidden), Detail: &detail}, nil
 	}
 	params, err := todoParams(*req.Body)
 	if err != nil {
@@ -132,10 +136,14 @@ func (s *Server) GetTodo(ctx context.Context, req gen.GetTodoRequestObject) (gen
 
 // UpdateTodo replaces every writable field of a todo.
 func (s *Server) UpdateTodo(ctx context.Context, req gen.UpdateTodoRequestObject) (gen.UpdateTodoResponseObject, error) {
-	_, ok := auth.UserFrom(ctx)
+	user, ok := auth.UserFrom(ctx)
 	if !ok {
 		detail := "A signed-in user is required."
 		return gen.UpdateTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
+	}
+	if !user.Operator {
+		detail := "Only an operator can change todos. Try: ask an operator of this app."
+		return gen.UpdateTodo403ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusForbidden, Title: http.StatusText(http.StatusForbidden), Detail: &detail}, nil
 	}
 	params, err := todoParams(*req.Body)
 	if err != nil {
@@ -156,10 +164,14 @@ func (s *Server) UpdateTodo(ctx context.Context, req gen.UpdateTodoRequestObject
 
 // DeleteTodo deletes a todo.
 func (s *Server) DeleteTodo(ctx context.Context, req gen.DeleteTodoRequestObject) (gen.DeleteTodoResponseObject, error) {
-	_, ok := auth.UserFrom(ctx)
+	user, ok := auth.UserFrom(ctx)
 	if !ok {
 		detail := "A signed-in user is required."
 		return gen.DeleteTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
+	}
+	if !user.Operator {
+		detail := "Only an operator can change todos. Try: ask an operator of this app."
+		return gen.DeleteTodo403ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusForbidden, Title: http.StatusText(http.StatusForbidden), Detail: &detail}, nil
 	}
 	deleted, err := s.Queries.DeleteTodo(ctx, req.Id)
 	if err != nil {

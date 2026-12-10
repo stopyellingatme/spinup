@@ -20,6 +20,7 @@ import (
 	"example.com/todo/api/internal/roles"
 	"example.com/todo/api/internal/routes"
 	"github.com/stopyellingatme/spinup/kit/app"
+	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/auth/authtest"
 	"github.com/stopyellingatme/spinup/kit/httpx"
 	"github.com/stopyellingatme/spinup/kit/testkit"
@@ -35,7 +36,7 @@ func TestTodosCRUD(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-a@example.com', 'test-hash-a') RETURNING id`).Scan(&userA); err != nil {
 		t.Fatalf("insert user A: %v", err)
 	}
-	handler = authtest.AsRole(handler, userA, roles.Manager)
+	handler = authtest.AsUser(handler, auth.User{ID: userA, Role: roles.Manager, Operator: true})
 
 	// Rows that the todos refer to.
 	var memberID int64
@@ -101,7 +102,7 @@ func TestTodosRejectsBadInput(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.AsRole(handler, 1, roles.Manager)
+	handler = authtest.AsUser(handler, auth.User{ID: 1, Role: roles.Manager, Operator: true})
 	tests := []struct {
 		name, method, path, body string
 		status                   int
@@ -144,7 +145,7 @@ func TestTodosRequiresFields(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.AsRole(handler, 1, roles.Manager)
+	handler = authtest.AsUser(handler, auth.User{ID: 1, Role: roles.Manager, Operator: true})
 	tests := []struct {
 		name, body string
 		want       []httpx.FieldError
@@ -382,6 +383,32 @@ func TestTodosRequiresUser(t *testing.T) {
 			t.Fatalf("response = %+v, want 401 problem", response)
 		}
 	})
+}
+
+func TestTodosWritesNeedOperator(t *testing.T) {
+	t.Parallel()
+	// The operator check runs before a query, so the test needs no database.
+	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
+		routes.Register(mux, routes.Deps{})
+	})).Handler()
+	handler = authtest.AsMember(handler, 1, 1, roles.Set.Admin)
+	tests := []struct{ method, path, body string }{
+		{http.MethodPost, "/api/todos", "{\"title\": \"title 1\", \"done\": true, \"due\": \"2026-01-02\", \"priority\": \"low\", \"owner_id\": 1}"},
+		{http.MethodPut, "/api/todos/1", "{\"title\": \"title 1\", \"done\": true, \"due\": \"2026-01-02\", \"priority\": \"low\", \"owner_id\": 1}"},
+		{http.MethodDelete, "/api/todos/1", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			t.Parallel()
+			rec := testkit.Do(t, handler, tc.method, tc.path, strings.NewReader(tc.body))
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status %d, want 403: %s", rec.Code, rec.Body)
+			}
+			if problem := testkit.DecodeJSON[httpx.Problem](t, rec); problem.Detail != "Only an operator can change todos. Try: ask an operator of this app." {
+				t.Fatalf("problem = %+v", problem)
+			}
+		})
+	}
 }
 
 func TestTodosRejectsForbiddenRoles(t *testing.T) {

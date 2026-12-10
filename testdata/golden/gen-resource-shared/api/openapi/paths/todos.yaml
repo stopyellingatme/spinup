@@ -102,6 +102,12 @@
           application/problem+json:
             schema:
               $ref: "#/components/schemas/Problem"
+      "403":
+        description: Only an operator can change todos.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
       default:
         description: An unexpected error.
         content:
@@ -205,6 +211,12 @@
           application/problem+json:
             schema:
               $ref: "#/components/schemas/Problem"
+      "403":
+        description: Only an operator can change todos.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
       default:
         description: An unexpected error.
         content:
@@ -238,6 +250,12 @@
               $ref: "#/components/schemas/Problem"
       "401":
         description: A signed-in user is required.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "403":
+        description: Only an operator can change todos.
         content:
           application/problem+json:
             schema:

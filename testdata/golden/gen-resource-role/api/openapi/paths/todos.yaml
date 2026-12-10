@@ -109,7 +109,7 @@
             schema:
               $ref: "#/components/schemas/Problem"
       "403":
-        description: The signed-in user does not have a required role.
+        description: Only an operator can change todos.
         content:
           application/problem+json:
             schema:
@@ -224,7 +224,7 @@
             schema:
               $ref: "#/components/schemas/Problem"
       "403":
-        description: The signed-in user does not have a required role.
+        description: Only an operator can change todos.
         content:
           application/problem+json:
             schema:
@@ -267,7 +267,7 @@
             schema:
               $ref: "#/components/schemas/Problem"
       "403":
-        description: The signed-in user does not have a required role.
+        description: Only an operator can change todos.
         content:
           application/problem+json:
             schema:

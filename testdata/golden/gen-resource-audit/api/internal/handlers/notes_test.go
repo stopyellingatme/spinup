@@ -135,7 +135,7 @@ func TestNotesCRUD(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("get after delete: status %d, want %d\n%s", rec.Code, http.StatusNotFound, rec.Body)
 	}
-	history := authtest.AsRole(historyBase, userA.ID, "manager")
+	history := authtest.AsMember(historyBase, fixture.MemberA.ID, fixture.TenantA, "manager")
 	rec = testkit.Do(t, history, http.MethodGet, path+"/history", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("history status %d: %s", rec.Code, rec.Body)
@@ -200,16 +200,10 @@ func TestNotesCRUD(t *testing.T) {
 			}
 		}
 	}
-	otherHistory := authtest.AsRole(historyBase, userB.ID, "manager")
+	otherHistory := authtest.AsMember(historyBase, fixture.AdminB.ID, fixture.TenantB, "manager")
 	rec = testkit.Do(t, otherHistory, http.MethodGet, path+"/history", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("other history status %d: %s", rec.Code, rec.Body)
-	}
-	otherEvents := testkit.DecodeJSON[struct {
-		Items []audit.Event `json:"items"`
-	}](t, rec)
-	if len(otherEvents.Items) != 0 {
-		t.Fatalf("another owner saw events: %+v", otherEvents)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("history of another tenant: status %d, want 404: %s", rec.Code, rec.Body)
 	}
 }
 
@@ -259,7 +253,7 @@ func TestNotesRejectsBadInput(t *testing.T) {
 func TestNotesHistoryGuards(t *testing.T) {
 	t.Parallel()
 	base := app.New(app.WithRoutes(func(mux *http.ServeMux) { routes.Register(mux, routes.Deps{}) })).Handler()
-	handler := authtest.AsRole(base, 1, "manager")
+	handler := authtest.AsMember(base, 1, 1, "manager")
 	for _, query := range []string{"limit=201", "offset=10001", "limit=0", "offset=-1", "before_id=0", "before_id=-1"} {
 		rec := testkit.Do(t, handler, http.MethodGet, "/api/notes/1/history?"+query, nil)
 		if rec.Code != http.StatusUnprocessableEntity || rec.Header().Get("Content-Type") != "application/problem+json" || !strings.Contains(rec.Body.String(), "Try:") {
@@ -270,10 +264,14 @@ func TestNotesHistoryGuards(t *testing.T) {
 			t.Fatalf("invalid history problem: %+v", problem)
 		}
 	}
-	denied := authtest.AsRole(base, 1, "__spinup_forbidden_role")
+	denied := authtest.AsMember(base, 1, 1, "__spinup_forbidden_role")
 	rec := testkit.Do(t, denied, http.MethodGet, "/api/notes/1/history", nil)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("history status %d, want 403: %s", rec.Code, rec.Body)
+	}
+	noTenant := testkit.Do(t, authtest.As(base, 1), http.MethodGet, "/api/notes/1/history", nil)
+	if noTenant.Code != http.StatusUnauthorized {
+		t.Fatalf("history with no tenant: status %d, want 401: %s", noTenant.Code, noTenant.Body)
 	}
 	unauthorized := testkit.Do(t, base, http.MethodGet, "/api/notes/1/history", nil)
 	if unauthorized.Code != http.StatusUnauthorized {

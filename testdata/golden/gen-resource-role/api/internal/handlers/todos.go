@@ -114,8 +114,8 @@ func (s *Server) CreateTodo(ctx context.Context, req gen.CreateTodoRequestObject
 		detail := "A signed-in user is required."
 		return gen.CreateTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
 	}
-	if !user.HasRole(roles.Manager) {
-		detail := "Your role cannot use this resource. Try: sign in with an account that has a required role."
+	if !user.Operator {
+		detail := "Only an operator can change todos. Try: ask an operator of this app."
 		return gen.CreateTodo403ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusForbidden, Title: http.StatusText(http.StatusForbidden), Detail: &detail}, nil
 	}
 	params, err := todoParams(*req.Body)
@@ -154,8 +154,8 @@ func (s *Server) UpdateTodo(ctx context.Context, req gen.UpdateTodoRequestObject
 		detail := "A signed-in user is required."
 		return gen.UpdateTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
 	}
-	if !user.HasRole(roles.Manager) {
-		detail := "Your role cannot use this resource. Try: sign in with an account that has a required role."
+	if !user.Operator {
+		detail := "Only an operator can change todos. Try: ask an operator of this app."
 		return gen.UpdateTodo403ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusForbidden, Title: http.StatusText(http.StatusForbidden), Detail: &detail}, nil
 	}
 	params, err := todoParams(*req.Body)
@@ -183,8 +183,8 @@ func (s *Server) DeleteTodo(ctx context.Context, req gen.DeleteTodoRequestObject
 		detail := "A signed-in user is required."
 		return gen.DeleteTodo401ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized), Detail: &detail}, nil
 	}
-	if !user.HasRole(roles.Manager) {
-		detail := "Your role cannot use this resource. Try: sign in with an account that has a required role."
+	if !user.Operator {
+		detail := "Only an operator can change todos. Try: ask an operator of this app."
 		return gen.DeleteTodo403ApplicationProblemPlusJSONResponse{Type: "about:blank", Status: http.StatusForbidden, Title: http.StatusText(http.StatusForbidden), Detail: &detail}, nil
 	}
 	deleted, err := s.Queries.DeleteTodo(ctx, req.Id)

@@ -101,7 +101,7 @@ func (s *Server) CreateNote(ctx context.Context, req gen.CreateNoteRequestObject
 			return err
 		}
 		item = noteFromStore(row)
-		return live.Publish(ctx, tx, live.OwnedKey("notes", user.ID), live.Upsert(strconv.FormatInt(row.ID, 10), item))
+		return live.Publish(ctx, tx, live.TenantKey("notes", user.TenantID), live.Upsert(strconv.FormatInt(row.ID, 10), item))
 	})
 	if err != nil {
 		return nil, err
@@ -147,7 +147,7 @@ func (s *Server) UpdateNote(ctx context.Context, req gen.UpdateNoteRequestObject
 			return err
 		}
 		item = noteFromStore(row)
-		return live.Publish(ctx, tx, live.OwnedKey("notes", user.ID), live.Upsert(strconv.FormatInt(row.ID, 10), item))
+		return live.Publish(ctx, tx, live.TenantKey("notes", user.TenantID), live.Upsert(strconv.FormatInt(row.ID, 10), item))
 	})
 	if err != nil {
 		return nil, err
@@ -170,7 +170,7 @@ func (s *Server) DeleteNote(ctx context.Context, req gen.DeleteNoteRequestObject
 			return err
 		}
 		if deleted > 0 {
-			return live.Publish(ctx, tx, live.OwnedKey("notes", user.ID), live.Delete(strconv.FormatInt(req.Id, 10)))
+			return live.Publish(ctx, tx, live.TenantKey("notes", user.TenantID), live.Delete(strconv.FormatInt(req.Id, 10)))
 		}
 		return nil
 	})

@@ -107,13 +107,13 @@ func TestNotesCRUD(t *testing.T) {
 		t.Fatalf("delete: status %d, want %d\n%s", rec.Code, http.StatusNoContent, rec.Body)
 	}
 	var published int64
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.OwnedKey("notes", userA.ID))).Scan(&published); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.TenantKey("notes", userA.TenantID))).Scan(&published); err != nil {
 		t.Fatal(err)
 	}
 	if published != 3 {
 		t.Fatalf("live patches = %d, want 3", published)
 	}
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.OwnedKey("notes", userB.ID))).Scan(&published); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM live_outbox WHERE feed = $1`, string(live.TenantKey("notes", userB.TenantID))).Scan(&published); err != nil {
 		t.Fatal(err)
 	}
 	if published != 0 {

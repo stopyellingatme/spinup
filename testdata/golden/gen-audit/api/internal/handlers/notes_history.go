@@ -21,11 +21,13 @@ func (s *Server) ListNoteHistory(ctx context.Context, req gen.ListNoteHistoryReq
 	if !ok {
 		return noteHistoryResponse{status: http.StatusUnauthorized, body: httpx.Problem{Type: "about:blank", Title: http.StatusText(http.StatusUnauthorized), Status: http.StatusUnauthorized, Detail: "A signed-in user is required. Try: sign in."}}, nil
 	}
+	if !user.Operator {
+		return noteHistoryResponse{status: http.StatusForbidden, body: httpx.Problem{Type: "about:blank", Title: http.StatusText(http.StatusForbidden), Status: http.StatusForbidden, Detail: "Only an operator can read the history of notes. Try: ask an operator of this app."}}, nil
+	}
 	if !user.HasRole(roles.Manager) {
 		return noteHistoryResponse{status: http.StatusForbidden, body: httpx.Problem{Type: "about:blank", Title: http.StatusText(http.StatusForbidden), Status: http.StatusForbidden, Detail: "Your role cannot read history. Try: sign in with an allowed role."}}, nil
 	}
 	filter := audit.Filter{Table: "notes", RecordID: strconv.FormatInt(req.Id, 10), Limit: audit.DefaultLimit}
-	filter.OwnerID = user.ID
 	if req.Params.Limit != nil {
 		filter.Limit = int(*req.Params.Limit)
 	}
