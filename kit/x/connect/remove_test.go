@@ -226,6 +226,36 @@ func TestRemoveSerial(t *testing.T) {
 			t.Errorf("Token = %v", err)
 		}
 	})
+	t.Run("a newer generation that is revoked again before step 2", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, fixtureOptions{})
+		admin := f.tt.AdminA
+		id := f.connect(admin, "calendar", "fake-account-1")
+		if g := f.row(id).Generation; g != 1 {
+			t.Fatalf("the generation after the connect = %d, want 1", g)
+		}
+		connect.SetRemoveHooks(f.svc, func() {
+			if again := f.connect(admin, "calendar", "fake-account-1"); again != id {
+				t.Errorf("the callback made the row %d", again)
+			}
+			if g := f.row(id).Generation; g != 2 {
+				t.Errorf("the generation after the reconnect = %d, want 2", g)
+			}
+			// Only the generation tells this row from the row of step 1.
+			execSQL(t, f.pool, `UPDATE connect_connections SET status = 'revoked', access_token = NULL, refresh_token = NULL WHERE id = $1`, id)
+		}, nil)
+		res, err := f.svc.Remove(t.Context(), f.tt.TenantA, id)
+		connect.SetRemoveHooks(f.svc, nil, nil)
+		if err != nil || res.Deleted {
+			t.Errorf("Remove = %+v, %v, want Deleted false", res, err)
+		}
+		if f.fake.Calls("/revoke") != 0 {
+			t.Errorf("the removal made %d revoke calls, want 0", f.fake.Calls("/revoke"))
+		}
+		if r := f.row(id); !r.Exists || r.Generation != 2 || r.Status != "revoked" {
+			t.Errorf("the row after the removal: %+v", r)
+		}
+	})
 	t.Run("a callback that waits for the account lock", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, fixtureOptions{})

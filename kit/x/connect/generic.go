@@ -481,14 +481,19 @@ func setField(t *Token, name, value string) {
 	t.Fields[name] = value
 }
 
-// seconds reads a number, or a text with a number, of seconds.
+// maxExpiresIn is the largest expires_in that a token answer can hold: ten years in seconds.
+// The limit keeps the product with time.Second far below the range of time.Duration.
+const maxExpiresIn = 315360000
+
+// seconds reads a number, or a text with a number, of seconds. It refuses a value below zero
+// and a value above maxExpiresIn.
 func seconds(v json.RawMessage) (int64, error) {
 	var n json.Number
 	dec := json.NewDecoder(strings.NewReader(string(v)))
 	dec.UseNumber()
 	if err := dec.Decode(&n); err == nil {
 		f, err := strconv.ParseFloat(n.String(), 64)
-		if err != nil || f < 0 || f > 1<<40 {
+		if err != nil || f < 0 || f > maxExpiresIn {
 			return 0, errors.New("out of range")
 		}
 		return int64(f), nil
@@ -498,7 +503,7 @@ func seconds(v json.RawMessage) (int64, error) {
 		return 0, err
 	}
 	n2, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
-	if err != nil || n2 < 0 || n2 > 1<<40 {
+	if err != nil || n2 < 0 || n2 > maxExpiresIn {
 		return 0, errors.New("out of range")
 	}
 	return n2, nil

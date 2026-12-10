@@ -232,7 +232,7 @@ func TestGenericPKCEOff(t *testing.T) {
 	if !on.UsesPKCE() {
 		t.Fatal("PKCE is off by default")
 	}
-	if _, err := on.AuthURL(connect.AuthParams{State: "state-1", RedirectURL: redirectURL}); err == nil || !strings.Contains(err.Error(), "\nTry: ") {
+	if _, err := on.AuthURL(connect.AuthParams{State: "state-1", RedirectURL: redirectURL}); err == nil || !hasTry(err) {
 		t.Errorf("AuthURL with PKCE and no challenge: %v", err)
 	}
 	if _, err := on.AuthURL(connect.AuthParams{RedirectURL: redirectURL, Challenge: "x"}); err == nil {
@@ -271,7 +271,7 @@ func TestGenericOptionErrors(t *testing.T) {
 			t.Errorf("%s: NewGeneric passes", c.name)
 			continue
 		}
-		if !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "\nTry: ") {
+		if !strings.Contains(err.Error(), c.want) || !hasTry(err) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -351,7 +351,7 @@ func TestGenericIdentityRows(t *testing.T) {
 			tok := approveExchange(t, g, fake)
 			acc, err := g.Identity(t.Context(), tok)
 			if c.want == (connect.Account{}) {
-				if err == nil || !strings.Contains(err.Error(), "\nTry: ") {
+				if err == nil || !hasTry(err) {
 					t.Errorf("Identity = %+v, %v, want an error", acc, err)
 				}
 			} else if err != nil || acc != c.want {
@@ -421,7 +421,7 @@ func TestGenericEnv(t *testing.T) {
 	})
 	t.Run("a base URL in production", func(t *testing.T) {
 		_, err := build(t, "production", setEnv(t, "client-x", "secret-x", fakeBase, ""), oauthfake.New(oauthfake.Options{}))
-		if err == nil || !strings.Contains(err.Error(), "CONNECT_CALENDAR_API_BASE") || !strings.Contains(err.Error(), "\nTry: ") {
+		if err == nil || !strings.Contains(err.Error(), "CONNECT_CALENDAR_API_BASE") || !hasTry(err) {
 			t.Errorf("NewGeneric = %v", err)
 		}
 	})
@@ -457,7 +457,7 @@ func TestGenericEnv(t *testing.T) {
 	for _, env := range []string{"test", "staging", "production"} {
 		t.Run("the dev fakes in "+env, func(t *testing.T) {
 			_, err := build(t, env, setEnv(t, "", "", "", "http://127.0.0.1:7999"), oauthfake.New(oauthfake.Options{}))
-			if !errors.Is(err, connect.ErrNotConfigured) || !strings.Contains(err.Error(), "\nTry: ") {
+			if !errors.Is(err, connect.ErrNotConfigured) || !hasTry(err) {
 				t.Errorf("NewGeneric = %v, want ErrNotConfigured", err)
 			}
 		})
@@ -469,7 +469,7 @@ func TestGenericEnv(t *testing.T) {
 		}
 	})
 	t.Run("a name outside the pattern", func(t *testing.T) {
-		if _, err := connect.LoadEnv("Calendar"); err == nil || !strings.Contains(err.Error(), "\nTry: ") {
+		if _, err := connect.LoadEnv("Calendar"); err == nil || !hasTry(err) {
 			t.Errorf("LoadEnv = %v", err)
 		}
 	})
@@ -560,7 +560,22 @@ func TestGenericAnswerRules(t *testing.T) {
 		{"no access_token", `{"token_type":"bearer","refresh_token":"r"}`, nil, true},
 		{"an empty access_token", `{"access_token":""}`, nil, true},
 		{"another token_type", `{"access_token":"a","token_type":"mac"}`, nil, true},
+		{"expires_in at the limit of ten years", `{"access_token":"a","expires_in":315360000}`, func(t *testing.T, tok connect.Token) {
+			if !tok.Expiry.Equal(testStart.Add(315360000 * time.Second)) {
+				t.Errorf("Expiry = %v", tok.Expiry)
+			}
+		}, false},
+		{"expires_in as a text at the limit", `{"access_token":"a","expires_in":"315360000"}`, func(t *testing.T, tok connect.Token) {
+			if !tok.Expiry.Equal(testStart.Add(315360000 * time.Second)) {
+				t.Errorf("Expiry = %v", tok.Expiry)
+			}
+		}, false},
 		{"a negative expires_in", `{"access_token":"a","expires_in":-1}`, nil, true},
+		{"a negative expires_in as a text", `{"access_token":"a","expires_in":"-1"}`, nil, true},
+		{"an expires_in above the limit", `{"access_token":"a","expires_in":315360001}`, nil, true},
+		{"an expires_in of 10000000000", `{"access_token":"a","expires_in":10000000000}`, nil, true},
+		{"an expires_in of 10000000000 as a text", `{"access_token":"a","expires_in":"10000000000"}`, nil, true},
+		{"an expires_in that is too large for a float", `{"access_token":"a","expires_in":1e400}`, nil, true},
 		{"a bad expires_at", `{"access_token":"a","expires_at":"tomorrow"}`, nil, true},
 		{"a scope that is a list", `{"access_token":"a","scope":["read"]}`, nil, true},
 		{"not an object", `["a"]`, nil, true},
@@ -571,8 +586,9 @@ func TestGenericAnswerRules(t *testing.T) {
 			stub := &stubTransport{status: 200, body: c.body}
 			tok, err := stubGeneric(t, stub, nil).Refresh(t.Context(), "r-0")
 			if c.fail {
-				if err == nil || !strings.Contains(err.Error(), "\nTry: ") {
-					t.Errorf("Refresh = %v, want an error with a Try line", err)
+				expectTry(t, err)
+				if strings.Contains(c.name, "expires_in") && (err == nil || !strings.Contains(err.Error(), "the field expires_in is not a number of seconds")) {
+					t.Errorf("Refresh = %v, want the error of a negative expires_in", err)
 				}
 				return
 			}
@@ -641,9 +657,7 @@ func TestGenericErrors(t *testing.T) {
 			if strings.Contains(text, marker) {
 				t.Errorf("the error holds the marker: %s", text)
 			}
-			if !strings.Contains(text, "\nTry: ") && !strings.Contains(text, "Try:") {
-				t.Errorf("the error has no Try line: %s", text)
-			}
+			expectTry(t, err)
 			if errors.Is(err, connect.ErrInvalidGrant) != c.invalid {
 				t.Errorf("errors.Is(ErrInvalidGrant) = %v: %s", !c.invalid, text)
 			}

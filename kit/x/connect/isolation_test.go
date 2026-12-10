@@ -26,7 +26,7 @@ func TestTenantIsolation(t *testing.T) {
 	_, checks["Renew"] = f.svc.Renew(ctx, a, inB, "x")
 	_, checks["Remove"] = f.svc.Remove(ctx, a, inB)
 	for name, err := range checks {
-		if !errors.Is(err, connect.ErrNotFound) || !strings.Contains(err.Error(), "\nTry: ") {
+		if !errors.Is(err, connect.ErrNotFound) || !hasTry(err) {
 			t.Errorf("%s with an ID of tenant B = %v, want ErrNotFound", name, err)
 		}
 	}

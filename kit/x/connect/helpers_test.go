@@ -380,3 +380,20 @@ func expectStatus(t *testing.T, w *httptest.ResponseRecorder, status int) {
 		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 }
+
+// hasTry reports whether err is not nil and the last line of its text starts with "Try: ".
+func hasTry(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := err.Error()
+	return strings.HasPrefix(text[strings.LastIndex(text, "\n")+1:], "Try: ")
+}
+
+// expectTry fails the test when the last line of err.Error() does not start with "Try: ".
+func expectTry(t *testing.T, err error) {
+	t.Helper()
+	if !hasTry(err) {
+		t.Errorf("the last line of the error is not a Try line: %v", err)
+	}
+}
