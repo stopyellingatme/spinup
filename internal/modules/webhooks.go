@@ -17,7 +17,8 @@ Next: api/cmd/api/main.go builds the module after authn and web.PublicOrigin exi
  var hooksEnv kitwebhooks.Env
  if err := config.Load(&hooksEnv); err != nil { return err }
  hooksOptions, err := hooksEnv.Options(cfg, web.PublicOrigin)
- if err != nil { return err }
+ // Only the server start and the app command webhooks need a valid origin.
+ if err != nil && (len(os.Args) < 2 || os.Args[1] == "webhooks") { return err }
  // With the billing module, use the jobs client of billing and leave out the next two lines.
  jobsClient, err := jobs.New(pool)
  if err != nil { return err }
