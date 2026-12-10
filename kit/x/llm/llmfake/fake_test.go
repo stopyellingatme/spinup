@@ -102,7 +102,7 @@ func TestValidation(t *testing.T) {
 				if tc.status != 200 {
 					want := map[int]string{400: "invalid_request_error", 401: "authentication_error", 404: "not_found_error"}[tc.status]
 					if out["type"] != "error" || out["error"].(map[string]any)["type"] != want || out["request_id"] != res.Header.Get("Request-Id") {
-						t.Fatalf("bad error: %v", out)
+						t.Fatalf("the error answer has a bad type, error type, or request ID")
 					}
 				}
 			})
@@ -119,17 +119,17 @@ func TestDefaultAndQueue(t *testing.T) {
 			out := readJSON(t, res)
 			_ = res.Body.Close()
 			if out["id"] == "" || out["type"] != "message" || out["role"] != "assistant" || out["model"] != "dev-model" {
-				t.Fatalf("bad message: %v", out)
+				t.Fatalf("reply %d has a bad id, type, role, or model", i)
 			}
 			content := out["content"].([]any)
 			if i == 0 {
 				if content[0].(map[string]any)["type"] != "thinking" {
-					t.Fatal(content)
+					t.Fatal("the first block is not a thinking block")
 				}
 				content = content[1:]
 			}
 			if content[0].(map[string]any)["text"] != text {
-				t.Fatal(content)
+				t.Fatalf("reply %d has another text", i)
 			}
 			usage := out["usage"].(map[string]any)
 			in, output := float64(2), float64((len(text)+3)/4)
@@ -144,7 +144,7 @@ func TestDefaultAndQueue(t *testing.T) {
 				stop = "refusal"
 			}
 			if out["stop_reason"] != stop {
-				t.Fatal(out["stop_reason"])
+				t.Fatalf("reply %d has stop reason %v, want %s", i, out["stop_reason"], stop)
 			}
 			if _, ok := out["stop_sequence"]; !ok {
 				t.Fatal("missing stop_sequence")
@@ -152,7 +152,7 @@ func TestDefaultAndQueue(t *testing.T) {
 		}
 		reqs := f.Requests()
 		if len(reqs) != 3 || string(reqs[0].Body) != goodBody || reqs[0].Header.Get("X-Api-Key") != "test-key" {
-			t.Fatal(reqs)
+			t.Fatalf("the fake recorded %d requests, or the first request differs", len(reqs))
 		}
 		reqs[0].Header.Set("X-Api-Key", "mutated")
 		reqs[0].Body[0] = '!'
@@ -171,7 +171,7 @@ func TestProgrammedErrors(t *testing.T) {
 			defer func() { _ = res.Body.Close() }()
 			out := readJSON(t, res)
 			if res.StatusCode != status || out["error"].(map[string]any)["type"] != typ {
-				t.Fatalf("status %d: %v", status, out)
+				t.Fatalf("status %d: got status %d and another error type", status, res.StatusCode)
 			}
 			if status == 429 && res.Header.Get("Retry-After") != "31" {
 				t.Fatal(res.Header)
@@ -195,7 +195,7 @@ func TestCut(t *testing.T) {
 		defer func() { _ = res.Body.Close() }()
 		body, err := io.ReadAll(res.Body)
 		if res.StatusCode != http.StatusOK || res.Header.Get("Request-Id") == "" || json.Valid(body) {
-			t.Fatalf("bad cut: %s", body)
+			t.Fatalf("bad cut: status %d, request ID %t, valid JSON %t", res.StatusCode, res.Header.Get("Request-Id") != "", json.Valid(body))
 		}
 		if !handler && !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("read error = %v", err)
@@ -265,7 +265,7 @@ func TestHold(t *testing.T) {
 				t.Fatal(err)
 			}
 			if handler && !cancelFirst && !strings.Contains(w.Body.String(), "released") {
-				t.Fatal(w.Body.String())
+				t.Fatal("the held answer does not hold the released text")
 			}
 			if handler && cancelFirst && w.Body.Len() != 0 {
 				t.Fatal("cancelled handler wrote an answer")
@@ -275,15 +275,90 @@ func TestHold(t *testing.T) {
 }
 
 func TestOnlyRoute(t *testing.T) {
-	for _, path := range []string{"/_fake/requests", "/_fake/replies", "/v1/messages"} {
-		f := newFake()
-		r := request(context.Background(), goodBody)
-		r.URL.Path = path
-		r.Method = http.MethodGet
-		res := send(t, f, true, r)
-		_ = res.Body.Close()
-		if res.StatusCode == http.StatusOK {
-			t.Fatal("unexpected route", path)
+	for _, handler := range []bool{false, true} {
+		for _, path := range []string{"/_fake/requests", "/_fake/replies", "/v1/messages/extra", "/v1/other", "/"} {
+			f := newFake()
+			r := request(context.Background(), goodBody)
+			r.URL.Path = path
+			res := send(t, f, handler, r)
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusNotFound {
+				t.Fatalf("POST %s: status %d, want 404", path, res.StatusCode)
+			}
+		}
+		for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+			f := newFake()
+			r := request(context.Background(), goodBody)
+			r.Method = method
+			res := send(t, f, handler, r)
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusMethodNotAllowed {
+				t.Fatalf("%s /v1/messages: status %d, want 405", method, res.StatusCode)
+			}
+		}
+	}
+}
+
+// TestOversizedBody proves that the fake refuses a body above 4 MiB and does not check a cut prefix.
+func TestOversizedBody(t *testing.T) {
+	limit := 4 << 20
+	padded := goodBody + strings.Repeat(" ", limit-len(goodBody))
+	for _, handler := range []bool{false, true} {
+		for _, tc := range []struct {
+			name   string
+			body   string
+			status int
+		}{
+			{"at the limit", padded, http.StatusOK},
+			{"one byte more", padded + " ", http.StatusRequestEntityTooLarge},
+			{"invalid text after the limit", padded + "not JSON", http.StatusRequestEntityTooLarge},
+		} {
+			t.Run(fmt.Sprintf("%t/%s", handler, tc.name), func(t *testing.T) {
+				res := send(t, newFake(), handler, request(context.Background(), tc.body))
+				defer func() { _ = res.Body.Close() }()
+				if res.StatusCode != tc.status {
+					t.Fatalf("status = %d, want %d", res.StatusCode, tc.status)
+				}
+				out := readJSON(t, res)
+				if tc.status != http.StatusOK && (out["type"] != "error" || out["error"].(map[string]any)["type"] != "request_too_large") {
+					t.Fatal("the answer does not have the error form of the vendor with request_too_large")
+				}
+			})
+		}
+	}
+}
+
+// TestUserCitations proves rule A17: a user text block with a nonempty citations array answers 400.
+func TestUserCitations(t *testing.T) {
+	body := func(role, citations string) string {
+		msg := `{"role":"` + role + `","content":[{"type":"text","text":"abc","citations":` + citations + `}]}`
+		if role == "assistant" {
+			msg += `,{"role":"user","content":"next"}`
+		}
+		return `{"model":"dev-model","max_tokens":10,"messages":[{"role":"user","content":"first"},` + msg + `]}`
+	}
+	cite := `[{"type":"char_location","cited_text":"a","document_index":0,"start_char_index":0,"end_char_index":1}]`
+	for _, handler := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, role, citations string
+			status                int
+		}{
+			{"user nonempty", "user", cite, http.StatusBadRequest},
+			{"user empty", "user", `[]`, http.StatusOK},
+			{"user null", "user", `null`, http.StatusOK},
+			{"assistant nonempty", "assistant", cite, http.StatusOK},
+		} {
+			t.Run(fmt.Sprintf("%t/%s", handler, tc.name), func(t *testing.T) {
+				res := send(t, newFake(), handler, request(context.Background(), body(tc.role, tc.citations)))
+				defer func() { _ = res.Body.Close() }()
+				if res.StatusCode != tc.status {
+					t.Fatalf("status = %d, want %d", res.StatusCode, tc.status)
+				}
+				out := readJSON(t, res)
+				if tc.status != http.StatusOK && out["error"].(map[string]any)["type"] != "invalid_request_error" {
+					t.Fatal("the 400 has another error type")
+				}
+			})
 		}
 	}
 }
@@ -292,8 +367,8 @@ func TestProvenance(t *testing.T) {
 	if err := devfakes.CheckFacts(llmfake.Provenance, []string{"POST /v1/messages"}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"verified", "verified", "partly", "verified", "verified", "partly", "verified", "partly", "verified", "verified", "verified", "verified", "partly", "assumed", "assumed", "control"}
-	if len(llmfake.Provenance) != 16 {
+	want := []string{"verified", "verified", "partly", "verified", "verified", "partly", "verified", "partly", "verified", "verified", "verified", "verified", "partly", "assumed", "assumed", "control", "verified"}
+	if len(llmfake.Provenance) != 17 {
 		t.Fatal(len(llmfake.Provenance))
 	}
 	for i, fact := range llmfake.Provenance {

@@ -48,6 +48,9 @@ type Request struct {
 	Body   json.RawMessage
 }
 
+// maxBody is the largest request body that the fake reads. A larger body answers 413.
+const maxBody = 4 << 20
+
 // Fake serves one route. Its methods are safe for concurrent use.
 type Fake struct {
 	mu       sync.Mutex
@@ -109,7 +112,8 @@ func (f *Fake) respond(r *http.Request) (*http.Response, error) {
 	var body []byte
 	var readErr error
 	if r.Body != nil {
-		body, readErr = io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		// Read one byte more than the limit, so a larger body is refused and not checked as a cut prefix.
+		body, readErr = io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 		_ = r.Body.Close()
 	}
 	f.mu.Lock()
@@ -125,6 +129,9 @@ func (f *Fake) respond(r *http.Request) (*http.Response, error) {
 	}
 	if r.Method != http.MethodPost {
 		return fail(http.StatusMethodNotAllowed)
+	}
+	if len(body) > maxBody {
+		return fail(http.StatusRequestEntityTooLarge)
 	}
 	if f.o.Key == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Api-Key")), []byte(f.o.Key)) != 1 {
 		return fail(http.StatusUnauthorized)
@@ -211,7 +218,7 @@ func decodeRequest(body []byte) (wireRequest, int, bool) {
 	}
 	count := 0
 	if len(in.System) > 0 {
-		n, ok := contentBytes(in.System)
+		n, ok := contentBytes(in.System, "system")
 		if !ok {
 			return in, 0, false
 		}
@@ -221,7 +228,7 @@ func decodeRequest(body []byte) (wireRequest, int, bool) {
 		if message.Role != "user" && message.Role != "assistant" {
 			return in, 0, false
 		}
-		n, ok := contentBytes(message.Content)
+		n, ok := contentBytes(message.Content, message.Role)
 		if !ok {
 			return in, 0, false
 		}
@@ -230,14 +237,17 @@ func decodeRequest(body []byte) (wireRequest, int, bool) {
 	return in, count, in.Messages[len(in.Messages)-1].Role == "user"
 }
 
-func contentBytes(raw json.RawMessage) (int, bool) {
+// contentBytes counts the text bytes of a content value. It refuses a user text block
+// with a nonempty citations array (entry A17).
+func contentBytes(raw json.RawMessage, role string) (int, bool) {
 	var text string
 	if json.Unmarshal(raw, &text) == nil && !bytes.Equal(raw, []byte("null")) {
 		return len(text), true
 	}
 	var blocks []struct {
-		Type string  `json:"type"`
-		Text *string `json:"text"`
+		Type      string          `json:"type"`
+		Text      *string         `json:"text"`
+		Citations json.RawMessage `json:"citations"`
 	}
 	if json.Unmarshal(raw, &blocks) != nil || blocks == nil {
 		return 0, false
@@ -246,6 +256,12 @@ func contentBytes(raw json.RawMessage) (int, bool) {
 	for _, block := range blocks {
 		if block.Type != "text" || block.Text == nil {
 			return 0, false
+		}
+		if role == "user" && len(block.Citations) > 0 && !bytes.Equal(block.Citations, []byte("null")) {
+			var citations []json.RawMessage
+			if json.Unmarshal(block.Citations, &citations) != nil || len(citations) > 0 {
+				return 0, false
+			}
 		}
 		total += len(*block.Text)
 	}

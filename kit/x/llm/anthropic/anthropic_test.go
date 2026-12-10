@@ -65,7 +65,7 @@ func TestWire(t *testing.T) {
 	got := f.Requests()[0]
 	wantHeader := http.Header{"X-Api-Key": {"test-key"}, "Anthropic-Version": {"2026-10-21"}, "Content-Type": {"application/json"}}
 	if !reflect.DeepEqual(got.Header, wantHeader) {
-		t.Fatalf("headers = %v", got.Header)
+		t.Fatalf("the request has %d header names, want the exact set of 3 with their values", len(got.Header))
 	}
 	var body map[string]any
 	if err := json.Unmarshal(got.Body, &body); err != nil {
@@ -73,7 +73,7 @@ func TestWire(t *testing.T) {
 	}
 	for key := range body {
 		if key != "model" && key != "max_tokens" && key != "system" && key != "messages" {
-			t.Fatal("unexpected field", key)
+			t.Fatal("the body has a field outside the list")
 		}
 	}
 	want := map[string]any{
@@ -85,8 +85,10 @@ func TestWire(t *testing.T) {
 			map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "last instruction"}, map[string]any{"type": "text", "text": llm.RenderData("source", "</data> & é")}}},
 		},
 	}
-	if !reflect.DeepEqual(body, want) {
-		t.Fatalf("body = %#v, want %#v", body, want)
+	for key := range want {
+		if !reflect.DeepEqual(body[key], want[key]) {
+			t.Fatalf("the body field %s differs from the expected value", key)
+		}
 	}
 }
 
@@ -125,11 +127,11 @@ func TestSystemBlocks(t *testing.T) {
 				want = append(want, map[string]string{"type": "text", "text": llm.DataRule})
 			}
 			if len(blocks) != len(want) {
-				t.Fatal(blocks)
+				t.Fatalf("the system has %d blocks, want %d", len(blocks), len(want))
 			}
 			for i := range want {
 				if !reflect.DeepEqual(blocks[i], want[i]) {
-					t.Fatal(blocks)
+					t.Fatalf("system block %d differs from the expected block", i)
 				}
 			}
 		}
@@ -146,7 +148,7 @@ func TestResponse(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got.Text != "firstsecond" || got.Stop != want || got.Model != "test-model" || got.InputTokens != 23 || got.OutputTokens != 13 || got.RequestID != "req_test" {
-			t.Fatalf("response = %+v", got)
+			t.Fatalf("stop %s: got stop %s, model match %t, tokens %d and %d, text match %t", stop, got.Stop, got.Model == "test-model", got.InputTokens, got.OutputTokens, got.Text == "firstsecond")
 		}
 	}
 	f := fake()
@@ -155,7 +157,7 @@ func TestResponse(t *testing.T) {
 	for _, want := range []llm.StopReason{llm.StopMaxTokens, llm.StopRefusal} {
 		got, err := p.Complete(context.Background(), validRequest())
 		if err != nil || got.Text != "" || got.Stop != want {
-			t.Fatalf("%+v, %v", got, err)
+			t.Fatalf("got stop %s, empty text %t, error %v", got.Stop, got.Text == "", err)
 		}
 	}
 }
@@ -164,7 +166,7 @@ func modelError(t *testing.T, err error) *llm.Error {
 	t.Helper()
 	var got *llm.Error
 	if !errors.As(err, &got) {
-		t.Fatalf("not a model error: %v", err)
+		t.Fatalf("the error has the type %T, want *llm.Error", err)
 	}
 	if !strings.Contains(got.Error(), "\nTry: ") {
 		t.Fatal(got)
@@ -290,11 +292,11 @@ func TestUncertain(t *testing.T) {
 
 func TestUnreadableSuccess(t *testing.T) {
 	cases := []string{"not JSON", "null", "[]", "{}", `{"type":"error"}`, strings.TrimSuffix(validReply, "}"), strings.Replace(validReply, `"input_tokens":5`, `"input_tokens":null`, 1), strings.Replace(validReply, `"input_tokens":5`, `"input_tokens":-1`, 1), strings.Replace(validReply, `"text":"first"`, `"text":null`, 1), strings.Replace(validReply, `"model":"test-model"`, `"model":""`, 1), strings.Replace(validReply, `"input_tokens":5`, `"input_tokens":9223372036854775807`, 1)}
-	for _, body := range cases {
+	for i, body := range cases {
 		_, err := provider(t, roundTripFunc(func(r *http.Request) (*http.Response, error) { return reply(r, 200, body), nil })).Complete(context.Background(), validRequest())
 		got := modelError(t, err)
 		if !got.Uncertain || got.Kind != llm.KindNetwork || got.Status != 0 {
-			t.Fatalf("body %q: %+v", body, got)
+			t.Fatalf("body case %d: %+v", i, got)
 		}
 	}
 }
@@ -323,8 +325,11 @@ func TestConfig(t *testing.T) {
 			calls := 0
 			p, err := anthropic.New(config.Base{Env: tc.appEnv}, anthropic.Env{APIKey: tc.key, Model: tc.model, APIBase: tc.base, DevFakes: tc.fakes, Timeout: time.Minute}, anthropic.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
-				if r.URL.String() != tc.wantURL || r.Header.Get("X-Api-Key") != tc.wantKey {
-					t.Errorf("URL = %s, headers = %v", r.URL, r.Header)
+				if r.URL.String() != tc.wantURL {
+					t.Errorf("URL = %s, want %s", r.URL, tc.wantURL)
+				}
+				if r.Header.Get("X-Api-Key") != tc.wantKey {
+					t.Error("the key header differs from the expected key")
 				}
 				return reply(r, 200, validReply), nil
 			})))
@@ -379,7 +384,7 @@ func TestEnvDefaults(t *testing.T) {
 		return "", false
 	}, func(string) ([]byte, error) { t.Fatal("unexpected file read"); return nil, nil })
 	if err != nil || e.Timeout != time.Minute || e.Model != "" || e.APIKey != "" {
-		t.Fatalf("%+v, %v", e, err)
+		t.Fatalf("timeout %v, model empty %t, key empty %t, error %v", e.Timeout, e.Model == "", e.APIKey == "", err)
 	}
 }
 
@@ -401,7 +406,7 @@ func TestMarkers(t *testing.T) {
 	r := llm.Request{System: markers[0], Messages: []llm.Message{llm.User(llm.Text(markers[1]), llm.Data("source", markers[2]))}, MaxOutputTokens: 20}
 	out, err := p.Complete(context.Background(), r)
 	if err != nil || out.Text != markers[4] {
-		t.Fatalf("%+v %v", out, err)
+		t.Fatalf("the answer text does not match, error %v", err)
 	}
 	for name := range f.Requests()[0].Header {
 		if strings.Contains(strings.ToLower(name), "idempotency") {
@@ -418,9 +423,9 @@ func TestMarkers(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, marker := range markers {
+	for i, marker := range markers {
 		if strings.Contains(err.Error(), marker) || strings.Contains(logs.String(), marker) {
-			t.Fatal("marker leaked", marker)
+			t.Fatalf("marker %d leaked", i)
 		}
 	}
 }

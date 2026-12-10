@@ -27,4 +27,5 @@ var Provenance = []devfakes.Fact{
 	{ID: "A14", Behavior: "Zero token numbers use the bytes of the request texts and answer text divided by four, rounded up.", Reason: "The fake has no tokenizer. A test can program exact numbers.", Date: read, Status: "assumed"},
 	{ID: "A15", Behavior: "The fake ignores unknown headers, including an idempotency header.", Reason: "The pages name no idempotency header for this call.", Date: read, Status: "assumed"},
 	{ID: "A16", Behavior: "Push, Requests, Reply.Cut, Reply.Hold, and the fixed default answer are test controls. They have no HTTP route.", Reason: "Tests need programmed replies, lost answers, held answers, and request copies. Dev needs a fixed answer.", Date: read, Status: "control"},
+	{ID: "A17", Behavior: "A text block with a nonempty citations array in a user message answers 400. An empty array, null, and citations in an assistant message pass.", URL: docs + "api/migration-2026-10-21", Date: read, Status: "verified"},
 }
