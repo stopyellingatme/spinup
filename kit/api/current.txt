@@ -599,6 +599,7 @@ kit/telemetry func Tracer(string) trace.Tracer
 kit/telemetry type Options struct
 kit/testkit const ImageEnv = "SPINUP_TEST_PG_IMAGE"
 kit/testkit const PostgresImage = "postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336"
+kit/testkit func AssertTenantRemoved(testing.TB, *pgxpool.Pool, int64, TenantRows)
 kit/testkit func AssertTenantSchema(testing.TB, *pgxpool.Pool, ...TenantSchemaOption)
 kit/testkit func DB(testing.TB) *pgxpool.Pool
 kit/testkit func DBWithMigrations(testing.TB, fs.FS, ...DBOption) *pgxpool.Pool
@@ -606,7 +607,9 @@ kit/testkit func DecodeJSON[T any](testing.TB, *httptest.ResponseRecorder) T
 kit/testkit func Do(testing.TB, http.Handler, string, string, io.Reader) *httptest.ResponseRecorder
 kit/testkit func SharedTables(...string) TenantSchemaOption
 kit/testkit func SkipTablesOf(fs.FS) TenantSchemaOption
+kit/testkit func SnapshotTenant(testing.TB, *pgxpool.Pool, int64) TenantRows
 kit/testkit func URL(testing.TB, *pgxpool.Pool) string
 kit/testkit func WithKitMigrations(fs.FS) DBOption
 kit/testkit type DBOption func(*dbConfig)
+kit/testkit type TenantRows struct
 kit/testkit type TenantSchemaOption func(*tenantSchema)
