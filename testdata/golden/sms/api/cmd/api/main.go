@@ -121,6 +121,8 @@ func run() (err error) {
 	default:
 		smsSender = smsProvider
 		smsOptions = append(smsOptions, kitsms.WithReceiver(smsProvider))
+		// The number side of the adapter lets the app buy a number for a tenant (ADR 0054).
+		smsOptions = append(smsOptions, kitsms.WithNumbers(smsProvider))
 	}
 	smsSvc, err := kitsms.New(pool, smsSender, append(smsOptions, kitsms.WithLogger(slog.Default()))...)
 	if err != nil {
@@ -137,6 +139,17 @@ func run() (err error) {
 	hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
 	if err != nil {
 		return err
+	}
+	if smsSender != nil {
+		// A bought number sends its replies to the receiver of the texts. The
+		// address is the line that webhooks urls prints (ADR 0054 section 9.3).
+		smsURL, err := hooks.URL("twilio_sms")
+		if err == nil {
+			err = smsSvc.UseInboundURL(smsURL)
+		}
+		if err != nil {
+			slog.Warn("sms: the address for the replies to a bought number is not known, so BuyNumber refuses each purchase. Try: set WEBHOOK_ORIGIN to the external origin of the API, then restart the API and the worker. Read https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/texts.md", "error", err)
+		}
 	}
 	a := app.New(
 		app.WithName("todo"),
