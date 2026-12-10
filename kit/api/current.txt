@@ -262,6 +262,7 @@ kit/auth var ErrPersonalMember error
 kit/auth var ErrSessionChanged = errors.New("auth: the session changed")
 kit/auth var ErrUnknownRole error
 kit/auth var ErrUserNotFound error
+kit/auth var MarkedTenantWritePaths = []string{…}
 kit/auth/authtest field Fixture.AdminA auth.User
 kit/auth/authtest field Fixture.AdminB auth.User
 kit/auth/authtest field Fixture.MemberA auth.User
