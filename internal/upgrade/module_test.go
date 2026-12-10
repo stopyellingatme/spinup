@@ -306,3 +306,22 @@ func TestModuleBrowserAdvice(t *testing.T) {
 		t.Fatalf("output lacks the browser advice: %s", out)
 	}
 }
+
+// TestModuleWebhooksNextSteps prints the next steps of the webhooks module (ADR 0044 section 11.5).
+func TestModuleWebhooksNextSteps(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["webhooks/pack.toml"] = &fstest.MapFile{Data: []byte("name='webhooks'\nrequires=['api']\n[[files]]\npath='api/internal/webhooks/webhooks.go'\nsource='webhooks.go'\nclass='scaffold'\n")}
+	fsys["webhooks/webhooks.go"] = &fstest.MapFile{Data: []byte("package webhooks\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"webhooks"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	if !strings.Contains(out, strings.ReplaceAll(modules.WebhooksNextSteps(), "<module>", "example.com/demo")) {
+		t.Fatalf("output=%s", out)
+	}
+	if !strings.Contains(out, `appwebhooks "example.com/demo/api/internal/webhooks"`) || strings.Contains(out, "<module>") {
+		t.Fatalf("output does not name the module path of the app: %s", out)
+	}
+}

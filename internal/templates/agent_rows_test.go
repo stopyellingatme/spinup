@@ -17,7 +17,7 @@ import (
 )
 
 var agentRowPacks = []string{
-	"base", "api", "ci", "deploy", "backups", "jobs", "mail", "monitoring", "secrets", "tofu", "web", "auth", "apikeys", "audit", "billing", "flags", "live", "mcp", "teams",
+	"base", "api", "ci", "deploy", "backups", "jobs", "mail", "monitoring", "secrets", "tofu", "web", "auth", "apikeys", "audit", "billing", "flags", "live", "mcp", "teams", "webhooks",
 }
 
 var agentRowRead = regexp.MustCompile(`^\[[^\]]+\]\(https://raw\.githubusercontent\.com/stopyellingatme/spinup/main/docs/([a-z0-9/_.-]+\.(?:md|txt))\)$`)
@@ -139,6 +139,7 @@ func assertAgentRowOrder(t *testing.T, rows string) {
 		"See which secrets changed",
 		"Add a member to a tenant without an invitation.",
 		"Preview the infrastructure changes",
+		"Bind a vendor webhook source",
 	}
 	previous := -1
 	for _, first := range firstRows {
@@ -163,7 +164,7 @@ func agentRowAnswers() map[string]any {
 	return map[string]any{
 		"app_name": "todo",
 		"module":   "example.com/todo",
-		"modules":  "apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,teams,tofu",
+		"modules":  "apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,teams,tofu,webhooks",
 	}
 }
 

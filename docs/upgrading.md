@@ -267,6 +267,28 @@ Some modules ask questions, such as `--monitoring-profile`. In a script, pass th
 spinup has no `module remove`, because module files can hold your data. To drop a module, delete its files and remove its name from `modules` in `spinup.toml`.
 See [module](commands/module.md).
 
+## Add a new module to an existing app
+
+A new release of spinup can bring a module that did not exist when you made your app, such as `webhooks`.
+`spinup module add` reads the template version in `spinup.lock`, so upgrade the app first:
+
+1. Run `spinup upgrade --plan`, then `spinup upgrade --yes`. The app gets a template version and a kit version that hold the module.
+2. Run `spinup module add <name> --yes --non-interactive`, then merge the branch `spinup/module-<name>`.
+3. Review the files that hold the wiring of the module. For `webhooks`, these are `api/cmd/api/main.go` and `api/cmd/worker/main.go`.
+4. Run `spinup db migrate up` when the module has a migration.
+5. Run `spinup doctor`. For `webhooks`, the check `webhooks-wired` proves the wiring.
+
+The module can change a file that you already have, such as a `main.go` file. `module add` uses the rule of an upgrade for it:
+
+- If you did not edit the file, spinup writes it again from the new template, with the wiring of the module.
+- If you edited the file, spinup does a three-way merge. A clean merge adds the wiring next to your edits.
+- If the merge cannot join the two sides, the command stops with a conflict, and you resolve it.
+
+Step 3 is a review, not a paste. After a clean write or a clean merge, add nothing.
+After a conflict, or when your app keeps its wiring in another file, add only the missing lines.
+The `Next:` lines of `module add` show each line of the wiring. Do not paste a line that is already present.
+See [Signed webhooks](build/webhooks.md#add-webhooks-to-an-existing-app) for an example.
+
 ## Upgrade PostgreSQL
 
 A PostgreSQL upgrade is a separate operation on the VM. It is not part of `spinup upgrade`.

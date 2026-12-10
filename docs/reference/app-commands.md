@@ -35,6 +35,7 @@ The commands depend on the modules that are on.
 | [`apikeys`](#apikeys) | `apikeys` | Makes, lists, and revokes API keys, and sets plans. |
 | [`flags`](#flags) | `flags` | Lists and changes feature flags. |
 | [`billing`](#billing) | `billing` | Checks the Stripe setup, and shows and syncs the billing state of a tenant. |
+| [`webhooks`](#webhooks) | `webhooks` | Lists, shows, replays, and prunes the stored vendor events, and prints the address of each source. |
 | [`mail-worker`](#mail-worker) | `mail` and `jobs` | Runs a worker that only sends mail. |
 
 If you give an unknown command, the program lists the commands that your app has:
@@ -294,6 +295,43 @@ billing status: unexpected argument ada@example.com: the action takes --tenant <
 Try: billing check | billing status --tenant <id> | billing sync --tenant <id> | billing report-usage
 ```
 
+## webhooks
+
+Reads and replays the events of the [webhooks](../build/webhooks.md) module. The command never prompts.
+It is the only way to read the payload of an event. No HTTP route returns a payload.
+
+| Action | What it does |
+| --- | --- |
+| `webhooks list [--status S] [--source NAME] [--limit N]` | Prints one line for each event, newest first: the ID, the source, the type, the status, the tries, and the arrival time. |
+| `webhooks show ID [--payload]` | Prints the fields of one event. With `--payload`, it also prints the raw payload. It fails for an event with no payload. |
+| `webhooks replay ID [--force]` | Sets the event to `pending` and queues a job in one transaction, then prints `replayed ID`. With no `--force`, it refuses a `pending` and a `done` event. It refuses an event with no payload. |
+| `webhooks prune --before DURATION` | Removes the payload of each event in a terminal status that arrived before that age, such as `720h`. It keeps each row, and prints `pruned N payloads`. |
+| `webhooks urls` | Prints one line for each source: the name and the address that the vendor calls. |
+
+A replay runs the handler again with the stored bytes. It does not check the signature again.
+The worker also removes old payloads one time each hour, after `WEBHOOKS_RETENTION_DAYS`.
+
+<!-- doctest: skip -->
+```console
+$ go run ./cmd/api webhooks urls
+example	http://localhost:8080/api/webhooks/example
+$ go run ./cmd/api webhooks show 12
+id	12
+source	example
+type	item_updated
+key	evt_1
+tenant_id	1
+status	failed
+attempts	8
+last_error_code	handler_error
+last_error	the handler failed
+has_payload	true
+received_at	2026-01-02T03:04:05Z
+processed_at	-
+$ go run ./cmd/api webhooks replay 12
+replayed 12
+```
+
 ## mail-worker
 
 Runs a worker for the `mail` queue only. Use it when you want mail capacity that is separate from the other jobs.
@@ -324,6 +362,9 @@ The ones you meet most:
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 | `APIKEYS_FLUSH` | `5s` | With the `apikeys` module: how often a process writes its day counts to the database. A longer time lets a user go further over the day limit. |
 | `FLAGS_REFRESH` | `10s` | With the `flags` module: how often a process reads the flags from the database. The lowest value is `1s`. |
+| `WEBHOOK_ORIGIN` | see [the configuration](configuration.md#the-webhooks-module) | With the `webhooks` module: the address that a vendor calls. `webhooks urls` prints it. |
+| `WEBHOOKS_MAX_BODY` | `1048576` | With the `webhooks` module: the body limit in bytes of each source with no limit of its own. |
+| `WEBHOOKS_RETENTION_DAYS` | `30` | With the `webhooks` module: the age at which the worker removes the payload of a finished event. `0` keeps each payload. |
 
 ## Troubleshooting
 

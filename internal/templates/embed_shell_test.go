@@ -18,9 +18,9 @@ var shellEmbedFiles = []string{
 }
 
 // shellEmbedModulesPacks is the pack list of the golden row web-embed-modules (ADR 0039, section 11.12).
-var shellEmbedModulesPacks = []string{"base", "api", "web", "ci", "auth", "flags", "live", "jobs", "apikeys", "billing", "audit", "mcp", "deploy"}
+var shellEmbedModulesPacks = []string{"base", "api", "web", "ci", "auth", "flags", "live", "jobs", "apikeys", "billing", "audit", "mcp", "webhooks", "deploy"}
 
-const shellEmbedModules = "ci,auth,flags,live,jobs,apikeys,billing,audit,mcp"
+const shellEmbedModules = "ci,auth,flags,live,jobs,apikeys,billing,audit,mcp,webhooks"
 
 func shellEmbedRead(t *testing.T, fsys fs.FS, name string) string {
 	t.Helper()
@@ -71,7 +71,7 @@ func TestEmbedShell(t *testing.T) {
 		all := shellEmbedRender(t, shellEmbedModulesPacks, shellEmbedModules)
 		layout := shellEmbedRead(t, all, "web/src/routes/+layout.svelte")
 		last := -1
-		for _, label := range []string{"'API keys'", "'Feature flags'", "'API plans'", "'Billing'"} {
+		for _, label := range []string{"'API keys'", "'Feature flags'", "'API plans'", "'Webhooks'", "'Billing'"} {
 			at := strings.Index(layout, label)
 			if at < 0 {
 				t.Fatalf("+layout.svelte has no label %s", label)
@@ -85,6 +85,7 @@ func TestEmbedShell(t *testing.T) {
 		for _, want := range []string{
 			"if (data.user?.operator) links.push({ href: '/admin/flags', label: 'Feature flags' });",
 			"if (data.user?.operator) links.push({ href: '/admin/apikeys', label: 'API plans' });",
+			"if (data.user?.operator) links.push({ href: '/admin/webhooks', label: 'Webhooks' });",
 			"links={menuLinks}",
 		} {
 			if !strings.Contains(layout, want) {
@@ -155,8 +156,8 @@ func TestEmbedShell(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if loads != 2 {
-			t.Errorf("found %d admin page loads, want 2 (flags and apikeys)", loads)
+		if loads != 3 {
+			t.Errorf("found %d admin page loads, want 3 (flags, apikeys, and webhooks)", loads)
 		}
 	})
 

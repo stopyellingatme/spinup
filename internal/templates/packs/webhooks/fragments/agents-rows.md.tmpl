@@ -1,0 +1,4 @@
+| Bind a vendor webhook source to a resolver and handlers. Edit `Bindings` in `api/internal/webhooks/webhooks.go`. Mount a vendor route only with `app.WithPublicRoute`, never with `app.WithRoutes`. | `spinup doctor --quick`, then read `webhooks-wired` | [Signed webhooks]([[ docurl "build/webhooks.md" ]]) |
+| Find the tenant of a vendor event in a resolver query. The query needs the annotation `-- spinup:tenant-scope resolver: <reason>`. | `spinup doctor`, then read `tenant-filter` | [Signed webhooks]([[ docurl "build/webhooks.md" ]]) |
+| List the stored vendor events | `cd api && go run ./cmd/api webhooks list` | [Signed webhooks]([[ docurl "build/webhooks.md" ]]) |
+| Run a failed vendor event again | `cd api && go run ./cmd/api webhooks replay <id>` | [Signed webhooks]([[ docurl "build/webhooks.md" ]]) |

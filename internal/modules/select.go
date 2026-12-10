@@ -202,9 +202,10 @@ func Select(ctx context.Context, o SelectOptions) (*Selection, error) {
 
 // embedPageSources identifies browser pages in locked packs (ADR 0039, section 11.9.2).
 var embedPageSources = map[string]string{
-	"auth":    "embed/routes/login/+page.ts",
-	"apikeys": "embed/routes/settings/api-keys/+page.ts",
-	"billing": "embed/routes/settings/billing/+page.ts",
+	"auth":     "embed/routes/login/+page.ts",
+	"apikeys":  "embed/routes/settings/api-keys/+page.ts",
+	"billing":  "embed/routes/settings/billing/+page.ts",
+	"webhooks": "embed/routes/admin/webhooks/+page.ts",
 }
 
 func allDone(names []string, done map[string]bool) bool {

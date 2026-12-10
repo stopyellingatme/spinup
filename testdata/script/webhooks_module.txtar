@@ -1,0 +1,67 @@
+# Generate the webhooks module, build the API and the worker, and run its command (ADR 0044 section 11).
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec spinup new demo --modules auth,jobs,webhooks --module example.com/demo --no-git --non-interactive
+cd demo
+grep '^modules = .*webhooks' spinup.toml
+
+# The files of ADR 11.1.
+exists api/db/kit/00019_webhook_events.sql
+exists api/internal/webhooks/webhooks.go
+exists web/src/lib/webhooks-admin.ts
+exists web/src/lib/webhooks-admin.test.ts
+exists web/src/routes/admin/webhooks/+page.ts
+exists web/src/routes/admin/webhooks/+page.svelte
+grep 'func Bindings\(\) \[\]kitwebhooks.Binding \{' api/internal/webhooks/webhooks.go
+grep 'requireOperator' web/src/routes/admin/webhooks/+page.ts
+grep 'href: ./admin/webhooks., label: .Webhooks.' web/src/routes/+layout.svelte
+
+# The wiring of ADR 11.2 in the two main.go files.
+grep 'appwebhooks "example.com/demo/api/internal/webhooks"' api/cmd/api/main.go
+grep 'kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"' api/cmd/api/main.go
+grep 'hooks, err := kitwebhooks.New\(pool, appwebhooks.Bindings\(\), append\(hooksOptions, kitwebhooks.WithJobs\(jobsClient\)\)\.\.\.\)' api/cmd/api/main.go
+grep 'app.WithPublicRoute\(kitwebhooks.Pattern, hooks, app.PublicMaxBody\(hooks.MaxBody\(\)\)\),' api/cmd/api/main.go
+grep 'app.WithRoutes\(hooks.Routes\(authn\)\),' api/cmd/api/main.go
+grep 'app.WithCommand\("webhooks", hooks.Command\(\)\),' api/cmd/api/main.go
+grep 'appwebhooks "example.com/demo/api/internal/webhooks"' api/cmd/worker/main.go
+grep 'hooks.Work\(w\)' api/cmd/worker/main.go
+
+# The doctor check finds the wiring. A new app has no source, so the check warns.
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'warn\twebhooks-wired\twebhooks wiring is present, but Bindings in api/internal/webhooks/webhooks.go returns no binding'
+
+cd api
+exec go build ./...
+exec go vet ./...
+exec go build -o $WORK/demo-api ./cmd/api
+cd $WORK/demo
+
+# The kit migration 00019 makes the event table, and the command lists no source.
+[env:DATABASE_URL] env SPINUP_ENV=dev
+[env:DATABASE_URL] exec spinup db migrate up
+[env:DATABASE_URL] stdout 'applied  kit 00019_webhook_events\.sql'
+[env:DATABASE_URL] cd api
+[env:DATABASE_URL] exec go run ./cmd/api webhooks urls
+[env:DATABASE_URL] ! stdout .
+[env:DATABASE_URL] exec $WORK/demo-api webhooks list
+[env:DATABASE_URL] ! stdout .
+[env:DATABASE_URL] ! exec $WORK/demo-api webhooks replay 1
+[env:DATABASE_URL] stderr 'Try:'
+cd $WORK
+
+# An app without the module has no webhooks file and no wiring, and the check skips.
+exec spinup new plain --modules auth,jobs --module example.com/plain --no-git --non-interactive
+cd plain
+! exists api/db/kit/00019_webhook_events.sql
+! exists api/internal/webhooks/webhooks.go
+! exists web/src/routes/admin/webhooks/+page.svelte
+! grep 'webhooks' api/cmd/api/main.go
+! grep 'webhooks' api/cmd/worker/main.go
+! grep 'admin/webhooks' web/src/routes/+layout.svelte
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'skip\twebhooks-wired\tno webhooks module'
+cd $WORK
+
+# The module requires auth and jobs.
+! exec spinup new nojobs --modules auth,webhooks --module example.com/nojobs --no-git --non-interactive
+stderr 'pack "webhooks" requires missing pack "jobs"'
+stderr 'Try:'

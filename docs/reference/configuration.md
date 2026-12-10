@@ -373,6 +373,23 @@ auth = "session"
 env = { LANGUAGE = "eng" }
 ```
 
+## The webhooks module
+
+The [webhooks](../build/webhooks.md) module has no table in `spinup.toml`. Its bindings are Go code in `api/internal/webhooks/webhooks.go`.
+The API and the worker read three environment variables:
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `WEBHOOK_ORIGIN` | see below | The address that a vendor calls: a scheme and a host, with an optional port. It has no path, no query, and no trailing slash. Outside dev, the scheme is `https`. |
+| `WEBHOOKS_MAX_BODY` | `1048576` | The body limit in bytes of each source with no limit of its own. The range is 1024 to 16777216. |
+| `WEBHOOKS_RETENTION_DAYS` | `30` | The age in days at which the worker removes the payload of an event in a terminal status. The row stays. `0` keeps each payload. The range is 0 to 3650. |
+
+When `WEBHOOK_ORIGIN` is empty, the origin is `http://localhost:<PORT>` in dev, and `PUBLIC_ORIGIN` in each other environment.
+`WEBHOOK_ORIGIN` is separate from `PUBLIC_ORIGIN`, the origin of the browser app. `spinup dev` never sets it.
+A value outside its range, or an origin that is not valid, stops the start. The error names the variable and ends with a `Try:` line.
+The generated deploy serves the web app and `/api/` on one host, so production needs no value.
+To set a value in production, put it in a file of the secrets directory.
+
 ## Check the file
 
 spinup checks `spinup.toml` before a deploy, a monitoring command, a maintenance command, and a restore.

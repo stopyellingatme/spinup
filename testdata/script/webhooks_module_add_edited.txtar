@@ -1,0 +1,56 @@
+# Add webhooks to an app whose owner edited both main.go files (ADR 0044 section 11.4).
+# module add merges an edited tracked file with a three-way merge, so the merge keeps the
+# line of the owner and adds the wiring one time.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec chmod +x tools/go tools/bun tools/bunx
+env PATH=$WORK/tools:$PATH
+
+exec spinup new retrofit --modules auth,jobs --module example.com/retrofit --non-interactive
+cd retrofit
+
+# The owner adds one line to each main.go file, at a place that the webhooks branch does not touch.
+exec sh -c 'printf "\n// The owner keeps this line.\n" >> api/cmd/api/main.go'
+exec sh -c 'printf "\n// The owner keeps this line.\n" >> api/cmd/worker/main.go'
+exec git commit -q -am 'Add a line of the owner'
+
+exec spinup module add webhooks --yes --non-interactive
+stdout 'git merge spinup/module-webhooks'
+stdout 'Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing\.'
+grep 'The owner keeps this line\.' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+grep 'app.WithPublicRoute\(kitwebhooks.Pattern' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+grep 'The owner keeps this line\.' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+grep 'hooks.Work\(w\)' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+! grep '^<<<<<<<|^>>>>>>>' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+! grep '^<<<<<<<|^>>>>>>>' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+
+exec git merge spinup/module-webhooks
+exists api/internal/webhooks/webhooks.go
+
+# Each file holds the line of the owner and the wiring one time.
+exec sh -c 'test "$(grep -c "The owner keeps this line." api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "The owner keeps this line." api/cmd/worker/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "kitwebhooks.Pattern" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "hooks.Work(w)" api/cmd/worker/main.go)" -eq 1'
+grep 'app.WithRoutes\(hooks.Routes\(authn\)\),' api/cmd/api/main.go
+grep 'app.WithCommand\("webhooks", hooks.Command\(\)\),' api/cmd/api/main.go
+
+# The doctor check passes. It warns only because Bindings holds no source yet.
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'warn\twebhooks-wired\twebhooks wiring is present, but Bindings'
+! stdout 'fail\twebhooks-wired'
+
+-- tools/go --
+#!/bin/sh
+case "$*" in
+  'mod edit -json') printf '%s\n' '{"Require":[]}' ;;
+  'version') printf '%s\n' 'go version go1.27.2 darwin/arm64' ;;
+esac
+exit 0
+
+-- tools/bun --
+#!/bin/sh
+exit 0
+
+-- tools/bunx --
+#!/bin/sh
+exit 0

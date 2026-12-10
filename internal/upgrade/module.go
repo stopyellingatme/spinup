@@ -151,6 +151,12 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 			return err
 		}
 	}
+	if slices.Contains(selection.Added, "webhooks") {
+		// module add writes the wiring into both main.go files, so the steps start with a review (ADR 0044 section 11.5).
+		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.WebhooksNextSteps(), "<module>", cfg.App.Module)); err != nil {
+			return err
+		}
+	}
 	if o.Options.DryRun {
 		return nil
 	}
