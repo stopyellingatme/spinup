@@ -461,7 +461,7 @@ They read eight environment variables:
 | `SPINUP_DEV_FAKES` | no | none | The address of the dev server for fakes. `spinup dev` sets it. An adapter reads it only in dev. |
 | `SPINUP_DEV_FAKES_ADDR` | no | none | The listen address of the process `fakes`. `spinup dev` sets it. |
 
-On a VM, set the key with `spinup secrets`. In dev, put it in `.env`.
+On a VM, set the key and `RETELL_SIP_PASSWORD` with `spinup secrets`. In dev, put them in `.env`.
 To set a production value of `RETELL_VOICE_ID`, put it in a file of the secrets directory.
 
 ## Check the file
