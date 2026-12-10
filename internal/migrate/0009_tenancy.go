@@ -24,8 +24,10 @@ const TenancyID = "0009_tenancy"
 
 // TenancySince is the template version of the tenancy move. The codemods 0009_tenancy and
 // 0010_tenancy_report run when an upgrade crosses it. The main loop sets it to the
-// template version of the release (ADR 0043 section 15.1).
-const TenancySince = "0.1.0-alpha.1300"
+// template version of the release (ADR 0043 section 15.1). The value is the number of
+// commits of the branch that holds the move, plus 1. It must be above each version that
+// was built without the move, and at or below the version of the release.
+const TenancySince = "0.1.0-alpha.1418"
 
 // tenancyFirstNumber is the lowest number of the tenancy migration. The kit migrations of
 // the move use the numbers up to 00018 (ADR 0043 section 3.1).

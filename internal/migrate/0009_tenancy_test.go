@@ -185,10 +185,10 @@ func mapsEqual(a, b map[string]string) bool {
 func TestTenancyRegistered(t *testing.T) {
 	t.Parallel()
 	m := tenancyMigration(t)
-	if m.Since != migrate.TenancySince || m.Stage != migrate.Before || migrate.TenancySince != "0.1.0-alpha.1300" {
+	if m.Since != migrate.TenancySince || m.Stage != migrate.Before || migrate.TenancySince != "0.1.0-alpha.1418" {
 		t.Fatalf("migration = %s, Since %q, Stage %d", m.ID, m.Since, m.Stage)
 	}
-	pending, err := migrate.Pending("0.1.0-alpha.1299", migrate.TenancySince, nil, migrate.Before)
+	pending, err := migrate.Pending("0.1.0-alpha.1417", migrate.TenancySince, nil, migrate.Before)
 	if err != nil || !slices.ContainsFunc(pending, func(m migrate.Migration) bool { return m.ID == migrate.TenancyID }) {
 		t.Fatalf("%s is not pending up to %s: %v, %v", migrate.TenancyID, migrate.TenancySince, pending, err)
 	}
