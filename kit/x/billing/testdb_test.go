@@ -140,14 +140,18 @@ type fixtureOptions struct {
 	sessionOnly bool
 	cfg         *Config
 	opts        []Option
+	// prices are added to testPrices in the catalog of the fake.
+	prices []stripe.Price
+	// meters are added to the meter api_calls of the fake.
+	meters []stripe.Meter
 }
 
 func newFixture(t *testing.T, fo fixtureOptions) *fixture {
 	t.Helper()
 	t.Setenv("AUTH_RATE_LIMIT", "off")
 	f := &fixture{t: t, pool: billingDB(t, fo.audit), clock: &clock{now: testStart}, logs: &bytes.Buffer{}}
-	f.fake = stripefake.New(stripefake.Options{Secret: testSecret, WebhookURL: "http://api.test" + WebhookPath, Prices: testPrices(),
-		Meters: []stripe.Meter{{ID: "mtr_1", EventName: "api_calls", DisplayName: "API calls", Status: "active"}},
+	f.fake = stripefake.New(stripefake.Options{Secret: testSecret, WebhookURL: "http://api.test" + WebhookPath, Prices: append(testPrices(), fo.prices...),
+		Meters: append([]stripe.Meter{{ID: "mtr_1", EventName: "api_calls", DisplayName: "API calls", Status: "active"}}, fo.meters...),
 		Now:    f.clock.Now, Deliver: &http.Client{Transport: handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.h.ServeHTTP(w, r) })}}})
 	var err error
 	f.client, err = stripe.New("sk_test_billing", stripe.WithBaseURL("http://stripe.test"), stripe.WithHTTPClient(&http.Client{Transport: f.fake.Transport()}), stripe.WithRetries(0))

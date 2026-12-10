@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stopyellingatme/spinup/kit/x/billing/stripe"
 )
 
 func (f *fixture) command(args ...string) (string, error) {
@@ -150,5 +152,65 @@ func TestCommandCheckMeteredCycleMustMatchALicensedPrice(t *testing.T) {
 	}
 	if want := "FAIL  plan pro: no metered price has the interval and currency of a licensed price."; !strings.Contains(out, want) {
 		t.Fatalf("output has no %q:\n%s", want, out)
+	}
+}
+
+// TestCommandCheckSetupPriceAndMeters checks the lines of ADR 0052 section 7.5.
+func TestCommandCheckSetupPriceAndMeters(t *testing.T) {
+	pages := stripe.Price{ID: "price_team_pages", LookupKey: "team_pages", Currency: "usd", UnitAmount: 2, Active: true, Type: "recurring",
+		Recurring: &stripe.Recurring{Interval: "month", IntervalCount: 1, UsageType: "metered", Meter: "mtr_pages"}, Product: stripe.Product{ID: "prod_team", Name: "Team"}}
+	meters := []stripe.Meter{{ID: "mtr_pages", EventName: "report_pages", DisplayName: "Pages", Status: "active"}, {ID: "mtr_exports", EventName: "exports", DisplayName: "Exports", Status: "active"}}
+	config := func(meterNames ...string) *Config {
+		cfg := setupConfig()
+		cfg.Plans[1].Prices = []string{"pro_monthly", "pro_yearly", "pro_overage"}
+		cfg.Plans[2].Prices = []string{"team_monthly", "team_pages"}
+		cfg.Meters = meterNames
+		return cfg
+	}
+	t.Run("pass", func(t *testing.T) {
+		f := newFixture(t, fixtureOptions{cfg: config("report_pages", "exports"), prices: []stripe.Price{setupStripePrice(nil), pages}, meters: meters})
+		out, err := f.command("check")
+		if err != nil {
+			t.Fatalf("check: %v\n%s", err, out)
+		}
+		for _, line := range []string{
+			"ok    setup price pro_setup of plan pro (price_pro_setup, one_time, usd)\n",
+			"ok    meter report_pages (mtr_pages)\n",
+			"ok    meter exports (mtr_exports)\n",
+			"warn  meter exports: no plan has a metered price on this meter, so Stripe counts the usage and bills nothing\n",
+		} {
+			if !strings.Contains(out, line) {
+				t.Errorf("output has no %q:\n%s", line, out)
+			}
+		}
+		if strings.Contains(out, "warn  meter report_pages") {
+			t.Errorf("a meter with a metered price got a warn line:\n%s", out)
+		}
+	})
+	for name, tc := range map[string]struct {
+		prices []stripe.Price
+		meters []stripe.Meter
+		names  []string
+		want   string
+	}{
+		"setup missing":  {nil, meters, nil, "FAIL  setup price pro_setup of plan pro: no active price has this lookup key"},
+		"setup inactive": {[]stripe.Price{setupStripePrice(func(p *stripe.Price) { p.Active = false })}, meters, nil, "FAIL  setup price pro_setup of plan pro: no active price has this lookup key"},
+		"setup recurring": {[]stripe.Price{setupStripePrice(func(p *stripe.Price) {
+			p.Type, p.Recurring = "recurring", &stripe.Recurring{Interval: "month", IntervalCount: 1, UsageType: "licensed"}
+		})}, meters, nil, "FAIL  setup price pro_setup of plan pro: the price has the type recurring, and a setup price must be one_time"},
+		"setup currency": {[]stripe.Price{setupStripePrice(func(p *stripe.Price) { p.Currency = "eur" })}, meters, nil, "FAIL  setup price pro_setup of plan pro: the currency eur is not the currency usd of the price pro_monthly"},
+		"meter missing":  {[]stripe.Price{setupStripePrice(nil)}, meters, []string{"gone_meter"}, "FAIL  meter gone_meter: no meter has this event name"},
+		"meter inactive": {[]stripe.Price{setupStripePrice(nil)}, []stripe.Meter{{ID: "mtr_pages", EventName: "report_pages", Status: "inactive"}}, []string{"report_pages"}, "FAIL  meter report_pages: the meter is inactive, not active"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, fixtureOptions{cfg: config(tc.names...), prices: append(tc.prices, pages), meters: tc.meters})
+			out, err := f.command("check")
+			if err == nil || !strings.Contains(err.Error(), "1 checks failed") || !strings.Contains(err.Error(), "Try:") {
+				t.Fatalf("err = %v\n%s", err, out)
+			}
+			if !strings.Contains(out, tc.want+"\n") {
+				t.Fatalf("output has no %q:\n%s", tc.want, out)
+			}
+		})
 	}
 }

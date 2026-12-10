@@ -13,6 +13,16 @@ exec spinup g billing
 stdout 'Created 0, updated 2 files'
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "billing-drift",\s+"status": "ok"'
+# A new setup_price with no new render fails the check (ADR 0052 section 7.3).
+exec sh -c 'cat "$WORK/setup.toml" >> spinup.toml'
+exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
+stdout '(?s)"id": "billing-drift",\s+"status": "warn"'
+stdout 'api/internal/billing/billing.gen.go'
+exec spinup g billing
+stdout 'Created 0, updated 1 files'
+grep 'SetupPrice: "pro_setup"' api/internal/billing/billing.gen.go
+exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
+stdout '(?s)"id": "billing-drift",\s+"status": "ok"'
 exec sh -c 'cat "$WORK/bad.toml" >> spinup.toml'
 ! exec spinup g billing
 stderr 'must have 1 to 8 prices'
@@ -26,6 +36,8 @@ name = "free"
 name = "pro"
 prices = ["pro_monthly"]
 features = ["reports"]
+-- setup.toml --
+setup_price = "pro_setup"
 -- bad.toml --
 [[billing.plans]]
 name = "bad"
