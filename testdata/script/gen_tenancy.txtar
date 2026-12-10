@@ -1,0 +1,121 @@
+# The proposal covers generated and handwritten tables without a database.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec spinup new demo --module example.com/demo --modules ci,auth --non-interactive
+cd demo
+exec spinup g resource note title:string --api-only
+exec spinup g resource announcement title:string --shared --api-only
+cp $WORK/imports.sql api/db/migrations/90001_imports.sql
+rm spinup.resources.toml
+exec spinup g tenancy
+stdout 'Next: check the scope of each table in spinup.resources.toml'
+stdout 'Next: set confirmed = true and commit the file'
+cmp spinup.resources.toml $WORK/proposed.toml
+
+# Preserve the owner's scope, reason, comments, formatting, and confirmation.
+cp $WORK/confirmed.toml spinup.resources.toml
+cp spinup.lock $WORK/complete.lock
+exec spinup g tenancy
+! stdout 'Next:'
+cmp spinup.resources.toml $WORK/confirmed.toml
+cmp spinup.lock $WORK/complete.lock
+cp $WORK/revisions.sql api/db/migrations/90002_revisions.sql
+exec spinup g tenancy
+stdout 'updated 1 files'
+cmp spinup.resources.toml $WORK/extended.toml
+
+# A preview writes neither the list nor the lock.
+rm spinup.resources.toml
+cp spinup.lock $WORK/preview.lock
+exec spinup g tenancy --dry-run
+stdout 'create spinup.resources.toml \(seed\)'
+! exists spinup.resources.toml
+cmp spinup.lock $WORK/preview.lock
+
+cd $WORK
+exec spinup new plain --api-only --module example.com/plain --non-interactive
+cd plain
+! exec spinup g tenancy
+stderr 'cannot write the resource list: the app has no auth module'
+stderr 'Try: spinup module add auth'
+! exists spinup.resources.toml
+
+-- imports.sql --
+-- +goose Up
+CREATE TABLE imports (id bigint PRIMARY KEY);
+-- +goose Down
+DROP TABLE imports;
+-- revisions.sql --
+-- +goose Up
+CREATE TABLE revisions (id bigint PRIMARY KEY);
+-- +goose Down
+DROP TABLE revisions;
+-- proposed.toml --
+# The tables of this app and their tenant scope (ADR 0043).
+# `spinup g resource` adds an entry. Edit `scope` and `reason` by hand for a handwritten table.
+schema = 1
+confirmed = false
+
+[[tables]]
+name = "announcements"
+scope = "shared"
+reason = "generated with --shared"
+generated = true
+
+[[tables]]
+name = "imports"
+scope = "manual"
+reason = "no tenant_id or user_id column"
+generated = false
+
+[[tables]]
+name = "notes"
+scope = "tenant"
+generated = true
+-- confirmed.toml --
+# The owner confirmed this list.
+schema=1
+confirmed=true
+
+[[tables]]
+name='announcements'
+scope='shared'
+reason='generated with --shared'
+generated=true
+
+[[tables]] # Keep this entry.
+name='imports'
+scope='shared'
+reason='reviewed by the owner'
+generated=false
+
+[[tables]]
+name='notes'
+scope='tenant'
+generated=true
+-- extended.toml --
+# The owner confirmed this list.
+schema=1
+confirmed=true
+
+[[tables]]
+name='announcements'
+scope='shared'
+reason='generated with --shared'
+generated=true
+
+[[tables]] # Keep this entry.
+name='imports'
+scope='shared'
+reason='reviewed by the owner'
+generated=false
+
+[[tables]]
+name='notes'
+scope='tenant'
+generated=true
+
+[[tables]]
+name = "revisions"
+scope = "manual"
+reason = "no tenant_id or user_id column"
+generated = false

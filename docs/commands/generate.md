@@ -40,6 +40,7 @@ Run `spinup g <kind> --help` for the arguments and flags of one generator.
 | Bundle OpenAPI files and rebuild the Go server code | `spinup g openapi` | [OpenAPI](generate-openapi.md) |
 | Add a background job | `spinup g job send_digest` | [Jobs](generate-job.md) |
 | Add an email template and sender | `spinup g mailer welcome name:string` | [Mailers](generate-mailer.md) |
+| Complete the resource list | `spinup g tenancy` | [Tenancy](generate-tenancy.md) |
 | Regenerate the role constants | `spinup g roles` | [Roles](generate-roles.md) |
 | Add an audit trail to a table | `spinup g audit task` | [Audit](generate-audit.md) |
 | Add a live feed to a resource | `spinup g live task` | [Live feeds](generate-live.md) |
