@@ -118,6 +118,7 @@ default_plan = "free"
 trial_days = 0
 automatic_tax = false
 allow_promotion_codes = false
+meters = ["report_pages"]
 
 [[billing.plans]]
 name = "free"
@@ -130,6 +131,7 @@ prices = ["pro_monthly", "pro_yearly", "pro_overage"]
 features = ["basic", "export"]
 apikeys_plan = "pro"
 meter = "api_calls"
+setup_price = "pro_setup"
 ```
 
 | Key | Default | What it does |
@@ -138,12 +140,14 @@ meter = "api_calls"
 | `trial_days` | `0` | The trial of a new subscription, from 0 to 730 days. 0 means no trial. |
 | `automatic_tax` | `false` | Turns on Stripe Tax in Checkout. |
 | `allow_promotion_codes` | `false` | Shows the promotion code field in Checkout. |
+| `meters` | none | Up to 16 event names of Stripe meters for the use that the app records. A name is not the `meter` of a plan. See [Bill what a tenant uses](#bill-what-a-tenant-uses). |
 | `plans[].name` | none | The plan name. It matches `^[a-z][a-z0-9_]{0,31}$`. |
 | `plans[].prices` | none | 1 to 8 Stripe price lookup keys. A key is on one plan only. The default plan has none. |
 | `plans[].features` | none | Up to 32 feature names. A feature matches `^[a-z][a-z0-9_]{0,31}$`. |
 | `plans[].apikeys_plan` | none | A plan of `[apikeys]`. It needs the apikeys module. |
 | `plans[].role` | none | No effect since ADR 0043. The doctor check `billing-drift` warns about it. Remove the key, and guard the route with `Require`. |
 | `plans[].meter` | none | The `event_name` of a Stripe meter for the API key calls. It needs the apikeys module. |
+| `plans[].setup_price` | none | The lookup key of a one-time price on the first invoice of a tenant. It is not one of `prices`. The default plan has none. See [Bill a one-time item](#bill-a-one-time-item). |
 
 Without a `[billing]` table, the app has one plan, `free`, with no features.
 The app has 1 to 16 plans. An unknown key is an error.
@@ -177,7 +181,7 @@ Checkout disables Managed Payments by default, even when the Stripe account enab
 To use the account default, pass `billing.WithManagedPayments()` to `billing.New`.
 If the account enables Managed Payments, set an eligible tax code on each product in the Stripe Dashboard.
 
-The API answers 200 to other event types and ignores them.
+The API answers 200 to other event types. It stores an event of another type only when a handler of the app reads that type. See [Run code when a payment fails](#run-code-when-a-payment-fails).
 Then run the check command from the `api/` folder. It checks the key, each lookup key, the price roles of each plan, each meter, and the webhook secret.
 
 <!-- doctest: skip -->
@@ -343,6 +347,131 @@ sent 3 meter events
 
 Stripe marks Billing Meters "Not Recommended" for new integrations, and points to Metronome. Meters still work. The module sends usage through a `Reporter` interface, so a later reporter can replace the meter.
 
+## Bill a one-time item
+
+A plan can add a one-time item to the first invoice of a tenant, for example a setup fee.
+Give the plan the key `setup_price` with the lookup key of a one-time price:
+
+```toml
+[[billing.plans]]
+name = "pro"
+prices = ["pro_monthly"]
+setup_price = "pro_setup"
+```
+
+In the Stripe Dashboard, make a price with the type `one_time` and the lookup key `pro_setup`. Give it the currency of the prices of the plan.
+
+Only a tenant that never had a subscription pays the item. A tenant that comes back after a cancel does not pay it again.
+A tenant that paid the item one time does not pay it again, also when its first Checkout gave no subscription.
+The Checkout session of a new tenant holds the item, and its metadata key `setup_price` names the item. Stripe puts the item on the first invoice only.
+
+The page `/pricing` does not show the item. The Stripe Checkout page shows each line before the payment. If you want the text on your own page, write it there.
+
+`billing check` prints one line for each setup price. The check fails when the price is not active, is not `one_time`, or has another currency than a price of the plan:
+
+<!-- doctest: skip -->
+```console
+$ go run ./cmd/api billing check
+...
+ok    setup price pro_setup of plan pro (price_1Q..., one_time, usd)
+```
+
+A tenant has at most one open Checkout session. A second click on the same price opens the same session.
+When a person selects another price, the API ends the first session at Stripe and makes a new one. A session ends after 1 hour.
+
+In a rare case a tenant can pay the item two times, for example when a payment is in progress while the API ends its session.
+The kit then writes one error log line with the tenant ID, the two session IDs, and the event ID. The kit makes no refund.
+Refund the second payment in the Stripe Dashboard. To run your own code for this case, register a handler with `OnSetupPaidTwice` in `api/internal/billing/hooks.go`.
+
+## Bill what a tenant uses
+
+The app can bill its own use, for example the pages of a report. Declare each meter name in `meters`:
+
+```toml
+[billing]
+default_plan = "free"
+meters = ["report_pages"]
+```
+
+In the Stripe Dashboard, make a meter with that event name, and add a metered price on the meter to a plan.
+`billing check` checks that each meter exists and is active. It warns about a meter with no metered price in a plan, because Stripe then counts the use and bills nothing.
+Included units are a first tier of the price at Stripe, with the amount zero. The kit sends each unit, and Stripe applies the tiers.
+
+Record each use with `RecordUsageTx` in the transaction of the work. The use then exists only when the work commits:
+
+```go
+_, err := billingSvc.RecordUsageTx(ctx, tx, kitbilling.Usage{
+	TenantID: tenantID,
+	Meter:    "report_pages",
+	Quantity: pages,
+	Key:      fmt.Sprintf("report:%d", reportID),
+	At:       report.FinishedAt,
+})
+```
+
+- Take the key from a row of the app, for example the ID of the report. A second record with the same key adds nothing, so a retry is safe. The same key with another quantity gives an error that wraps `ErrUsageKeyReused`.
+- `At` is the time of the use. Store it with the work, and pass the same value at each retry. The kit refuses an `At` that is more than 60 days old or more than 5 minutes ahead.
+- The key stays in the database. It never goes to Stripe.
+- Do not send use to Stripe from the code of the app. The worker sends it in the usage pass every 15 minutes.
+
+`RecordUsage` does the same record in its own transaction.
+
+**Use is billed in the period of the send.** The kit gives each meter event the time of the send, not the time of the use.
+So a use in the last minutes of a period goes on the invoice of the next period. A use in the last minutes before the end of a subscription is not billed.
+
+**Use with no live subscription is free.** A use is billable when the tenant has a subscription with the status `active`, `trialing`, or `past_due` at the time of the record.
+The kit records each other use with `Billable: false` and never sends it, also when the tenant subscribes later.
+If such use must not be free, check `Entitlement` before the work.
+
+The pass sends the total of each tenant and meter, and Stripe drops a repeated send for 24 hours.
+If the pass cannot confirm a send within 23 hours, it does not send the units again. It adds them to the column `unconfirmed` of the table `billing_usage_totals`, and the job fails with an error that names the tenant, the meter, and the number.
+Then compare the meter events of the customer in the Stripe Dashboard with that number, and bill the missing units by hand.
+
+To test the bill, record use and move the clock of the Stripe fake with `Advance` of `stripefake`. `Advance` does the period change and makes the invoice:
+
+```go
+// Run a usage pass first. Then move the fake past the end of the period.
+if err := fake.Advance(periodEnd.Add(time.Minute)); err != nil {
+	t.Fatal(err)
+}
+invoices := fake.Invoices(customerID) // the metered line holds the quantity and the amount
+```
+
+## Run code when a payment fails
+
+The file `api/internal/billing/hooks.go` is yours. The API and the worker call its function `Hooks` after `kitbilling.New`.
+Register a handler there for each event of Stripe that your app reads.
+The kit stores each event of a registered type with its tenant, and a job calls the handler.
+
+```go
+func Hooks(s *kitbilling.Service) {
+	s.OnPaymentFailed(func(ctx context.Context, e kitbilling.InvoiceEvent) error {
+		if e.Invoice.AttemptCount == 1 {
+			// The first failure: tell the admins of the tenant one time for e.ID.
+			return notifyAdmins(ctx, e.TenantID, e.ID)
+		}
+		if e.Invoice.NextPaymentAttempt.IsZero() {
+			// Stripe plans no more tries: set a flag of the app.
+			return setPaymentFlag(ctx, e.TenantID, e.ID)
+		}
+		return nil
+	})
+}
+```
+
+`OnInvoicePaid` and `OnPaymentFailed` get the parsed invoice. `OnEvent` takes each other event type of Stripe and gets the raw object. `OnSetupPaidTwice` gets the second payment of a one-time item.
+The kit removes no access at a failed payment. The plan follows the status of the subscription, so `past_due` keeps the plan. The grace time is the code of your handler.
+
+**A handler can run two times.** The kit calls a handler at least one time for each event of a tenant, not exactly one time. A stop of the worker after the handler and before the commit calls it again with the same event. Use `Event.ID` to do the work one time, for example with a unique column.
+
+**The kit promises no order.** Two events can arrive in each order, and the sync of the plan can run before or after the handler. If the handler needs the plan of the tenant, call `Entitlement` and accept each answer.
+
+**The object holds data of the payer.** The object of an event can hold the name and the email address of the payer. The kit keeps it in the database until the delivery, and 9 days at most. It puts the object in no log line and no job argument. Put no text of the object into an error of your handler, because the job table stores the error text.
+
+**Enable each type at Stripe.** Select each event type of a handler at the webhook endpoint in the Stripe Dashboard. `billing check` cannot see that setting.
+
+A handler error makes the job try again. Return `jobs.Cancel(err)` to stop the tries. The kit then ends the event and writes one error log line with the event ID.
+
 ## The pages
 
 The module adds the pages `/pricing` and `/settings/billing`.
@@ -389,7 +518,7 @@ Run `user list` to see the tenant IDs. An email in place of `--tenant` fails, an
 ## The audit trail
 
 With the [audit module](../audit.md), changes to the tables `billing_customers`, `billing_subscriptions`, and `billing_entitlements` write events.
-The tables `billing_events` and `billing_usage_reports` have no audit trigger.
+The tables `billing_events` and `billing_usage_reports` have no audit trigger. The tables `billing_usage_keys`, `billing_usage_totals`, `billing_hook_events`, and `billing_checkout_sessions` have none either.
 
 Each event gets the tenant from the column `tenant_id` of the row.
 If you add the audit module after the billing module, the billing tables have no triggers.
@@ -428,8 +557,12 @@ These statements are for an app that has the migration `00017_billing_tenant.sql
 - When you delete a tenant, the database deletes the billing rows of the tenant. The Stripe customer stays in Stripe. Delete it in the Dashboard if you must.
 - A plan grants no role. Guard a paid route with `Require`, not with a role.
 - Checkout is the hosted Stripe page. The module has no embedded Checkout and no Stripe Elements.
-- The module sells subscriptions only. It has no one-time payments.
-- The meter counts API key calls only. The app cannot send its own usage events.
+- The module sells subscriptions. It has one kind of one-time payment: the `setup_price` item on the first invoice of a tenant.
+- The app records its use with `RecordUsageTx`. The kit sends it to Stripe. The app does not send meter events itself.
+- The kit promises no order between two events.
+- The kit calls a handler at least one time, not exactly one time.
+- An event that the worker cannot deliver within 9 days ends with an error log line. The kit does not call its handler after that.
+- `OnInvoicePaid` and `OnPaymentFailed` are not called for an event of another Stripe API version than `2026-10-28.endive`. The event ends with an error log line. A handler of `OnEvent` gets that event, with the version in `Event.APIVersion`.
 - The module does not make products and prices for you. Make them in the Dashboard.
 - The module has no admin page for billing. Use `billing status` and the Stripe Dashboard.
 - The module does not use the Stripe Entitlements API or thin events.

@@ -1,7 +1,9 @@
 package modules
 
-// BillingNextSteps returns the manual billing wiring for an existing app. The browser pages of
-// the module read GET /api/me/billing in the root load (ADR 0039, section 11).
+// BillingNextSteps returns the steps after spinup module add billing. The wiring part starts
+// with the review rule of ADR 0044 section 11.5, because a clean merge of the module branch
+// already holds the lines. The browser pages of the module read GET /api/me/billing in the
+// root load (ADR 0039, section 11). Both programs call the hooks of the app (ADR 0052 section 17.2).
 func BillingNextSteps() string {
 	return `Next: declare plans in spinup.toml, for example:
  [billing]
@@ -17,7 +19,8 @@ func BillingNextSteps() string {
  # Declare matching [apikeys] plans before using apikeys_plan.
  # A plan grants features to the tenant and no role (ADR 0043). Guard a route with billing.Require.
 Next: run spinup g billing.
-Next: in api/cmd/api/main.go and api/cmd/worker/main.go, import:
+Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing. A clean merge already holds each line below one time.
+Next: api/cmd/api/main.go and api/cmd/worker/main.go import:
  appbilling "<module>/api/internal/billing"
  "github.com/stopyellingatme/spinup/kit/x/billing/stripe"
  kitbilling "github.com/stopyellingatme/spinup/kit/x/billing"
@@ -49,6 +52,9 @@ Next: after web.PublicOrigin and keyStore exist, construct the service:
   // With the apikeys module: kitbilling.WithAPIKeys(keyStore),
  )
  if err != nil { return err }
+ appbilling.Hooks(billingSvc)
+Next: the call appbilling.Hooks(billingSvc) comes after kitbilling.New and before Register and Routes, in both programs.
+ It registers the handlers of api/internal/billing/hooks.go for billing events, such as a failed payment.
 Next: with the apikeys module, add this option to apikeys.NewStore:
  apikeys.WithSessionOnly(kitbilling.SessionPrefix)
 Next: add these options to app.New:
@@ -83,6 +89,7 @@ Next: in api/cmd/worker/main.go, add this code before returning w from newWorker
   // kitbilling.WithAPIKeys(keyStore),
  )
  if err != nil { return nil, err }
+ appbilling.Hooks(billingSvc)
  billingSvc.Register(w)
 Next: with apikeys, enable the commented worker lines and import:
  appapikeys "<module>/api/internal/apikeys"
@@ -98,6 +105,7 @@ Next: in the Stripe Dashboard, add /api/billing/webhook at API version 2026-10-2
  Select checkout.session.completed and checkout.session.async_payment_succeeded.
  Select customer.subscription.created, updated, deleted, paused, and resumed events.
  Select invoice.paid and invoice.payment_failed.
+ Also select each type that a handler of api/internal/billing/hooks.go reads. spinup cannot check that setting.
 Next: in the Stripe Dashboard, enable and configure the Customer Portal.
 Next: for local work, run stripe listen --forward-to localhost:5173/api/billing/webhook.
 Next: link the public navigation to /pricing. The user menu of the root layout has the Billing link.

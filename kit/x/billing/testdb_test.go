@@ -144,6 +144,8 @@ type fixtureOptions struct {
 	prices []stripe.Price
 	// meters are added to the meter api_calls of the fake.
 	meters []stripe.Meter
+	// hooks registers the handlers of the app after New and before Routes.
+	hooks func(*Service)
 }
 
 func newFixture(t *testing.T, fo fixtureOptions) *fixture {
@@ -192,6 +194,9 @@ func newFixture(t *testing.T, fo fixtureOptions) *fixture {
 	f.svc, err = New(f.pool, cfg, client, opts...)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if fo.hooks != nil {
+		fo.hooks(f.svc)
 	}
 	mux := http.NewServeMux()
 	f.auth.Routes(mux)

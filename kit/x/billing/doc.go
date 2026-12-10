@@ -9,5 +9,7 @@
 // an API key. [Service.RecordUsage] records one use of a tenant on a meter of
 // the app, in the transaction of the work. [Service.ReportUsage] sends the API
 // key calls and the billable use of the app of each tenant to Stripe Billing
-// Meters (ADR 0052 part 3).
+// Meters (ADR 0052 part 3). [Service.OnEvent], [Service.OnInvoicePaid],
+// [Service.OnPaymentFailed], and [Service.OnSetupPaidTwice] give events of the
+// vendor to the app. A job calls the handler at least one time (ADR 0052 part 4).
 package billing

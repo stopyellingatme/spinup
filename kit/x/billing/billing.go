@@ -330,6 +330,9 @@ type Service struct {
 	checkoutWait time.Duration
 	// checkoutHook stops the Checkout route at a stage of step 5 in a test. It is nil otherwise.
 	checkoutHook func(stage string) error
+
+	// hooks are the event handlers of the app (ADR 0052 section 12).
+	hooks hookSet
 }
 
 func newError(format string, args ...any) error {
@@ -461,19 +464,27 @@ type UsageArgs struct{}
 // Kind returns "billing.report_usage".
 func (UsageArgs) Kind() string { return "billing.report_usage" }
 
-// Register registers the sync job. It also registers the usage job every 15
-// minutes when a plan has a meter and WithAPIKeys is set, or when Config.Meters
-// is not empty (ADR 0052 section 11).
+// Register registers the sync job. With a handler of OnEvent, OnInvoicePaid,
+// OnPaymentFailed, or OnSetupPaidTwice, it also registers the delivery job
+// billing.deliver_event. It registers the usage job every 15 minutes when a
+// plan has a meter and WithAPIKeys is set, when Config.Meters is not empty, or
+// when a handler is registered, so that the sweep of the hook events runs
+// (ADR 0052 section 11). After Register, a handler cannot be added.
 func (s *Service) Register(w *jobs.Worker) {
+	s.seal("Register")
 	jobs.Register(w, func(ctx context.Context, job jobs.Job[SyncArgs]) error {
 		return s.sync(ctx, job.Args.CustomerID, job.Args.EventID)
 	})
+	hooks := s.hasHooks()
+	if hooks {
+		jobs.Register(w, s.deliverJob)
+	}
 	keysPart := s.hasMeter()
 	if keysPart && s.keys == nil {
 		s.logger.Warn("billing: a plan has a meter, and the apikeys store is not set, so no API key calls are reported. Try: pass billing.WithAPIKeys(keyStore).")
 		keysPart = false
 	}
-	if !keysPart && len(s.cfg.Meters) == 0 {
+	if !keysPart && len(s.cfg.Meters) == 0 && !hooks {
 		return
 	}
 	jobs.Register(w, func(ctx context.Context, _ jobs.Job[UsageArgs]) error {
