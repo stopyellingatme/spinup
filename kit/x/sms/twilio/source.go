@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"errors"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
@@ -35,10 +36,57 @@ func (s source) Verify(req webhooks.Request) error {
 	if err != nil {
 		return webhooks.ErrSignature
 	}
-	if !hmac.Equal(got, signature(s.token, req.URL, form)) {
-		return webhooks.ErrSignature
+	// The vendor sends one value for each name of a reply. The signature text of
+	// a name with two values is the same as the text of one value that joins
+	// them, so a repeated name can change the keyword and keep the signature.
+	for _, values := range form {
+		if len(values) > 1 {
+			return webhooks.ErrSignature
+		}
 	}
-	return nil
+	for _, address := range addresses(req.URL) {
+		if hmac.Equal(got, signature(s.token, address, form)) {
+			return nil
+		}
+	}
+	return webhooks.ErrSignature
+}
+
+// defaultPorts are the ports that the vendor can add to the address or remove from it.
+var defaultPorts = map[string]string{"https": "443", "http": "80"}
+
+// addresses returns the trusted URL, and the same URL with the default port of
+// its scheme added or removed. The vendor signs the address with or without that
+// port, and its own validator checks both forms
+// (https://github.com/twilio/twilio-python/blob/main/twilio/request_validator.py).
+// Both forms come from the trusted URL only. A URL with another port has one form.
+func addresses(trusted string) []string {
+	u, err := url.Parse(trusted)
+	if err != nil || u.Host == "" || u.User != nil {
+		return []string{trusted}
+	}
+	port, ok := defaultPorts[u.Scheme]
+	if !ok {
+		return []string{trusted}
+	}
+	host := u.Hostname()
+	var other string
+	switch u.Port() {
+	case "":
+		other = net.JoinHostPort(host, port)
+	case port:
+		other = host
+		if strings.Contains(host, ":") {
+			other = "[" + host + "]"
+		}
+	default:
+		return []string{trusted}
+	}
+	prefix := u.Scheme + "://" + u.Host
+	if !strings.HasPrefix(trusted, prefix) {
+		return []string{trusted}
+	}
+	return []string{trusted, u.Scheme + "://" + other + trusted[len(prefix):]}
 }
 
 // signature returns the HMAC-SHA1, with the auth token, of the text that the
@@ -50,8 +98,8 @@ func (s source) Verify(req webhooks.Request) error {
 // order of the names is byte order, and a name that is present more than one
 // time adds the name and then the value one time for each different value, with
 // the values in byte order. A reply with words has no such name on the page that
-// lists the fields. When a test with the real vendor shows another rule, only
-// this function changes.
+// lists the fields, and Verify refuses a reply with a repeated name. When a test
+// with the real vendor shows another rule, only this function changes.
 func signature(token, address string, form url.Values) []byte {
 	mac := hmac.New(sha1.New, []byte(token))
 	mac.Write([]byte(address))

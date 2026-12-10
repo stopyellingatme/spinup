@@ -3,14 +3,20 @@ package sms_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/stopyellingatme/spinup/kit/testkit"
 	"github.com/stopyellingatme/spinup/kit/x/sms"
+	"github.com/stopyellingatme/spinup/kit/x/sms/smstest"
 	"github.com/stopyellingatme/spinup/kit/x/webhooks"
+	"github.com/stopyellingatme/spinup/kit/x/webhooks/webhookstest"
 )
 
 // TestBindingStop checks the flow of ADR 0050 sections 6.4, 6.5, and 15.4.
@@ -301,5 +307,138 @@ func TestMovedNumberAllocation(t *testing.T) {
 	}
 	if calls := h.handled(); len(calls) != 1 || calls[0].tenantID != f.B {
 		t.Fatalf("handle calls = %+v, want one call in tenant B", calls)
+	}
+}
+
+// TestReplyDuringBlockedTransfer checks REV-M4c2 finding 1 (ADR 0050 section
+// 7.4). Tenant A ends the allocation of a number in a transaction that is still
+// open: with RemoveNumber, or with the removal of the tenant. Tenant B gives the
+// number to itself and waits for that transaction. A reply arrives while B
+// waits. After both commit, the reply belongs to no allocation: the start of
+// the allocation of B is the time after the wait, not before it.
+func TestReplyDuringBlockedTransfer(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(*fixture, pgx.Tx) error{
+		"RemoveNumber": func(f *fixture, tx pgx.Tx) error { return f.svc.RemoveNumber(f.t.Context(), tx, f.A, numA1) },
+		"the removal of the tenant": func(f *fixture, tx pgx.Tx) error {
+			_, err := tx.Exec(f.t.Context(), `DELETE FROM tenants WHERE id = $1`, f.A)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			ctx := t.Context()
+			h := f.newHooks(nil)
+			tx, err := f.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+			if err := end(f, tx); err != nil {
+				t.Fatal(err)
+			}
+			f.clock.Add(time.Minute)
+			done := make(chan error, 1)
+			go func() { done <- f.svc.SetNumber(ctx, f.pool, f.B, numA1) }()
+			waitForLock(t, f.pool)
+			f.clock.Add(time.Minute)
+			id := h.post(reply("SM0001", person1, numA1, "START"))
+			f.clock.Add(time.Minute)
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			h.run()
+			if s := h.status(id); s != "unresolved" {
+				t.Fatalf("the reply during the transfer has the status %s, want unresolved", s)
+			}
+			if len(f.ledger(f.B, person1)) != 0 || len(f.ledger(f.A, person1)) != 0 || len(h.handled()) != 0 {
+				t.Fatal("the reply during the transfer wrote consent or ran handle")
+			}
+			// A reply after the transfer belongs to tenant B.
+			f.clock.Add(time.Minute)
+			late := h.post(reply("SM0002", person1, numA1, "START"))
+			h.run()
+			if s := h.status(late); s != "done" || !f.state(f.B, person1).Allowed {
+				t.Fatalf("the reply after the transfer: status %s, want done with consent in tenant B", s)
+			}
+		})
+	}
+}
+
+// waitForLock waits until a session of the database of pool waits for a lock.
+func waitForLock(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if count(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no session waits for a lock after 10s")
+}
+
+// TestPoolSize checks REV-M4c2 finding 2. The binding takes a second
+// connection while the event holds one, so New refuses a pool of one. With a
+// pool of two, two stop replies that arrive at once both reach the ledger.
+func TestPoolSize(t *testing.T) {
+	t.Parallel()
+	cfg, err := pgxpool.ParseConfig("postgres://nobody@127.0.0.1:1/none?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	one, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(one.Close)
+	_, err = sms.New(one, nil)
+	wantTry(t, err)
+	if !strings.Contains(err.Error(), "2") {
+		t.Fatalf("the error %q does not name the minimum of two connections", err)
+	}
+
+	base := smsDB(t)
+	cfg, err = pgxpool.ParseConfig(testkit.URL(t, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 2
+	two, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(two.Close)
+	f := newFixtureOn(t, two)
+	f.optIn(f.A, person1, "form-1")
+	f.optIn(f.A, person2, "form-2")
+	h := f.newHooks(nil)
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i, from := range []string{person1, person2} {
+		wg.Go(func() {
+			w := webhookstest.Post(t, h.m, testSource, testSecret, smstest.Payload(reply(fmt.Sprintf("SM000%d", i+1), from, numA1, "STOP")))
+			codes[i] = w.Code
+		})
+	}
+	wg.Wait()
+	if codes[0] != 204 || codes[1] != 204 {
+		t.Fatalf("the posts answered %v, want 204 and 204", codes)
+	}
+	if n := webhookstest.Run(t, h.m); n != 2 {
+		t.Fatalf("the run worked %d events, want 2", n)
+	}
+	for _, p := range []string{person1, person2} {
+		if f.state(f.A, p).Allowed {
+			t.Fatal("a stop reply did not reach the ledger")
+		}
+	}
+	if n := f.count(`SELECT count(*) FROM sms_consent WHERE kind = 'stop' AND source = 'inbound'`); n != 2 {
+		t.Fatalf("the ledger has %d stop rows, want 2", n)
 	}
 }

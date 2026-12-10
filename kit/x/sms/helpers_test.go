@@ -161,7 +161,13 @@ type fixture struct {
 // policy keep, the test clock, the log buffer, and the test receiver.
 func newFixture(t *testing.T, opts ...sms.Option) *fixture {
 	t.Helper()
-	f := &fixture{t: t, pool: smsDB(t), clock: &clock{now: testStart}, logs: &lockedBuffer{}, sender: smstest.NewSender()}
+	return newFixtureOn(t, smsDB(t), opts...)
+}
+
+// newFixtureOn builds the fixture on pool, a pool on a database of smsDB.
+func newFixtureOn(t *testing.T, pool *pgxpool.Pool, opts ...sms.Option) *fixture {
+	t.Helper()
+	f := &fixture{t: t, pool: pool, clock: &clock{now: testStart}, logs: &lockedBuffer{}, sender: smstest.NewSender()}
 	f.A, f.B = tenant(t, f.pool, "Tenant A"), tenant(t, f.pool, "Tenant B")
 	all := append([]sms.Option{sms.WithVendorStorage(sms.KeepAtVendor), sms.WithClock(f.clock.Now),
 		sms.WithLogger(slog.New(slog.NewTextHandler(f.logs, nil))), sms.WithReceiver(smstest.NewReceiver(testSource, testSecret))}, opts...)

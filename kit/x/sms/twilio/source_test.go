@@ -107,9 +107,10 @@ func TestFixedVector(t *testing.T) {
 	}
 }
 
-// TestRepeatedName checks a name that is present two times in the form. The rule
-// is assumed (ADR 0050 section 10.6): no page of the vendor states it. Both sides
-// add the name and a value for each different value, in byte order.
+// TestRepeatedName checks a name that is present two times in the form. Both
+// sides sign it the same way (ADR 0050 section 10.6), but the source refuses
+// the reply: the vendor sends one value for each name of a reply, and the
+// signature text of a repeated name is the same as the text of one value.
 func TestRepeatedName(t *testing.T) {
 	t.Parallel()
 	form := url.Values{"Body": {"x"}, "Tag": {"b", "a", "b"}}
@@ -117,16 +118,96 @@ func TestRepeatedName(t *testing.T) {
 	if adapter != fake {
 		t.Fatalf("the adapter gives %s and the fake gives %s for a repeated name", adapter, fake)
 	}
-	// The order of the values in the body does not change the value.
-	if other := twilio.Signature(testToken, hookURL, url.Values{"Body": {"x"}, "Tag": {"a", "b"}}); other != adapter {
-		t.Fatalf("the order of the values changed the signature: %s and %s", adapter, other)
-	}
-	// The check of the adapter takes the body with the repeated name.
 	_, p := newPair(t)
 	h := http.Header{}
 	h.Set(twilio.SignatureHeader, fake)
-	if err := p.Source().Verify(webhooks.Request{Header: h, Body: []byte("Tag=b&Body=x&Tag=a&Tag=b"), URL: hookURL}); err != nil {
-		t.Fatalf("Verify of a repeated name: %v", err)
+	if err := p.Source().Verify(webhooks.Request{Header: h, Body: []byte("Tag=b&Body=x&Tag=a&Tag=b"), URL: hookURL}); !errors.Is(err, webhooks.ErrSignature) {
+		t.Fatalf("Verify of a repeated name = %v, want webhooks.ErrSignature", err)
+	}
+}
+
+// TestForgedKeyword checks REV-M4c3 finding 1: a reply with the body
+// "STARTBodySTOP" has the same signature text as a reply with the two values
+// START and STOP of Body. The source refuses both changed forms before any
+// database call, so the parse never reads a forged keyword.
+func TestForgedKeyword(t *testing.T) {
+	t.Parallel()
+	_, p := newPair(t)
+	body, header := signed(hookURL, twiliofake.InboundInput{From: person, To: numA, Body: "STARTBodySTOP"})
+	if err := p.Source().Verify(webhooks.Request{Header: header, Body: body, URL: hookURL}); err != nil {
+		t.Fatalf("the signed reply: %v", err)
+	}
+	original, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := func(context.Context, pgx.Tx, webhooks.Event) (int64, error) { return 0, nil }
+	m, err := webhooks.New(lazyPool(t), []webhooks.Binding{{Source: p.Source(), Resolver: none}}, webhooks.WithOrigin(hookOrigin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle(webhooks.Pattern, m)
+	for _, values := range [][]string{{"START", "STOP"}, {"STOP", "START"}} {
+		forged := url.Values{}
+		for k, v := range original {
+			forged[k] = v
+		}
+		forged["Body"] = values
+		// The attack is real: the signature text does not change.
+		if got := twilio.Signature(testToken, hookURL, forged); got != header.Get(twilio.SignatureHeader) {
+			t.Fatalf("the form with Body=%v has another signature, so the test does not show the attack", values)
+		}
+		err := p.Source().Verify(webhooks.Request{Header: header, Body: []byte(forged.Encode()), URL: hookURL})
+		if !errors.Is(err, webhooks.ErrSignature) {
+			t.Fatalf("Verify of Body=%v with the original signature = %v, want webhooks.ErrSignature", values, err)
+		}
+		// The pool never connects, so a request that passes the check fails at the store with 500.
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, hookURL, strings.NewReader(forged.Encode()))
+		r.Header = header.Clone()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("the handler gave %d for Body=%v, want 400 before any database call", w.Code, values)
+		}
+	}
+}
+
+// TestVerifyPort checks REV-M4c3 finding 2: the vendor can sign the address
+// with or without the default port of the scheme. The source checks both forms
+// of the trusted URL, and no other port.
+func TestVerifyPort(t *testing.T) {
+	t.Parallel()
+	_, p := newPair(t)
+	src := p.Source()
+	const path = "/api/webhooks/twilio_sms"
+	for _, c := range []struct {
+		name, trusted, signedFor string
+		ok                       bool
+	}{
+		{"https with no port, signed with 443", "https://hooks.example.test" + path, "https://hooks.example.test:443" + path, true},
+		{"https with 443, signed with no port", "https://hooks.example.test:443" + path, "https://hooks.example.test" + path, true},
+		{"http with no port, signed with 80", "http://hooks.example.test" + path, "http://hooks.example.test:80" + path, true},
+		{"http with 80, signed with no port", "http://hooks.example.test:80" + path, "http://hooks.example.test" + path, true},
+		{"https with a query, signed with 443", "https://hooks.example.test" + path + "?a=1", "https://hooks.example.test:443" + path + "?a=1", true},
+		{"https signed with 80", "https://hooks.example.test" + path, "https://hooks.example.test:80" + path, false},
+		{"http signed with 443", "http://hooks.example.test" + path, "http://hooks.example.test:443" + path, false},
+		{"https signed with another port", "https://hooks.example.test" + path, "https://hooks.example.test:8443" + path, false},
+		{"another port, signed with no port", "https://hooks.example.test:8443" + path, "https://hooks.example.test" + path, false},
+		{"another port, signed with 443", "https://hooks.example.test:8443" + path, "https://hooks.example.test:443" + path, false},
+		{"another host, signed with 443", "https://hooks.example.test" + path, "https://other.example.test:443" + path, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			body, header := signed(c.signedFor, stopInput())
+			err := src.Verify(webhooks.Request{Header: header, Body: body, URL: c.trusted})
+			switch {
+			case c.ok && err != nil:
+				t.Fatalf("Verify = %v, want nil", err)
+			case !c.ok && !errors.Is(err, webhooks.ErrSignature):
+				t.Fatalf("Verify = %v, want webhooks.ErrSignature", err)
+			}
+		})
 	}
 }
 

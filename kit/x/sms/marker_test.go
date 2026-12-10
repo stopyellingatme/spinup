@@ -2,6 +2,7 @@ package sms_test
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,39 @@ VALUES ($1, 'open', $2, $3, $4, $5, $5), ($1, 'lost', $2, $3, $4, $6, $6)`, f.A,
 	errs = append(errs, f.svc.OptIn(t.Context(), f.pool, f.A, markerDigits, "form", "x"))
 	errs = append(errs, f.svc.SetNumber(t.Context(), f.pool, f.A, numB1))
 
+	// A source with a marker in OptIn and OptOut.
+	for _, source := range []string{markerNumber, markerDigits, markerBody} {
+		errs = append(errs, f.svc.OptIn(t.Context(), f.pool, f.A, person1, source, "x"))
+		errs = append(errs, f.svc.OptOut(t.Context(), f.pool, f.A, person1, source, "x"))
+	}
+	// The app command with a marker in an action, a flag, a value, or an argument.
+	tenantA := strconv.FormatInt(f.A, 10)
+	for _, args := range [][]string{
+		{markerNumber},
+		{"consent", "--tenant", tenantA, markerNumber},
+		{"consent", "--tenant", tenantA, "--number", person1, markerBody},
+		{"consent", "--tenant", tenantA, "--number", markerDigits},
+		{"consent", "--tenant", tenantA, "--" + markerDigits},
+		{"consent", "--tenant", tenantA, "--number"},
+		{"list", "--limit", markerDigits},
+		{"list", "--limit", markerNumber},
+		{"list", "--status", markerBody},
+		{"list", "--tenant", markerBody},
+		{"prune", "--before", markerDigits},
+	} {
+		var out strings.Builder
+		err := f.svc.RunCommand(t.Context(), args, &out)
+		if err == nil {
+			t.Errorf("sms %v passed", args)
+			continue
+		}
+		wantTry(t, err)
+		errs = append(errs, err)
+		if text := out.String(); strings.Contains(text, markerDigits) || strings.Contains(text, "BODY-MARKER") {
+			t.Errorf("sms %v printed a marker: %q", args, text)
+		}
+	}
+
 	// A reply with a keyword, a late start, and the prune with a failed redact.
 	h := f.newHooks(nil)
 	h.post(sms.Inbound{ID: "SM-m1", From: markerNumber, To: numA1, Body: "START"})
@@ -98,8 +132,8 @@ VALUES ($1, 'open', $2, $3, $4, $5, $5), ($1, 'lost', $2, $3, $4, $6, $6)`, f.A,
 			t.Errorf("the error text holds a marker: %q", text)
 		}
 	}
-	if count < 15 {
-		t.Fatalf("the test made %d errors, want at least 15", count)
+	if count < 32 {
+		t.Fatalf("the test made %d errors, want at least 32", count)
 	}
 	logs := f.logs.String()
 	if !strings.Contains(logs, "late_start") || !strings.Contains(logs, "outcome=opted_out") {

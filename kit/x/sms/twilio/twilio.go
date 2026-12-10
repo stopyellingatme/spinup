@@ -10,7 +10,8 @@
 // state. The webhook source checks the signature of each reply over the public
 // address of the request (webhooks.Request.URL) and the form body.
 //
-// No error of the adapter holds a phone number, a body, or the auth token.
+// No error of the adapter holds a phone number, a body, or the auth token. An
+// error of the transport keeps only its kind, not its text.
 package twilio
 
 import (
@@ -238,12 +239,45 @@ func vendorCode(body []byte) int {
 // networkError maps a call with no complete answer: a dial error is NotSent,
 // because no byte left the process. Each other error, the time limit included, is Unknown.
 func networkError(err error) error {
+	cause := newNetworkCause(err)
+	if cause.op == "dial" {
+		return &sms.SendError{Adapter: Name, Outcome: sms.NotSent, Code: "dial", Err: cause}
+	}
+	return &sms.SendError{Adapter: Name, Outcome: sms.Unknown, Code: "network", Err: cause}
+}
+
+// networkCause is the cause of an error of a call with no complete answer. It
+// keeps the kind of the failure and never the text of the transport error,
+// because a transport can put a part of the request in that text. errors.Is
+// still reaches context.DeadlineExceeded and context.Canceled.
+type networkCause struct {
+	op  string
+	ctx error
+}
+
+func newNetworkCause(err error) networkCause {
+	c := networkCause{op: "network"}
 	var op *net.OpError
 	if errors.As(err, &op) && op.Op == "dial" {
-		return &sms.SendError{Adapter: Name, Outcome: sms.NotSent, Code: "dial", Err: err}
+		c.op = "dial"
 	}
-	return &sms.SendError{Adapter: Name, Outcome: sms.Unknown, Code: "network", Err: err}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		c.ctx = context.DeadlineExceeded
+	case errors.Is(err, context.Canceled):
+		c.ctx = context.Canceled
+	}
+	return c
 }
+
+func (e networkCause) Error() string {
+	if e.op == "dial" {
+		return "twilio: the call got no connection to the vendor"
+	}
+	return "twilio: the call got no complete answer from the vendor"
+}
+
+func (e networkCause) Unwrap() error { return e.ctx }
 
 // statusCause is the cause of a SendError for an answer. It holds the status only,
 // never a part of the body, because the body of the vendor can name the number.
@@ -266,7 +300,7 @@ func (p *Provider) Redact(ctx context.Context, providerID string) error {
 		Body:   []byte("Body="),
 	})
 	if err != nil {
-		return fmt.Errorf("twilio: redact the text %s: %w", providerID, err)
+		return fmt.Errorf("twilio: redact the text %s: %w\nTry: check the connection to the vendor. The next run of the prune calls again", providerID, newNetworkCause(err))
 	}
 	if (res.Status >= 200 && res.Status < 300) || res.Status == http.StatusNotFound {
 		return nil
