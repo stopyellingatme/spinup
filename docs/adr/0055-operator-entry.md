@@ -90,7 +90,7 @@ func (s *Service) AdminRoutes(mux *http.ServeMux, a *auth.Auth)
 The package `kit/x/billing/` gets `func (s *Service) TenantPlans(ctx context.Context, q Querier, ids []int64) (map[int64]string, error)`. It reads `billing_entitlements` with the tenant column of ADR 0043. `billing.Querier` has the same two methods as `tenants.Querier`. The api template passes a function of the type `Plans` that calls the method, when the billing module is on.
 Reason: the tenant package must not import the billing package, because the billing module is optional.
 
-2.5 The list writes the audit event `admin.tenants.listed` (section 6) for each call. It holds the query text only as a count of characters.
+2.5 The list writes the audit event `admin.tenants.listed` (section 6) for each call. It holds the query text only as a count of characters. The list writes the event only when the app has the `audit` module (`tenants.WithAudit`).
 Reason: the search text can be the email of a person.
 
 2.6 The web page `/admin/tenants` shows the list with the search field, the state filter, the columns name, state, members, plan, and created, and a button "Enter" for each row with the state `active` or `marked`. The guard `requireOperator` of ADR 0043 section 14.2 protects the page, and the admin link of section 14.3 points to it.

@@ -340,6 +340,7 @@ func run() (err error) {
  tenantAdmin, err := tenants.New(pool,
 [[- if has "audit" .modules ]]
   tenants.WithEntry(),
+  tenants.WithAudit(),
 [[- end ]]
 [[- if has "billing" .modules ]]
   tenants.WithPlans(func(ctx context.Context, q tenants.Querier, ids []int64) (map[int64]string, error) {

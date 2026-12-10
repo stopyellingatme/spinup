@@ -110,13 +110,15 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	changes, _ := json.Marshal(map[string]any{"q_chars": map[string]any{"new": utf8.RuneCountInString(f.query)}, "state": map[string]any{"new": f.state}})
-	u, _ := auth.UserFrom(r.Context())
-	e := audit.Event{Action: "admin.tenants.listed", Table: "tenants", RecordID: "*", Changes: changes,
-		Actor: audit.Actor{Kind: audit.KindUser, ID: u.ID, Email: u.Email, Role: "operator", Source: audit.SourceAPI, RequestID: httpx.RequestIDFrom(r.Context())}}
-	if err := audit.Record(r.Context(), s.pool, e); err != nil {
-		problem(w, r, 503, "The tenant list could not be returned because its audit event failed.\nTry: check the audit migrations and the database connection.")
-		return
+	if s.audit {
+		changes, _ := json.Marshal(map[string]any{"q_chars": map[string]any{"new": utf8.RuneCountInString(f.query)}, "state": map[string]any{"new": f.state}})
+		u, _ := auth.UserFrom(r.Context())
+		e := audit.Event{Action: "admin.tenants.listed", Table: "tenants", RecordID: "*", Changes: changes,
+			Actor: audit.Actor{Kind: audit.KindUser, ID: u.ID, Email: u.Email, Role: "operator", Source: audit.SourceAPI, RequestID: httpx.RequestIDFrom(r.Context())}}
+		if err := audit.Record(r.Context(), s.pool, e); err != nil {
+			problem(w, r, 503, "The tenant list could not be returned because its audit event failed.\nTry: check the audit migrations and the database connection.")
+			return
+		}
 	}
 	_ = httpx.WriteJSON(w, 200, struct {
 		Tenants []tenant `json:"tenants"`

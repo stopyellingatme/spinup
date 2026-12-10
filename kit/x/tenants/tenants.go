@@ -27,11 +27,15 @@ func WithPlans(p Plans) Option { return func(s *Service) { s.plans = p } }
 // WithEntry enables the entry flag. Pass it when auth.WithEntry is enabled.
 func WithEntry() Option { return func(s *Service) { s.entry = true } }
 
+// WithAudit enables audit events. The app needs the audit module.
+func WithAudit() Option { return func(s *Service) { s.audit = true } }
+
 // Service reads tenants for operator routes.
 type Service struct {
 	pool  *pgxpool.Pool
 	plans Plans
 	entry bool
+	audit bool
 }
 
 // New creates a service that uses pool.
