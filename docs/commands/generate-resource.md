@@ -262,6 +262,7 @@ The move adds the column `tenant_id` and a unique index or a `UNIQUE` constraint
 If a later migration drops the key, the generator stops with the error `cannot reference <table>: the table has no tenant key (tenant_id, id).`
 If the referenced table has only the old key `(user_id, id)`, the generator stops.
 Run `spinup upgrade` to move the table, or add the column and the unique index in a migration.
+A reference to a kit table, such as `api_keys` or `tenants`, keeps a plain foreign key on `id`.
 
 Each tenant resource gets the test `api/internal/handlers/<plural>_tenant_test.go`.
 It inserts a row of tenant A and proves these rules:

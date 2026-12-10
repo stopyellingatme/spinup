@@ -34,6 +34,10 @@ type runState struct {
 	// step to that hash. The lock write of the step refreshes these hashes. A state from
 	// an older CLI has no such field, and the refresh then covers nothing.
 	Pristine map[string]string `json:"pristine,omitempty"`
+	// OpenAPIPending marks an OpenAPI generation that started and did not finish
+	// (openapiMark). It is a field, not a status (ADR 0043 section 15.13). A state
+	// from an older CLI has no such field, and it reads as false.
+	OpenAPIPending bool `json:"openapi_pending,omitempty"`
 }
 
 func statePath(root string) string                 { return filepath.Join(root, ".spinup", "upgrade.json") }

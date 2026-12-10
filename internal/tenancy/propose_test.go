@@ -187,3 +187,50 @@ func TestProposeUnrecognizedTableDefinition(t *testing.T) {
 		}
 	}
 }
+
+// TestProposeAlterations covers ALTER TABLE actions after a table that gets
+// the scope tenant. Propose applies the actions that it reads. Each other
+// action that can change the columns or keys of the rules makes the table
+// manual, so no stale scope stays (ADR 0043 section 7.5).
+func TestProposeAlterations(t *testing.T) {
+	t.Parallel()
+	const old = `CREATE TABLE notes (id bigint, title text, user_id bigint NOT NULL REFERENCES users(id), CONSTRAINT notes_key UNIQUE (user_id, id));`
+	const moved = `CREATE TABLE notes (id bigint, title text, tenant_id bigint NOT NULL, CONSTRAINT notes_key UNIQUE (tenant_id, id));`
+	for _, tc := range []struct {
+		name, create, change, table, reason string
+		scope                               Scope
+	}{
+		{name: "drop not null", create: old, change: `ALTER TABLE notes ALTER COLUMN user_id DROP NOT NULL;`, table: "notes", scope: ScopeManual, reason: "NOT NULL"},
+		{name: "drop not null without column", create: old, change: `ALTER TABLE notes ALTER user_id DROP NOT NULL;`, table: "notes", scope: ScopeManual, reason: "NOT NULL"},
+		{name: "drop and set not null", create: old, change: `ALTER TABLE notes ALTER COLUMN user_id DROP NOT NULL; ALTER TABLE notes ALTER COLUMN user_id SET NOT NULL;`, table: "notes", scope: ScopeTenant},
+		{name: "drop column", create: old, change: `ALTER TABLE notes DROP COLUMN user_id;`, table: "notes", scope: ScopeManual, reason: "no tenant_id or user_id column"},
+		{name: "rename column", create: old, change: `ALTER TABLE notes RENAME COLUMN user_id TO maker_id;`, table: "notes", scope: ScopeManual, reason: "RENAME COLUMN"},
+		{name: "rename column without keyword", create: moved, change: `ALTER TABLE notes RENAME tenant_id TO team_id;`, table: "notes", scope: ScopeManual, reason: "RENAME"},
+		{name: "rename table", create: moved, change: `ALTER TABLE notes RENAME TO memos;`, table: "memos", scope: ScopeManual, reason: "RENAME TO"},
+		{name: "rename constraint", create: moved, change: `ALTER TABLE notes RENAME CONSTRAINT notes_key TO notes_tenant_key;`, table: "notes", scope: ScopeManual, reason: "RENAME CONSTRAINT"},
+		{name: "column type", create: old, change: `ALTER TABLE notes ALTER COLUMN user_id TYPE text;`, table: "notes", scope: ScopeManual, reason: "ALTER COLUMN user_id TYPE"},
+		{name: "column type with set data", create: moved, change: `ALTER TABLE notes ALTER COLUMN id SET DATA TYPE integer;`, table: "notes", scope: ScopeManual, reason: "ALTER COLUMN id SET DATA TYPE"},
+		{name: "unknown table action", create: moved, change: `ALTER TABLE notes INHERIT parents;`, table: "notes", scope: ScopeManual, reason: "INHERIT"},
+		{name: "default of another column", create: moved, change: `ALTER TABLE notes ALTER COLUMN title SET DEFAULT '', ALTER COLUMN title TYPE varchar(200);`, table: "notes", scope: ScopeTenant},
+		{name: "default of a rule column", create: moved, change: `ALTER TABLE notes ALTER COLUMN tenant_id DROP DEFAULT;`, table: "notes", scope: ScopeTenant},
+		{name: "triggers and security", create: moved, change: `ALTER TABLE notes DISABLE TRIGGER USER; ALTER TABLE notes ENABLE TRIGGER USER; ALTER TABLE notes OWNER TO app; ALTER TABLE notes SET (fillfactor = 80);`, table: "notes", scope: ScopeTenant},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			proposalFile(t, root, "api/db/migrations/1_create.sql", tc.create)
+			proposalFile(t, root, "api/db/migrations/2_alter.sql", "-- +goose Up\n"+tc.change+"\n-- +goose Down\nALTER TABLE notes RENAME TO other;\n")
+			got, err := Propose(root, nil)
+			if err != nil || len(got.Tables) != 1 {
+				t.Fatalf("list = %+v, error = %v", got, err)
+			}
+			entry := got.Tables[0]
+			if entry.Name != tc.table || entry.Scope != tc.scope || !strings.Contains(entry.Reason, tc.reason) {
+				t.Fatalf("entry = %+v, want %s %s %q", entry, tc.table, tc.scope, tc.reason)
+			}
+			if tc.scope == ScopeTenant && entry.Reason != "" {
+				t.Fatalf("tenant reason = %q", entry.Reason)
+			}
+		})
+	}
+}

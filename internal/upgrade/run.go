@@ -426,7 +426,7 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 				// queries (ADR 0043 section 15.13), so write the OpenAPI output and the sqlc
 				// output first. A failure keeps the status gofix, so --continue runs both again.
 				// The status sqlc runs them again after the lock commit.
-				if err := r.generateOutputs(ctx, step); err != nil {
+				if err := r.generateOutputs(ctx, step, state); err != nil {
 					return err
 				}
 				changed, err := phases.GoFix(ctx, step)
@@ -507,7 +507,7 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 			// OpenAPI output and the sqlc output before the verification. A failure keeps this
 			// status, so --continue runs the step again. A state from an older CLI has no such
 			// status and goes on.
-			if err := r.generateOutputs(ctx, step); err != nil {
+			if err := r.generateOutputs(ctx, step, state); err != nil {
 				return err
 			}
 			state.Status = "verify"
@@ -613,13 +613,28 @@ func writePlan(work string, plan *Plan) error {
 }
 
 // generateOutputs runs the OpenAPI step and then the sqlc step, and commits each change.
-func (r *Runner) generateOutputs(ctx context.Context, step *Step) error {
-	changed, err := openapiPhase(ctx, step)
+// The state holds the pending mark of the OpenAPI step from the write of the bundle
+// to the commit of the output, so --continue repeats an interrupted generation.
+func (r *Runner) generateOutputs(ctx context.Context, step *Step, state *runState) error {
+	mark := openapiMark{Pending: state.OpenAPIPending, Set: func() error {
+		if state.OpenAPIPending {
+			return nil
+		}
+		state.OpenAPIPending = true
+		return saveState(r.Root, state)
+	}}
+	changed, err := openapiPhase(ctx, step, mark)
 	if err != nil {
 		return phaseError("g openapi", err)
 	}
 	if changed {
 		if err := r.commit(ctx, step.Worktree, "spinup upgrade: g openapi", false); err != nil {
+			return err
+		}
+	}
+	if state.OpenAPIPending {
+		state.OpenAPIPending = false
+		if err := saveState(r.Root, state); err != nil {
 			return err
 		}
 	}

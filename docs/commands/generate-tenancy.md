@@ -44,6 +44,7 @@ generated = true
 A handwritten table can have the scope `tenant` with `generated = false`.
 The command reads only the `Up` sections in `api/db/migrations/`.
 It excludes kit tables and tables that a later migration drops.
+An `ALTER TABLE` action that the command cannot apply, such as `RENAME` or a type change of `user_id`, gives the table the scope `manual`.
 
 ## Before an upgrade
 

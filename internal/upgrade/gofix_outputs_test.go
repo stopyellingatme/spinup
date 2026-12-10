@@ -24,7 +24,7 @@ func TestGoFixSeesFreshOutputs(t *testing.T) {
 	const fresh = "/notes: {get: {operationId: listNotes}}\n"
 	var calls []string
 	failOnce := true
-	openapiPhase = func(_ context.Context, s *Step) (bool, error) {
+	openapiPhase = func(_ context.Context, s *Step, _ openapiMark) (bool, error) {
 		calls = append(calls, "openapi")
 		if failOnce {
 			failOnce = false
