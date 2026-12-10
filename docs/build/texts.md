@@ -19,10 +19,12 @@ It covers no picture, no group text, and no short code setup.
 | Part | Where |
 | --- | --- |
 | The tables `sms_numbers`, `sms_consent`, `sms_messages`, and `sms_inbound_keys` | the kit migration `api/db/kit/00021_sms.sql` |
+| The table `sms_number_orders` | the kit migration `api/db/kit/00022_sms_number_orders.sql` |
+| The number side of the adapter and the address of the replies | `kitsms.WithNumbers` and `smsSvc.UseInboundURL` in both `main.go` files |
 | The service `smsSvc` | the sms part of `api/cmd/api/main.go` and of `api/cmd/worker/main.go` |
 | The binding of the replies | `smsSvc.Binding(appsms.HandleInbound)` in both `main.go` files |
 | Your code for a reply | `HandleInbound` in `api/internal/sms/sms.go` |
-| The hourly upkeep job `sms_upkeep` | `smsSvc.Work(w)` in `api/cmd/worker/main.go` |
+| The hourly upkeep job `sms_upkeep` and the settle job `sms.settle_orders` | `smsSvc.Work(w)` in `api/cmd/worker/main.go` |
 | The app command `sms` | `app.WithCommand("sms", smsSvc.Command())` in `api/cmd/api/main.go` |
 
 The module needs `auth`, `jobs`, and [`webhooks`](webhooks.md).
@@ -236,12 +238,12 @@ An error makes the event run again, as in [Write a handler](webhooks.md#write-a-
 
 ## The numbers of a tenant
 
-Each sender number belongs to one tenant. The kit buys no number. Get the numbers in the console of the vendor.
+Each sender number belongs to one tenant. Get a number in the console of the vendor and give it with `SetNumber`, or buy it with `BuyNumber`. See [Buy a number for a tenant](#buy-a-number-for-a-tenant).
 
 | Call | What it does |
 | --- | --- |
-| `SetNumber(ctx, q, tenantID, number)` | Gives a number to the tenant. A number of another tenant fails. |
-| `RemoveNumber(ctx, q, tenantID, number)` | Ends the allocation. |
+| `SetNumber(ctx, q, tenantID, number)` | Gives a number to the tenant. A number of another tenant fails. A number with a live number order gives `ErrNumberHasOrder`. |
+| `RemoveNumber(ctx, q, tenantID, number)` | Ends the allocation. A number with a live number order gives `ErrNumberHasOrder`. |
 | `Numbers(ctx, q, tenantID)` | Lists the numbers of the tenant. |
 
 A tenant with no number can send no text and gets no reply.
@@ -259,6 +261,156 @@ A reply that arrived before `SetNumber` is stored as `unresolved`. It writes no 
 When a number moves to a second tenant, it gets a new allocation with a new start.
 A reply that the first tenant got is no consent for the second tenant.
 The table `sms_inbound_keys` keeps the message ID of each reply for ever. A copy of an old signed reply is then `unresolved`, also after the removal of the first tenant.
+
+## Buy a number for a tenant
+
+`BuyNumber` buys a sender number at the vendor and gives it to a tenant in one call.
+Use it when your tenants sign up by themselves and need a number in the setup flow.
+A purchase costs money each month. So the kit guards it with a key, and no retry of the kit buys a number.
+
+### Register the number with the carriers
+
+A number that the kit buys is not registered with the carriers.
+The purchase does not do that work, and the kit does not do it.
+Until you register the number, the vendor can block its texts.
+Do the registration in the console of the vendor before the first text to a person.
+
+### The guard
+
+`BuyNumber` returns `ErrPurchaseRefused`, and it makes no order and sends no request, in each of these cases:
+
+- The service has no number provider. The generated programs pass `kitsms.WithNumbers(smsProvider)` when the adapter exists.
+- The service has no address for the replies. The generated programs call `smsSvc.UseInboundURL` with the address that `webhooks urls` prints, after they built the webhooks module. If that fails, they log one warning, and each purchase is refused.
+- The adapter does not allow a purchase in this process.
+
+The adapter allows a purchase only for these destinations:
+
+| Destination of the adapter | Environment | Purchase |
+| --- | --- | --- |
+| The transport of a test | each value | allowed |
+| A fake on a loopback host, for example under `SPINUP_DEV_FAKES` | each value except `production` | allowed |
+| The real API, with no value of `TWILIO_API_BASE` | `production` | allowed |
+| Each other case | each value | refused |
+
+So a dev machine with real credentials buys no number. A refused purchase uses up no key, and the same key can buy in production later.
+
+The generated deploy sets `SPINUP_ENV=production` for staging also.
+So a staging host with real credentials can buy a number.
+Give staging no credentials of the vendor, or give it an account of its own.
+
+`SMS_MAX_NUMBERS` is the maximum number of live orders of one tenant. The default is `1`.
+A call over the maximum fails with a `Try:` line and sends no request.
+The maximum limits the cost of a bug that makes a new key in a loop.
+
+### Where the key comes from
+
+The key is the idempotency key of your app: 1 to 200 bytes of printable ASCII.
+One key of a tenant makes at most one purchase request, for ever.
+A second call with the key returns the state of the order. It never sends the purchase again.
+
+Take the key from a row of your app that exists before the call.
+An example is the setup row of the tenant with a counter that a person increases with a button.
+Then a job that runs again sends the same key, and a new click of the person makes a new key.
+
+```go
+func buyNumber(ctx context.Context, db *pgxpool.Pool, texts *kitsms.Service, tenantID int64, number string) (kitsms.NumberOrder, error) {
+    var attempt int
+    err := db.QueryRow(ctx, `SELECT number_attempt FROM tenant_setup WHERE tenant_id = $1`, tenantID).Scan(&attempt)
+    if err != nil {
+        return kitsms.NumberOrder{}, err
+    }
+    return texts.BuyNumber(ctx, tenantID, number, fmt.Sprintf("setup-number:%d", attempt))
+}
+```
+
+The table `tenant_setup` is a table of your app with a `tenant_id` column.
+The person picks `number` from the result of `SearchNumbers`:
+
+```go
+found, err := texts.SearchNumbers(ctx, tenantID, kitsms.NumberSearch{Country: "US", AreaCode: "201", Limit: 5})
+```
+
+The same key with another number gives `ErrOrderKeyReused`.
+A number that a tenant holds, or that another live order holds, gives an error with a `Try:` line.
+
+### The states of an order
+
+`BuyNumber` returns a nil error and the order for each state. Read `Status`.
+An error means that the kit could not make or read the order: a bad value, the guard, or the database.
+
+| Status | What it means | What the app shows |
+| --- | --- | --- |
+| `started` | The order exists, and no result is stored yet. | "The purchase runs." Call `BuyNumber` with the same key again later. |
+| `bought` | The tenant has the number. `sms_numbers` holds it. | The number, ready for texts after the registration. |
+| `failed` | No purchase. The vendor refused, the kit sent no request, or an operator closed the order. `Code` says which. | "No number was bought." A new try needs a new key, and that is a decision of a person. |
+| `unknown` | A request left, and no answer proves what the vendor did. | "The purchase is checked." Do not offer a new purchase. |
+| `releasing` | A release started. The tenant has no number. | "The number is released." |
+| `released` | The number is back at the vendor. | Nothing, or the history of the tenant. |
+
+A `failed` order uses up its key. A key that could buy again after a failure would let a retry loop buy with no person in it.
+A number that the account has already gives `failed` with the code `already_owned`, and the kit sends no purchase.
+
+An `unknown` order keeps the reservation of the tenant.
+It counts as a live order for `SMS_MAX_NUMBERS`, and no other order can take its number.
+It never becomes `failed` by itself, because the vendor can finish the work after the client stopped its wait.
+A call of `BuyNumber` with the same key reads the number at the vendor, and the worker does the same each 15 minutes.
+When the account has the number with the tag and the address of the order, the order becomes `bought`.
+
+When an `unknown` order is older than 1 hour, the worker logs one error line with the order ID. It logs the line again after 24 hours.
+Check the number in the console of the vendor, then close the order:
+
+<!-- doctest: skip -->
+```console
+$ cd api && go run ./cmd/api sms numbers fail 7
+order 7: failed (closed_by_operator)
+```
+
+With no flag, the command closes the order only when the account does not have the number.
+With `--owned`, it closes the order only when the account has the number. With that flag you state that a person takes care of the number: release it in the console of the vendor, or give it to a tenant with `SetNumber`.
+The command refuses an order that is not `unknown`, and an order that is younger than 1 hour.
+
+`SetNumber` and `RemoveNumber` refuse a number with a live order, and return `ErrNumberHasOrder`.
+`SetNumber` by the tenant that holds the bought number is a success with no write.
+Only `ReleaseNumber` ends the allocation of a bought number.
+
+The allocation of a bought number starts at the time of the order, because a reply can arrive before `BuyNumber` returns.
+A reply that arrived before the kit stored the allocation is stored as `unresolved`.
+The kit does not replay it by itself. After the order is `bought`, find the event and replay it:
+
+<!-- doctest: skip -->
+```console
+$ cd api && go run ./cmd/api webhooks list --status unresolved --source twilio_sms
+$ go run ./cmd/api webhooks replay 12
+replayed 12
+```
+
+The replay resolves the reply to the tenant of the order.
+
+### Release a number
+
+`ReleaseNumber(ctx, tenantID, number)` gives a bought number back to the vendor and removes it from the tenant.
+A release cannot be undone. The vendor can give the number to another customer.
+Ask the person before the call.
+
+`ReleaseNumber` works only for a number that the kit bought.
+For a number of `SetNumber`, call `RemoveNumber`, and release the number in the console of the vendor.
+When the call to the vendor fails, the order stays `releasing`. A new call, or the worker, finishes the release.
+
+A tenant with a number order cannot be deleted before `ReleaseTenantNumbers` released its numbers and deleted its orders.
+
+### Dev with the fiction numbers
+
+In dev, the fake answers a search with five numbers of the range for fiction.
+For the area code `201` they are `+12015550100` to `+12015550104`. With no area code the area code is `555`.
+A purchase at the fake makes a sender number with the address of the replies, so a `STOP` to it reaches the ledger.
+No dev run and no test buys a number at the real vendor.
+
+<!-- doctest: skip -->
+```console
+$ curl -s -X POST http://127.0.0.1:8089/twilio/_fake/inbound -d '{"from": "+15555550123", "to": "+12015550100", "body": "STOP"}'
+$ cd api && go run ./cmd/api sms numbers
+1 tenant=3 number=+12015550100 status=bought code=- provider_id=PN00000000000000000000000000000001 calls_routed=- created=2026-12-10T09:00:00Z updated=2026-12-10T09:00:01Z
+```
 
 ## Give the address to the vendor
 
@@ -314,6 +466,8 @@ The upkeep also gives the status `unknown` with the code `lost` to each `sending
 | `webhook_events.event_key` of the source | The message ID of the vendor. No number and no body. | With the row | The same |
 | A log line, an error text, a trace span, an audit event | Nothing | | |
 | The vendor | The body and both numbers of each text | The rule of the vendor, and the storage policy for the body of a sent text | `PurgeTenant` |
+| `sms_number_orders` | The sender number of the tenant, the ID of the number at the vendor, and the order key | For the life of the tenant. An order row has no prune. | `ReleaseTenantNumbers` releases and deletes. The foreign key blocks a delete with no call. |
+| The vendor | The number in the account of the owner | Until a release | `ReleaseTenantNumbers` |
 
 ## The variables
 
@@ -325,6 +479,7 @@ The upkeep also gives the status `unknown` with the code `lost` to each `sending
 | `SMS_VENDOR_STORAGE` | no | none. With no value no text goes out. | `keep` or `remove`. |
 | `SMS_MAX_PER_DAY` | no | `100` | The send limit of each tenant for 24 hours. The range is 1 to 100000. |
 | `SMS_RETENTION_DAYS` | no | `30` | The age at which the worker removes the body and the number of a finished text. `0` keeps them. The range is 0 to 3650. |
+| `SMS_MAX_NUMBERS` | no | `1` | The maximum number of live number orders of one tenant. The range is 1 to 100. |
 | `WEBHOOK_ORIGIN` | no | see [Signed webhooks](webhooks.md#configuration) | The origin of the address that the vendor signs. |
 | `SPINUP_DEV_FAKES` | no | none | The address of the dev server for fakes. Read only in dev. |
 
@@ -406,6 +561,8 @@ Run the app command in `api/`:
 | `sms list [--tenant <id>] [--status <status>] [--limit <n>]` | One line for each text, newest first. It never prints a number or a body. The default limit is 50. |
 | `sms consent --tenant <id> --number <number>` | The state, and each ledger row of the number. |
 | `sms prune --before <duration>` | `pruned <n> texts` |
+| `sms numbers [--tenant <id>]` | One line for each number order, newest first. It never prints a key. |
+| `sms numbers fail <order id> [--owned]` | Closes an `unknown` order as `failed`, or prints why it did not. |
 
 See [App commands](../reference/app-commands.md#sms).
 
@@ -442,7 +599,7 @@ These points are not verified. Check each one with a real account before the fir
 6. Set `SMS_VENDOR_STORAGE` to `keep` or `remove`.
 7. Set `WEBHOOK_ORIGIN` when the vendor calls another origin. Give the vendor the address of [Give the address to the vendor](#give-the-address-to-the-vendor).
 8. In dev, add the line of the fake to `api/cmd/fakes/main.go`.
-9. Run `spinup db migrate up`. It applies the kit migration `00021_sms.sql`.
+9. Run `spinup db migrate up`. It applies the kit migrations `00021_sms.sql` and `00022_sms_number_orders.sql`.
 10. Run `spinup doctor`. The check `sms-wired` proves the wiring.
 11. Write the code for a reply in `HandleInbound` in `api/internal/sms/sms.go`.
 

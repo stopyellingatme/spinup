@@ -26,6 +26,14 @@ grep 'appsms "example.com/demo/api/internal/sms"' api/cmd/worker/main.go
 grep 'smsBinding, err := smsSvc.Binding\(appsms.HandleInbound\)' api/cmd/worker/main.go
 grep 'smsSvc.Work\(w\)' api/cmd/worker/main.go
 
+# The wiring of number orders (ADR 0054 section 9.3) in the two main.go files.
+grep 'kitsms.WithNumbers\(smsProvider\)' api/cmd/api/main.go
+grep 'smsURL, err := hooks.URL\("twilio_sms"\)' api/cmd/api/main.go
+grep 'err = smsSvc.UseInboundURL\(smsURL\)' api/cmd/api/main.go
+grep 'kitsms.WithNumbers\(smsProvider\)' api/cmd/worker/main.go
+grep 'smsURL, err := hooks.URL\("twilio_sms"\)' api/cmd/worker/main.go
+grep 'err = smsSvc.UseInboundURL\(smsURL\)' api/cmd/worker/main.go
+
 # The doctor check finds the wiring.
 exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
 stdout 'ok\tsms-wired\tsms wiring is present'
@@ -42,10 +50,15 @@ cd $WORK/demo
 [env:DATABASE_URL] env SPINUP_ENV=dev
 [env:DATABASE_URL] exec spinup db migrate up
 [env:DATABASE_URL] stdout 'applied  kit 00021_sms\.sql'
+[env:DATABASE_URL] stdout 'applied  kit 00022_sms_number_orders\.sql'
 [env:DATABASE_URL] cd api
 [env:DATABASE_URL] exec go run ./cmd/api sms list
 [env:DATABASE_URL] ! stdout .
 [env:DATABASE_URL] stderr 'TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are not set.*Try:'
+# The number orders of ADR 0054: with no credential no order exists, and the command prints nothing.
+[env:DATABASE_URL] exec go run ./cmd/api sms numbers
+[env:DATABASE_URL] ! stdout .
+[env:DATABASE_URL] ! stderr 'BuyNumber refuses'
 [env:DATABASE_URL] exec go run ./cmd/api webhooks urls
 [env:DATABASE_URL] ! stdout 'twilio_sms'
 [env:DATABASE_URL] ! exec $WORK/demo-api sms consent

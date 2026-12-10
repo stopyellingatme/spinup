@@ -37,7 +37,7 @@ The commands depend on the modules that are on.
 | [`billing`](#billing) | `billing` | Checks the Stripe setup, and shows and syncs the billing state of a tenant. |
 | [`crypt`](#crypt) | `connect` | Shows the key IDs of the sealed values, and seals each value again with the primary key. |
 | [`webhooks`](#webhooks) | `webhooks` | Lists, shows, replays, and prunes the stored vendor events, and prints the address of each source. |
-| [`sms`](#sms) | `sms` | Lists the texts, shows the consent of a number, and prunes old texts. |
+| [`sms`](#sms) | `sms` | Lists the texts, shows the consent of a number, prunes old texts, and lists and closes the number orders. |
 | [`mail-worker`](#mail-worker) | `mail` and `jobs` | Runs a worker that only sends mail. |
 
 If you give an unknown command, the program lists the commands that your app has:
@@ -367,8 +367,12 @@ No output holds the body of a text, and `sms list` prints no number.
 | `sms list [--tenant ID] [--status S] [--limit N]` | Prints one line for each text, newest first: the row ID, the tenant, the status, the code, the provider ID, and the times. The status is `sending`, `sent`, `failed`, or `unknown`. The default limit is 50, and the largest is 1000. |
 | `sms consent --tenant ID --number NUMBER` | Prints the consent state of the number in the tenant, then each ledger row: the ID, the kind, the source, the reference, and the time. |
 | `sms prune --before DURATION` | Removes the body and the number of each finished text that is older than that age, such as `720h`. It keeps each row, and prints `pruned N texts`. |
+| `sms numbers [--tenant ID]` | Prints one line for each number order, newest first: the order ID, the tenant, the number, the status, the code, the provider ID, the time of `RouteCalls`, and the times. It never prints the key of an order. With no order it prints nothing. |
+| `sms numbers fail ORDER_ID [--owned]` | Closes an `unknown` order as `failed` with the code `closed_by_operator`, and prints the new state. It refuses an order that is not `unknown`, and an order that is younger than 1 hour. It reads the number at the vendor first. With no flag the account must not have the number. With `--owned` the account must have the number, and you state that a person takes care of it. |
 
 The worker also prunes one time each hour, after `SMS_RETENTION_DAYS`.
+The worker settles each open number order each 15 minutes. For an `unknown` order that is older than 1 hour, it logs one error line each day that names `sms numbers fail`.
+A sender number is the number of a business, not of a person, so `sms numbers` prints it.
 Each error ends with a `Try:` line.
 
 <!-- doctest: skip -->
@@ -380,6 +384,10 @@ state: allowed (opt_in at 2026-12-10T09:00:00Z)
 1 opt_in source=call ref=call_1 at=2026-12-10T09:00:00Z
 $ go run ./cmd/api sms prune --before 720h
 pruned 0 texts
+$ go run ./cmd/api sms numbers --tenant 3
+7 tenant=3 number=+12015550101 status=unknown code=not_found_yet provider_id=- calls_routed=- created=2026-12-10T09:00:00Z updated=2026-12-10T09:15:00Z
+$ go run ./cmd/api sms numbers fail 7
+order 7: failed (closed_by_operator)
 ```
 
 ## mail-worker
