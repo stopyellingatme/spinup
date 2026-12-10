@@ -214,7 +214,7 @@ END $$;`)
 		t.Fatal(err)
 	}
 	// The real auth pack holds kit migrations up to 00012_tenants.sql.
-	if file.Path != "api/db/migrations/00013_audit_widgets.sql" || !strings.Contains(string(file.Data), "DROP TRIGGER IF EXISTS widgets_audit") {
+	if file.Path != "api/db/migrations/00014_audit_widgets.sql" || !strings.Contains(string(file.Data), "DROP TRIGGER IF EXISTS widgets_audit") {
 		t.Fatalf("migration = %+v", file)
 	}
 }
