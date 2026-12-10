@@ -272,19 +272,14 @@ func (h *toolHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, codeResolverError, name, fmt.Sprintf("%T", err))
 		return
 	}
-	// Step 5: run the tool with the tenant of step 4, under the time limit.
-	result, code, causeType := h.run(ctx, tool, tenantID, call)
+	// Step 5: run the tool with the tenant of step 4, and encode its result,
+	// under the time limit and the recover of one worker.
+	out, code, causeType := h.run(ctx, tool, tenantID, call)
 	if code != "" {
 		h.fail(w, r, code, name, causeType)
 		return
 	}
-	// Step 6: encode the result.
-	out, err := h.caller.EncodeToolResult(result)
-	if err != nil {
-		h.fail(w, r, codeResultError, name, fmt.Sprintf("%T", err))
-		return
-	}
-	// Step 7: answer.
+	// Step 6: answer.
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -314,14 +309,17 @@ func (h *toolHandler) tenant(ctx context.Context, agentID string) (tenantID int6
 }
 
 type toolOutcome struct {
-	result    map[string]any
+	body      []byte
 	code      string
 	causeType string
 }
 
-// run calls the tool in its own goroutine under the time limit. It returns a
-// code of ADR 0049 section T2.6 and the Go type of the cause when the tool fails.
-func (h *toolHandler) run(ctx context.Context, tool Tool, tenantID int64, call ToolCall) (map[string]any, string, string) {
+// run calls the tool and encodes its result in one goroutine under the time
+// limit. A panic of the tool or of the encoding gives the code panic with only
+// the Go type of the value. When the time limit has passed, every outcome is a
+// timeout, a success too. It returns the body of the answer, or a code of ADR
+// 0049 section T2.6 and the Go type of the cause.
+func (h *toolHandler) run(ctx context.Context, tool Tool, tenantID int64, call ToolCall) ([]byte, string, string) {
 	ctx, cancel := context.WithTimeout(ctx, h.timeout)
 	defer cancel()
 	done := make(chan toolOutcome, 1)
@@ -336,14 +334,19 @@ func (h *toolHandler) run(ctx context.Context, tool Tool, tenantID int64, call T
 			done <- toolOutcome{code: codeToolError, causeType: fmt.Sprintf("%T", err)}
 			return
 		}
-		done <- toolOutcome{result: result}
+		out, err := h.caller.EncodeToolResult(result)
+		if err != nil {
+			done <- toolOutcome{code: codeResultError, causeType: fmt.Sprintf("%T", err)}
+			return
+		}
+		done <- toolOutcome{body: out}
 	}()
 	select {
 	case o := <-done:
-		if o.code == codeToolError && ctx.Err() != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-			return nil, codeTimeout, o.causeType
+		if ctx.Err() != nil {
+			return nil, codeTimeout, fmt.Sprintf("%T", context.Cause(ctx))
 		}
-		return o.result, o.code, o.causeType
+		return o.body, o.code, o.causeType
 	case <-ctx.Done():
 		return nil, codeTimeout, fmt.Sprintf("%T", context.Cause(ctx))
 	}

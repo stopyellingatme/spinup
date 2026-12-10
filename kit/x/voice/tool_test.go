@@ -5,7 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/stopyellingatme/spinup/kit/x/voice"
+	"github.com/stopyellingatme/spinup/kit/x/webhooks"
 )
 
 func wantTry(t *testing.T, err error) {
@@ -69,10 +73,36 @@ func TestToolHandlerRefusesName(t *testing.T) {
 			t.Errorf("error %q does not name the tool name", err)
 		}
 	}
-	_, err := voice.ToolHandler(nil, nil, nil, map[string]voice.Tool{"lookup_order": nil})
-	wantTry(t, err)
-	_, err = voice.ToolHandler(nil, nil, nil, map[string]voice.Tool{"lookup_order": okTool})
+	_, err := voice.ToolHandler(nil, nil, nil, map[string]voice.Tool{"lookup_order": okTool})
 	wantTry(t, err)
 }
+
+// TestToolHandlerRefusesNilTool gives valid other dependencies, so only the
+// check of the nil tool can refuse the handler.
+func TestToolHandlerRefusesNilTool(t *testing.T) {
+	t.Parallel()
+	// pgxpool.New makes no connection, so the pool needs no database.
+	pool, err := pgxpool.New(t.Context(), "postgres://user@127.0.0.1:1/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	resolve := func(context.Context, pgx.Tx, string) (int64, error) { return 1, nil }
+	if _, err := voice.ToolHandler(stubCaller{}, pool, resolve, map[string]voice.Tool{"lookup_order": okTool}); err != nil {
+		t.Fatalf("the valid dependencies gave an error: %v", err)
+	}
+	_, err = voice.ToolHandler(stubCaller{}, pool, resolve, map[string]voice.Tool{"lookup_order": okTool, "find_slot": nil})
+	wantTry(t, err)
+	if !strings.Contains(err.Error(), `the tool "find_slot" is nil`) {
+		t.Fatalf("error %q does not name the nil tool", err)
+	}
+}
+
+// stubCaller is a ToolCaller that the constructor accepts.
+type stubCaller struct{}
+
+func (stubCaller) VerifyTool(webhooks.Request) error               { return nil }
+func (stubCaller) ParseTool([]byte) (voice.ToolCall, error)        { return voice.ToolCall{}, nil }
+func (stubCaller) EncodeToolResult(map[string]any) ([]byte, error) { return []byte(`{}`), nil }
 
 func okTool(_ context.Context, _ int64, _ voice.ToolCall) (map[string]any, error) { return nil, nil }

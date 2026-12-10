@@ -35,6 +35,23 @@ import (
 // marker is a text that no answer and no log line of the tool route may hold.
 const marker = "MARKER-7f3a-secret-of-a-caller"
 
+// bodyMarker is a text in the request body: in the arguments and in a call
+// field. No answer and no log line of the tool route may hold it.
+const bodyMarker = "BODYMARK-91c4-text-of-a-request"
+
+// panicJSON is a result value whose MarshalJSON panics with the marker.
+type panicJSON struct{}
+
+func (panicJSON) MarshalJSON() ([]byte, error) { panic(marker) }
+
+// blockJSON is a result value whose MarshalJSON blocks until release closes.
+type blockJSON struct{ release chan struct{} }
+
+func (b blockJSON) MarshalJSON() ([]byte, error) {
+	<-b.release
+	return []byte(`"` + marker + `"`), nil
+}
+
 // lockedBuffer is a log sink for parallel writes.
 type lockedBuffer struct {
 	mu  sync.Mutex
@@ -112,8 +129,17 @@ func (r *toolRecorder) all() []toolRun {
 }
 
 // toolSet returns the tools of the test. Each one records its run.
-func toolSet(rec *toolRecorder) map[string]voice.Tool {
+// release unblocks the result of marshal_block_tool.
+func toolSet(rec *toolRecorder, release chan struct{}) map[string]voice.Tool {
 	return map[string]voice.Tool{
+		"marshal_panic_tool": func(_ context.Context, tenantID int64, call voice.ToolCall) (map[string]any, error) {
+			rec.add(tenantID, call)
+			return map[string]any{"value": panicJSON{}}, nil
+		},
+		"marshal_block_tool": func(_ context.Context, tenantID int64, call voice.ToolCall) (map[string]any, error) {
+			rec.add(tenantID, call)
+			return map[string]any{"value": blockJSON{release: release}}, nil
+		},
 		"lookup_order": func(_ context.Context, tenantID int64, call voice.ToolCall) (map[string]any, error) {
 			rec.add(tenantID, call)
 			return map[string]any{"status": "shipped", "tenant": tenantID}, nil
@@ -170,15 +196,20 @@ func TestToolRoute(t *testing.T) {
 	var resolverCalls atomic.Int64
 	rec := &toolRecorder{}
 	logs := &lockedBuffer{}
-	h, err := voice.ToolHandler(p, pool, resolveAgent(&resolverCalls), toolSet(rec),
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	h, err := voice.ToolHandler(p, pool, resolveAgent(&resolverCalls), toolSet(rec, release),
 		voice.WithToolClock(clock), voice.WithToolTimeout(200*time.Millisecond),
-		voice.WithToolLogger(slog.New(slog.NewJSONHandler(logs, nil))))
+		voice.WithToolLogger(logger))
 	if err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	mux.Handle(voice.ToolPattern, h)
-	route := httpx.Chain(mux, httpx.RequestID())
+	// The recover middleware of the app logs a panic value. A panic that escapes
+	// the handler puts the marker in the log.
+	route := httpx.Chain(mux, httpx.RequestID(), httpx.Recover(logger))
 
 	signed := func(body []byte, at time.Time) http.Header {
 		return http.Header{retell.SignatureHeader: {retellfake.Sign(testKey, body, at)}, "Content-Type": {"application/json"}}
@@ -187,6 +218,11 @@ func TestToolRoute(t *testing.T) {
 		return retellfake.ToolPayload(retellfake.ToolCallInput{AgentID: agent, Name: name, Args: args, CallID: "call_1"})
 	}
 	agentA := agents[fx.TenantA]
+	// marked is a body with bodyMarker in the arguments and in the call field from_number.
+	marked := func(name string) []byte {
+		return retellfake.ToolPayload(retellfake.ToolCallInput{AgentID: agentA, Name: name, CallID: "call_1",
+			Args: map[string]any{"note": bodyMarker}, FromNumber: bodyMarker})
+	}
 	big := append(payload(agentA, "lookup_order", nil), bytes.Repeat([]byte(" "), voice.ToolMaxBody)...)
 
 	type tcase struct {
@@ -209,6 +245,7 @@ func TestToolRoute(t *testing.T) {
 		{name: "the tenant of tenant B in args", path: "lookup_order", body: crossBody, header: sign(crossBody), status: 200, runs: 1, resolves: 1, wantTenant: fx.TenantA},
 		{name: "a body over the limit", path: "lookup_order", body: big, header: sign(big), status: 413},
 		{name: "a wrong signature", path: "lookup_order", body: okBody, header: http.Header{retell.SignatureHeader: {retellfake.Sign("another-key", okBody, now)}}, status: 400},
+		{name: "a wrong signature of a marked body", path: "lookup_order", body: marked("lookup_order"), header: http.Header{retell.SignatureHeader: {retellfake.Sign("another-key", marked("lookup_order"), now)}}, status: 400},
 		{name: "an old timestamp", path: "lookup_order", body: okBody, header: signed(okBody, now.Add(-6*time.Minute)), status: 400},
 		{name: "no signature", path: "lookup_order", body: okBody, header: http.Header{}, status: 400},
 		{name: "a body that is not a tool call", path: "lookup_order", body: []byte(`{"order":"A-100"}`), header: sign([]byte(`{"order":"A-100"}`)), status: 400},
@@ -219,6 +256,11 @@ func TestToolRoute(t *testing.T) {
 		{name: "a tool error", path: "fail_tool", body: payload(agentA, "fail_tool", nil), header: sign(payload(agentA, "fail_tool", nil)), status: 500, runs: 1, resolves: 1, code: "tool_error", wantTenant: fx.TenantA},
 		{name: "a tool panic", path: "panic_tool", body: payload(agentA, "panic_tool", nil), header: sign(payload(agentA, "panic_tool", nil)), status: 500, runs: 1, resolves: 1, code: "panic", wantTenant: fx.TenantA},
 		{name: "a passed time limit", path: "slow_tool", body: payload(agentA, "slow_tool", nil), header: sign(payload(agentA, "slow_tool", nil)), status: 500, runs: 1, resolves: 1, code: "timeout", wantTenant: fx.TenantA},
+		{name: "a tool error of a marked body", path: "fail_tool", body: marked("fail_tool"), header: sign(marked("fail_tool")), status: 500, runs: 1, resolves: 1, code: "tool_error", wantTenant: fx.TenantA},
+		{name: "a tool panic of a marked body", path: "panic_tool", body: marked("panic_tool"), header: sign(marked("panic_tool")), status: 500, runs: 1, resolves: 1, code: "panic", wantTenant: fx.TenantA},
+		{name: "a passed time limit of a marked body", path: "slow_tool", body: marked("slow_tool"), header: sign(marked("slow_tool")), status: 500, runs: 1, resolves: 1, code: "timeout", wantTenant: fx.TenantA},
+		{name: "a panic of the result encoding", path: "marshal_panic_tool", body: payload(agentA, "marshal_panic_tool", nil), header: sign(payload(agentA, "marshal_panic_tool", nil)), status: 500, runs: 1, resolves: 1, code: "panic", wantTenant: fx.TenantA},
+		{name: "a result encoding that blocks", path: "marshal_block_tool", body: payload(agentA, "marshal_block_tool", nil), header: sign(payload(agentA, "marshal_block_tool", nil)), status: 500, runs: 1, resolves: 1, code: "timeout", wantTenant: fx.TenantA},
 		{name: "a result over the limit", path: "big_tool", body: payload(agentA, "big_tool", nil), header: sign(payload(agentA, "big_tool", nil)), status: 500, runs: 1, resolves: 1, code: "result_error", wantTenant: fx.TenantA},
 	}
 	for i, c := range cases {
@@ -244,12 +286,14 @@ func TestToolRoute(t *testing.T) {
 		if c.wantTenant != 0 && len(runs) == 1 && runs[0].tenant != c.wantTenant {
 			t.Errorf("%s: the tool ran with the tenant %d, want %d", c.name, runs[0].tenant, c.wantTenant)
 		}
-		if strings.Contains(w.Body.String(), marker) {
-			t.Errorf("%s: the answer holds the marker: %s", c.name, w.Body)
-		}
 		line := logs.String()[beforeLog:]
-		if strings.Contains(line, marker) {
-			t.Errorf("%s: the log holds the marker: %s", c.name, line)
+		for _, m := range []string{marker, bodyMarker} {
+			if strings.Contains(w.Body.String(), m) {
+				t.Errorf("%s: the answer holds the marker %s: %s", c.name, m, w.Body)
+			}
+			if strings.Contains(line, m) {
+				t.Errorf("%s: the log holds the marker %s: %s", c.name, m, line)
+			}
 		}
 		if c.status == 200 {
 			if ct := w.Header().Get("Content-Type"); ct != "application/json" {
@@ -321,7 +365,7 @@ func TestToolRouteMount(t *testing.T) {
 	var resolves atomic.Int64
 	rec := &toolRecorder{}
 	quiet := slog.New(slog.DiscardHandler)
-	h, err := voice.ToolHandler(p, pool, resolveAgent(&resolves), toolSet(rec), voice.WithToolLogger(quiet))
+	h, err := voice.ToolHandler(p, pool, resolveAgent(&resolves), toolSet(rec, nil), voice.WithToolLogger(quiet))
 	if err != nil {
 		t.Fatal(err)
 	}

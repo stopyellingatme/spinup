@@ -22,6 +22,8 @@ type ToolCallInput struct {
 	Args    map[string]any
 	// CallID is the call ID. Empty means a new ID.
 	CallID string
+	// FromNumber is the from_number field of the call. Empty means no number.
+	FromNumber string
 }
 
 // defaultToolTimeout is the wait of a tool with no timeout_ms: the default of the vendor page.
@@ -106,7 +108,7 @@ func ToolPayload(in ToolCallInput) []byte {
 		Name string          `json:"name"`
 		Call toolCall        `json:"call"`
 		Args json.RawMessage `json:"args"`
-	}{in.Name, toolCall{CallID: callID, AgentID: in.AgentID, Direction: "inbound"}, argsJSON(in.Args)})
+	}{in.Name, toolCall{CallID: callID, AgentID: in.AgentID, Direction: "inbound", FromNumber: in.FromNumber}, argsJSON(in.Args)})
 	return data
 }
 
