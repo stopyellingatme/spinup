@@ -33,6 +33,18 @@ func TestProposeScopes(t *testing.T) {
 		{name: "tenant index", sql: `CREATE TABLE notes (id bigint PRIMARY KEY, tenant_id bigint); CREATE UNIQUE INDEX notes_key ON notes (tenant_id, id);`, table: "notes", scope: ScopeTenant, generated: true},
 		{name: "old generated", fixture: "old_todos.sql", table: "todos", scope: ScopeTenant, generated: true},
 		{name: "old reference", fixture: "old_notes.sql", table: "notes", scope: ScopeTenant, generated: true},
+		{name: "old plain index generated", sql: oldPlainIndex, table: "todos", scope: ScopeTenant, generated: true},
+		{name: "old plain index handwritten", sql: oldPlainIndex, table: "todos", scope: ScopeTenant},
+		{name: "old primary key", sql: `CREATE TABLE notes (id bigint PRIMARY KEY, user_id bigint NOT NULL REFERENCES users(id));`, table: "notes", scope: ScopeTenant},
+		{name: "old table primary key", sql: `CREATE TABLE notes (id bigint, user_id bigint NOT NULL REFERENCES users(id), PRIMARY KEY (id));`, table: "notes", scope: ScopeTenant},
+		{name: "old named primary key", sql: `CREATE TABLE notes (id bigint, user_id bigint NOT NULL REFERENCES users(id), CONSTRAINT notes_key PRIMARY KEY (id));`, table: "notes", scope: ScopeTenant},
+		{name: "old named column primary key", sql: `CREATE TABLE notes (id bigint CONSTRAINT notes_key PRIMARY KEY, user_id bigint NOT NULL REFERENCES users(id));`, table: "notes", scope: ScopeTenant},
+		{name: "old added primary key", sql: `CREATE TABLE notes (id bigint, user_id bigint NOT NULL REFERENCES users(id)); ALTER TABLE notes ADD CONSTRAINT notes_key PRIMARY KEY (id);`, table: "notes", scope: ScopeTenant},
+		{name: "old composite primary key", sql: `CREATE TABLE notes (id bigint, user_id bigint NOT NULL REFERENCES users(id), PRIMARY KEY (id, user_id));`, table: "notes", scope: ScopeManual, reason: "primary key"},
+		{name: "old unique id", sql: `CREATE TABLE notes (id bigint UNIQUE, user_id bigint NOT NULL REFERENCES users(id));`, table: "notes", scope: ScopeManual, reason: "primary key"},
+		{name: "old primary text default", sql: `CREATE TABLE notes (id text DEFAULT 'a PRIMARY KEY', user_id bigint NOT NULL REFERENCES users(id));`, table: "notes", scope: ScopeManual, reason: "primary key"},
+		{name: "old primary key nullable user", sql: `CREATE TABLE notes (id bigint PRIMARY KEY, user_id bigint REFERENCES users(id));`, table: "notes", scope: ScopeManual, reason: "NOT NULL"},
+		{name: "old primary key missing reference", sql: `CREATE TABLE notes (id bigint PRIMARY KEY, user_id bigint NOT NULL);`, table: "notes", scope: ScopeManual, reason: "REFERENCES users"},
 		{name: "shared generated", fixture: "shared_todos.sql", table: "todos", scope: ScopeShared, reason: "generated with --shared", generated: true},
 		{name: "handwritten user", sql: `CREATE TABLE notes (id bigint, user_id bigint NOT NULL REFERENCES users(id));`, table: "notes", scope: ScopeManual, reason: "unique key (user_id, id)"},
 		{name: "handwritten plain", sql: `CREATE TABLE notes (id bigint);`, table: "notes", scope: ScopeManual, reason: "tenant_id"},
@@ -80,6 +92,17 @@ func TestProposeScopes(t *testing.T) {
 		})
 	}
 }
+
+const oldPlainIndex = `CREATE TABLE todos (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title text NOT NULL,
+    done boolean NOT NULL,
+    due date,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX todos_user_id_id_idx ON todos (user_id, id);`
 
 func TestProposeGeneratedRequiresResourceQuery(t *testing.T) {
 	t.Parallel()
@@ -213,10 +236,20 @@ func TestProposeAlterations(t *testing.T) {
 	t.Parallel()
 	const old = `CREATE TABLE notes (id bigint, title text, user_id bigint NOT NULL REFERENCES users(id), CONSTRAINT notes_key UNIQUE (user_id, id));`
 	const moved = `CREATE TABLE notes (id bigint, title text, tenant_id bigint NOT NULL, CONSTRAINT notes_key UNIQUE (tenant_id, id));`
+	const primary = `CREATE TABLE notes (id bigint PRIMARY KEY, user_id bigint NOT NULL REFERENCES users(id));`
 	for _, tc := range []struct {
 		name, create, change, table, reason string
 		scope                               Scope
 	}{
+		{name: "primary drop not null", create: primary, change: `ALTER TABLE notes ALTER COLUMN user_id DROP NOT NULL;`, table: "notes", scope: ScopeManual, reason: "NOT NULL"},
+		{name: "primary rename column", create: primary, change: `ALTER TABLE notes RENAME COLUMN id TO old_id;`, table: "notes", scope: ScopeManual, reason: "RENAME COLUMN"},
+		{name: "primary drop column", create: primary, change: `ALTER TABLE notes DROP COLUMN id;`, table: "notes", scope: ScopeManual, reason: "primary key"},
+		{name: "primary drop constraint", create: primary, change: `ALTER TABLE notes DROP CONSTRAINT notes_pkey;`, table: "notes", scope: ScopeManual, reason: "primary key"},
+		{name: "primary replaced by unique id", create: primary, change: `ALTER TABLE notes DROP CONSTRAINT notes_pkey; ALTER TABLE notes ADD CONSTRAINT notes_pkey UNIQUE (id);`, table: "notes", scope: ScopeManual, reason: "primary key"},
+		{name: "primary replaced by unique pair", create: primary, change: `ALTER TABLE notes DROP CONSTRAINT notes_pkey; ALTER TABLE notes ADD CONSTRAINT notes_pkey UNIQUE (user_id, id);`, table: "notes", scope: ScopeTenant},
+		{name: "primary column replaced", create: primary, change: `ALTER TABLE notes DROP COLUMN id; ALTER TABLE notes ADD COLUMN id bigint; ALTER TABLE notes ADD CONSTRAINT notes_pkey UNIQUE (id);`, table: "notes", scope: ScopeManual, reason: "primary key"},
+		{name: "primary drop named constraint", create: `CREATE TABLE notes (id bigint, user_id bigint NOT NULL REFERENCES users(id), CONSTRAINT notes_key PRIMARY KEY (id));`, change: `ALTER TABLE notes DROP CONSTRAINT notes_key;`, table: "notes", scope: ScopeManual, reason: "primary key"},
+		{name: "primary unknown action", create: primary, change: `ALTER TABLE notes INHERIT parents;`, table: "notes", scope: ScopeManual, reason: "INHERIT"},
 		{name: "drop not null", create: old, change: `ALTER TABLE notes ALTER COLUMN user_id DROP NOT NULL;`, table: "notes", scope: ScopeManual, reason: "NOT NULL"},
 		{name: "drop not null without column", create: old, change: `ALTER TABLE notes ALTER user_id DROP NOT NULL;`, table: "notes", scope: ScopeManual, reason: "NOT NULL"},
 		{name: "drop and set not null", create: old, change: `ALTER TABLE notes ALTER COLUMN user_id DROP NOT NULL; ALTER TABLE notes ALTER COLUMN user_id SET NOT NULL;`, table: "notes", scope: ScopeTenant},

@@ -66,7 +66,8 @@ $ git add spinup.resources.toml spinup.lock
 $ git commit -m 'confirm the resource list'
 ```
 
-A handwritten table with a `user_id` column and a unique key on `(user_id, id)` gets the scope `tenant`.
+A handwritten table with `user_id bigint NOT NULL REFERENCES users(id)` can get the scope `tenant`.
+It needs a primary key on `id` alone or a unique key on `(user_id, id)`.
 A handwritten table with no such column gets the scope `manual`. Change it to `shared` with a reason when the table has no data of a customer.
 
 ## The two runs
