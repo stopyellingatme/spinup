@@ -34,6 +34,9 @@ import (
 	kitsms "github.com/stopyellingatme/spinup/kit/x/sms"
 	"github.com/stopyellingatme/spinup/kit/x/sms/twilio"
 [[- end ]]
+[[- if has "llm" .modules ]]
+	appllm "[[ .module ]]/api/internal/llm"
+[[- end ]]
 	"github.com/stopyellingatme/spinup/kit/config"
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
@@ -82,7 +85,7 @@ func run() (err error) {
 	}
 	defer pool.Close()
 
-	w, err := newWorker(pool, logger[[ if has "webhooks" .modules ]], cfg[[ end ]])
+	w, err := newWorker(pool, logger[[ if or (has "webhooks" .modules) (has "llm" .modules) ]], cfg[[ end ]])
 	if err != nil {
 		return err
 	}
@@ -97,7 +100,7 @@ func run() (err error) {
 	return w.Stop(stopCtx)
 }
 
-func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if has "webhooks" .modules ]], cfg config.Base[[ end ]]) (*jobs.Worker, error) {
+func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if or (has "webhooks" .modules) (has "llm" .modules) ]], cfg config.Base[[ end ]]) (*jobs.Worker, error) {
 	w, err := jobs.NewWorker(pool, jobs.WithLogger(logger)[[ if has "mail" .modules ]],
 		jobs.WithQueue(jobs.DefaultQueue, jobs.DefaultQueueWorkers),
 		jobs.WithQueue("mail", 10),
@@ -105,6 +108,16 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if has "webhooks" .modu
 	if err != nil {
 		return nil, err
 	}
+[[- if has "llm" .modules ]]
+	// The language model client of the app (ADR 0053). Pass llmSvc to the jobs
+	// of the app in jobsapp.Deps. With no key the worker still starts, and each
+	// model call returns ErrNotConfigured. The daily job llm.prune deletes old use rows.
+	llmSvc, err := appllm.New(pool, cfg)
+	if err != nil {
+		return nil, err
+	}
+	llmSvc.Work(w)
+[[- end ]]
 	jobsapp.Register(w, jobsapp.Deps{DB: pool})
 [[- if has "mail" .modules ]]
 	mailers, err := mailapp.New(pool)

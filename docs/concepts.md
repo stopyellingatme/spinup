@@ -73,6 +73,7 @@ deploy      on     api                 Production Compose for blue/green deploys
 flags       off    auth                Feature flags: declared in spinup.toml, targeted by role, user, or percentage, and changed at runtime with an app command or an admin page.
 jobs        off    api                 Background jobs on River: a worker process and River migrations in the migrate step.
 live        off    auth                Live data feeds over server-sent events, with a snapshot, numbered patches, and resume.
+llm         off    auth,jobs           A language model client: one text completion for a tenant, with a use record, a daily token limit for each tenant, and an Anthropic adapter.
 mail        off    api                 Typed email templates, SMTP delivery, Mailpit, and optional River retries.
 mcp         off    auth,apikeys        A stateless Model Context Protocol server for typed API tools.
 monitoring  off    deploy              Production monitoring next to the app: Alloy, Prometheus, Loki, and Grafana (lite), plus Tempo and exporters (full).
@@ -94,6 +95,7 @@ webhooks    off    auth,jobs           Signed vendor webhooks: a public route, a
 | `webhooks` | Signed vendor webhooks with an event store, a job for each event, and an operator page | [Signed webhooks](build/webhooks.md) |
 | `connect` | Outside accounts of a team, connected with OAuth, with tokens that the kit seals and refreshes | [Connected accounts](build/connected-accounts.md) |
 | `sms` | Texts of a tenant, sent at most one time, with a consent ledger and the replies of a person | [Texts](build/texts.md) |
+| `llm` | One text from a language model for a tenant, with a use record and a daily token limit | [Language models](build/llm.md) |
 | `mail` | Typed emails and a development inbox | [Mail](mail.md) |
 | `ci` | GitHub Actions workflows | [Generated CI](ci.md) |
 | `console` | An operator overview through SSH | [Operator console](console.md) |

@@ -445,6 +445,26 @@ The module also reads `WEBHOOK_ORIGIN` (see [The webhooks module](#the-webhooks-
 A bought number gets the address of the replies from that origin. With no valid origin, the API and the worker log one warning, and `BuyNumber` refuses each purchase. See [Buy a number for a tenant](../build/texts.md#buy-a-number-for-a-tenant).
 On a VM, set the token with `spinup secrets`. Put a production value of each other name into a file of the secrets directory.
 
+## Language models
+
+The [llm](../build/llm.md) module has no table in `spinup.toml`.
+It reads six variables of its own:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `LLM_API_KEY` | yes | none | The key of the vendor. With no value each model call returns `ErrNotConfigured`. |
+| `LLM_MODEL` | no | none | The model name at the vendor. A key with no model stops the start. |
+| `LLM_API_BASE` | no | empty | The base URL of a fake. Empty means the real API. A value in production stops the start. |
+| `LLM_TIMEOUT` | no | `60s` | The time limit of one try. The range is 1 second to 10 minutes. |
+| `LLM_MAX_TOKENS_PER_DAY` | no | `200000` | The token limit of each tenant for one UTC day. The range is 1 to 1000000000. A request passes only when its reserve is not more than this value. |
+| `LLM_USAGE_RETENTION_DAYS` | no | `400` | The age in days at which the worker deletes a use row. The range is 30 to 3650. |
+
+A value outside its range stops the start of the API and of the worker. The error ends with a `Try:` line.
+The model has no default. Take a name from the models page of the vendor, and change it when the vendor retires the model.
+When the key is empty, the app starts, logs one warning, and each model call returns `ErrNotConfigured`.
+In dev, with the key empty and with `SPINUP_DEV_FAKES` set, the adapter uses the fake under `<SPINUP_DEV_FAKES>/anthropic`.
+On a VM, set the key with `spinup secrets`. Put a production value of each other name into a file of the secrets directory.
+
 ## Vendor fakes and the voice adapter
 
 The [voice adapter](../build/voice.md) and the [vendor fakes](../build/vendor-fakes.md) have no table in `spinup.toml`.

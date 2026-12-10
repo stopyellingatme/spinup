@@ -1,0 +1,86 @@
+# Add llm to an app with auth and jobs whose owner edited both main.go files (ADR 0053 section 10.4,
+# ADR 0044 section 11.4). module add merges an edited tracked file with a three-way merge, so the
+# merge keeps the line of the owner and adds the wiring one time.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+env REAL_PATH=$PATH
+exec chmod +x tools/go tools/bun tools/bunx
+env PATH=$WORK/tools:$PATH
+
+exec spinup new retrofit --modules auth,jobs --module example.com/retrofit --non-interactive
+cd retrofit
+! exists api/internal/llm/llm.go
+! grep 'appllm' api/cmd/api/main.go
+! grep 'appllm' api/cmd/worker/main.go
+
+# The owner adds one line to each main.go file, at a place that no branch touches.
+exec sh -c 'printf "\n// The owner keeps this line.\n" >> api/cmd/api/main.go'
+exec sh -c 'printf "\n// The owner keeps this line.\n" >> api/cmd/worker/main.go'
+exec git commit -q -am 'Add a line of the owner'
+
+# The review branch holds the pack, and the command prints the next steps.
+exec spinup module add llm --yes --non-interactive
+stdout 'git merge spinup/module-llm'
+stdout 'Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing\.'
+stdout 'appllm "example.com/retrofit/api/internal/llm"'
+stdout 'llmSvc, err := appllm.New\(pool, cfg\)'
+stdout 'llmSvc.Work\(w\)'
+stdout 'jobsapp.Register\(w, jobsapp.Deps\{DB: pool, LLM: llmSvc\}\)'
+stdout 'LLM_API_KEY'
+stdout 'LLM_MODEL'
+stdout 'api/cmd/fakes/main.go'
+stdout 'devfakes.Fake\{Name: "anthropic"'
+stdout 'Next: run spinup db migrate\. It applies the kit migration 00024_llm_usage\.sql\.'
+stdout 'api/internal/llm/llm.go'
+stdout 'build/llm.md'
+! stdout '<module>'
+! stdout 'llm-wired'
+exists .spinup/upgrade/0.0.0-dev/api/db/kit/00024_llm_usage.sql
+exists .spinup/upgrade/0.0.0-dev/api/internal/llm/llm.go
+grep '^modules = .*llm' .spinup/upgrade/0.0.0-dev/spinup.toml
+grep 'The owner keeps this line\.' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+grep 'llmSvc, err := appllm.New\(pool, cfg\)' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+grep 'The owner keeps this line\.' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+grep 'llmSvc.Work\(w\)' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+! grep '^<<<<<<<|^>>>>>>>' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+! grep '^<<<<<<<|^>>>>>>>' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+
+# The main checkout stays clean until the merge.
+! exists api/internal/llm/llm.go
+exec git status --porcelain
+! stdout .
+exec git merge spinup/module-llm
+exists api/db/kit/00024_llm_usage.sql
+exists api/internal/llm/llm.go
+
+# Each file holds the line of the owner and the wiring one time, with no edit by hand.
+exec sh -c 'test "$(grep -c "The owner keeps this line." api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "The owner keeps this line." api/cmd/worker/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "appllm \"example.com/retrofit/api/internal/llm\"" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "appllm \"example.com/retrofit/api/internal/llm\"" api/cmd/worker/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "llmSvc, err := appllm.New(pool, cfg)" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "llmSvc, err := appllm.New(pool, cfg)" api/cmd/worker/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "llmSvc.Work(w)" api/cmd/worker/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "func newWorker(pool \*pgxpool.Pool, logger \*slog.Logger, cfg config.Base)" api/cmd/worker/main.go)" -eq 1'
+
+# The merged app builds with the real Go tool. The tool shim skipped the kit replace, so the
+# script writes it as spinup new does.
+env PATH=$REAL_PATH
+cd api
+exec go mod edit -replace=github.com/stopyellingatme/spinup/kit=$SPINUP_REPO/kit
+exec go build ./...
+
+-- tools/go --
+#!/bin/sh
+case "$*" in
+  'mod edit -json') printf '%s\n' '{"Require":[]}' ;;
+  'version') printf '%s\n' 'go version go1.27.2 darwin/arm64' ;;
+esac
+exit 0
+
+-- tools/bun --
+#!/bin/sh
+exit 0
+
+-- tools/bunx --
+#!/bin/sh
+exit 0

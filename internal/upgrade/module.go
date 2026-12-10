@@ -176,6 +176,8 @@ func moduleNextSteps(added []string, module string) string {
 		{"connect", modules.ConnectNextSteps},
 		// module add writes the wiring of texts into both main.go files (ADR 0050 section 11.4).
 		{"sms", modules.SMSNextSteps},
+		// module add writes the wiring of the model client into both main.go files (ADR 0053 section 10.4).
+		{"llm", modules.LLMNextSteps},
 	} {
 		if slices.Contains(added, step.name) {
 			b.WriteString(strings.ReplaceAll(step.steps(), "<module>", module))

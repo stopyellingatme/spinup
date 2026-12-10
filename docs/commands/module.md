@@ -44,6 +44,7 @@ Add `--json` for a structured list.
 | `webhooks` | Signed vendor webhooks: a public route, an event store, a job for each event, and an operator page | [Signed webhooks](../build/webhooks.md) |
 | `connect` | Outside accounts of a team, connected with OAuth, with sealed tokens and a settings page | [Connected accounts](../build/connected-accounts.md) |
 | `sms` | Texts of a tenant: a send at most one time, a consent ledger, the replies of a person, and a Twilio adapter | [Texts](../build/texts.md) |
+| `llm` | One text from a language model for a tenant, with a use record, a daily token limit, and an Anthropic adapter | [Language models](../build/llm.md) |
 | `jobs` | Background jobs with a worker process | [Background jobs](../build/jobs.md) |
 | `mail` | Email templates and SMTP delivery | [Mail](../mail.md) |
 | `teams` | Team pages: members, roles, invitations, and a tenant switcher | [Teams](../build/teams.md) |
@@ -294,6 +295,29 @@ After the merge, review both `main.go` files. Check that each line of the wiring
 Add only a line that is missing, for example after a conflict.
 Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `SMS_VENDOR_STORAGE`, then run `spinup db migrate up` and `spinup doctor`. The check `sms-wired` proves the wiring.
 [Texts](../build/texts.md#add-texts-to-an-existing-app) shows each step.
+
+## Add the llm module to an existing app
+
+`llm` needs `auth` and `jobs`.
+Upgrade the app first, so that the locked template version holds the pack.
+
+<!-- doctest: skip -->
+```console
+$ spinup upgrade --yes
+$ spinup module add llm --yes --non-interactive
+...
+Next: git merge spinup/module-llm
+...
+Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing. ...
+```
+
+The branch holds the kit migration and `api/internal/llm/llm.go`. The module has no page and no doctor check.
+It also brings the wiring into both `main.go` files, with the rule of an upgrade, as for the webhooks module above.
+
+After the merge, review both `main.go` files. Check that each line of the wiring is present one time.
+Add only a line that is missing, for example after a conflict.
+Set `LLM_API_KEY` and `LLM_MODEL`, then run `spinup db migrate up`.
+[Language models](../build/llm.md#add-language-models-to-an-existing-app) shows each step.
 
 ## Troubleshooting
 

@@ -50,6 +50,9 @@ import (
  "github.com/stopyellingatme/spinup/kit/crypt"
  kitconnect "github.com/stopyellingatme/spinup/kit/x/connect"
 [[- end ]]
+[[- if has "llm" .modules ]]
+ appllm "[[ .module ]]/api/internal/llm"
+[[- end ]]
 
 [[ if has "auth" .modules ]] kitmigrations "[[ .module ]]/api/db/kit"
 [[ end ]] "[[ .module ]]/api/db/migrations"
@@ -317,6 +320,13 @@ func run() (err error) {
 [[- end ]]
  )
  if err != nil { return err }
+[[- end ]]
+[[- if has "llm" .modules ]]
+ // The language model client of the app (ADR 0053). With no key the API
+ // still starts, and each model call returns ErrNotConfigured.
+ llmSvc, err := appllm.New(pool, cfg)
+ if err != nil { return err }
+ _ = llmSvc // Pass this service to the handlers of the app that call a model.
 [[- end ]]
  a := app.New(
   app.WithName([[ quote .app_name ]]),

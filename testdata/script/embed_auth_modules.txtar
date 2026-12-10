@@ -1,5 +1,5 @@
-# Embed mode holds auth, flags, live, apikeys, billing, audit, mcp, webhooks, connect, and sms. Each module
-# renders browser pages and no SvelteKit server files (ADR 0039, section 11). The sms module has no page.
+# Embed mode holds auth, flags, live, apikeys, billing, audit, mcp, webhooks, connect, sms, and llm. Each module
+# renders browser pages and no SvelteKit server files (ADR 0039, section 11). The sms and llm modules have no page.
 # Tool shims keep the module verification offline.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec chmod +x tools/go tools/bun tools/bunx
@@ -36,6 +36,12 @@ exec spinup new a8 --modules auth,jobs,webhooks,sms --module example.com/a8 --no
 exists a8/api/internal/sms/sms.go a8/api/db/kit/00021_sms.sql a8/web/src/routes/admin/webhooks/+page.ts
 ! exists a8/web/src/routes/sms a8/web/src/lib/sms.ts
 ! grep 'sms' a8/web/src/routes/+layout.svelte
+
+# spinup new accepts llm in embed mode. The module has no page and no link (ADR 0053 section 10.1).
+exec spinup new a9 --modules auth,jobs,llm --module example.com/a9 --no-git --non-interactive
+exists a9/api/internal/llm/llm.go a9/api/db/kit/00024_llm_usage.sql
+! exists a9/web/src/routes/llm a9/web/src/lib/llm.ts
+! grep 'llm' a9/web/src/routes/+layout.svelte
 
 # spinup new accepts audit. The generators write the browser history load.
 exec spinup new a3 --modules auth,audit --module example.com/a3 --no-git --non-interactive
