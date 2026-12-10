@@ -32,6 +32,12 @@ type Worker struct {
 	periodic []*river.PeriodicJob
 	client   *river.Client[pgx.Tx]
 	started  bool
+
+	// tenantSchedules holds the fan-out of each tenant schedule, by the kind
+	// of its tenant jobs (see PeriodicTenants).
+	tenantSchedules map[string]tenantSchedule
+	// afterFanOutCommit is a hook of the tests. The fan-out job runs it after its commit.
+	afterFanOutCommit func() error
 }
 
 // NewWorker returns a worker on pool. It does not connect until
