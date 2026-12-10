@@ -86,6 +86,8 @@ type Service struct {
 	wait func(ctx context.Context, d time.Duration) error
 	// failSettle makes the write of step 4 fail. Only a test sets it.
 	failSettle func() error
+	// failAdmitCommit makes the commit of an admission fail after the commit is done. Only a test sets it.
+	failAdmitCommit func() error
 }
 
 // New returns the service. p can be nil: each call then returns ErrNotConfigured.
@@ -230,7 +232,7 @@ func (c *call) run(ctx context.Context, req Request) (Response, error) {
 			res, c.day = r, r.day
 		}
 		// Step 3: one try. No lock and no transaction is open here.
-		resp, err := c.s.p.Complete(ctx, req)
+		resp, err := c.try(ctx, res, req)
 		if err == nil {
 			// Step 4: a complete answer.
 			return c.succeed(ctx, res, resp), nil
@@ -251,6 +253,22 @@ func (c *call) run(ctx context.Context, req Request) (Response, error) {
 			return c.fail(ctx, res, e)
 		}
 	}
+}
+
+// try calls the provider once. A panic of the provider settles the
+// reservation first: it charges the reserve as uncertain tokens and adds one
+// failure. Then the panic goes on to the caller.
+func (c *call) try(ctx context.Context, res *reservation, req Request) (Response, error) {
+	defer func() {
+		if v := recover(); v != nil {
+			c.settle(ctx, res, c.model, usageDelta{failures: 1, uncertain: c.reserve}, "the charge of a try that panicked")
+			// The log line holds no panic value, because the value can quote the request.
+			c.s.log.Error("llm: the provider panicked. The reserve of the try counts as uncertain tokens. Try: check the provider",
+				slog.Int64("tenant_id", c.tenant), slog.String("provider", c.provider), slog.String("purpose", c.purpose))
+			panic(v)
+		}
+	}()
+	return c.s.p.Complete(ctx, req)
 }
 
 // asError returns the *Error of a try. An error of another type is of the kind
