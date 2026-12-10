@@ -229,7 +229,8 @@ func RenderBillingFile(d BillingDecl) []byte {
 		if len(plan.Features) > 0 {
 			fmt.Fprintf(&out, ", Features: %s", goStrings(plan.Features))
 		}
-		for _, field := range [][2]string{{"APIKeysPlan", plan.APIKeysPlan}, {"Role", plan.Role}, {"Meter", plan.Meter}} {
+		// A plan role has no effect since ADR 0043 section 12.5, so the file does not write it.
+		for _, field := range [][2]string{{"APIKeysPlan", plan.APIKeysPlan}, {"Meter", plan.Meter}} {
 			if field[1] != "" {
 				fmt.Fprintf(&out, ", %s: %q", field[0], field[1])
 			}

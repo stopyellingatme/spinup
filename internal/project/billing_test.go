@@ -83,7 +83,7 @@ func TestBillingParseAndRender(t *testing.T) {
 	goSrc := string(RenderBillingFile(d))
 	for _, want := range []string{
 		`PlanFree = "free"`, `PlanPro  = "pro"`, `FeatureExport = "export"`, `TrialDays:    14`, `AutomaticTax: true`,
-		`{Name: "pro", Prices: []string{"pro_monthly", "pro_yearly"}, Features: []string{"basic", "export"}, APIKeysPlan: "pro", Role: "pro", Meter: "api_calls"}`,
+		`{Name: "pro", Prices: []string{"pro_monthly", "pro_yearly"}, Features: []string{"basic", "export"}, APIKeysPlan: "pro", Meter: "api_calls"}`,
 	} {
 		if !strings.Contains(goSrc, want) {
 			t.Errorf("Go render lacks %q:\n%s", want, goSrc)
