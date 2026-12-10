@@ -423,10 +423,11 @@ func TestNumberErrorsHoldNoPassword(t *testing.T) {
 	collect(p.ImportNumber(t.Context(), "+15555550133"))
 	collect(p.ForgetNumber(t.Context(), "+15555550133"))
 
-	// A network failure of the import.
+	// A network failure of the import. The transport error holds the
+	// password, as an error that quotes the request body does.
 	broken := roundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodPost {
-			return nil, errors.New("synthetic network failure")
+			return nil, errors.New("synthetic network failure: body " + trunkPassword)
 		}
 		return f.Transport().RoundTrip(r)
 	})

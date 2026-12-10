@@ -196,12 +196,20 @@ func soldError(action, number, typ string) error {
 		"Try: bind the number with BindNumber with no import, or release it in the dashboard of the vendor", action, number, typ)
 }
 
-// networkError names a call with no complete answer. It keeps the cause and
-// drops the Try: line of httpc, so the error ends with one Try: line.
+// errTransport replaces the text of a transport error. That text can hold
+// the request body, and the import body holds the trunk password.
+var errTransport = errors.New("the transport failed (the kit drops the text of the cause, because it can hold the trunk password)")
+
+// networkError names a call with no complete answer. It keeps only the class
+// of the cause: a cancel, a deadline, or a transport failure. It drops the
+// Try: line of httpc, so the error ends with one Try: line.
 func networkError(action, number string, err error, try string) error {
-	cause := errors.Unwrap(err)
-	if cause == nil {
-		cause = err
+	cause := errTransport
+	switch {
+	case errors.Is(err, context.Canceled):
+		cause = context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		cause = context.DeadlineExceeded
 	}
 	return fmt.Errorf("retell: %s %s: no complete answer arrived: %w\nTry: %s", action, number, cause, try)
 }
