@@ -35,10 +35,13 @@ type userResponse struct {
 //	POST /api/auth/register  {"email","password"} -> 201 {"user"}, 403, 409, 422, 429, 503
 //	POST /api/auth/login     {"email","password"} -> 200 {"user"}, 401, 422, 429, 503
 //	POST /api/auth/logout                         -> 204
-//	GET  /api/session                             -> 200 {"user"}, 401
-//	POST /api/session/tenant {"tenant_id"}        -> 200 {"user"}, 401, 403, 404, 422
+//	GET  /api/session                             -> 200 {"user","tenant","tenants"}, 401
+//	POST /api/session/tenant {"tenant_id"}        -> 200 {"user","tenant","tenants"}, 401, 403, 404, 422
 //
 // The user holds the active tenant (tenant_id) and the operator mark (operator).
+// The session body also holds the active tenant (tenant) and the memberships of
+// the user (tenants), in the order of ADR 0043 section 4.5. A request with an API
+// key gets only the tenant of the key, with the role of the key.
 // POST /api/session/tenant makes another tenant of the user the active tenant
 // of the session. It renews the session token, so the old token stops working.
 // It answers 403 for a request with an API key, and 404 when the user is not a
@@ -238,7 +241,7 @@ func (a *Auth) session(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w, r)
 		return
 	}
-	_ = httpx.WriteJSON(w, http.StatusOK, userResponse{User: user})
+	a.writeSession(w, r, http.StatusOK, user)
 }
 
 // switchTenant makes the tenant of the body the active tenant of the session
@@ -282,7 +285,7 @@ WHERE m.tenant_id = $1 AND m.user_id = $2`, tenantID, user.ID).Scan(&role, &pers
 		return
 	}
 	a.notify(ctx, Event{Name: EventTenantSwitch, User: user})
-	_ = httpx.WriteJSON(w, http.StatusOK, userResponse{User: user})
+	a.writeSession(w, r, http.StatusOK, user)
 }
 
 // decodeTenantSwitch reads the body of the switch endpoint. It writes the

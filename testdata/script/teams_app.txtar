@@ -1,0 +1,82 @@
+# The member routes and the invitation routes are in each app with auth (ADR 0043 section 13).
+# The module teams adds the web pages. teams.go passes the mailer only with mail and teams.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+
+# auth, mail, and teams: teams.go has the mailer options, and the app has the migration and the mail templates.
+exec spinup new crew --module example.com/crew --modules auth,mail,teams --no-git --non-interactive
+stdout 'teams'
+grep 'auth.WithTeamMailer\(m\)' crew/api/cmd/api/teams.go
+grep 'auth.WithInviteTemplates\(mailapp.Templates\)' crew/api/cmd/api/teams.go
+grep 'teamRoutes\(authn, mailers, web.PublicOrigin\)' crew/api/cmd/api/main.go
+grep 'app.WithRoutes\(tenantRoutes\)' crew/api/cmd/api/main.go
+grep '^modules = .*teams' crew/spinup.toml
+exists crew/api/db/kit/00018_invitations.sql
+exists crew/api/internal/mail/templates/invitation.subject.tmpl
+exists crew/api/internal/mail/templates/invitation.txt.tmpl
+exists crew/api/internal/mail/templates/invitation.html.tmpl
+exec cat crew/spinup.lock
+stdout '"api/cmd/api/teams.go": \{\n[[:space:]]+"class": "managed"'
+stdout '"api/db/kit/00018_invitations.sql": \{\n[[:space:]]+"class": "seed"'
+
+# auth only: the same routes with no option, the migration, and no mail template.
+exec spinup new solo --module example.com/solo --modules auth --no-git --non-interactive
+grep 'a.TeamRoutes\(teams\)' solo/api/cmd/api/teams.go
+! grep 'WithTeamMailer' solo/api/cmd/api/teams.go
+grep 'teamRoutes\(authn\)' solo/api/cmd/api/main.go
+exists solo/api/db/kit/00018_invitations.sql
+! exists solo/api/internal/mail/templates/invitation.txt.tmpl
+
+# There is no flag --teams.
+! exec spinup new flagged --module example.com/flagged --teams --no-git --non-interactive
+stderr 'unknown flag: --teams'
+! exists flagged
+
+# auth and mail, then module add teams: teams.go gets the mailer options, and no migration is new.
+exec spinup new retro --module example.com/retro --modules auth,mail --non-interactive
+! grep 'WithTeamMailer' retro/api/cmd/api/teams.go
+exists retro/api/db/kit/00018_invitations.sql
+exists retro/api/internal/mail/templates/invitation.txt.tmpl
+cd retro
+exec spinup module add teams --yes --non-interactive
+stdout 'git merge spinup/module-teams'
+exec git diff --name-only HEAD spinup/module-teams
+stdout '^api/cmd/api/teams.go$'
+stdout '^api/cmd/api/main.go$'
+! stdout 'api/db/'
+! stdout 'api/internal/mail/'
+exec git merge spinup/module-teams
+grep 'auth.WithTeamMailer\(m\)' api/cmd/api/teams.go
+grep 'teamRoutes\(authn, mailers, web.PublicOrigin\)' api/cmd/api/main.go
+cd $WORK
+
+# Each API builds and vets offline.
+cd crew/api
+exec go build ./...
+exec go vet ./...
+cd $WORK/solo/api
+exec go build ./...
+exec go vet ./...
+cd $WORK/retro/api
+exec go build ./...
+exec go vet ./...
+cd $WORK
+
+# With a database: the migrations apply, and the tests of each app pass.
+[env:DATABASE_URL] cd $WORK/crew
+[env:DATABASE_URL] exec spinup db migrate up
+[env:DATABASE_URL] stdout 'applied  kit 00018_invitations\.sql'
+[env:DATABASE_URL] cd api
+[env:DATABASE_URL] exec go test -count=1 ./...
+[env:DATABASE_URL] exec go run ./cmd/api migrate kit to 0
+[env:DATABASE_URL] cd $WORK/solo
+[env:DATABASE_URL] exec spinup db migrate up
+[env:DATABASE_URL] stdout 'applied  kit 00018_invitations\.sql'
+[env:DATABASE_URL] cd api
+[env:DATABASE_URL] exec go test -count=1 ./...
+[env:DATABASE_URL] exec go run ./cmd/api migrate kit to 0
+[env:DATABASE_URL] cd $WORK/retro
+[env:DATABASE_URL] exec spinup db migrate up
+[env:DATABASE_URL] stdout 'applied  kit 00018_invitations\.sql'
+[env:DATABASE_URL] cd api
+[env:DATABASE_URL] exec go test -count=1 ./...
+[env:DATABASE_URL] exec go run ./cmd/api migrate kit to 0

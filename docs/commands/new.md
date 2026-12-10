@@ -252,6 +252,22 @@ $ bun --bun run build
 
 [The web app](../web.md) explains the layout and how the web app talks to the API.
 
+## Teams
+
+With `auth` in `--modules`, the API gets the member routes and the invitation routes in `api/cmd/api/teams.go`.
+Add `teams` to `--modules` to get the team pages in the web app.
+There is no flag `--teams`.
+
+```console
+$ spinup new crew --module example.com/crew --modules auth,mail,teams --no-git --non-interactive
+...
+$ ls crew/api/cmd/api/teams.go crew/api/db/kit/00018_invitations.sql
+crew/api/cmd/api/teams.go
+crew/api/db/kit/00018_invitations.sql
+```
+
+[Teams](../build/teams.md) explains the routes, the invitations, and the session.
+
 ## Use a local kit checkout
 
 This section is for people who work on spinup itself.

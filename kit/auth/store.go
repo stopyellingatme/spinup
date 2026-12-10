@@ -11,10 +11,10 @@ import (
 )
 
 // userColumns qualifies columns only for queries without joins.
-const userColumns = "id, email, role, operator"
+const userColumns = "id, email, operator"
 
 // userColumnsU avoids ambiguous email columns in identity joins.
-const userColumnsU = "u.id, u.email, u.role, u.operator"
+const userColumnsU = "u.id, u.email, u.operator"
 
 // effectiveRole maps a stored role without granting implicit administrator access.
 // The bearer path uses it for the role of a key. The session path resolves the
@@ -32,7 +32,7 @@ func (a *Auth) effectiveRole(role string) string {
 // after this read increments the version, so that session stops working. The role
 // of the user comes from its membership when the session starts.
 func (a *Auth) credentialsByEmail(ctx context.Context, email string) (user User, version int64, hash string, found bool, err error) {
-	err = a.pool.QueryRow(ctx, `SELECT `+userColumns+`, auth_version, password_hash FROM users WHERE email = $1 AND password_hash IS NOT NULL`, email).Scan(&user.ID, &user.Email, &user.Role, &user.Operator, &version, &hash)
+	err = a.pool.QueryRow(ctx, `SELECT `+userColumns+`, auth_version, password_hash FROM users WHERE email = $1 AND password_hash IS NOT NULL`, email).Scan(&user.ID, &user.Email, &user.Operator, &version, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, 0, "", false, nil
 	}
@@ -55,17 +55,18 @@ func (a *Auth) createUser(ctx context.Context, email, hash string) (user User, v
 	if err := a.rowEvent(ctx, tx, Event{Name: EventRegister, User: User{Email: email, Role: role}}); err != nil {
 		return User{}, 0, false, err
 	}
-	// users.role mirrors the role of the personal membership until every reader
-	// of the column is gone (ADR 0043 section 4.14).
+	// The role lives in the membership of the personal tenant. Kit auth no longer
+	// reads or writes users.role (ADR 0043 section 4.14).
 	err = tx.QueryRow(ctx,
-		`INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id, email, role, auth_version`,
-		email, hash, role).Scan(&user.ID, &user.Email, &user.Role, &version)
+		`INSERT INTO users (email, password_hash) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING RETURNING id, email, auth_version`,
+		email, hash).Scan(&user.ID, &user.Email, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, 0, false, nil
 	}
 	if err != nil {
 		return User{}, 0, false, schemaHint(err)
 	}
+	user.Role = role
 	if user.TenantID, err = createPersonalTenant(ctx, tx, user.ID, user.Email, role); err != nil {
 		return User{}, 0, false, err
 	}

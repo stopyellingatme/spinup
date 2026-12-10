@@ -122,7 +122,7 @@ func TestRegistrationModes(t *testing.T) {
 					// Each new account is the administrator of its personal tenant (ADR 0043 section 4.6).
 					want := roles.Admin
 					var stored string
-					if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id=$1`, user.ID).Scan(&stored); err != nil || user.Role != want || stored != want || user.TenantID == 0 {
+					if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id=$1`, user.ID).Scan(&stored); err != nil || user.Role != want || stored != "" || user.TenantID == 0 {
 						t.Fatalf("user=%+v stored=%q, %v", user, stored, err)
 					}
 				}
@@ -231,7 +231,7 @@ func TestOIDCRegistrationModes(t *testing.T) {
 					if err != nil || user.Role != want {
 						t.Fatalf("OIDC creation = %+v, %v", user, err)
 					}
-					if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id=$1`, user.ID).Scan(&stored); err != nil || stored != want {
+					if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id=$1`, user.ID).Scan(&stored); err != nil || stored != "" {
 						t.Fatalf("OIDC stored role = %q, %v", stored, err)
 					}
 					// A known identity can sign in when creation is closed.

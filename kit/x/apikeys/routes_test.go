@@ -369,10 +369,11 @@ func TestRoutesBearerEndToEnd(t *testing.T) {
 	id := strconv.FormatInt(int64(created["key"].(map[string]any)["id"].(float64)), 10)
 
 	// The key is the principal: the session has the tenant and the role of the
-	// key, and no email (ADR 0043 section 9.4).
+	// key, and no email of the user (ADR 0043 sections 4.11 and 9.4). The name of
+	// the personal tenant is the email, and the body holds the tenant of the key.
 	w = f.do(call{method: "GET", path: "/api/session", bearer: token})
 	tenant := strconv.FormatInt(f.tenantOf("bearer@example.com"), 10)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"tenant_id":`+tenant) || !strings.Contains(w.Body.String(), `"role":"staff"`) || strings.Contains(w.Body.String(), "bearer@example.com") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"tenant_id":`+tenant) || !strings.Contains(w.Body.String(), `"role":"staff"`) || !strings.Contains(w.Body.String(), `"email":""`) {
 		t.Fatalf("session with a key: %d %s", w.Code, w.Body)
 	}
 	// A key cannot manage keys or call admin routes.

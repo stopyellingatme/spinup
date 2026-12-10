@@ -20,6 +20,8 @@ func authGoldenPath(path string) bool {
 		path == "api/db/kit/00005_users_role.sql" ||
 		path == "api/internal/roles/roles.gen.go" ||
 		path == "api/cmd/api/main.go" ||
+		path == "api/cmd/api/teams.go" ||
+		path == "api/db/kit/00018_invitations.sql" ||
 		strings.HasPrefix(path, "web/src/routes/login/") ||
 		strings.HasPrefix(path, "web/src/routes/register/") ||
 		strings.HasPrefix(path, "web/src/routes/account/")
@@ -98,7 +100,7 @@ func TestAuthPackClasses(t *testing.T) {
 			want = "managed"
 		case strings.HasPrefix(f.Path, "api/db/kit/"), strings.HasPrefix(f.Path, "api/internal/mail/templates/"):
 			want = "seed"
-		case f.Path == "api/cmd/api/reset.go", f.Path == "api/internal/roles/roles.gen.go":
+		case f.Path == "api/cmd/api/reset.go", f.Path == "api/cmd/api/teams.go", f.Path == "api/internal/roles/roles.gen.go":
 			want = "managed"
 		}
 		if f.Class != want {

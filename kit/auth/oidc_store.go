@@ -27,8 +27,14 @@ func (a *Auth) oidcUser(ctx context.Context, provider, subject, email string, ve
 	}
 	var user User
 	var version int64
-	err = tx.QueryRow(ctx, `SELECT `+userColumnsU+`, u.auth_version FROM users u JOIN user_identities i ON i.user_id = u.id WHERE i.provider = $1 AND i.subject = $2`, provider, subject).Scan(&user.ID, &user.Email, &user.Role, &user.Operator, &version)
+	err = tx.QueryRow(ctx, `SELECT `+userColumnsU+`, u.auth_version FROM users u JOIN user_identities i ON i.user_id = u.id WHERE i.provider = $1 AND i.subject = $2`, provider, subject).Scan(&user.ID, &user.Email, &user.Operator, &version)
 	if err == nil {
+		// The role is the role of the first membership. The session start picks the tenant.
+		member, err := a.firstMembership(ctx, tx, user)
+		if err != nil {
+			return User{}, 0, err
+		}
+		user.Role = member.Role
 		return user, version, tx.Commit(ctx)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -36,7 +42,7 @@ func (a *Auth) oidcUser(ctx context.Context, provider, subject, email string, ve
 	}
 	// The unique email key serializes different identities that share an email.
 	// Lock an existing account before removing its password and sessions.
-	err = tx.QueryRow(ctx, `SELECT `+userColumns+`, auth_version FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Role, &user.Operator, &version)
+	err = tx.QueryRow(ctx, `SELECT `+userColumns+`, auth_version FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Operator, &version)
 	existing := err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Linking a verified email to an existing account remains available.
@@ -48,13 +54,14 @@ func (a *Auth) oidcUser(ctx context.Context, provider, subject, email string, ve
 		if err := a.rowEvent(ctx, tx, Event{Name: EventRegister, User: User{Email: email, Role: role}, Method: "oidc"}); err != nil {
 			return User{}, 0, err
 		}
-		// users.role mirrors the role of the personal membership (ADR 0043 section 4.14).
-		err = tx.QueryRow(ctx, `INSERT INTO users (email, password_hash, role) VALUES ($1, NULL, $2) ON CONFLICT (email) DO NOTHING RETURNING `+userColumns+`, auth_version`, email, role).Scan(&user.ID, &user.Email, &user.Role, &user.Operator, &version)
+		// The role lives in the membership of the personal tenant (ADR 0043 section 4.14).
+		err = tx.QueryRow(ctx, `INSERT INTO users (email, password_hash) VALUES ($1, NULL) ON CONFLICT (email) DO NOTHING RETURNING `+userColumns+`, auth_version`, email).Scan(&user.ID, &user.Email, &user.Operator, &version)
 		existing = errors.Is(err, pgx.ErrNoRows)
 		if existing {
-			err = tx.QueryRow(ctx, `SELECT `+userColumns+`, auth_version FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Role, &user.Operator, &version)
+			err = tx.QueryRow(ctx, `SELECT `+userColumns+`, auth_version FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Operator, &version)
 		} else if err == nil {
 			// The new account gets its personal tenant in this transaction (ADR 0043 section 4.6).
+			user.Role = role
 			_, err = createPersonalTenant(ctx, tx, user.ID, user.Email, role)
 		}
 	}
@@ -63,9 +70,15 @@ func (a *Auth) oidcUser(ctx context.Context, provider, subject, email string, ve
 	}
 	if existing {
 		// The existing account links the identity. It acts on its own account.
-		if err := a.rowEvent(ctx, tx, Event{Name: EventRegister, User: User{ID: user.ID, Email: user.Email, Role: a.effectiveRole(user.Role)}, Method: "oidc"}); err != nil {
+		// The event holds the tenant and the role of the first membership.
+		subject, err := a.firstMembership(ctx, tx, User{ID: user.ID, Email: user.Email})
+		if err != nil {
 			return User{}, 0, err
 		}
+		if err := a.rowEvent(ctx, tx, Event{Name: EventRegister, User: subject, Method: "oidc"}); err != nil {
+			return User{}, 0, err
+		}
+		user.Role = subject.Role
 		// The new auth version ends every earlier session of the account, also a
 		// password login that commits its session after this transaction. No
 		// other session row is read.

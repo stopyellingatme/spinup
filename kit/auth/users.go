@@ -76,9 +76,9 @@ func (a *Auth) CreateUser(ctx context.Context, email, password, role string) (Us
 	if err := a.rowEvent(ctx, tx, withOperatorOf(ctx, Event{Name: EventUserCreate, User: User{Email: email, Role: role}})); err != nil {
 		return User{}, fmt.Errorf("create user: %w", err)
 	}
-	var user User
-	// users.role mirrors the role of the personal membership (ADR 0043 section 4.14).
-	err = tx.QueryRow(ctx, `INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id, email, role`, email, hash, role).Scan(&user.ID, &user.Email, &user.Role)
+	user := User{Role: role}
+	// The role lives in the membership of the personal tenant (ADR 0043 section 4.14).
+	err = tx.QueryRow(ctx, `INSERT INTO users (email, password_hash) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING RETURNING id, email`, email, hash).Scan(&user.ID, &user.Email)
 	if err == nil {
 		user.TenantID, err = createPersonalTenant(ctx, tx, user.ID, user.Email, role)
 	}
@@ -92,10 +92,9 @@ func (a *Auth) CreateUser(ctx context.Context, email, password, role string) (Us
 	return user, nil
 }
 
-// SetRole changes the role of the one membership of the account with email. For
-// the personal tenant of the account it also writes users.role (ADR 0043 section
-// 4.14). It fails with ErrManyMemberships when the account is a member of more
-// than one tenant, and with ErrLastAdmin when the change leaves the tenant with
+// SetRole changes the role of the one membership of the account with email. It
+// fails with ErrManyMemberships when the account is a member of more than one
+// tenant, and with ErrLastAdmin when the change leaves the tenant with
 // no member with the administrator role. An account with no membership gets its
 // personal tenant again, with role.
 func (a *Auth) SetRole(ctx context.Context, email, role string) error {
@@ -115,7 +114,7 @@ func (a *Auth) SetRole(ctx context.Context, email, role string) error {
 		return fmt.Errorf("set role: cannot lock the accounts: %w\nTry: check the database connection and retry", err)
 	}
 	var user User
-	err = tx.QueryRow(ctx, `SELECT id, email, role FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.Role)
+	err = tx.QueryRow(ctx, `SELECT id, email FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&user.ID, &user.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrUserNotFound
 	}
@@ -129,12 +128,11 @@ func (a *Auth) SetRole(ctx context.Context, email, role string) error {
 	if len(members) > 1 {
 		return ErrManyMemberships
 	}
-	personal := true
 	if len(members) == 1 {
 		m := members[0]
 		// The event holds the resolved role of the membership before the change,
 		// as the events of SetMemberRole and RemoveMember do (ADR 0043 section 4.17).
-		user.TenantID, user.Role, personal = m.tenantID, a.memberRole(m.role, m.personal), m.personal
+		user.TenantID, user.Role = m.tenantID, a.memberRole(m.role, m.personal)
 		if user.Role == a.roles.Admin && role != a.roles.Admin {
 			if err := a.checkLastAdmin(ctx, tx, user, false); err != nil {
 				return err
@@ -148,9 +146,6 @@ func (a *Auth) SetRole(ctx context.Context, email, role string) error {
 		err = restorePersonalTenant(ctx, tx, user.ID, user.Email, role)
 	} else {
 		_, err = tx.Exec(ctx, `UPDATE memberships SET role = $3, updated_at = now() WHERE tenant_id = $1 AND user_id = $2`, user.TenantID, user.ID, role)
-	}
-	if err == nil && personal {
-		_, err = tx.Exec(ctx, `UPDATE users SET role = $2, updated_at = now() WHERE id = $1`, user.ID, role)
 	}
 	if err != nil {
 		return fmt.Errorf("set role: cannot update the account: %w\nTry: check the database schema and connection", schemaHint(err))
@@ -236,8 +231,8 @@ ORDER BY u.email, u.id`)
 
 // BackfillRoles writes the resolved name into each empty membership role: the
 // administrator role in the personal tenant of the member, and the default role
-// in each other tenant (ADR 0043 section 2.3). For a personal tenant it also
-// writes users.role. It returns the number of memberships that it changed.
+// in each other tenant (ADR 0043 section 2.3). It returns the number of
+// memberships that it changed.
 func (a *Auth) BackfillRoles(ctx context.Context) (int64, error) {
 	var count int64
 	err := db.InTx(ctx, a.pool, func(tx pgx.Tx) error {
@@ -245,19 +240,12 @@ func (a *Auth) BackfillRoles(ctx context.Context) (int64, error) {
 		if err := a.rowEvent(ctx, tx, withOperatorOf(ctx, Event{Name: EventRoleChange, Reason: "backfill"})); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `WITH filled AS (
-    UPDATE memberships AS m
-    SET role = CASE WHEN coalesce(t.personal_user_id = m.user_id, false) THEN $1 ELSE $2 END, updated_at = now()
-    FROM tenants AS t
-    WHERE t.id = m.tenant_id AND m.role = ''
-    RETURNING m.user_id, m.role, coalesce(t.personal_user_id = m.user_id, false) AS personal
-), mirrored AS (
-    UPDATE users AS u SET role = f.role, updated_at = now()
-    FROM filled AS f
-    WHERE f.personal AND u.id = f.user_id AND u.role <> f.role
-    RETURNING u.id
-)
-SELECT (SELECT count(*) FROM filled), (SELECT count(*) FROM mirrored)`, a.roles.Admin, a.roles.Default).Scan(&count, new(int64))
+		tag, err := tx.Exec(ctx, `UPDATE memberships AS m
+SET role = CASE WHEN coalesce(t.personal_user_id = m.user_id, false) THEN $1 ELSE $2 END, updated_at = now()
+FROM tenants AS t
+WHERE t.id = m.tenant_id AND m.role = ''`, a.roles.Admin, a.roles.Default)
+		count = tag.RowsAffected()
+		return err
 	})
 	if err != nil {
 		return 0, fmt.Errorf("backfill roles: cannot update the accounts: %w\nTry: check the database schema and connection", schemaHint(err))

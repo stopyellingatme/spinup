@@ -21,11 +21,13 @@ import (
 
 const tenantFile = "00013_audit_tenant.sql"
 
-// tenantShape returns init, every kit migration of auth, and audit 00006. With
-// withTenant, it also holds 00013.
+// tenantShape returns init, every kit migration of auth before 00018, and audit
+// 00006. With withTenant, it also holds 00013. The tests of the invitations
+// table create the table themselves.
 func tenantShape(t *testing.T, withTenant bool) fstest.MapFS {
 	t.Helper()
 	fsys := packsql.Kit(t, "auth")
+	delete(fsys, "00018_invitations.sql")
 	fsys["00001_init.sql"] = packFile(t, "api", "00001_init.sql")
 	fsys["00006_audit_events.sql"] = packFile(t, "audit", "00006_audit_events.sql")
 	if withTenant {

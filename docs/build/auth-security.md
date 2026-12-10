@@ -78,7 +78,8 @@ $ ls team/api/db/kit | grep tenants
 - Each new account gets a personal tenant. The name of the tenant is the email of the account. The account is a member with the admin role of `[auth]`.
 - Register, the first OIDC sign-in, and `user create` make the account and its personal tenant in one transaction.
 - The migration gives each existing account a personal tenant. An open session moves into the personal tenant of its user, so the user stays signed in.
-- `users.role` keeps a copy of the role in the personal tenant. Do not read it in new code. Read the role of the request user.
+- The role lives in the membership. The kit no longer reads or writes `users.role`. The column stays for old rows. Read the role of the request user.
+- An admin of a tenant adds members with an invitation. Read [Teams](teams.md) for the member routes and the invitation routes.
 
 ### The active tenant
 
@@ -91,6 +92,8 @@ Each session has one active tenant. A sign-in picks it in this order:
 `User.Role` is the role of the membership in the active tenant. `RequireRole` reads this role.
 If the membership ends, the session ends at its next request.
 `GET /api/session` returns the fields `tenant_id` and `operator` in `user`.
+It also returns the active tenant in `tenant` and the memberships of the user in `tenants`, in the order above.
+A request with an API key gets only the tenant of the key, with the role of the key.
 
 ### Switch the active tenant
 
@@ -102,7 +105,7 @@ The body names the tenant:
 ```
 
 The user must be a member of the tenant. The kit renews the session token, as a sign-in does, and the old token stops working at once.
-The new cookie holds the new token. The answer has the body of `GET /api/session`, with the new `tenant_id` and the role in the new tenant.
+The new cookie holds the new token. The answer has the body of `GET /api/session`, with the new `tenant_id`, the role in the new tenant, and the new `tenant`.
 
 | Request | Answer |
 | --- | --- |
@@ -202,7 +205,7 @@ Each class has its own limit. The burst passes at once. After that, one request 
 | `login` | `POST /api/auth/login` | 20 | 3 s |
 | `register` | `POST /api/auth/register` | 20 | 20 s |
 | `reset_request` | `POST /api/auth/reset/request` | 10 | 30 s |
-| `reset_confirm` | `POST /api/auth/reset/confirm` | 10 | 30 s |
+| `reset_confirm` | `POST /api/auth/reset/confirm`, `POST /api/auth/invitations/lookup`, and `POST /api/auth/invitations/accept` | 10 | 30 s |
 | `oidc_callback` | `GET /api/auth/oidc/<provider>/callback` | 100 | 1 s |
 
 Sign-out, `GET /api/session`, the provider list, and the OIDC start route have no limit.
@@ -315,10 +318,13 @@ $ grep -E 'WithEvents|WithActorContext' todo/api/cmd/api/main.go
 | `sign_out` | A sign-out | The kit logs the error, and the user signs out |
 | `lockout` | The start of a lockout of an existing account | The kit logs the error |
 | `tenant_switched` | A switch of the active tenant through `POST /api/session/tenant` | The kit logs the error, and the switch stays |
+| `invitation_sent` | A new invitation through `POST /api/tenant/invitations` | The kit logs the error, and the mail stays sent |
+| `invitation_accepted` | An accepted invitation through `POST /api/auth/invitations/accept` | The accept fails |
 
 - `register`, `user_create`, `role_change`, `password_reset`, and `password_rehash` are row changes of `users`. In `audit list`, they show as `create` and `update`.
 - The member events and the operator events bind the actor to the row changes of their transaction.
-- `sign_in`, `sign_out`, `lockout`, and `tenant_switched` show as the actions `auth.sign_in`, `auth.sign_out`, `auth.lockout`, and `auth.tenant_switched` on the table `users`.
+- `sign_in`, `sign_out`, `lockout`, `tenant_switched`, and `invitation_sent` show as the actions `auth.sign_in`, `auth.sign_out`, `auth.lockout`, `auth.tenant_switched`, and `auth.invitation_sent` on the table `users`. Each one has the active tenant of the user.
+- `invitation_accepted` binds the actor to the new membership and the mark of the invitation. The audit trigger of `invitations` hides `token_hash`.
 - The actor of `register` is the new account, with the reason `register`. The actor of the events of the `user` command is `operator:<login>`. Add `--reason` to record why.
 - A failed sign-in for an email that has no account writes nothing. A `lockout` event is written once for each lockout.
 - The trigger never stores `password_hash`. The event shows `changed (value hidden)`.
@@ -356,5 +362,6 @@ The mail link is `<origin>/reset/confirm#<token>`.
 
 - [Accounts and sign-in](../auth.md)
 - [Sign in with an identity provider](oidc.md)
+- [Teams](teams.md)
 - [Audit trail](../audit.md)
 - [Deploy to your own server](../deploy.md) for Caddy and the Compose files

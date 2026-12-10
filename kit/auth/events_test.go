@@ -174,7 +174,7 @@ func TestEventsFailClosedForRowChanges(t *testing.T) {
 		t.Fatalf("SetRole with a failing sink = %v", err)
 	}
 	var role string
-	if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE email = 'cook@example.com'`).Scan(&role); err != nil || role != "staff" {
+	if err := f.pool.QueryRow(t.Context(), `SELECT m.role FROM memberships AS m JOIN users AS u ON u.id = m.user_id WHERE u.email = 'cook@example.com'`).Scan(&role); err != nil || role != "staff" {
 		t.Fatalf("role = %q, %v; the role change did not roll back", role, err)
 	}
 	if _, err := f.auth.CreateUser(t.Context(), "new@example.com", goodPassword, "staff"); err == nil {

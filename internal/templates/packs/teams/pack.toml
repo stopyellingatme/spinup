@@ -1,0 +1,6 @@
+name = "teams"
+description = "Team pages in the web app: members, roles, invitations, and a tenant switcher."
+requires = ["auth"]
+
+# The Go API routes and kit migration 00018 are in the auth pack (pack.d/teams.toml).
+# M1g-2 adds the web files of this module.

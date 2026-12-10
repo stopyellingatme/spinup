@@ -89,7 +89,8 @@ func TestTenantsMigration(t *testing.T) {
 	for _, withAudit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "auth", true: "auth and audit"}[withAudit], func(t *testing.T) {
 			t.Parallel()
-			kit := packsql.Kit(t, "auth")
+			// The test runs the Down part of 00012, so it stops before the later migrations.
+			kit := packsql.Before(packsql.Kit(t, "auth"), "00013")
 			if withAudit {
 				// The fixture stops at 00012, so each KitDown below runs the Down part of 00012.
 				kit = packsql.Before(packsql.Kit(t, "auth", "audit"), "00013")
@@ -398,8 +399,8 @@ func TestSignUpMakesPersonalTenant(t *testing.T) {
 				t.Errorf("membership role = %q, want %q", role, f.auth.roles.Admin)
 			}
 			var mirror string
-			if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id = $1`, id).Scan(&mirror); err != nil || mirror != f.auth.roles.Admin {
-				t.Errorf("users.role = %q (%v), want the mirror %q", mirror, err, f.auth.roles.Admin)
+			if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id = $1`, id).Scan(&mirror); err != nil || mirror != "" {
+				t.Errorf("users.role = %q (%v), want an empty role", mirror, err)
 			}
 		})
 	}
@@ -524,8 +525,8 @@ func TestSignInTenant(t *testing.T) {
 		if again != personal || user.TenantID != personal || role != roles.Admin {
 			t.Fatalf("login user = %+v, personal tenant %d with %q, want %d with %q", user, again, role, personal, roles.Admin)
 		}
-		if n := queryInt(t, f.pool, `SELECT count(*) FROM users WHERE id = $1 AND role = $2`, id, roles.Admin); n != 1 {
-			t.Fatal("the new membership did not write users.role")
+		if n := queryInt(t, f.pool, `SELECT count(*) FROM users WHERE id = $1 AND role = $2`, id, roles.Default); n != 1 {
+			t.Fatal("the new membership wrote users.role")
 		}
 	})
 }
@@ -696,8 +697,8 @@ func TestRolesRank(t *testing.T) {
 	}
 }
 
-// The writes of a membership role in the personal tenant also write users.role
-// (ADR 0043 section 4.14).
+// No write of a membership role writes users.role. The column keeps an empty
+// role (ADR 0043 section 4.14).
 func TestRoleMirror(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -720,27 +721,26 @@ func TestRoleMirror(t *testing.T) {
 	if personal, _ := f.personalTenant(t, user.ID); user.TenantID != personal || user.Role != roles.Default {
 		t.Fatalf("CreateUser = %+v, want tenant %d", user, personal)
 	}
-	if member, stored := mirror("made@example.com"); member != roles.Default || stored != roles.Default {
-		t.Fatalf("after CreateUser: membership %q, users.role %q", member, stored)
+	if member, stored := mirror("made@example.com"); member != roles.Default || stored != "" {
+		t.Fatalf("after CreateUser: membership %q, users.role %q, want an empty users.role", member, stored)
 	}
 	if err := f.auth.SetRole(ctx, "made@example.com", roles.Admin); err != nil {
 		t.Fatal(err)
 	}
-	if member, stored := mirror("made@example.com"); member != roles.Admin || stored != roles.Admin {
-		t.Fatalf("after SetRole: membership %q, users.role %q", member, stored)
+	if member, stored := mirror("made@example.com"); member != roles.Admin || stored != "" {
+		t.Fatalf("after SetRole: membership %q, users.role %q, want an empty users.role", member, stored)
 	}
 	// BackfillRoles resolves an empty role: the admin role in a personal tenant,
 	// the default role in each other tenant.
 	exec(t, f.pool, `UPDATE memberships SET role = ''`)
-	exec(t, f.pool, `UPDATE users SET role = ''`)
 	team := queryInt(t, f.pool, `INSERT INTO tenants (name) VALUES ('team') RETURNING id`)
 	exec(t, f.pool, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, '')`, team, user.ID)
 	n, err := f.auth.BackfillRoles(ctx)
 	if err != nil || n != 2 {
 		t.Fatalf("BackfillRoles = %d, %v, want 2", n, err)
 	}
-	if member, stored := mirror("made@example.com"); member != roles.Admin || stored != roles.Admin {
-		t.Fatalf("after BackfillRoles: membership %q, users.role %q", member, stored)
+	if member, stored := mirror("made@example.com"); member != roles.Admin || stored != "" {
+		t.Fatalf("after BackfillRoles: membership %q, users.role %q, want an empty users.role", member, stored)
 	}
 	var teamRole string
 	if err := f.pool.QueryRow(ctx, `SELECT role FROM memberships WHERE tenant_id = $1`, team).Scan(&teamRole); err != nil || teamRole != roles.Default {
@@ -785,10 +785,10 @@ func TestLastAdminOfTenant(t *testing.T) {
 	if err := f.auth.SetRole(ctx, "boss@example.com", roles.Default); err != nil {
 		t.Fatalf("demote one of two admins of the team: %v", err)
 	}
-	// A membership of the team does not write users.role.
+	// No membership change writes users.role.
 	var stored string
-	if err := f.pool.QueryRow(ctx, `SELECT role FROM users WHERE email = 'boss@example.com'`).Scan(&stored); err != nil || stored != roles.Admin {
-		t.Fatalf("users.role of a team member = %q (%v), want the personal value %q", stored, err, roles.Admin)
+	if err := f.pool.QueryRow(ctx, `SELECT role FROM users WHERE email = 'boss@example.com'`).Scan(&stored); err != nil || stored != "" {
+		t.Fatalf("users.role of a team member = %q (%v), want an empty role", stored, err)
 	}
 	// A personal tenant with one member keeps its admin.
 	if _, err := f.auth.CreateUser(ctx, "solo@example.com", goodPassword, roles.Admin); err != nil {

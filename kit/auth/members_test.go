@@ -189,9 +189,9 @@ func TestAddMember(t *testing.T) {
 	if err := f.auth.AddMember(ctx, empty, "crew@example.com", roles.Admin); err != nil {
 		t.Fatal(err)
 	}
-	// A membership of a team does not write users.role.
-	if n := queryInt(t, f.pool, `SELECT count(*) FROM users WHERE email = 'crew@example.com' AND role = $1`, roles.Admin); n != 1 {
-		t.Fatal("AddMember wrote users.role for a team")
+	// A membership never writes users.role.
+	if n := queryInt(t, f.pool, `SELECT count(*) FROM users WHERE email = 'crew@example.com' AND role = ''`); n != 1 {
+		t.Fatal("AddMember wrote users.role")
 	}
 }
 
@@ -240,8 +240,8 @@ func TestSetMemberRole(t *testing.T) {
 	}
 }
 
-// SetMemberRole in the personal tenant of the member writes users.role. In
-// another tenant it does not (ADR 0043 section 4.14).
+// SetMemberRole never writes users.role. The column stays for old rows, and no
+// kit code reads it (ADR 0043 section 4.14).
 func TestSetMemberRoleMirror(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -269,8 +269,8 @@ func TestSetMemberRoleMirror(t *testing.T) {
 	if err := f.auth.SetMemberRole(ctx, crew.TenantID, "crew@example.com", roles.Default); err != nil {
 		t.Fatal(err)
 	}
-	if got := usersRole(); got != roles.Default {
-		t.Fatalf("users.role after a change in the personal tenant = %q, want %q", got, roles.Default)
+	if got := usersRole(); got != "" {
+		t.Fatalf("users.role after a change in the personal tenant = %q, want an empty role", got)
 	}
 	team := f.newTeam(t, "team")
 	if err := f.auth.AddMember(ctx, team, "crew@example.com", roles.Admin); err != nil {
@@ -285,8 +285,8 @@ func TestSetMemberRoleMirror(t *testing.T) {
 	if err := f.auth.SetMemberRole(ctx, team, "crew@example.com", roles.Admin); err != nil {
 		t.Fatal(err)
 	}
-	if got := usersRole(); got != roles.Default {
-		t.Fatalf("users.role after a change in a team = %q, want %q", got, roles.Default)
+	if got := usersRole(); got != "" {
+		t.Fatalf("users.role after a change in a team = %q, want an empty role", got)
 	}
 }
 

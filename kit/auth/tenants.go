@@ -58,8 +58,7 @@ func createPersonalTenant(ctx context.Context, tx pgx.Tx, userID int64, email, r
 
 // restorePersonalTenant gives a user with no membership a membership with role
 // in the personal tenant. It makes the personal tenant when the row does not
-// exist, and it writes role into users.role (ADR 0043 section 4.14). A
-// concurrent call of the same user is safe.
+// exist. A concurrent call of the same user is safe.
 func restorePersonalTenant(ctx context.Context, tx pgx.Tx, userID int64, email, role string) error {
 	var tenantID int64
 	err := tx.QueryRow(ctx, `INSERT INTO tenants (name, personal_user_id) VALUES (left($2, 254), $1) ON CONFLICT (personal_user_id) DO NOTHING RETURNING id`, userID, email).Scan(&tenantID)
@@ -70,11 +69,26 @@ func restorePersonalTenant(ctx context.Context, tx pgx.Tx, userID int64, email, 
 	if err != nil {
 		return schemaHint(err)
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (tenant_id, user_id) DO NOTHING`, tenantID, userID, role)
-	if err == nil && tag.RowsAffected() == 1 {
-		_, err = tx.Exec(ctx, `UPDATE users SET role = $2, updated_at = now() WHERE id = $1 AND role <> $2`, userID, role)
-	}
+	_, err = tx.Exec(ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (tenant_id, user_id) DO NOTHING`, tenantID, userID, role)
 	return schemaHint(err)
+}
+
+// firstMembership returns user with the tenant and the resolved role of the
+// first membership in the order of ADR 0043 section 4.5. A user with no
+// membership keeps an empty tenant and an empty role. An event of an account
+// change uses it, because users.role is no longer the role (section 4.14).
+func (a *Auth) firstMembership(ctx context.Context, tx pgx.Tx, user User) (User, error) {
+	var role string
+	var personal bool
+	err := tx.QueryRow(ctx, pickTenantSQL, user.ID).Scan(&user.TenantID, &role, &personal)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return user, nil
+	}
+	if err != nil {
+		return User{}, schemaHint(err)
+	}
+	user.Role = a.memberRole(role, personal)
+	return user, nil
 }
 
 // pickTenantSQL selects the tenant of a new session (ADR 0043 section 4.5): the
