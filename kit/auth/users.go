@@ -134,7 +134,7 @@ func (a *Auth) SetRole(ctx context.Context, email, role string) error {
 		m := members[0]
 		user.TenantID, personal = m.tenantID, m.personal
 		if a.memberRole(m.role, m.personal) == a.roles.Admin && role != a.roles.Admin {
-			if err := a.checkLastAdmin(ctx, tx, user); err != nil {
+			if err := a.checkLastAdmin(ctx, tx, user, false); err != nil {
 				return err
 			}
 		}
@@ -185,11 +185,16 @@ FOR UPDATE OF m`, args...)
 }
 
 // checkLastAdmin returns ErrLastAdmin when no other member of the tenant of
-// user holds the administrator role. The caller holds the lock of lockUsers.
-func (a *Auth) checkLastAdmin(ctx context.Context, tx pgx.Tx, user User) error {
+// user holds the administrator role. With leaving set, the user leaves the
+// tenant, so a tenant with no other member passes. The caller holds the lock
+// of lockUsers.
+func (a *Auth) checkLastAdmin(ctx context.Context, tx pgx.Tx, user User, leaving bool) error {
 	others, err := memberRows(ctx, tx, `m.tenant_id = $1 AND m.user_id <> $2`, user.TenantID, user.ID)
 	if err != nil {
-		return fmt.Errorf("set role: cannot count the administrators: %w\nTry: check the database schema and connection", err)
+		return fmt.Errorf("cannot count the administrators of tenant %d: %w\nTry: check the database schema and connection", user.TenantID, err)
+	}
+	if leaving && len(others) == 0 {
+		return nil
 	}
 	for _, m := range others {
 		if a.memberRole(m.role, m.personal) == a.roles.Admin {

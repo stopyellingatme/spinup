@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/stopyellingatme/spinup/kit/httpx"
 )
 
@@ -34,8 +36,13 @@ type userResponse struct {
 //	POST /api/auth/login     {"email","password"} -> 200 {"user"}, 401, 422, 429, 503
 //	POST /api/auth/logout                         -> 204
 //	GET  /api/session                             -> 200 {"user"}, 401
+//	POST /api/session/tenant {"tenant_id"}        -> 200 {"user"}, 401, 403, 404, 422
 //
 // The user holds the active tenant (tenant_id) and the operator mark (operator).
+// POST /api/session/tenant makes another tenant of the user the active tenant
+// of the session. It renews the session token, so the old token stops working.
+// It answers 403 for a request with an API key, and 404 when the user is not a
+// member of the tenant (ADR 0043 section 4.10).
 //
 // Errors are problem details. A 422 problem lists field errors for "email" and
 // "password". Register and login set the session cookie with a new token.
@@ -49,6 +56,7 @@ func (a *Auth) Routes(mux *http.ServeMux) {
 	mux.Handle("POST "+pathLogin, a.endpoint(a.login))
 	mux.Handle("POST /api/auth/logout", a.endpoint(a.logout))
 	mux.Handle("GET /api/session", a.endpoint(a.session))
+	mux.Handle("POST /api/session/tenant", a.endpoint(a.switchTenant))
 }
 
 func (a *Auth) endpoint(h http.HandlerFunc) http.Handler {
@@ -231,6 +239,76 @@ func (a *Auth) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = httpx.WriteJSON(w, http.StatusOK, userResponse{User: user})
+}
+
+// switchTenant makes the tenant of the body the active tenant of the session
+// (ADR 0043 section 4.10). It checks the membership, renews the session token
+// by the rule of startSession, and answers with the body of GET /api/session.
+func (a *Auth) switchTenant(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFrom(r.Context())
+	if !ok {
+		unauthorized(w, r)
+		return
+	}
+	if viaBearer(r.Context()) {
+		httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusForbidden, Detail: "An API key cannot change the active tenant. Try: sign in with an account and use the session."})
+		return
+	}
+	tenantID, ok := decodeTenantSwitch(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	var role string
+	var personal bool
+	err := a.pool.QueryRow(ctx, `SELECT m.role, coalesce(t.personal_user_id = m.user_id, false)
+FROM memberships AS m JOIN tenants AS t ON t.id = m.tenant_id
+WHERE m.tenant_id = $1 AND m.user_id = $2`, tenantID, user.ID).Scan(&role, &personal)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusNotFound, Detail: "You are not a member of this tenant. Try: ask an admin of the tenant for an invitation."})
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, "read a membership", schemaHint(err))
+		return
+	}
+	version, ok := a.sessions.Get(ctx, sessionVersionKey).(int64)
+	if !ok {
+		version = 1 // a session from before auth versions
+	}
+	user.TenantID, user.Role = tenantID, a.memberRole(role, personal)
+	if err := a.putSession(ctx, user, version); err != nil {
+		a.internalError(w, r, "renew the session", err)
+		return
+	}
+	a.notify(ctx, Event{Name: EventTenantSwitch, User: user})
+	_ = httpx.WriteJSON(w, http.StatusOK, userResponse{User: user})
+}
+
+// decodeTenantSwitch reads the body of the switch endpoint. It writes the
+// problem and returns false when the body is not one JSON object with one
+// positive integer field tenant_id.
+func decodeTenantSwitch(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
+		httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusUnsupportedMediaType, Detail: "The request body must be application/json."})
+		return 0, false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	var in struct {
+		TenantID *int64 `json:"tenant_id"`
+	}
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		if p := httpx.ProblemFrom(err); p.Status != http.StatusBadRequest {
+			httpx.WriteProblem(w, r, p)
+			return 0, false
+		}
+		in.TenantID = nil
+	}
+	if in.TenantID == nil || *in.TenantID <= 0 {
+		invalid(w, r, []httpx.FieldError{{Field: "tenant_id", Message: "Send a JSON object with one field, tenant_id, that holds the ID of a tenant."}})
+		return 0, false
+	}
+	return *in.TenantID, true
 }
 
 // startSession signs user in on a new session token. The old token stops working,
