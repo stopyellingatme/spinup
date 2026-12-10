@@ -291,9 +291,23 @@ func (h *Hub) runStream(w http.ResponseWriter, r *http.Request, f *feed, since C
 		defer check.Stop()
 		checkTick = check.C
 	}
+	var entryExpiry <-chan time.Time
+	entry, hasEntry := auth.EntryFrom(r.Context())
+	if hasEntry {
+		timer := time.NewTimer(time.Until(entry.ExpiresAt))
+		defer timer.Stop()
+		entryExpiry = timer.C
+	}
 	done := r.Context().Done()
 	for {
+		if hasEntry && !time.Now().Before(entry.ExpiresAt) {
+			out.final(byeSessionFrame)
+			return endSession
+		}
 		select {
+		case <-entryExpiry:
+			out.final(byeSessionFrame)
+			return endSession
 		case <-s.wake:
 			n, state := f.read(s, frames)
 			switch state {
@@ -307,6 +321,10 @@ func (h *Hub) runStream(w http.ResponseWriter, r *http.Request, f *feed, since C
 			}
 			if n == 0 {
 				continue
+			}
+			if hasEntry && !time.Now().Before(entry.ExpiresAt) {
+				out.final(byeSessionFrame)
+				return endSession
 			}
 			err := out.batch(frames[:n])
 			// Drop the references, so a frame that leaves the ring can be freed.

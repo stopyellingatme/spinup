@@ -244,6 +244,7 @@ var ErrSessionChanged = errors.New("auth: the session changed")
 
 // Recheck reads the session of r again from the database, with the lookup of 3.3 and with
 // no cache. It returns ErrSessionChanged, or the error of the read.
+// A request that an API key authenticated has no session, so `Recheck` returns nil for it.
 func (a *Auth) Recheck(ctx context.Context, r *http.Request) error
 ```
 
