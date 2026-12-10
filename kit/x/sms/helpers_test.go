@@ -329,24 +329,11 @@ func (h *hooks) run() {
 	webhookstest.Run(h.f.t, h.m)
 }
 
-// runOnly works the pending event id and no other pending event. It hides each
-// other pending event as failed with no try, runs, and then queues them again with Replay.
+// runOnly works the pending event id one time, and no other pending event.
 func (h *hooks) runOnly(id int64) {
 	h.f.t.Helper()
-	ctx := h.f.t.Context()
-	rows, err := h.f.pool.Query(ctx, `UPDATE webhook_events SET status = 'failed' WHERE status = 'pending' AND id <> $1 RETURNING id`, id)
-	if err != nil {
-		h.f.t.Fatal(err)
-	}
-	hidden, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		h.f.t.Fatal(err)
-	}
-	h.run()
-	for _, other := range hidden {
-		if err := h.m.Replay(ctx, other, false); err != nil {
-			h.f.t.Fatal(err)
-		}
+	if !webhookstest.RunOnly(h.f.t, h.m, id) {
+		h.f.t.Fatalf("the event %d is not pending", id)
 	}
 }
 
