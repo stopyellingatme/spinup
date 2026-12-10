@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/manifest"
@@ -322,5 +324,158 @@ func TestRunInstallsMissingWebDependencies(t *testing.T) {
 				t.Fatalf("install found=%v, want=%v: %#v", found, tc.want.Name != "", fake.commands)
 			}
 		})
+	}
+}
+
+// fakesRun runs the dev loop for an app with the jobs module. With fakes the app has
+// api/cmd/fakes/main.go. busy makes the allocator refuse the port 8089.
+func fakesRun(t *testing.T, fakes, busy bool) (string, *stackFake, string) {
+	t.Helper()
+	root := serviceProject(t, false, true)
+	writeInput(t, root, "api/cmd/api/main.go", "package main\n")
+	if fakes {
+		writeInput(t, root, "api/cmd/fakes/main.go", "package main\n")
+	}
+	// The time limit ends a run that never starts the expected children.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	children := 2
+	if fakes {
+		children = 3
+	}
+	fake := &stackFake{cancel: cancel, stopAt: children}
+	allocator := func(port int) (int, error) {
+		if busy && port == 8089 {
+			return 42089, nil
+		}
+		return port, nil
+	}
+	var out bytes.Buffer
+	if err := Run(ctx, Options{Dir: root, NoWeb: true, Out: &out, Starter: fake, NoColor: true, PortAllocator: allocator}, fake); err != nil {
+		t.Fatalf("Run: %v\n%s", err, &out)
+	}
+	return root, fake, out.String()
+}
+
+func processNamed(fake *stackFake, args ...string) (exec.Cmd, bool) {
+	for _, c := range fake.commands {
+		if c.Name == "go" && reflect.DeepEqual(c.Args, args) {
+			return c, true
+		}
+	}
+	return exec.Cmd{}, false
+}
+
+func TestDevFakesProcess(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		busy bool
+		port string
+	}{
+		{name: "first choice", port: "8089"},
+		{name: "8089 in use", busy: true, port: "42089"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, fake, _ := fakesRun(t, true, tc.busy)
+			fakes, ok := processNamed(fake, "run", "./cmd/fakes")
+			if !ok {
+				t.Fatalf("no process fakes: %v", fake.events)
+			}
+			if fakes.Dir != filepath.Join(root, "api") {
+				t.Errorf("fakes directory = %q, want api", fakes.Dir)
+			}
+			for _, want := range []string{"SPINUP_ENV=dev", "SPINUP_DEV_FAKES_ADDR=127.0.0.1:" + tc.port} {
+				if !slices.Contains(fakes.Env, want) {
+					t.Errorf("fakes environment %v misses %s", fakes.Env, want)
+				}
+			}
+			address := "SPINUP_DEV_FAKES=http://127.0.0.1:" + tc.port
+			for _, args := range [][]string{{"run", "./cmd/api", "migrate", "up"}, {"tool", "-modfile=tools.mod", "air", "-c", ".air.toml"}, {"run", "./cmd/worker"}} {
+				c, ok := processNamed(fake, args...)
+				if !ok {
+					t.Fatalf("no command %v: %v", args, fake.events)
+				}
+				if !slices.Contains(c.Env, address) {
+					t.Errorf("command %v environment %v misses %s", args, c.Env, address)
+				}
+			}
+			var state map[string]map[string]int
+			data, err := os.ReadFile(filepath.Join(root, ".spinup/dev.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &state); err != nil {
+				t.Fatal(err)
+			}
+			if got := strconv.Itoa(state["fakes"]["port"]); got != tc.port {
+				t.Errorf("state fakes port = %s, want %s: %s", got, tc.port, data)
+			}
+			// The supervisor prints the addresses once the processes are ready. The fake
+			// starter ends the run first, so the test prints the addresses of the state.
+			var ports Ports
+			if err := json.Unmarshal(data, &ports); err != nil {
+				t.Fatal(err)
+			}
+			var printed bytes.Buffer
+			printURLs(&printed, ports, false, false)
+			if !strings.Contains(printed.String(), "Fakes    http://127.0.0.1:"+tc.port+"\n") {
+				t.Errorf("printed addresses miss the fakes:\n%s", &printed)
+			}
+		})
+	}
+}
+
+func TestDevFakesAbsent(t *testing.T) {
+	t.Parallel()
+	root, fake, out := fakesRun(t, false, false)
+	if _, ok := processNamed(fake, "run", "./cmd/fakes"); ok {
+		t.Fatalf("process fakes started with no api/cmd/fakes/main.go: %v", fake.events)
+	}
+	for _, c := range fake.commands {
+		for _, entry := range c.Env {
+			if strings.HasPrefix(entry, "SPINUP_DEV_FAKES") {
+				t.Errorf("command %s %v has %s", c.Name, c.Args, entry)
+			}
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".spinup/dev.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "fakes") {
+		t.Errorf("state has a port for the fakes: %s", data)
+	}
+	var ports Ports
+	if err := json.Unmarshal(data, &ports); err != nil {
+		t.Fatal(err)
+	}
+	var printed bytes.Buffer
+	printURLs(&printed, ports, false, false)
+	if strings.Contains(out+printed.String(), "Fakes") {
+		t.Errorf("printed a fakes address:\n%s%s", out, &printed)
+	}
+}
+
+// TestDevNeverSetsWebhookOrigin pins ADR 0044 section 8.3. The test sets the variable in
+// the shell, so it cannot run in parallel.
+func TestDevNeverSetsWebhookOrigin(t *testing.T) {
+	t.Setenv("WEBHOOK_ORIGIN", "https://tunnel.example.test")
+	for _, fakes := range []bool{false, true} {
+		_, fake, _ := fakesRun(t, fakes, false)
+		for _, c := range fake.commands {
+			if c.ReplaceEnv {
+				t.Errorf("command %s %v replaces the shell environment, so the shell WEBHOOK_ORIGIN is lost", c.Name, c.Args)
+			}
+			for _, entry := range c.Env {
+				if strings.HasPrefix(entry, "WEBHOOK_ORIGIN=") {
+					t.Errorf("fakes=%v: command %s %v has %s", fakes, c.Name, c.Args, entry)
+				}
+			}
+		}
+		if got := os.Getenv("WEBHOOK_ORIGIN"); got != "https://tunnel.example.test" {
+			t.Errorf("the shell WEBHOOK_ORIGIN changed to %q", got)
+		}
 	}
 }

@@ -71,7 +71,7 @@ func TestAllocateUniquePorts(t *testing.T) {
 			return 32000, nil
 		}
 		return preferred, nil
-	}}, true, nil, nil)
+	}}, true, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestNoInfraOmitsMailpit(t *testing.T) {
 	t.Parallel()
 	ports, err := allocate(Options{NoInfra: true, PortAllocator: func(port int) (int, error) {
 		return port, nil
-	}}, false, nil, nil)
+	}}, false, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestAllocateReusesPortsOfRunningServices(t *testing.T) {
 		return preferred, nil
 	}
 	running := map[string]int{"mailpit:8025": 8025, "otel-lgtm:3000": 3001}
-	ports, err := allocate(Options{LGTM: true, PortAllocator: probe}, true, running, nil)
+	ports, err := allocate(Options{LGTM: true, PortAllocator: probe}, true, false, running, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,5 +142,40 @@ func TestParsePublishedPorts(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAllocateFakes(t *testing.T) {
+	t.Parallel()
+	same := func(port int) (int, error) { return port, nil }
+	ports, err := allocate(Options{NoInfra: true, PortAllocator: same}, false, true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ports.Fakes.Port != 8089 {
+		t.Fatalf("fakes port = %d, want 8089", ports.Fakes.Port)
+	}
+	// A sidecar service on 8089 moves the fakes to another port.
+	next := 33000
+	probe := func(port int) (int, error) {
+		if port == 0 {
+			next++
+			return next, nil
+		}
+		return port, nil
+	}
+	ports, err = allocate(Options{NoInfra: true, PortAllocator: probe}, false, true, nil, []int{8089})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ports.Fakes.Port == 8089 || ports.Fakes.Port == ports.API.Port || ports.Fakes.Port == 0 {
+		t.Fatalf("ports: %+v", ports)
+	}
+	ports, err = allocate(Options{NoInfra: true, PortAllocator: same}, false, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ports.Fakes.Port != 0 {
+		t.Fatalf("fakes port = %d with no fakes, want 0", ports.Fakes.Port)
 	}
 }
