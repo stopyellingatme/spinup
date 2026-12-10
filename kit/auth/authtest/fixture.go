@@ -12,6 +12,7 @@ import (
 // Fixture is two tenants. Tenant A has two members, tenant B has one. No tenant
 // ID equals a user ID of the fixture. The tenants are not personal tenants.
 type Fixture struct {
+	pool                    *pgxpool.Pool
 	TenantA, TenantB        int64
 	AdminA, MemberA, AdminB auth.User // ID, Email, Role, and TenantID are set
 }
@@ -32,6 +33,7 @@ func TwoTenants(t testing.TB, pool *pgxpool.Pool, roles auth.Roles) Fixture {
 		return u
 	}
 	f := Fixture{
+		pool:    pool,
 		AdminA:  insertUser("admin-a@example.test", roles.Admin),
 		MemberA: insertUser("member-a@example.test", roles.Default),
 		AdminB:  insertUser("admin-b@example.test", roles.Admin),
