@@ -356,6 +356,7 @@ kit/db func InTx(context.Context, *pgxpool.Pool, func(pgx.Tx) error) error
 kit/db func MigrateCommand(fs.FS, ...MigrateOption) func(ctx context.Context, args []string) error
 kit/db func NewMigrator(string, fs.FS, ...MigrateOption) (*Migrator, error)
 kit/db func Open(context.Context, string, ...Option) (*pgxpool.Pool, error)
+kit/db func TenantActive(context.Context, pgx.Tx, int64) error
 kit/db func WithAppName(string) Option
 kit/db func WithDatabaseURL(string) MigrateOption
 kit/db func WithHook(Hook) MigrateOption
@@ -388,6 +389,7 @@ kit/db type MigrateOption func(*migrateConfig)
 kit/db type MigrationStatus struct
 kit/db type Migrator struct
 kit/db type Option func(*openConfig)
+kit/db var ErrTenantNotActive = errors.New("db: the tenant is not active")
 kit/deployx field Info.GitSHA string
 kit/deployx field Info.MigrationVersion string
 kit/deployx field Info.StartedAt time.Time
@@ -482,6 +484,7 @@ kit/jobs field TenantZone.TenantID int64
 kit/jobs field TenantZone.Zone string
 kit/jobs func AllTenants(context.Context, pgx.Tx) ([]int64, error)
 kit/jobs func AllTenantsIn(string) TenantZoneSource
+kit/jobs func AnyTenantState() TenantOption
 kit/jobs func CalendarJob[T Args](*Worker, Calendar, func(occurrence time.Time) T, ...InsertOption)
 kit/jobs func CalendarTenants[T TenantArgs](*Worker, Calendar, TenantZoneSource, func(tenantID int64, occurrence time.Time) T, ...InsertOption)
 kit/jobs func Cancel(error) error
@@ -496,9 +499,10 @@ kit/jobs func PeriodicTenantsOnStart[T TenantArgs](*Worker, time.Duration, Tenan
 kit/jobs func PeriodicTenants[T TenantArgs](*Worker, time.Duration, TenantSource, func(tenantID int64) T, ...InsertOption)
 kit/jobs func Priority(int) InsertOption
 kit/jobs func Queue(string) InsertOption
-kit/jobs func RegisterTenant[T TenantArgs](*Worker, func(ctx context.Context, tenantID int64, job Job[T]) error)
+kit/jobs func RegisterTenant[T TenantArgs](*Worker, func(ctx context.Context, tenantID int64, job Job[T]) error, ...TenantOption)
 kit/jobs func Register[T Args](*Worker, func(ctx context.Context, job Job[T]) error)
 kit/jobs func RunAt(time.Time) InsertOption
+kit/jobs func Snooze(time.Duration) error
 kit/jobs func UniqueByArgs() InsertOption
 kit/jobs func Weekly(time.Weekday, int, int) Calendar
 kit/jobs func WithClock(func() time.Time) Option
@@ -517,6 +521,7 @@ kit/jobs imethod Timeouter.Timeout() time.Duration
 kit/jobs method Calendar.In(*time.Location) Calendar
 kit/jobs method Calendar.Next(time.Time) time.Time
 kit/jobs method Calendar.Prev(time.Time) time.Time
+kit/jobs ptrmethod Client.DeleteTenantJobs(context.Context, pgx.Tx, int64, int64) (int, error)
 kit/jobs ptrmethod Client.FanOutTx(context.Context, pgx.Tx, TenantSource, func(tenantID int64) TenantArgs, ...InsertOption) (int, error)
 kit/jobs ptrmethod Client.Insert(context.Context, Args, ...InsertOption) (int64, error)
 kit/jobs ptrmethod Client.InsertTx(context.Context, pgx.Tx, Args, ...InsertOption) (int64, error)
@@ -534,12 +539,14 @@ kit/jobs type Job[T Args] struct
 kit/jobs type MigrateOption func(*migrateConfig)
 kit/jobs type Option func(*config)
 kit/jobs type TenantArgs interface
+kit/jobs type TenantOption func(*tenantConfig)
 kit/jobs type TenantSource func(ctx context.Context, tx pgx.Tx) ([]int64, error)
 kit/jobs type TenantZone struct
 kit/jobs type TenantZoneSource func(ctx context.Context, tx pgx.Tx) ([]TenantZone, error)
 kit/jobs type Timeouter interface
 kit/jobs type Worker struct
 kit/jobs var ErrNoTenant = errors.New("jobs: the job arguments hold no tenant")
+kit/jobs var ErrTenantJobRunning = errors.New("jobs: a job of the tenant is running")
 kit/logx field Options.AddSource bool
 kit/logx field Options.Format string
 kit/logx field Options.Level slog.Leveler
