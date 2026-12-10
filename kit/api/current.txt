@@ -100,13 +100,21 @@ kit/auth const DefaultHashWait = 2 * time.Second
 kit/auth const DefaultLifetime = 7 * 24 * time.Hour
 kit/auth const DefaultLockoutThreshold = 5
 kit/auth const DefaultLockoutWindow = 15 * time.Minute
+kit/auth const EventInvitationAccept = "invitation_accepted"
+kit/auth const EventInvitationSend = "invitation_sent"
 kit/auth const EventLockout = "lockout"
+kit/auth const EventMemberAdd = "member_added"
+kit/auth const EventMemberRemove = "member_removed"
+kit/auth const EventMemberRoleChange = "member_role_changed"
+kit/auth const EventOperatorClear = "operator_cleared"
+kit/auth const EventOperatorSet = "operator_set"
 kit/auth const EventPasswordRehash = "password_rehash"
 kit/auth const EventPasswordReset = "password_reset"
 kit/auth const EventRegister = "register"
 kit/auth const EventRoleChange = "role_change"
 kit/auth const EventSignIn = "sign_in"
 kit/auth const EventSignOut = "sign_out"
+kit/auth const EventTenantSwitch = "tenant_switched"
 kit/auth const EventUserCreate = "user_create"
 kit/auth const MaxPasswordLength = 512
 kit/auth const MinPasswordLength = 12
@@ -134,11 +142,14 @@ kit/auth field Roles.Default string
 kit/auth field Roles.Names []string
 kit/auth field User.Email string
 kit/auth field User.ID int64
+kit/auth field User.Operator bool
 kit/auth field User.Role string
+kit/auth field User.TenantID int64
 kit/auth func DefaultRoles() Roles
 kit/auth func New(*pgxpool.Pool, ...Option) (*Auth, error)
 kit/auth func ParseRegistration(string) (RegistrationMode, error)
 kit/auth func Required(http.Handler) http.Handler
+kit/auth func TenantFrom(context.Context) (int64, bool)
 kit/auth func UserCommand(*Auth) func(ctx context.Context, args []string) error
 kit/auth func UserFrom(context.Context) (User, bool)
 kit/auth func WithActorContext(func(ctx context.Context, u User) context.Context) Option
@@ -163,6 +174,8 @@ kit/auth func WithTrustedProxies(...string) Option
 kit/auth func WithUser(context.Context, User) context.Context
 kit/auth imethod Bearer.AuthenticateBearer(context.Context, string) (context.Context, User, error)
 kit/auth imethod Execer.Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+kit/auth method Roles.AtMost(string, string) bool
+kit/auth method Roles.Rank(string) int
 kit/auth method Roles.Valid(string) bool
 kit/auth method Roles.Validate() error
 kit/auth method User.HasRole(...string) bool
@@ -171,6 +184,7 @@ kit/auth ptrmethod Auth.Close(context.Context) error
 kit/auth ptrmethod Auth.CreateUser(context.Context, string, string, string) (User, error)
 kit/auth ptrmethod Auth.ListUsers(context.Context) ([]User, error)
 kit/auth ptrmethod Auth.Middleware() httpx.Middleware
+kit/auth ptrmethod Auth.RequireOperator(http.Handler) http.Handler
 kit/auth ptrmethod Auth.RequireRole(...string) func(http.Handler) http.Handler
 kit/auth ptrmethod Auth.RequireUser(http.Handler) http.Handler
 kit/auth ptrmethod Auth.ResetRoutes(*http.ServeMux, ...ResetOption) error
@@ -192,11 +206,22 @@ kit/auth type Roles struct
 kit/auth type User struct
 kit/auth var ErrBearerInvalid = errors.New("auth: invalid bearer token")
 kit/auth var ErrLastAdmin error
+kit/auth var ErrManyMemberships error
 kit/auth var ErrUnknownRole error
 kit/auth var ErrUserNotFound error
+kit/auth/authtest field Fixture.AdminA auth.User
+kit/auth/authtest field Fixture.AdminB auth.User
+kit/auth/authtest field Fixture.MemberA auth.User
+kit/auth/authtest field Fixture.TenantA int64
+kit/auth/authtest field Fixture.TenantB int64
+kit/auth/authtest func AddMember(testing.TB, *pgxpool.Pool, int64, int64, string)
 kit/auth/authtest func As(http.Handler, int64) http.Handler
+kit/auth/authtest func AsMember(http.Handler, int64, int64, string) http.Handler
+kit/auth/authtest func AsOperator(http.Handler, int64, int64) http.Handler
 kit/auth/authtest func AsRole(http.Handler, int64, string) http.Handler
 kit/auth/authtest func AsUser(http.Handler, auth.User) http.Handler
+kit/auth/authtest func TwoTenants(testing.TB, *pgxpool.Pool, auth.Roles) Fixture
+kit/auth/authtest type Fixture struct
 kit/backup const Path = "/_deploy/backup"
 kit/backup field Response.Error string
 kit/backup field Response.LastBackupAgeSeconds *float64
