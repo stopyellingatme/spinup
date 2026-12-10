@@ -95,4 +95,5 @@ import (
 	// Tenancy (ADR 0043)
 	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantfilter"
 	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantschema"
+	_ "github.com/stopyellingatme/spinup/internal/gen/tenancy"
 )

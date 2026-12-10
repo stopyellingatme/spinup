@@ -52,6 +52,7 @@ import (
 	_ "github.com/stopyellingatme/spinup/internal/gen/roles"
 	_ "github.com/stopyellingatme/spinup/internal/gen/service"
 	_ "github.com/stopyellingatme/spinup/internal/gen/serviceclient"
+	_ "github.com/stopyellingatme/spinup/internal/gen/tenancy"
 	_ "github.com/stopyellingatme/spinup/internal/maintain"
 	_ "github.com/stopyellingatme/spinup/internal/maintain/pg"
 	_ "github.com/stopyellingatme/spinup/internal/migrate"
