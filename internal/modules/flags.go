@@ -27,7 +27,8 @@ Next: add these options to app.New(...), after app.WithMiddleware(authn.Middlewa
 
 const flagsWebSteps = `Next: check web/src/lib/session.svelte.ts: the browser root load reads GET /api/flags next to the session.
  The file is managed, so the module branch updates it. Do not add a server hook.
- Check that web/src/routes/+layout.svelte passes the Feature flags link (/admin/flags) to UserMenu for the admin role.
+ Check that web/src/routes/+layout.svelte passes the Feature flags link (/admin/flags) to UserMenu for an operator (data.user.operator).
+ Only an operator opens /admin/flags.
  The layout is a scaffold: review its merge on the module branch. See docs/build/flags.md.
 `
 

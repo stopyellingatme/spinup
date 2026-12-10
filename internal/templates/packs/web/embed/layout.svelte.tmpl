@@ -2,7 +2,7 @@
 <script lang="ts">
 	import '../app.css';
 	import { onMount } from 'svelte';
-[[- if has "mail" .modules ]]
+[[- if or (has "mail" .modules) (has "teams" .modules) ]]
 	import { afterNavigate, onNavigate } from '$app/navigation';
 [[- else ]]
 	import { onNavigate } from '$app/navigation';
@@ -13,12 +13,6 @@
 	import UserMenu from '#lib/components/app/user-menu.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-[[- if has "flags" .modules ]]
-	import { adminRole } from '#lib/flags.gen.js';
-[[- end ]]
-[[- if has "apikeys" .modules ]]
-	import { adminRole as apikeysAdminRole } from '#lib/apikeys.gen.js';
-[[- end ]]
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { nav } from '#lib/nav.gen.js';
 [[- if has "mail" .modules ]]
@@ -26,6 +20,9 @@
 [[- end ]]
 	import { session } from '#lib/session.svelte.js';
 	import { flushSessionCheck, recheckSession, watchSession } from '#lib/session-watch.js';
+[[- if has "teams" .modules ]]
+	import { followInviteVisit } from '#lib/team.js';
+[[- end ]]
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -42,6 +39,10 @@
 	// visit, also while the session error card hides the page (ADR 0039, section 10.10).
 	afterNavigate(() => followResetVisit());
 [[- end ]]
+[[- if has "teams" .modules ]]
+	// The token of an invitation link lives for one visit of the invitation page, as the reset token does.
+	afterNavigate(() => followInviteVisit());
+[[- end ]]
 
 	// Hide the pages while the document goes to another identity, and while the session is not
 	// verified. Signed-out visitors get no sidebar. The sign-in pages stay centered.
@@ -49,17 +50,17 @@
 	const shell = $derived(verified && data.user !== null);
 [[- if or (has "apikeys" .modules) (has "billing" .modules) ]]
 
-	// The links under Account in the user menu. Admins get more.
+	// The links under Account in the user menu. An operator gets the admin links (ADR 0043 section 14.3).
 	const menuLinks = $derived.by(() => {
 		const links: { href: string; label: string }[] = [];
 [[- if has "apikeys" .modules ]]
 		links.push({ href: '/settings/api-keys', label: 'API keys' });
 [[- end ]]
 [[- if has "flags" .modules ]]
-		if (data.user?.role === adminRole) links.push({ href: '/admin/flags', label: 'Feature flags' });
+		if (data.user?.operator) links.push({ href: '/admin/flags', label: 'Feature flags' });
 [[- end ]]
 [[- if has "apikeys" .modules ]]
-		if (data.user?.role === apikeysAdminRole) links.push({ href: '/admin/apikeys', label: 'API plans' });
+		if (data.user?.operator) links.push({ href: '/admin/apikeys', label: 'API plans' });
 [[- end ]]
 [[- if has "billing" .modules ]]
 		links.push({ href: '/settings/billing', label: 'Billing' });
@@ -90,7 +91,7 @@
 [[- else if has "flags" .modules ]]
 					<UserMenu
 						email={data.user.email}
-						links={data.user.role === adminRole ? [{ href: '/admin/flags', label: 'Feature flags' }] : []}
+						links={data.user.operator ? [{ href: '/admin/flags', label: 'Feature flags' }] : []}
 					/>
 [[- else ]]
 					<UserMenu email={data.user.email} />

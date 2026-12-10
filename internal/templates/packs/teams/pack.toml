@@ -3,4 +3,43 @@ description = "Team pages in the web app: members, roles, invitations, and a ten
 requires = ["auth"]
 
 # The Go API routes and kit migration 00018 are in the auth pack (pack.d/teams.toml).
-# M1g-2 adds the web files of this module.
+# This pack holds the web files of the module (ADR 0043 section 14.4). No file has a condition:
+# the invitation page has the same bytes with and without the mail module.
+
+# The session layer and the API calls of the team pages.
+[[files]]
+path = "web/src/lib/team.ts"
+source = "embed/lib/team.ts"
+class = "managed"
+
+[[files]]
+path = "web/src/lib/team.test.ts"
+source = "embed/lib/team.test.ts"
+class = "managed"
+
+# The user menu shows the switcher when the user has more than one tenant.
+[[files]]
+path = "web/src/lib/components/app/tenant-switcher.svelte"
+source = "embed/components/app/tenant-switcher.svelte"
+class = "managed"
+
+[[files]]
+path = "web/src/routes/settings/team/+page.ts"
+source = "embed/routes/settings/team/+page.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/settings/team/+page.svelte"
+source = "embed/routes/settings/team/+page.svelte"
+class = "scaffold"
+
+# The public page of the invitation link /invite#<token>.
+[[files]]
+path = "web/src/routes/invite/+page.ts"
+source = "embed/routes/invite/+page.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/invite/+page.svelte"
+source = "embed/routes/invite/+page.svelte"
+class = "scaffold"

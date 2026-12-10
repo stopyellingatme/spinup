@@ -1,5 +1,6 @@
 # The member routes and the invitation routes are in each app with auth (ADR 0043 section 13).
 # The module teams adds the web pages. teams.go passes the mailer only with mail and teams.
+# The web files of the module have the same bytes with and without mail (ADR 0043 section 14.4).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 
 # auth, mail, and teams: teams.go has the mailer options, and the app has the migration and the mail templates.
@@ -17,6 +18,26 @@ exists crew/api/internal/mail/templates/invitation.html.tmpl
 exec cat crew/spinup.lock
 stdout '"api/cmd/api/teams.go": \{\n[[:space:]]+"class": "managed"'
 stdout '"api/db/kit/00018_invitations.sql": \{\n[[:space:]]+"class": "seed"'
+stdout '"web/src/lib/team.ts": \{\n[[:space:]]+"class": "managed"'
+stdout '"web/src/routes/invite/\+page.svelte": \{\n[[:space:]]+"class": "scaffold"'
+# The web files of the module (ADR 0043 section 14.4): the team page, the invitation page, and the switcher.
+exists crew/web/src/lib/team.ts crew/web/src/lib/team.test.ts crew/web/src/lib/components/app/tenant-switcher.svelte
+exists crew/web/src/routes/settings/team/+page.ts crew/web/src/routes/settings/team/+page.svelte
+exists crew/web/src/routes/invite/+page.ts crew/web/src/routes/invite/+page.svelte
+grep 'TenantSwitcher' crew/web/src/lib/components/app/user-menu.svelte
+grep '#lib/team.js' crew/web/src/routes/+layout.ts
+
+# auth and teams with no mail: the same seven web files with the same bytes.
+exec spinup new nomail --module example.com/nomail --modules auth,teams --no-git --non-interactive
+! grep 'WithTeamMailer' nomail/api/cmd/api/teams.go
+cmp nomail/web/src/lib/team.ts crew/web/src/lib/team.ts
+cmp nomail/web/src/lib/team.test.ts crew/web/src/lib/team.test.ts
+cmp nomail/web/src/lib/components/app/tenant-switcher.svelte crew/web/src/lib/components/app/tenant-switcher.svelte
+cmp nomail/web/src/routes/settings/team/+page.ts crew/web/src/routes/settings/team/+page.ts
+cmp nomail/web/src/routes/settings/team/+page.svelte crew/web/src/routes/settings/team/+page.svelte
+cmp nomail/web/src/routes/invite/+page.ts crew/web/src/routes/invite/+page.ts
+cmp nomail/web/src/routes/invite/+page.svelte crew/web/src/routes/invite/+page.svelte
+grep 'TenantSwitcher' nomail/web/src/lib/components/app/user-menu.svelte
 
 # auth only: the same routes with no option, the migration, and no mail template.
 exec spinup new solo --module example.com/solo --modules auth --no-git --non-interactive
@@ -25,6 +46,11 @@ grep 'a.TeamRoutes\(teams\)' solo/api/cmd/api/teams.go
 grep 'teamRoutes\(authn\)' solo/api/cmd/api/main.go
 exists solo/api/db/kit/00018_invitations.sql
 ! exists solo/api/internal/mail/templates/invitation.txt.tmpl
+# auth only: no web file of the module, and no switcher in the user menu.
+! exists solo/web/src/lib/team.ts solo/web/src/routes/settings/team solo/web/src/routes/invite
+! exists solo/web/src/lib/components/app/tenant-switcher.svelte
+! grep 'TenantSwitcher' solo/web/src/lib/components/app/user-menu.svelte
+! grep 'team' solo/web/src/routes/+layout.ts
 
 # There is no flag --teams.
 ! exec spinup new flagged --module example.com/flagged --teams --no-git --non-interactive
@@ -42,11 +68,22 @@ stdout 'git merge spinup/module-teams'
 exec git diff --name-only HEAD spinup/module-teams
 stdout '^api/cmd/api/teams.go$'
 stdout '^api/cmd/api/main.go$'
+stdout '^web/src/lib/team.ts$'
+stdout '^web/src/lib/team.test.ts$'
+stdout '^web/src/lib/components/app/tenant-switcher.svelte$'
+stdout '^web/src/routes/settings/team/\+page.ts$'
+stdout '^web/src/routes/settings/team/\+page.svelte$'
+stdout '^web/src/routes/invite/\+page.ts$'
+stdout '^web/src/routes/invite/\+page.svelte$'
+stdout '^web/src/lib/components/app/user-menu.svelte$'
+stdout '^web/src/routes/\+layout.ts$'
 ! stdout 'api/db/'
 ! stdout 'api/internal/mail/'
 exec git merge spinup/module-teams
 grep 'auth.WithTeamMailer\(m\)' api/cmd/api/teams.go
 grep 'teamRoutes\(authn, mailers, web.PublicOrigin\)' api/cmd/api/main.go
+exists web/src/lib/team.ts web/src/routes/invite/+page.svelte web/src/routes/settings/team/+page.svelte
+grep 'TenantSwitcher' web/src/lib/components/app/user-menu.svelte
 cd $WORK
 
 # Each API builds and vets offline.

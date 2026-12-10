@@ -41,6 +41,11 @@ grep 'auth.WithTrustedOrigins' withauth/api/cmd/api/main.go
 exec spinup new withkeys --module example.com/withkeys --modules auth,apikeys --no-git --non-interactive
 exists withkeys/web/src/routes/settings/api-keys/+page.ts withkeys/web/src/routes/admin/apikeys/+page.ts withkeys/web/src/lib/apikeys.ts
 ! exists withkeys/web/src/routes/settings/api-keys/+page.server.ts withkeys/web/src/lib/server/apikeys.ts withkeys/web/src/hooks.server.ts
+# Each admin page uses the operator guard, and the layout shows the admin link only to an operator (ADR 0043 section 14.3).
+grep 'requireOperator\(user, url\)' withkeys/web/src/routes/admin/apikeys/+page.ts
+! grep 'adminRole' withkeys/web/src/routes/admin/apikeys/+page.ts
+! grep 'adminRole' withkeys/web/src/routes/+layout.svelte
+grep 'data.user\?.operator' withkeys/web/src/routes/+layout.svelte
 cd embedded
 env GOWORK=off
 exec spinup build --dry-run

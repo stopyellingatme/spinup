@@ -13,6 +13,11 @@ import '#lib/session-watch.js';
 // layout loads before the router reads the first address (ADR 0039, section 10.10).
 import '#lib/reset-token.js';
 [[- end ]]
+[[- if has "teams" .modules ]]
+// The team module takes the token of an invitation link from the fragment when it loads, in the
+// same way (ADR 0043 section 14.4).
+import '#lib/team.js';
+[[- end ]]
 import type { LayoutLoad } from './$types';
 
 export const ssr = false;
