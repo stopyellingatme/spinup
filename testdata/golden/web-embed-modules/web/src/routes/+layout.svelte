@@ -8,8 +8,6 @@
 	import UserMenu from '#lib/components/app/user-menu.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { adminRole } from '#lib/flags.gen.js';
-	import { adminRole as apikeysAdminRole } from '#lib/apikeys.gen.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { nav } from '#lib/nav.gen.js';
 	import { session } from '#lib/session.svelte.js';
@@ -31,12 +29,12 @@
 	const verified = $derived(!session.changingUser && data.sessionError === null);
 	const shell = $derived(verified && data.user !== null);
 
-	// The links under Account in the user menu. Admins get more.
+	// The links under Account in the user menu. An operator gets the admin links (ADR 0043 section 14.3).
 	const menuLinks = $derived.by(() => {
 		const links: { href: string; label: string }[] = [];
 		links.push({ href: '/settings/api-keys', label: 'API keys' });
-		if (data.user?.role === adminRole) links.push({ href: '/admin/flags', label: 'Feature flags' });
-		if (data.user?.role === apikeysAdminRole) links.push({ href: '/admin/apikeys', label: 'API plans' });
+		if (data.user?.operator) links.push({ href: '/admin/flags', label: 'Feature flags' });
+		if (data.user?.operator) links.push({ href: '/admin/apikeys', label: 'API plans' });
 		links.push({ href: '/settings/billing', label: 'Billing' });
 		return links;
 	});

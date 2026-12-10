@@ -1,16 +1,26 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
-// The session state of embed mode (ADR 0039): the verified user, the public flags, the sign-out
-// pause, the identity change, the generation that rejects late results, and the verification
-// state of the last read. This module is the one owner of that state. It keeps it in memory only:
+// The session state of embed mode (ADR 0039): the verified user, the active tenant and the
+// memberships (ADR 0043), the public flags, the sign-out pause, the identity change, the
+// generation that rejects late results, and the verification state of the last read. This module is the one owner of that state. It keeps it in memory only:
 // no storage, no cookie access.
 import { error, isHttpError } from '@sveltejs/kit';
-import { loadFlags, loadSession, safeRedirect } from '#lib/auth.js';
+import { loadFlags, loadSession, safeRedirect, type SessionBody } from '#lib/auth.js';
 import { home } from '#lib/nav.gen.js';
 
-/** The data of the root load: the verified user and the public flags. */
-export type SessionData = { user: App.User | null; flags: Record<string, boolean> };
+/**
+ * The data of the root load: the verified user, the active tenant, the memberships of the user,
+ * and the public flags. A visitor has no tenant and an empty list.
+ */
+export type SessionData = {
+	user: App.User | null;
+	tenant: App.Tenant | null;
+	tenants: App.TenantChoice[];
+	flags: Record<string, boolean>;
+};
 
-let data = $state.raw<SessionData>({ user: null, flags: {} });
+const signedOut: SessionData = { user: null, tenant: null, tenants: [], flags: {} };
+
+let data = $state.raw<SessionData>(signedOut);
 let signingOut = $state(false);
 let changingUser = $state(false);
 let generation = $state(0);
@@ -87,24 +97,25 @@ async function settle(fetch: typeof globalThis.fetch, n: number): Promise<Sessio
 		const reading = loadSession(fetch);
 		// loadFlags never rejects: a failed flags read gives an empty map.
 		const flags = loadFlags(fetch);
-		let user: App.User | null | undefined;
+		let body: SessionBody | null | undefined;
 		let failure: unknown;
 		try {
-			user = await reading;
+			body = await reading;
 		} catch (err) {
 			failure = err;
 		}
 		let next = interrupted(n, started);
 		if (next === 'again') continue;
 		if (next) return next;
-		if (user === undefined) {
+		if (body === undefined) {
 			unverified = isHttpError(failure) ? failure.body.message : notVerified;
 			throw failure;
 		}
+		const base = body ?? { user: null, tenant: null, tenants: [] };
 		// Compare the identity before the flags answer: a stalled flags read must not keep the
 		// page of one user visible after the session names another.
-		if (changed(user)) return departed;
-		const published = { user, flags: await flags };
+		if (changed(base.user)) return departed;
+		const published = { ...base, flags: await flags };
 		next = interrupted(n, started);
 		if (next === 'again') continue;
 		if (next) return next;
@@ -123,7 +134,8 @@ function interrupted(n: number, started: number): Promise<SessionData> | 'again'
 }
 
 // changed leaves the session when the verified identity differs from the accepted one. Another
-// tab, or the API, changed the identity. Never show one user's data to another.
+// tab, or the API, changed the identity. Never show one user's data to another, and never show
+// the data of one tenant in another tenant.
 function changed(user: App.User | null): boolean {
 	if (!accepted || sameUser(data.user, user)) return false;
 	leaveSession(user ? home : '/login');
@@ -138,9 +150,17 @@ function publish(next: SessionData): Promise<SessionData> | SessionData {
 	return next;
 }
 
+// sameUser compares the identity: the user, the role, the active tenant, and the operator mark. A
+// tenant switch in another tab, or a change of the operator mark, is a change of identity.
 function sameUser(a: App.User | null, b: App.User | null): boolean {
 	if (a === null || b === null) return a === b;
-	return a.id === b.id && a.role === b.role && a.email === b.email;
+	return (
+		a.id === b.id &&
+		a.role === b.role &&
+		a.email === b.email &&
+		a.tenant_id === b.tenant_id &&
+		a.operator === b.operator
+	);
 }
 
 /**
@@ -181,7 +201,7 @@ export function leaveSession(target: string): void {
 	changingUser = true;
 	generation++;
 	stopAll();
-	data = { user: null, flags: {} };
+	data = signedOut;
 	window.location.replace(safeRedirect(target, home));
 }
 

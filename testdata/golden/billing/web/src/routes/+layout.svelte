@@ -29,7 +29,7 @@
 	const verified = $derived(!session.changingUser && data.sessionError === null);
 	const shell = $derived(verified && data.user !== null);
 
-	// The links under Account in the user menu. Admins get more.
+	// The links under Account in the user menu. An operator gets the admin links (ADR 0043 section 14.3).
 	const menuLinks = $derived.by(() => {
 		const links: { href: string; label: string }[] = [];
 		links.push({ href: '/settings/billing', label: 'Billing' });

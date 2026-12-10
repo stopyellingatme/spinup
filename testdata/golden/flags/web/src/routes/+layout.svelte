@@ -8,7 +8,6 @@
 	import UserMenu from '#lib/components/app/user-menu.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { adminRole } from '#lib/flags.gen.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { nav } from '#lib/nav.gen.js';
 	import { session } from '#lib/session.svelte.js';
@@ -49,7 +48,7 @@
 				{#if shell && data.user}
 					<UserMenu
 						email={data.user.email}
-						links={data.user.role === adminRole ? [{ href: '/admin/flags', label: 'Feature flags' }] : []}
+						links={data.user.operator ? [{ href: '/admin/flags', label: 'Feature flags' }] : []}
 					/>
 				{:else if verified}
 					<Button href="/login" variant="ghost" size="sm">Sign in</Button>
