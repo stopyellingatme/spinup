@@ -1,0 +1,38 @@
+name = "webhooks"
+description = "Signed vendor webhooks: a public route, an event store that keeps each event one time, a job for each event, and an operator page."
+# The event table names tenants, the admin routes use the operator guard, and each event runs in a
+# job (ADR 0044 section 1.3). The pack has no generator: no file of it comes from spinup.toml.
+requires = ["auth", "jobs"]
+
+# The event store (ADR 0044 section 5). A released kit migration never changes.
+[[files]]
+path = "api/db/kit/00019_webhook_events.sql"
+source = "files/api/db/kit/00019_webhook_events.sql"
+class = "seed"
+
+# The bindings of the app. The API process and the worker build the module from them (section 4.7).
+[[files]]
+path = "api/internal/webhooks/webhooks.go"
+source = "files/api/internal/webhooks/webhooks.go.tmpl"
+class = "scaffold"
+
+# The browser admin page of embed mode (section 9.3). The Go API checks the operator mark on every call.
+[[files]]
+path = "web/src/lib/webhooks-admin.ts"
+source = "embed/lib/webhooks-admin.ts"
+class = "managed"
+
+[[files]]
+path = "web/src/lib/webhooks-admin.test.ts"
+source = "embed/lib/webhooks-admin.test.ts"
+class = "managed"
+
+[[files]]
+path = "web/src/routes/admin/webhooks/+page.ts"
+source = "embed/routes/admin/webhooks/+page.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/admin/webhooks/+page.svelte"
+source = "embed/routes/admin/webhooks/+page.svelte"
+class = "scaffold"

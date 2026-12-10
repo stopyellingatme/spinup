@@ -1,0 +1,68 @@
+# Add webhooks to an app with auth and jobs and with no edit of main.go (ADR 0044 section 11.4).
+# module add writes a tracked file with the hash of the lock again from the template
+# (decidePlanTracked in internal/upgrade/plan.go), so the merge brings the wiring.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec chmod +x tools/go tools/bun tools/bunx
+env PATH=$WORK/tools:$PATH
+
+exec spinup new retrofit --modules auth,jobs --module example.com/retrofit --non-interactive
+cd retrofit
+! exists api/internal/webhooks/webhooks.go
+! grep 'kitwebhooks' api/cmd/api/main.go
+! grep 'kitwebhooks' api/cmd/worker/main.go
+
+# The review branch holds the pack, and the command prints the next steps.
+exec spinup module add webhooks --yes --non-interactive
+stdout 'git merge spinup/module-webhooks'
+stdout 'Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing\.'
+stdout 'appwebhooks "example.com/retrofit/api/internal/webhooks"'
+stdout 'kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"'
+stdout 'app.WithPublicRoute\(kitwebhooks.Pattern, hooks, app.PublicMaxBody\(hooks.MaxBody\(\)\)\),'
+stdout 'app.WithRoutes\(hooks.Routes\(authn\)\),'
+stdout 'app.WithCommand\("webhooks", hooks.Command\(\)\),'
+stdout 'hooks.Work\(w\)'
+stdout 'Next: run spinup db migrate\. It applies the kit migration 00019_webhook_events\.sql\.'
+stdout 'Next: run spinup doctor and read the webhooks-wired check\.'
+stdout 'build/webhooks.md'
+exists .spinup/upgrade/0.0.0-dev/api/db/kit/00019_webhook_events.sql
+exists .spinup/upgrade/0.0.0-dev/api/internal/webhooks/webhooks.go
+exists .spinup/upgrade/0.0.0-dev/web/src/routes/admin/webhooks/+page.svelte
+grep '^modules = .*webhooks' .spinup/upgrade/0.0.0-dev/spinup.toml
+grep 'app.WithPublicRoute\(kitwebhooks.Pattern' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+grep 'hooks.Work\(w\)' .spinup/upgrade/0.0.0-dev/api/cmd/worker/main.go
+
+# The main checkout stays clean until the merge.
+! exists api/internal/webhooks/webhooks.go
+exec git status --porcelain
+! stdout .
+exec git merge spinup/module-webhooks
+exists api/db/kit/00019_webhook_events.sql
+exists api/internal/webhooks/webhooks.go
+exists web/src/routes/admin/webhooks/+page.svelte
+
+# Each main.go file holds the wiring one time, with no edit by hand.
+exec sh -c 'test "$(grep -c "kitwebhooks.Pattern" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "hooks.Work(w)" api/cmd/worker/main.go)" -eq 1'
+grep 'app.WithRoutes\(hooks.Routes\(authn\)\),' api/cmd/api/main.go
+grep 'app.WithCommand\("webhooks", hooks.Command\(\)\),' api/cmd/api/main.go
+
+# The doctor check passes. It warns only because Bindings holds no source yet.
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'warn\twebhooks-wired\twebhooks wiring is present, but Bindings'
+! stdout 'fail\twebhooks-wired'
+
+-- tools/go --
+#!/bin/sh
+case "$*" in
+  'mod edit -json') printf '%s\n' '{"Require":[]}' ;;
+  'version') printf '%s\n' 'go version go1.27.2 darwin/arm64' ;;
+esac
+exit 0
+
+-- tools/bun --
+#!/bin/sh
+exit 0
+
+-- tools/bunx --
+#!/bin/sh
+exit 0

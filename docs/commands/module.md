@@ -41,6 +41,7 @@ Add `--json` for a structured list.
 | `audit` | A history of who changed which record | [Audit trail](../audit.md) |
 | `apikeys` | Bearer API keys for each user, with plans and quotas | [API keys and plans](../build/api-keys.md) |
 | `flags` | Feature flags for a feature, a role, a user, or a percentage of users | [Feature flags](../build/flags.md) |
+| `webhooks` | Signed vendor webhooks: a public route, an event store, a job for each event, and an operator page | [Signed webhooks](../build/webhooks.md) |
 | `jobs` | Background jobs with a worker process | [Background jobs](../build/jobs.md) |
 | `mail` | Email templates and SMTP delivery | [Mail](../mail.md) |
 | `teams` | Team pages: members, roles, invitations, and a tenant switcher | [Teams](../build/teams.md) |
@@ -216,6 +217,31 @@ The migration goes in `api/db/kit/`, so it does not clash with your own migratio
 The command prints `Next:` lines with the code to paste into `api/cmd/api/main.go` and the web files.
 Then run `spinup db migrate up`, declare plans in `spinup.toml`, and run `spinup g apikeys`.
 [API keys and plans](../build/api-keys.md) shows each edit.
+
+## Add the webhooks module to an existing app
+
+`webhooks` needs `auth` and `jobs`. The command adds them for you when they are off.
+Upgrade the app first, so that the locked template version holds the pack.
+
+<!-- doctest: skip -->
+```console
+$ spinup upgrade --yes
+$ spinup module add webhooks --yes --non-interactive
+...
+Next: git merge spinup/module-webhooks
+```
+
+The branch holds the kit migration, `api/internal/webhooks/webhooks.go`, and the page `/admin/webhooks`.
+It also brings the wiring into `api/cmd/api/main.go` and `api/cmd/worker/main.go`, with the rule of an upgrade:
+
+- If you did not edit the file, spinup writes it again from the template, with the wiring.
+- If you edited the file, spinup does a three-way merge. A clean merge adds the wiring next to your edits.
+- If the merge cannot join the two sides, the command stops with a conflict. Fix it as in [If files conflict](#if-files-conflict).
+
+After the merge, review the two `main.go` files. Check that each line of the wiring is present one time.
+The `Next:` lines of the command show each line. Add only a line that is missing, for example after a conflict.
+Then run `spinup db migrate up` and `spinup doctor`. The check `webhooks-wired` proves the wiring.
+[Signed webhooks](../build/webhooks.md#add-webhooks-to-an-existing-app) shows each step.
 
 ## Troubleshooting
 

@@ -78,6 +78,7 @@ monitoring  off    deploy        Production monitoring next to the app: Alloy, P
 secrets     off    api           Encrypted secrets for each environment with sops and age.
 teams       off    auth          Team pages in the web app: members, roles, invitations, and a tenant switcher.
 tofu        off    deploy        OpenTofu infrastructure for a Hetzner Cloud VM.
+webhooks    off    auth,jobs     Signed vendor webhooks: a public route, an event store that keeps each event one time, a job for each event, and an operator page.
 ```
 
 | Module | What it gives you | Guide |
@@ -88,6 +89,7 @@ tofu        off    deploy        OpenTofu infrastructure for a Hetzner Cloud VM.
 | `live` | Live data feeds for pages and clients | [Live data](build/live.md) |
 | `jobs` | Background jobs and a worker process | [Background jobs](build/jobs.md) |
 | `billing` | Stripe subscriptions, feature gates, and metered API calls | [Billing with Stripe](build/billing.md) |
+| `webhooks` | Signed vendor webhooks with an event store, a job for each event, and an operator page | [Signed webhooks](build/webhooks.md) |
 | `mail` | Typed emails and a development inbox | [Mail](mail.md) |
 | `ci` | GitHub Actions workflows | [Generated CI](ci.md) |
 | `console` | An operator overview through SSH | [Operator console](console.md) |

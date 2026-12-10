@@ -36,6 +36,10 @@ import (
  kitbilling "github.com/stopyellingatme/spinup/kit/x/billing"
  "github.com/stopyellingatme/spinup/kit/x/billing/stripe"
 [[- end ]]
+[[- if has "webhooks" .modules ]]
+ appwebhooks "[[ .module ]]/api/internal/webhooks"
+ kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"
+[[- end ]]
 
 [[ if has "auth" .modules ]] kitmigrations "[[ .module ]]/api/db/kit"
 [[ end ]] "[[ .module ]]/api/db/migrations"
@@ -214,6 +218,20 @@ func run() (err error) {
  )
  if err != nil { return err }
 [[- end ]]
+[[- if has "webhooks" .modules ]]
+ // The webhooks module verifies each vendor request, stores the event one
+ // time, and queues its job (ADR 0044). The worker runs the bindings.
+ var hooksEnv kitwebhooks.Env
+ if err := config.Load(&hooksEnv); err != nil { return err }
+ hooksOptions, err := hooksEnv.Options(cfg, web.PublicOrigin)
+ if err != nil { return err }
+[[- if not (has "billing" .modules) ]]
+ jobsClient, err := jobs.New(pool)
+ if err != nil { return err }
+[[- end ]]
+ hooks, err := kitwebhooks.New(pool, appwebhooks.Bindings(), append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
+ if err != nil { return err }
+[[- end ]]
  a := app.New(
   app.WithName([[ quote .app_name ]]),
   app.WithVersion(version),
@@ -258,6 +276,12 @@ func run() (err error) {
 [[- if has "billing" .modules ]]
   app.WithRoutes(billingSvc.Routes(authn)),
   app.WithCommand("billing", billingSvc.Command()),
+[[- end ]]
+[[- if has "webhooks" .modules ]]
+  // A vendor route has no session and no API key check. The module checks the signature.
+  app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),
+  app.WithRoutes(hooks.Routes(authn)),
+  app.WithCommand("webhooks", hooks.Command()),
 [[- end ]]
 [[- if has "mcp" .modules ]]
   app.WithRoutes(mcpServer.Routes(web.PublicOrigin)),

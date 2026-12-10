@@ -5,7 +5,7 @@
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 
 # Every module accepted by spinup new. Dependencies are present in this list.
-exec spinup new allmodules --modules apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,teams,tofu --module example.com/allmodules --no-git --non-interactive
+exec spinup new allmodules --modules apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,teams,tofu,webhooks --module example.com/allmodules --no-git --non-interactive
 cd allmodules
 cd api
 exec go build ./...
@@ -19,6 +19,8 @@ exec sh -c 'spinup doctor --json > doctor.json || test "$?" -eq 1'
 ! exec sh -c 'sed -e \'/"id": "docker"/,/^[[:space:]]*}/d\' doctor.json | grep \'"status": "fail"\''
 exec cat doctor.json
 stdout '(?s)"id": "live-wired",\s+"status": "ok"'
+# A new app has no webhook source, so webhooks-wired warns and does not fail.
+stdout '(?s)"id": "webhooks-wired",\s+"status": "warn"'
 ! exec grep '\[\[ \.' .
 cd $WORK
 
@@ -42,6 +44,9 @@ exec git merge spinup/module-billing
 exec git worktree remove .spinup/upgrade/0.0.0-dev
 exec spinup module add mcp --yes --non-interactive
 exec git merge spinup/module-mcp
+exec git worktree remove .spinup/upgrade/0.0.0-dev
+exec spinup module add webhooks --yes --non-interactive
+exec git merge spinup/module-webhooks
 exec git worktree remove .spinup/upgrade/0.0.0-dev
 exec spinup module add live --yes --non-interactive
 exec git merge spinup/module-live
@@ -76,4 +81,5 @@ cd ..
 exec spinup check
 exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
 stdout 'ok\tlive-wired\tlive wiring is present'
+stdout 'warn\twebhooks-wired\twebhooks wiring is present, but Bindings'
 ! exec grep '\[\[ \.' .

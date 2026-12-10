@@ -72,6 +72,7 @@ If your app uses an [executable plugin](../plugins-exec.md), the plugin can add 
 | [`tenant-schema`](#tenant-schema) | no | App migrations follow the tenant schema rules. | A table, key, or foreign key breaks a rule. |
 | [`roles-drift`](#roles-drift) | yes | The roles file matches `[auth]`. | The two differ. |
 | [`audit-wired`](#audit-wired) | yes | The audit module is wired into the API. | `main.go` or a migration lacks the wiring. |
+| [`webhooks-wired`](#webhooks-wired) | yes | The webhooks module is wired into the API and the worker. | The public route, the worker call, or a module file is missing (fails). `Bindings` returns no binding (warns). |
 | [`lock-valid`](#lock-valid) | no | `spinup.lock` is valid. | The file is damaged. |
 | [`cli-version`](#cli-version) | yes | The CLI version fits the version that wrote `spinup.lock`. | The CLI is older, or much newer. |
 | [`managed-missing`](#managed-missing) | no | Every managed file exists. | You deleted a managed file. |
@@ -331,6 +332,20 @@ It skips an app without the flags module. It reports the first missing call.
 If the app also has the audit module, it warns when the audit functions did not exist when the flags migration ran.
 
 **Fix:** add the line that `Try:` shows. For the audit triggers, see [Feature flags](../build/flags.md#the-audit-trail).
+
+### webhooks-wired
+
+The webhooks module needs wiring in the API and in the worker. The check reads each Go file under `api/cmd/` and `api/internal/`, so a wiring in a helper package counts.
+It skips an app without the webhooks module. It fails when:
+
+- No Go file under `api/cmd/api/` or `api/internal/` calls `app.WithPublicRoute` with `kitwebhooks.Pattern`.
+- A Go file mounts the path `/api/webhooks/` with `WithRoutes` or `mux.Handle`. That mount is inside the session and API key middleware.
+- No Go file under `api/cmd/worker/` or `api/internal/` calls the method `Work` of the module.
+- The file `api/internal/webhooks/webhooks.go` or the file `api/db/kit/00019_webhook_events.sql` is missing.
+
+It warns when `Bindings` in `api/internal/webhooks/webhooks.go` returns no binding. A new app has no source yet, so the warning is correct there.
+
+**Fix:** add the line that `Try:` shows. To end the warning, add a binding. See [Signed webhooks](../build/webhooks.md).
 
 ### lock-valid
 
