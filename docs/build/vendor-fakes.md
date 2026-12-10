@@ -131,7 +131,7 @@ Each route is under the prefix of the fake.
 | Route | Body | What it does |
 | --- | --- | --- |
 | `POST /retell/_fake/numbers` | `{"number": "+15555550100"}` | Makes a phone number that the app can bind to an agent. |
-| `POST /retell/_fake/calls` | `agent_id`, and the optional `from`, `to`, `transcript`, `summary`, and `duration_ms` | Runs one call. The fake sends `call_started`, `call_ended`, and `call_analyzed` to the events URL of the agent. It answers with the `call_id`. |
+| `POST /retell/_fake/calls` | `agent_id`, and the optional `from`, `to`, `transcript`, `summary`, and `duration_ms` | Runs one call. The fake sends `call_started`, `call_ended`, and `call_analyzed` to the events URL of the agent. It answers with the `call_id`. It answers 400 for an agent that stores metadata only, because the event content of such an agent is not verified. |
 
 <!-- doctest: skip -->
 ```console
