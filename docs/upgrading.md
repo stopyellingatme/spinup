@@ -201,6 +201,13 @@ An app from before template `0.1.0-alpha.1207` can hold a web app from before th
 The upgrade runs the codemods `0007_remove_node` and `0008_remove_node_report` for such an app. They drop the old answers and move the server files to `web/node-removed/`.
 Then follow the guide [Remove Node](upgrade/remove-node.md).
 
+### Move an app to tenants
+
+An app with the `auth` module from before `migrate.TenancySince` keeps the rows of each user apart by `user_id`. spinup apps now keep them in tenants.
+The upgrade runs the codemods `0009_tenancy` and `0010_tenancy_report` for such an app. They need the resource list `spinup.resources.toml` from `spinup g tenancy`, confirmed and committed.
+The deploy of this release needs a maintenance stop, and no account is an operator after it.
+Follow the guide [Move to tenants](upgrade/tenancy.md).
+
 ### Update UI components
 
 The shadcn-svelte components are seed files, so a normal upgrade keeps them. Add `--ui` to merge new component versions:

@@ -79,8 +79,10 @@ cd ..
 insert-only-password-1
 
 -- insert-work-order.sql --
-INSERT INTO work_orders (user_id, title, status, api_token)
-SELECT id, 'Replace pump', 'open', 'secret-token-value' FROM users ORDER BY id LIMIT 1;
+-- work_orders is a tenant table (ADR 0043 section 5): the row goes to the personal tenant of ada.
+INSERT INTO work_orders (tenant_id, user_id, title, status, api_token)
+SELECT t.id, u.id, 'Replace pump', 'open', 'secret-token-value'
+FROM users AS u JOIN tenants AS t ON t.personal_user_id = u.id ORDER BY u.id LIMIT 1;
 
 -- update-work-order.sql --
 BEGIN;
