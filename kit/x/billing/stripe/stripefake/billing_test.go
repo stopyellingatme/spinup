@@ -430,19 +430,28 @@ func TestFirstInvoice(t *testing.T) {
 			t.Fatalf("extra line = %+v", l)
 		}
 	})
+	// A trial invoice holds one zero-amount line for each licensed price, and no line
+	// for a metered price (review REV-M6c2 finding 4, entry S14).
+	trialEnd := start.Add(14 * 24 * time.Hour)
 	t.Run("trial with a one-time item", func(t *testing.T) {
 		f, c, _ := billingFixture(t, Options{})
 		cus, _ := subscribe(t, f, c, 14, "price_setup")
 		inv := f.Invoices(cus)[0]
-		if len(inv.Lines) != 1 || inv.Lines[0].Price != "price_setup" || inv.Total != 5000 || inv.Status != "paid" {
+		if len(inv.Lines) != 2 || hasLine(inv, "price_calls") || inv.Total != 5000 || inv.Status != "paid" {
 			t.Fatalf("invoice = %+v", inv)
+		}
+		if l := lineOf(t, inv, "price_setup"); l.Amount != 5000 || l.Quantity != 1 {
+			t.Fatalf("setup line = %+v", l)
+		}
+		if l := lineOf(t, inv, "price_base"); l.Amount != 0 || l.Quantity != 1 || !l.PeriodStart.Equal(start) || !l.PeriodEnd.Equal(trialEnd) || !strings.Contains(l.Description, "Trial") {
+			t.Fatalf("trial line = %+v", l)
 		}
 	})
 	t.Run("trial with no one-time item", func(t *testing.T) {
 		f, c, delivered := billingFixture(t, Options{})
 		cus, _ := subscribe(t, f, c, 14)
 		inv := f.Invoices(cus)[0]
-		if len(inv.Lines) != 0 || inv.Total != 0 || inv.Status != "paid" {
+		if len(inv.Lines) != 1 || lineOf(t, inv, "price_base").Amount != 0 || inv.Total != 0 || inv.Status != "paid" {
 			t.Fatalf("invoice = %+v", inv)
 		}
 		if got := types(*delivered); got[len(got)-1] != "invoice.paid" {
@@ -508,9 +517,12 @@ func TestPeriodChangeWithTieredUsage(t *testing.T) {
 	if inv.Total != 1060 || inv.AmountPaid != 1060 {
 		t.Fatalf("total = %d, paid = %d", inv.Total, inv.AmountPaid)
 	}
-	if got := types((*delivered)[before:]); !slices.Equal(got, []string{"invoice.paid"}) {
+	// A renewal sends invoice.paid, then customer.subscription.updated with the new
+	// period (review REV-M6c2 finding 3, entry S30).
+	if got := types((*delivered)[before:]); !slices.Equal(got, []string{"invoice.paid", "customer.subscription.updated"}) {
 		t.Fatalf("events = %v", got)
 	}
+	checkPeriod(t, (*delivered)[before+1], "active", end, end.Add(periodLength))
 	subs, err := c.ListSubscriptions(t.Context(), cus)
 	if err != nil || subs[0].Items[0].CurrentPeriodEnd != end.Add(periodLength).Unix() {
 		t.Fatalf("subscription = %+v, %v", subs, err)
@@ -544,8 +556,16 @@ func TestAdvanceThreePeriods(t *testing.T) {
 			t.Fatalf("invoice %d = %+v", i+1, inv)
 		}
 	}
-	for i, e := range f.Events()[3:] {
-		if e.Type != "invoice.paid" || e.Created != start.Add(time.Duration(i+1)*periodLength).Unix() {
+	events := f.Events()[3:]
+	if len(events) != 6 {
+		t.Fatalf("events = %v", types(events))
+	}
+	for i, e := range events {
+		want := "invoice.paid"
+		if i%2 == 1 {
+			want = "customer.subscription.updated"
+		}
+		if e.Type != want || e.Created != start.Add(time.Duration(i/2+1)*periodLength).Unix() {
 			t.Fatalf("event %d = %s at %d", i, e.Type, e.Created)
 		}
 	}
@@ -571,6 +591,152 @@ func TestMeterEventWindowFollowsTheClock(t *testing.T) {
 		if err := usage(t, c, id, "accepted"+strconv.Itoa(i), 1, at); err != nil {
 			t.Fatalf("refused the timestamp %s: %v", at, err)
 		}
+	}
+}
+
+// checkPeriod reads a subscription event and checks its status and the period of each item.
+func checkPeriod(t *testing.T, e stripe.Event, status string, from, to time.Time) {
+	t.Helper()
+	var object struct {
+		Status string `json:"status"`
+		Items  struct {
+			Data []struct {
+				Start int64 `json:"current_period_start"`
+				End   int64 `json:"current_period_end"`
+			} `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(e.Data.Object, &object); err != nil {
+		t.Fatal(err)
+	}
+	if e.Type != "customer.subscription.updated" || object.Status != status || len(object.Items.Data) == 0 {
+		t.Fatalf("event %s = %s", e.Type, e.Data.Object)
+	}
+	for _, item := range object.Items.Data {
+		if item.Start != from.Unix() || item.End != to.Unix() {
+			t.Fatalf("event %s has the period %d to %d, want %d to %d", e.Type, item.Start, item.End, from.Unix(), to.Unix())
+		}
+	}
+}
+
+// TestTrialEnd covers review REV-M6c2 finding 1 (entry S28). The trial is the first
+// period. The vendor does not bill its usage, and the first payment after it makes
+// the subscription active.
+func TestTrialEnd(t *testing.T) {
+	day := 24 * time.Hour
+	trialEnd := start.Add(60 * day)
+	f, c, delivered := billingFixture(t, Options{})
+	cus, _ := subscribe(t, f, c, 60)
+	if sub := subscriptionStatus(t, c, cus); sub.Status != "trialing" || sub.Items[0].CurrentPeriodEnd != trialEnd.Unix() {
+		t.Fatalf("subscription = %+v", sub)
+	}
+	if err := f.Advance(start.Add(30 * day)); err != nil {
+		t.Fatal(err)
+	}
+	if err := usage(t, c, cus, "trial", 500, start.Add(30*day)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.Invoices(cus)); n != 1 {
+		t.Fatalf("%d invoices in the trial, want 1", n)
+	}
+	before := len(*delivered)
+	if err := f.Advance(trialEnd); err != nil {
+		t.Fatal(err)
+	}
+	invoices := f.Invoices(cus)
+	if len(invoices) != 2 {
+		t.Fatalf("invoices = %+v", invoices)
+	}
+	inv := invoices[1]
+	if inv.BillingReason != "subscription_cycle" || inv.Status != "paid" || inv.Total != 1000 || !inv.PeriodStart.Equal(start) || !inv.PeriodEnd.Equal(trialEnd) {
+		t.Fatalf("invoice = %+v", inv)
+	}
+	for _, l := range inv.Lines {
+		if l.Price == "price_calls" && l.Amount != 0 {
+			t.Fatalf("the trial usage is billed: %+v", l)
+		}
+	}
+	if l := lineOf(t, inv, "price_base"); l.Amount != 1000 || !l.PeriodStart.Equal(trialEnd) || !l.PeriodEnd.Equal(trialEnd.Add(periodLength)) {
+		t.Fatalf("base line = %+v", l)
+	}
+	if got := types((*delivered)[before:]); !slices.Equal(got, []string{"invoice.paid", "customer.subscription.updated"}) {
+		t.Fatalf("events = %v", got)
+	}
+	checkPeriod(t, (*delivered)[before+1], "active", trialEnd, trialEnd.Add(periodLength))
+	if got := subscriptionStatus(t, c, cus).Status; got != "active" {
+		t.Fatalf("status = %s", got)
+	}
+	// The next period bills no usage of the trial.
+	if err := f.Advance(trialEnd.Add(periodLength)); err != nil {
+		t.Fatal(err)
+	}
+	invoices = f.Invoices(cus)
+	if len(invoices) != 3 {
+		t.Fatalf("invoices = %+v", invoices)
+	}
+	if l := lineOf(t, invoices[2], "price_calls"); l.Quantity != 0 || l.Amount != 0 {
+		t.Fatalf("calls line = %+v", l)
+	}
+}
+
+// TestTrialEndPaymentFails checks that a failed first payment after a trial gives past_due.
+func TestTrialEndPaymentFails(t *testing.T) {
+	trialEnd := start.Add(14 * 24 * time.Hour)
+	f, c, delivered := billingFixture(t, Options{})
+	cus, _ := subscribe(t, f, c, 14)
+	f.FailPayments(cus, true)
+	before := len(*delivered)
+	if err := f.Advance(trialEnd); err != nil {
+		t.Fatal(err)
+	}
+	if got := types((*delivered)[before:]); !slices.Equal(got, []string{"invoice.payment_failed", "customer.subscription.updated"}) {
+		t.Fatalf("events = %v", got)
+	}
+	checkPeriod(t, (*delivered)[before+1], "past_due", trialEnd, trialEnd.Add(periodLength))
+}
+
+// TestUnpaidMakesDraftInvoices covers review REV-M6c2 finding 2 (entry S29). After the
+// final status unpaid, each new period makes a draft invoice with no payment try.
+func TestUnpaidMakesDraftInvoices(t *testing.T) {
+	end := start.Add(periodLength)
+	f, c, delivered := billingFixture(t, Options{FinalStatus: "unpaid"})
+	cus, _ := subscribe(t, f, c, 0)
+	f.FailPayments(cus, true)
+	if err := f.Advance(end.Add(3 * 24 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := subscriptionStatus(t, c, cus).Status; got != "unpaid" {
+		t.Fatalf("status = %s", got)
+	}
+	f.FailPayments(cus, false)
+	before := len(*delivered)
+	next := end.Add(periodLength)
+	if err := f.Advance(next); err != nil {
+		t.Fatal(err)
+	}
+	invoices := f.Invoices(cus)
+	if len(invoices) != 3 {
+		t.Fatalf("%d invoices, want 3: %+v", len(invoices), invoices)
+	}
+	inv := invoices[2]
+	if inv.Status != "draft" || inv.BillingReason != "subscription_cycle" || inv.AttemptCount != 0 || !inv.NextPaymentAttempt.IsZero() || inv.AmountPaid != 0 ||
+		inv.Total != 1000 || !inv.PeriodStart.Equal(end) || !inv.PeriodEnd.Equal(next) {
+		t.Fatalf("invoice = %+v", inv)
+	}
+	if got := types((*delivered)[before:]); !slices.Equal(got, []string{"customer.subscription.updated"}) {
+		t.Fatalf("events = %v", got)
+	}
+	checkPeriod(t, (*delivered)[before], "unpaid", next, next.Add(periodLength))
+	if got := subscriptionStatus(t, c, cus).Status; got != "unpaid" {
+		t.Fatalf("status = %s", got)
+	}
+	// No payment try comes for the draft.
+	before = len(*delivered)
+	if err := f.Advance(next.Add(10 * 24 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(*delivered) - before; n != 0 {
+		t.Fatalf("%d events after the draft", n)
 	}
 }
 
@@ -728,8 +894,19 @@ func TestProvenance(t *testing.T) {
 	if err := devfakes.CheckFacts(Provenance, []string{expireRoute}); err != nil {
 		t.Fatal(err)
 	}
-	if len(Provenance) != 27 {
-		t.Fatalf("%d entries, want 27", len(Provenance))
+	if len(Provenance) != 30 {
+		t.Fatalf("%d entries, want 30", len(Provenance))
+	}
+	byID := map[string]devfakes.Fact{}
+	for _, fact := range Provenance {
+		byID[fact.ID] = fact
+	}
+	// Review REV-M6c2 findings 5 and 6.
+	if s3 := byID["S3"]; s3.URL != "https://docs.stripe.com/subscriptions/pricing-models/tiered-pricing#add-a-flat-rate" {
+		t.Fatalf("S3 cites %s", s3.URL)
+	}
+	if s17 := byID["S17"]; s17.Status != "partly" || !strings.Contains(s17.Reason, "Automations") {
+		t.Fatalf("S17 = %+v", s17)
 	}
 	for i, fact := range Provenance {
 		if want := "S" + strconv.Itoa(i+1); fact.ID != want {

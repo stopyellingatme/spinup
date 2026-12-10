@@ -266,7 +266,8 @@ func TestFidelitySubscriptionsIncludeCanceled(t *testing.T) {
 		t.Fatalf("%+v %v", subs, err)
 	}
 	sub := subs[0]
-	if sub.Status != "trialing" || sub.TrialEnd != now.Add(72*time.Hour).Unix() || len(sub.Items) != 1 || sub.Items[0].CurrentPeriodEnd != now.Add(30*24*time.Hour).Unix() {
+	if sub.Status != "trialing" || sub.TrialEnd != now.Add(72*time.Hour).Unix() || len(sub.Items) != 1 || sub.Items[0].CurrentPeriodEnd != now.Add(72*time.Hour).Unix() {
+		// The trial is the first period (entry S28).
 		t.Fatal(sub)
 	}
 	if err := f.SetStatus(subID, "canceled"); err != nil {

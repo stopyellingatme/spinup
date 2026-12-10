@@ -351,26 +351,29 @@ func (f *Fake) CompleteCheckout(sessionID string) (string, error) {
 		return "", fmt.Errorf("complete Stripe checkout: the session has the status %s, and only an open session can complete\nTry: create a new Checkout session", status)
 	}
 	now := f.now()
+	// A trial is the first period. A new period begins at the trial end (entry S28).
+	end := now.Add(periodLength)
 	sub := stripe.Subscription{ID: f.id("sub_"), Customer: state.session.Customer, Status: "active", Items: make([]stripe.SubscriptionItem, 0, len(state.prices))}
+	if state.trialDays > 0 {
+		end = now.Add(time.Duration(state.trialDays) * 24 * time.Hour)
+		sub.Status = "trialing"
+		sub.TrialEnd = end.Unix()
+	}
 	allMetered := true
 	for _, price := range state.prices {
-		sub.Items = append(sub.Items, stripe.SubscriptionItem{ID: f.id("si_"), Price: price, CurrentPeriodEnd: now.Add(periodLength).Unix()})
+		sub.Items = append(sub.Items, stripe.SubscriptionItem{ID: f.id("si_"), Price: price, CurrentPeriodEnd: end.Unix()})
 		allMetered = allMetered && price.Recurring.UsageType == "metered"
 	}
-	if state.trialDays > 0 {
-		sub.Status = "trialing"
-		sub.TrialEnd = now.Add(time.Duration(state.trialDays) * 24 * time.Hour).Unix()
-	}
 	f.subscriptions = append(f.subscriptions, sub)
-	f.periods[sub.ID] = &period{start: now, end: now.Add(periodLength)}
+	f.periods[sub.ID] = &period{start: now, end: end}
 	state.session.Status = "complete"
 	state.session.PaymentStatus = "paid"
 	state.session.Subscription = sub.ID
 	if (state.trialDays > 0 || allMetered) && len(state.oneTime) == 0 {
 		state.session.PaymentStatus = "no_payment_required"
 	}
-	invoice := f.firstInvoice(sub, state, now)
-	events := []stripe.Event{f.event("checkout.session.completed", f.sessionObject(state)), f.event("customer.subscription.created", subscriptionObject(sub)), f.event("invoice.paid", f.invoiceObject(*invoice))}
+	invoice := f.firstInvoice(sub, state, now, end)
+	events := []stripe.Event{f.event("checkout.session.completed", f.sessionObject(state)), f.event("customer.subscription.created", f.subscriptionObject(sub)), f.event("invoice.paid", f.invoiceObject(*invoice))}
 	f.mu.Unlock()
 	var deliveryErr error
 	for _, event := range events {
@@ -399,7 +402,7 @@ func (f *Fake) SetStatus(subscriptionID, status string) error {
 		if status == "canceled" {
 			kind = "customer.subscription.deleted"
 		}
-		event := f.event(kind, subscriptionObject(*sub))
+		event := f.event(kind, f.subscriptionObject(*sub))
 		f.mu.Unlock()
 		return f.deliver(event)
 	}
@@ -450,12 +453,25 @@ func (f *Fake) expireIfDue(state *checkoutState) {
 	}
 }
 
-func subscriptionObject(sub stripe.Subscription) map[string]any {
+// subscriptionObject is the subscription in the wire form. Each item holds
+// current_period_start and current_period_end. The caller holds f.mu.
+func (f *Fake) subscriptionObject(sub stripe.Subscription) map[string]any {
 	data, _ := json.Marshal(sub)
 	var object map[string]any
 	_ = json.Unmarshal(data, &object)
 	object["object"] = "subscription"
-	object["items"] = map[string]any{"object": "list", "data": sub.Items, "has_more": false}
+	items := make([]map[string]any, 0, len(sub.Items))
+	for _, item := range sub.Items {
+		data, _ := json.Marshal(item)
+		var row map[string]any
+		_ = json.Unmarshal(data, &row)
+		row["object"] = "subscription_item"
+		if p := f.periods[sub.ID]; p != nil {
+			row["current_period_start"] = p.start.Unix()
+		}
+		items = append(items, row)
+	}
+	object["items"] = map[string]any{"object": "list", "data": items, "has_more": false}
 	return object
 }
 

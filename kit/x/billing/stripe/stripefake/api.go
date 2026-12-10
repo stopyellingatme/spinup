@@ -302,7 +302,7 @@ func (f *Fake) listSubscriptions(form url.Values) (any, *apiError) {
 		if status != "" && status != "all" && sub.Status != status {
 			continue
 		}
-		rows = append(rows, subscriptionObject(sub))
+		rows = append(rows, f.subscriptionObject(sub))
 	}
 	return page(rows, form, func(row map[string]any) string { return row["id"].(string) })
 }

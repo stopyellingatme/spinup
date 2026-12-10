@@ -138,12 +138,16 @@ func tierAmount(tiers []stripe.Tier, quantity int64) int64 {
 
 // line makes an invoice line for a quantity of a price.
 func (f *Fake) line(p stripe.Price, quantity int64, start, end time.Time) stripe.InvoiceLine {
-	name := p.Product.Name
-	if name == "" {
-		name = p.ID
-	}
-	return stripe.InvoiceLine{ID: f.id("il_"), Description: fmt.Sprintf("%d x %s", quantity, name), Currency: p.Currency, Price: p.ID,
+	return stripe.InvoiceLine{ID: f.id("il_"), Description: fmt.Sprintf("%d x %s", quantity, productName(p)), Currency: p.Currency, Price: p.ID,
 		Amount: amount(p, quantity), Quantity: quantity, PeriodStart: start, PeriodEnd: end}
+}
+
+// productName is the product name of a price, or the price ID with no name.
+func productName(p stripe.Price) string {
+	if p.Product.Name != "" {
+		return p.Product.Name
+	}
+	return p.ID
 }
 
 // addInvoice sums the lines, stores the invoice, and returns it.
@@ -159,18 +163,23 @@ func (f *Fake) addInvoice(inv stripe.Invoice) *stripe.Invoice {
 }
 
 // firstInvoice makes the paid invoice of a completed Checkout (ADR 0052 sections 3.2 and 3.3).
-// It holds one line for each licensed price, with no trial, and one line for each one-time item.
-func (f *Fake) firstInvoice(sub stripe.Subscription, state *checkoutState, now time.Time) *stripe.Invoice {
+// It holds one line for each licensed price for the first period, and one line for each
+// one-time item. In a trial, each licensed line has the amount zero (entry S14).
+func (f *Fake) firstInvoice(sub stripe.Subscription, state *checkoutState, now, end time.Time) *stripe.Invoice {
 	inv := stripe.Invoice{ID: f.id("in_"), Customer: sub.Customer, Subscription: sub.ID, BillingReason: "subscription_create", PeriodStart: now, PeriodEnd: now}
 	if len(state.prices) > 0 {
 		inv.Currency = state.prices[0].Currency
 	}
-	if state.trialDays == 0 {
-		for _, p := range state.prices {
-			if p.Recurring.UsageType != "metered" {
-				inv.Lines = append(inv.Lines, f.line(p, 1, now, now.Add(periodLength)))
-			}
+	for _, p := range state.prices {
+		if p.Recurring.UsageType == "metered" {
+			continue
 		}
+		l := f.line(p, 1, now, end)
+		if state.trialDays > 0 {
+			l.Amount = 0
+			l.Description = "Trial period for " + productName(p)
+		}
+		inv.Lines = append(inv.Lines, l)
 	}
 	for _, item := range state.oneTime {
 		inv.Lines = append(inv.Lines, f.line(item.price, item.quantity, now, now))
@@ -252,9 +261,15 @@ func (f *Fake) Advance(t time.Time) error {
 	return first
 }
 
-// billed reports whether a subscription gets period changes.
+// billed reports whether a subscription gets payment tries.
 func billed(status string) bool {
 	return status == "active" || status == "trialing" || status == "past_due"
+}
+
+// cycles reports whether a subscription gets period changes. An unpaid subscription
+// gets them with draft invoices and no payment try (entry S29).
+func cycles(status string) bool {
+	return billed(status) || status == "unpaid"
 }
 
 // step does the earliest period change or payment try that is due at or before t.
@@ -271,7 +286,7 @@ func (f *Fake) step(t time.Time) ([]stripe.Event, bool) {
 	}
 	for i := range f.subscriptions {
 		p := f.periods[f.subscriptions[i].ID]
-		if p == nil || !billed(f.subscriptions[i].Status) || p.end.After(t) {
+		if p == nil || !cycles(f.subscriptions[i].Status) || p.end.After(t) {
 			continue
 		}
 		if (retry == nil && sub < 0) || p.end.Before(at) {
@@ -285,7 +300,7 @@ func (f *Fake) step(t time.Time) ([]stripe.Event, bool) {
 	if retry != nil {
 		for i := range f.subscriptions {
 			if f.subscriptions[i].ID == retry.Subscription {
-				return f.pay(retry, &f.subscriptions[i]), true
+				return f.pay(retry, &f.subscriptions[i], false), true
 			}
 		}
 		retry.NextPaymentAttempt = time.Time{}
@@ -295,25 +310,37 @@ func (f *Fake) step(t time.Time) ([]stripe.Event, bool) {
 }
 
 // periodEnd makes the invoice of the period that ended, moves the period ahead, and tries
-// the payment (ADR 0052 section 4.2). The caller holds f.mu.
+// the payment (ADR 0052 section 4.2). The usage of a trial is not billed (entry S28). An
+// unpaid subscription gets a draft invoice with no payment try (entry S29). Each period
+// change sends customer.subscription.updated with the new period (entry S30). The caller
+// holds f.mu.
 func (f *Fake) periodEnd(sub *stripe.Subscription) []stripe.Event {
 	p := f.periods[sub.ID]
 	start, end := p.end, p.end.Add(periodLength)
+	trial := sub.TrialEnd != 0 && p.end.Unix() <= sub.TrialEnd
 	inv := stripe.Invoice{ID: f.id("in_"), Customer: sub.Customer, Subscription: sub.ID, BillingReason: "subscription_cycle", PeriodStart: p.start, PeriodEnd: p.end, Status: "open"}
 	for i, item := range sub.Items {
 		price := f.catalogPrice(item.Price)
 		if inv.Currency == "" {
 			inv.Currency = price.Currency
 		}
-		if price.Recurring != nil && price.Recurring.UsageType == "metered" {
-			inv.Lines = append(inv.Lines, f.line(price, f.usage(sub.Customer, price, p.start, p.end), p.start, p.end))
-		} else {
+		switch {
+		case price.Recurring != nil && price.Recurring.UsageType == "metered":
+			if !trial {
+				inv.Lines = append(inv.Lines, f.line(price, f.usage(sub.Customer, price, p.start, p.end), p.start, p.end))
+			}
+		default:
 			inv.Lines = append(inv.Lines, f.line(price, 1, start, end))
 		}
 		sub.Items[i].CurrentPeriodEnd = end.Unix()
 	}
 	p.start, p.end = start, end
-	return f.pay(f.addInvoice(inv), sub)
+	if sub.Status == "unpaid" {
+		inv.Status = "draft"
+		f.addInvoice(inv)
+		return []stripe.Event{f.event("customer.subscription.updated", f.subscriptionObject(*sub))}
+	}
+	return f.pay(f.addInvoice(inv), sub, true)
 }
 
 // catalogPrice returns the catalog price with its tiers, or the price of the item when
@@ -345,43 +372,52 @@ func (f *Fake) usage(customer string, p stripe.Price, start, end time.Time) int6
 	return total
 }
 
-// pay tries the payment of an open invoice (ADR 0052 section 5). The caller holds f.mu.
-func (f *Fake) pay(inv *stripe.Invoice, sub *stripe.Subscription) []stripe.Event {
-	var events []stripe.Event
+// pay tries the payment of an open invoice (ADR 0052 section 5). A renewal is the try
+// of a period change: it always ends with one subscription event, which holds the new
+// period (entry S30). A try that passes makes a past_due or trialing subscription active
+// (entry S28). The caller holds f.mu.
+func (f *Fake) pay(inv *stripe.Invoice, sub *stripe.Subscription, renewal bool) []stripe.Event {
 	if !billed(sub.Status) {
 		inv.NextPaymentAttempt = time.Time{}
 		return nil
 	}
+	var events []stripe.Event
+	kind := ""
 	if inv.Total > 0 {
 		inv.AttemptCount++
 	}
-	if inv.Total == 0 || !f.failPay[inv.Customer] {
+	switch {
+	case inv.Total == 0 || !f.failPay[inv.Customer]:
 		inv.Status = "paid"
 		inv.AmountPaid = inv.Total
 		inv.AmountRemaining = 0
 		inv.NextPaymentAttempt = time.Time{}
 		events = append(events, f.event("invoice.paid", f.invoiceObject(*inv)))
-		if sub.Status == "past_due" {
+		if sub.Status == "past_due" || sub.Status == "trialing" {
 			sub.Status = "active"
-			events = append(events, f.event("customer.subscription.updated", subscriptionObject(*sub)))
+			kind = "customer.subscription.updated"
 		}
-		return events
-	}
-	if inv.AttemptCount > f.o.PaymentRetries {
+	case inv.AttemptCount > f.o.PaymentRetries:
 		inv.NextPaymentAttempt = time.Time{}
 		events = append(events, f.event("invoice.payment_failed", f.invoiceObject(*inv)))
 		sub.Status = f.o.FinalStatus
-		kind := "customer.subscription.updated"
+		kind = "customer.subscription.updated"
 		if sub.Status == "canceled" {
 			kind = "customer.subscription.deleted"
 		}
-		return append(events, f.event(kind, subscriptionObject(*sub)))
+	default:
+		inv.NextPaymentAttempt = f.now().Add(retryDelay)
+		events = append(events, f.event("invoice.payment_failed", f.invoiceObject(*inv)))
+		if sub.Status != "past_due" {
+			sub.Status = "past_due"
+			kind = "customer.subscription.updated"
+		}
 	}
-	inv.NextPaymentAttempt = f.now().Add(retryDelay)
-	events = append(events, f.event("invoice.payment_failed", f.invoiceObject(*inv)))
-	if sub.Status != "past_due" {
-		sub.Status = "past_due"
-		events = append(events, f.event("customer.subscription.updated", subscriptionObject(*sub)))
+	if kind == "" && renewal {
+		kind = "customer.subscription.updated"
+	}
+	if kind != "" {
+		events = append(events, f.event(kind, f.subscriptionObject(*sub)))
 	}
 	return events
 }
