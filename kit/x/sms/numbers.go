@@ -386,7 +386,7 @@ func (s *Service) SearchNumbers(ctx context.Context, tenantID int64, q NumberSea
 	case !digitsPattern.MatchString(q.AreaCode) || !digitsPattern.MatchString(q.Contains):
 		return nil, invalid("sms: the area code or the part of the search holds a character that is not a digit, or more than 15 digits.\nTry: pass digits only in NumberSearch.AreaCode and NumberSearch.Contains")
 	case q.Limit < 0 || q.Limit > maxSearch:
-		return nil, invalid("sms: the limit %d of the search is outside the range 0 to %d.\nTry: pass a limit from 1 to %d, or zero for %d", q.Limit, maxSearch, maxSearch, defaultSearch)
+		return nil, invalid("sms: the limit of the search (NumberSearch.Limit) is outside the range 0 to %d.\nTry: pass a limit from 1 to %d, or zero for %d", maxSearch, maxSearch, defaultSearch)
 	}
 	if q.Limit == 0 {
 		q.Limit = defaultSearch
@@ -1043,7 +1043,7 @@ func (s *Service) ReleaseTenantNumbers(ctx context.Context, tenantID int64) (int
 // that a person takes care of the number. Each refusal ends with a Try: line.
 func (s *Service) FailNumberOrder(ctx context.Context, orderID int64, owned bool) error {
 	if orderID <= 0 {
-		return invalid("sms: the order ID %d is not a positive number.\nTry: pass the ID that \"sms numbers\" prints", orderID)
+		return invalid("sms: the order ID is not a positive number.\nTry: pass the ID that \"sms numbers\" prints")
 	}
 	if s.numbers == nil {
 		return withTry(ErrNotConfigured, tryNoNumbers)

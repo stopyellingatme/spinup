@@ -173,6 +173,94 @@ func TestForgedKeyword(t *testing.T) {
 	}
 }
 
+// TestForgedName checks REV-M4c45 finding 1: a value of the reply can hold the
+// text of a name. The body "Start Doing it" has the same signature text as the
+// body "Start " with the name "Doing it" and an empty value, and the changed
+// body is the keyword START. The source refuses a name outside the form of the
+// names of the vendor, before any database call.
+func TestForgedName(t *testing.T) {
+	t.Parallel()
+	_, p := newPair(t)
+	body, header := signed(hookURL, twiliofake.InboundInput{From: person, To: numA, Body: "Start Doing it"})
+	if err := p.Source().Verify(webhooks.Request{Header: header, Body: body, URL: hookURL}); err != nil {
+		t.Fatalf("the signed reply: %v", err)
+	}
+	original, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := func(context.Context, pgx.Tx, webhooks.Event) (int64, error) { return 0, nil }
+	m, err := webhooks.New(lazyPool(t), []webhooks.Binding{{Source: p.Source(), Resolver: none}}, webhooks.WithOrigin(hookOrigin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle(webhooks.Pattern, m)
+	for _, name := range []string{"Doing it", "Doing+it", "doing", "9Doing", "Doing_it", "Doing-it", "Doing.it", ""} {
+		forged := url.Values{}
+		for k, v := range original {
+			forged[k] = v
+		}
+		forged.Set("Body", "Start ")
+		forged.Set(name, "")
+		// The attack is real for the first name: the signature text does not
+		// change. Each other name checks only the form of the name.
+		if got := twilio.Signature(testToken, hookURL, forged); name == "Doing it" && got != header.Get(twilio.SignatureHeader) {
+			t.Fatal("the forged form has another signature, so the test does not show the attack")
+		}
+		in, err := p.ParseInbound([]byte(forged.Encode()))
+		if err != nil || in.Body != "Start " {
+			t.Fatalf("the forged form parses to %q, %v", in.Body, err)
+		}
+		err = p.Source().Verify(webhooks.Request{Header: header, Body: []byte(forged.Encode()), URL: hookURL})
+		if !errors.Is(err, webhooks.ErrSignature) {
+			t.Fatalf("Verify of the name %q = %v, want webhooks.ErrSignature", name, err)
+		}
+		// The pool never connects, so a request that passes the check fails at the store with 500.
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, hookURL, strings.NewReader(forged.Encode()))
+		r.Header = header.Clone()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("the handler gave %d for the name %q, want 400 before any database call", w.Code, name)
+		}
+	}
+}
+
+// documentedNames are the names of a reply on the page messaging/guides/webhook-request
+// of the vendor (read 2026-12-10), with OptOutType of the page messaging/tutorials/advanced-opt-out.
+var documentedNames = []string{
+	"MessageSid", "SmsSid", "SmsMessageSid", "AccountSid", "MessagingServiceSid", "From", "To", "Body",
+	"NumMedia", "NumSegments", "MediaContentType0", "MediaUrl0", "MediaContentType9", "MediaUrl9",
+	"ButtonPayload", "ButtonText", "ButtonType", "InteractiveData", "FlowData", "ChannelMetadata",
+	"Latitude", "Longitude", "Address", "Label",
+	"FromCity", "FromState", "FromZip", "FromCountry", "ToCity", "ToState", "ToZip", "ToCountry",
+	"ProfileName", "WaId", "Forwarded", "FrequentlyForwarded",
+	"ReferralBody", "ReferralHeadline", "ReferralSourceId", "ReferralSourceType", "ReferralSourceUrl",
+	"ReferralMediaId", "ReferralMediaContentType", "ReferralMediaUrl", "ReferralNumMedia", "ReferralCtwaClid",
+	"OriginalRepliedMessageSender", "OriginalRepliedMessageSid", "OptOutType",
+}
+
+// TestDocumentedNames checks that the name rule of Verify admits each documented
+// name of a reply, also with an empty value. A lost STOP is worse than the risk
+// of an unknown name, so the rule refuses only the form of a name.
+func TestDocumentedNames(t *testing.T) {
+	t.Parallel()
+	_, p := newPair(t)
+	form := twiliofake.Form(testSID, replySID, stopInput())
+	for _, name := range documentedNames {
+		if !form.Has(name) {
+			form.Set(name, "")
+		}
+	}
+	form.Set("UnknownLaterName", "x")
+	h := http.Header{}
+	h.Set(twilio.SignatureHeader, twiliofake.Sign(testToken, hookURL, form))
+	if err := p.Source().Verify(webhooks.Request{Header: h, Body: []byte(form.Encode()), URL: hookURL}); err != nil {
+		t.Fatalf("Verify of a reply with each documented name = %v", err)
+	}
+}
+
 // TestVerifyPort checks REV-M4c3 finding 2: the vendor can sign the address
 // with or without the default port of the scheme. The source checks both forms
 // of the trusted URL, and no other port.

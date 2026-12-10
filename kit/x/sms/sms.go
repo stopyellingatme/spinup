@@ -296,8 +296,8 @@ func New(pool *pgxpool.Pool, sender Sender, opts ...Option) (*Service, error) {
 	if pool == nil {
 		return nil, errors.New("sms: the database pool is nil.\nTry: pass the pool from db.Open to sms.New")
 	}
-	if n := pool.Config().MaxConns; n < minPoolConns {
-		return nil, fmt.Errorf("sms: the database pool allows %d connection, and the service needs at least %d: the binding takes a second connection while the event holds one.\nTry: set DATABASE_MAX_CONNS to %d or more, or remove pool_max_conns from DATABASE_URL", n, minPoolConns, minPoolConns)
+	if pool.Config().MaxConns < minPoolConns {
+		return nil, fmt.Errorf("sms: the database pool allows fewer than %d connections, and the binding takes a second connection while the event holds one.\nTry: set DATABASE_MAX_CONNS to %d or more, or remove pool_max_conns from DATABASE_URL", minPoolConns, minPoolConns)
 	}
 	s := &Service{pool: pool, sender: sender, maxPerDay: defaultMaxPerDay, retention: defaultRetention,
 		logger: slog.Default(), now: time.Now, maxNumbers: defaultMaxNumbers}
@@ -312,13 +312,13 @@ func New(pool *pgxpool.Pool, sender Sender, opts ...Option) (*Service, error) {
 	}
 	switch {
 	case s.maxPerDay < 1 || s.maxPerDay > maxMaxPerDay:
-		return nil, fmt.Errorf("sms: the send limit %d is outside the range 1 to %d.\nTry: pass a value from 1 to %d to WithMaxPerDay (SMS_MAX_PER_DAY)", s.maxPerDay, maxMaxPerDay, maxMaxPerDay)
+		return nil, fmt.Errorf("sms: the send limit of WithMaxPerDay is outside the range 1 to %d.\nTry: pass a value from 1 to %d to WithMaxPerDay (SMS_MAX_PER_DAY)", maxMaxPerDay, maxMaxPerDay)
 	case s.maxNumbers < 1 || s.maxNumbers > maxMaxNumbers:
-		return nil, fmt.Errorf("sms: the maximum of live number orders %d is outside the range 1 to %d.\nTry: pass a value from 1 to %d to WithMaxNumbers (SMS_MAX_NUMBERS)", s.maxNumbers, maxMaxNumbers, maxMaxNumbers)
+		return nil, fmt.Errorf("sms: the maximum of live number orders of WithMaxNumbers is outside the range 1 to %d.\nTry: pass a value from 1 to %d to WithMaxNumbers (SMS_MAX_NUMBERS)", maxMaxNumbers, maxMaxNumbers)
 	case s.retention < 0:
-		return nil, fmt.Errorf("sms: the retention %s is negative.\nTry: pass zero or a positive retention to WithRetention (SMS_RETENTION_DAYS)", s.retention)
+		return nil, errors.New("sms: the retention of WithRetention is negative.\nTry: pass zero or a positive retention to WithRetention (SMS_RETENTION_DAYS)")
 	case s.storage != "" && s.storage != KeepAtVendor && s.storage != RemoveAtVendor:
-		return nil, fmt.Errorf("sms: the storage policy %q is not known.\nTry: pass sms.KeepAtVendor or sms.RemoveAtVendor to WithVendorStorage (SMS_VENDOR_STORAGE=keep or remove)", s.storage)
+		return nil, errors.New("sms: the storage policy of WithVendorStorage is not known.\nTry: pass sms.KeepAtVendor or sms.RemoveAtVendor to WithVendorStorage (SMS_VENDOR_STORAGE=keep or remove)")
 	}
 	return s, nil
 }
@@ -333,15 +333,16 @@ type Env struct {
 }
 
 // Options checks the values and returns the options for them. An empty storage value gives no option.
+// An error names the variable and never repeats its value (ADR 0050 section 4.5).
 func (e Env) Options() ([]Option, error) {
 	if e.MaxPerDay < 1 || e.MaxPerDay > maxMaxPerDay {
-		return nil, fmt.Errorf("sms: SMS_MAX_PER_DAY %d is outside the range 1 to %d.\nTry: set SMS_MAX_PER_DAY to a number from 1 to %d, or remove it for the default 100", e.MaxPerDay, maxMaxPerDay, maxMaxPerDay)
+		return nil, fmt.Errorf("sms: SMS_MAX_PER_DAY is outside the range 1 to %d.\nTry: set SMS_MAX_PER_DAY to a number from 1 to %d, or remove it for the default 100", maxMaxPerDay, maxMaxPerDay)
 	}
 	if e.RetentionDays < 0 || e.RetentionDays > maxRetentionDays {
-		return nil, fmt.Errorf("sms: SMS_RETENTION_DAYS %d is outside the range 0 to %d.\nTry: set SMS_RETENTION_DAYS to a number of days from 0 to %d, or remove it for the default 30", e.RetentionDays, maxRetentionDays, maxRetentionDays)
+		return nil, fmt.Errorf("sms: SMS_RETENTION_DAYS is outside the range 0 to %d.\nTry: set SMS_RETENTION_DAYS to a number of days from 0 to %d, or remove it for the default 30", maxRetentionDays, maxRetentionDays)
 	}
 	if e.MaxNumbers < 1 || e.MaxNumbers > maxMaxNumbers {
-		return nil, fmt.Errorf("sms: SMS_MAX_NUMBERS %d is outside the range 1 to %d.\nTry: set SMS_MAX_NUMBERS to a number from 1 to %d, or remove it for the default 1", e.MaxNumbers, maxMaxNumbers, maxMaxNumbers)
+		return nil, fmt.Errorf("sms: SMS_MAX_NUMBERS is outside the range 1 to %d.\nTry: set SMS_MAX_NUMBERS to a number from 1 to %d, or remove it for the default 1", maxMaxNumbers, maxMaxNumbers)
 	}
 	opts := []Option{WithMaxPerDay(e.MaxPerDay), WithRetention(time.Duration(e.RetentionDays) * 24 * time.Hour), WithMaxNumbers(e.MaxNumbers)}
 	switch v := strings.TrimSpace(e.VendorStorage); v {
@@ -349,7 +350,7 @@ func (e Env) Options() ([]Option, error) {
 	case string(KeepAtVendor), string(RemoveAtVendor):
 		opts = append(opts, WithVendorStorage(VendorStorage(v)))
 	default:
-		return nil, fmt.Errorf("sms: SMS_VENDOR_STORAGE %q is not keep or remove.\nTry: set SMS_VENDOR_STORAGE to keep (the vendor keeps each text by its own rule) or remove (the kit removes each body at the vendor after the retention)", v)
+		return nil, errors.New("sms: SMS_VENDOR_STORAGE is not keep or remove.\nTry: set SMS_VENDOR_STORAGE to keep (the vendor keeps each text by its own rule) or remove (the kit removes each body at the vendor after the retention)")
 	}
 	return opts, nil
 }
@@ -365,7 +366,7 @@ func checkNumber(field, number string) error {
 // checkTenant refuses a tenant ID that is not positive.
 func checkTenant(tenantID int64) error {
 	if tenantID <= 0 {
-		return invalid("sms: the tenant ID %d is not a positive number.\nTry: pass the ID of the active tenant (auth.User.TenantID)", tenantID)
+		return invalid("sms: the tenant ID is not a positive number.\nTry: pass the ID of the active tenant (auth.User.TenantID)")
 	}
 	return nil
 }
