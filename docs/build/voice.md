@@ -348,6 +348,8 @@ go test -race ./internal/calls
 
 To test the events, call `Fake.Call` with an `http.Client` that reaches the webhook route of a test module.
 The fake sends `call_started`, `call_ended`, and `call_analyzed`, each signed with its key.
+The fake refuses a call of an agent with `voice.StoreMetadata`. Reason: the content of the events of such an agent is not verified at the vendor.
+Put the agent of an event test with `voice.StoreContent`.
 `retellfake.Payload` and `retellfake.Sign` build one signed event that a test posts straight to a handler.
 Use a phone number from the range for fiction, for example `+15555550100`.
 

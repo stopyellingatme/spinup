@@ -149,9 +149,11 @@ type responseEngine struct {
 type agentBody struct {
 	ResponseEngine *responseEngine `json:"response_engine,omitempty"`
 	VoiceID        string          `json:"voice_id"`
-	AgentName      string          `json:"agent_name,omitempty"`
-	WebhookURL     string          `json:"webhook_url"`
-	WebhookEvents  []string        `json:"webhook_events"`
+	// AgentName is nil in a create with no name. An update always sends it, so
+	// an empty name removes the label of the agent.
+	AgentName     *string  `json:"agent_name,omitempty"`
+	WebhookURL    string   `json:"webhook_url"`
+	WebhookEvents []string `json:"webhook_events"`
 	// The two storage fields have no omitempty: the adapter never leaves one out.
 	DataStorageSetting       string `json:"data_storage_setting"`
 	DataStorageRetentionDays int    `json:"data_storage_retention_days"`
@@ -187,11 +189,14 @@ func (p *Provider) PutAgent(ctx context.Context, ref voice.AgentRef, spec voice.
 	body := agentBody{
 		ResponseEngine:           &responseEngine{Type: "retell-llm", LLMID: llmID},
 		VoiceID:                  voiceID,
-		AgentName:                spec.Name,
 		WebhookURL:               spec.EventsURL,
 		WebhookEvents:            webhookEvents,
 		DataStorageSetting:       setting,
 		DataStorageRetentionDays: spec.Storage.Days,
+	}
+	if ref.ID != "" || spec.Name != "" {
+		name := spec.Name
+		body.AgentName = &name
 	}
 	if ref.ID == "" {
 		var out struct {

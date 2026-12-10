@@ -123,3 +123,15 @@ func TestProvenanceCheckFails(t *testing.T) {
 		t.Fatalf("F9 fails: %v", errs)
 	}
 }
+
+// TestProvenanceNamesTheMetadataLimit follows ADR 0046 section 6.6: the list
+// says that the fake does not simulate the events of a metadata-only agent.
+func TestProvenanceNamesTheMetadataLimit(t *testing.T) {
+	t.Parallel()
+	for _, f := range Provenance {
+		if strings.Contains(f.Behavior, "basic_attributes_only") && strings.Contains(f.Behavior, "not in the fake") {
+			return
+		}
+	}
+	t.Fatal("no entry of Provenance says that the events of an agent with basic_attributes_only are not in the fake")
+}

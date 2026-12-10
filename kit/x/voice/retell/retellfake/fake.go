@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -560,11 +561,29 @@ func (f *Fake) controlCall(w http.ResponseWriter, r *http.Request, body []byte) 
 	}
 	id, err := f.Call(r.Context(), CallInput{AgentID: in.AgentID, From: in.From, To: in.To, Transcript: in.Transcript,
 		Summary: in.Summary, Duration: time.Duration(in.DurationMS) * time.Millisecond})
+	var refused *metadataError
+	if errors.As(err, &refused) {
+		writeError(w, http.StatusBadRequest, refused.Error())
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"call_id": id, "error_message": "an event was not delivered"})
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"call_id": id})
+}
+
+// metadataOnly is the storage setting of an agent that keeps only the basic facts of a call.
+const metadataOnly = "basic_attributes_only"
+
+// metadataError is the refusal of a call of an agent with basic_attributes_only
+// (ADR 0046 section 6.6). Which fields an event of such an agent holds is not
+// verified, so the fake does not simulate its events (F21).
+type metadataError struct{ agentID string }
+
+func (e *metadataError) Error() string {
+	return fmt.Sprintf("retellfake: run a call: the agent %s has the storage setting %s. The event content of such an agent is not verified at the vendor, so the fake sends no events for it (ADR 0046 section 6.6)\n"+
+		"Try: put the agent with the storage mode with content (voice.StoreContent, data_storage_setting everything) to run calls in the fake", e.agentID, metadataOnly)
 }
 
 // sends is the number of tries of one event: the first send and 3 more (F16).
@@ -586,6 +605,9 @@ func (f *Fake) Call(ctx context.Context, c CallInput) (callID string, err error)
 	f.mu.Unlock()
 	if !ok {
 		return "", fmt.Errorf("retellfake: run a call: the fake does not know the agent %q\nTry: put the agent first, and pass its ID in CallInput.AgentID", c.AgentID)
+	}
+	if a.DataStorageSetting == metadataOnly {
+		return "", &metadataError{agentID: c.AgentID}
 	}
 	if target == "" {
 		return callID, fmt.Errorf("retellfake: run the call %s: the agent %s has no webhook_url\nTry: put the agent with an events URL", callID, c.AgentID)

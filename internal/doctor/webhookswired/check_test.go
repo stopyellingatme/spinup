@@ -215,6 +215,102 @@ func register(mux *http.ServeMux, h http.Handler) {
 			status: doctor.Fail, message: "api/internal/routes/hooks.go",
 		},
 		{
+			name: "constant path mounted inside the middleware",
+			files: baseTree().with("api/internal/routes/hooks.go", `package routes
+
+import "net/http"
+
+const p = "/api/webhooks/retell"
+
+func register(mux *http.ServeMux, h http.Handler) {
+	mux.Handle(p, h)
+}
+`),
+			status: doctor.Fail, message: "api/internal/routes/hooks.go",
+		},
+		{
+			name: "local constant path mounted inside the middleware",
+			files: baseTree().with("api/internal/routes/hooks.go", `package routes
+
+import "net/http"
+
+func register(mux *http.ServeMux, h http.Handler) {
+	const p = "/api/webhooks/retell"
+	mux.Handle(p, h)
+}
+`),
+			status: doctor.Fail, message: "api/internal/routes/hooks.go",
+		},
+		{
+			name: "constant expression of another file mounted inside the middleware",
+			files: baseTree().with("api/internal/routes/paths.go", `package routes
+
+const (
+	api    = "/api"
+	prefix = api + "/webhooks/"
+)
+`).with("api/internal/routes/hooks.go", `package routes
+
+import "net/http"
+
+func register(mux *http.ServeMux, h http.Handler) {
+	mux.Handle("POST "+prefix+"retell", h)
+}
+`),
+			status: doctor.Fail, message: "api/internal/routes/hooks.go",
+		},
+		{
+			name: "constant of another package is not resolved",
+			files: baseTree().with("api/internal/routes/paths.go", `package routes
+
+const prefix = "/api/webhooks/"
+`).with("api/internal/other/hooks.go", `package other
+
+import "net/http"
+
+func register(mux *http.ServeMux, h http.Handler) {
+	mux.Handle("POST "+prefix+"retell", h)
+}
+`),
+			status: doctor.OK, message: okMessage,
+		},
+		{
+			name: "constant with another path",
+			files: baseTree().with("api/internal/routes/hooks.go", `package routes
+
+import "net/http"
+
+const p = "/api/items/"
+
+func register(mux *http.ServeMux, h http.Handler) {
+	mux.Handle("GET "+p+"{id}", h)
+}
+`),
+			status: doctor.OK, message: okMessage,
+		},
+		{
+			name: "constant that the check cannot resolve",
+			files: baseTree().with("api/internal/routes/hooks.go", `package routes
+
+import (
+	"net/http"
+
+	"example.com/demo/api/internal/paths"
+)
+
+const p = paths.Hooks + "retell"
+
+func register(mux *http.ServeMux, h http.Handler) {
+	mux.Handle(p, h)
+	mux.Handle(paths.Prefix(), h)
+	mux.Handle(loop, h)
+}
+
+const loop = loop + "x"
+`),
+			status: doctor.OK, message: okMessage,
+		},
+		{
 			name:   "no work call",
 			files:  baseTree().with(workerPath, strings.Replace(workerMain, "hooks.Work(w)\n", "", 1)),
 			status: doctor.Fail, message: "Work", try: "hooks.Work(w)",
