@@ -9,6 +9,9 @@ import (
 )
 
 // FeedSource renders the snapshot loader, the stream, and their access guard.
+// A feed with Owned set has one key for each tenant: kitlive.TenantKey with the
+// active tenant of the user. A user with no active tenant gets 401. A feed for
+// one user is a manual edit to kitlive.OwnedKey (ADR 0043 section 5.11).
 func FeedSource(s FeedSpec) ([]byte, error) {
 	var src strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&src, format+"\n", args...) }
@@ -25,7 +28,12 @@ func FeedSource(s FeedSpec) ([]byte, error) {
 	if s.Owned || len(s.Roles) > 0 {
 		user = "user"
 	}
-	p("%s, ok := auth.UserFrom(r.Context())\nif !ok { return \"\", kitlive.ErrUnauthorized }", user)
+	// A tenant feed needs the active tenant of the user (ADR 0043 section 5.11).
+	if s.Owned {
+		p("%s, ok := auth.UserFrom(r.Context())\nif !ok || user.TenantID == 0 { return \"\", kitlive.ErrUnauthorized }", user)
+	} else {
+		p("%s, ok := auth.UserFrom(r.Context())\nif !ok { return \"\", kitlive.ErrUnauthorized }", user)
+	}
 	if len(s.Roles) > 0 {
 		roles := make([]string, len(s.Roles))
 		for i, role := range s.Roles {
@@ -34,7 +42,7 @@ func FeedSource(s FeedSpec) ([]byte, error) {
 		p("if !user.HasRole(%s) {return \"\",kitlive.ErrForbidden}", strings.Join(roles, ", "))
 	}
 	if s.Owned {
-		p("return kitlive.OwnedKey(%s, user.ID), nil", constant)
+		p("return kitlive.TenantKey(%s, user.TenantID), nil", constant)
 	} else {
 		p("return kitlive.SharedKey(%s), nil", constant)
 	}

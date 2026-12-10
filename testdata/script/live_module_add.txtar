@@ -1,6 +1,6 @@
 # Add live to an app with auth (ADR 0033 section 11.6).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/bun
+exec chmod +x tools/go tools/bun tools/bunx
 env PATH=$WORK/tools:$PATH
 
 exec spinup new retrofit --modules auth --module example.com/retrofit --non-interactive
@@ -28,6 +28,7 @@ stdout 'spinup g resource <Name> --live'
 stdout 'liveRefresh'
 stdout 'Next: run spinup doctor and inspect the live-wired check\.'
 exists .spinup/upgrade/0.0.0-dev/api/db/kit/00011_live.sql
+exists .spinup/upgrade/0.0.0-dev/api/db/kit/00016_live_tenant.sql
 exists .spinup/upgrade/0.0.0-dev/api/internal/live/live.go
 exists .spinup/upgrade/0.0.0-dev/api/internal/live/feeds_gen.go
 exists .spinup/upgrade/0.0.0-dev/web/src/lib/live.core.ts
@@ -42,6 +43,7 @@ exec git status --porcelain
 ! stdout .
 exec git merge spinup/module-live
 exists api/db/kit/00011_live.sql
+exists api/db/kit/00016_live_tenant.sql
 exists api/internal/live/live.go
 exists api/internal/live/feeds_gen.go
 
@@ -58,5 +60,9 @@ esac
 exit 0
 
 -- tools/bun --
+#!/bin/sh
+exit 0
+
+-- tools/bunx --
 #!/bin/sh
 exit 0

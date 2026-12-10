@@ -104,7 +104,9 @@ func project(t *testing.T) string {
 	root := t.TempDir()
 	writeLock(t, root, "base", "api", "web", "auth", "live")
 	writeFile(t, root, mainPath, wired)
-	writeFile(t, root, migrationPath, "-- +goose Up\n")
+	for _, path := range migrationPaths {
+		writeFile(t, root, path, "-- +goose Up\n")
+	}
 	writeFile(t, root, "api/internal/live/live.go", "package live\n")
 	writeFile(t, root, "api/internal/live/notes.go", feedFile)
 	writeFile(t, root, "api/internal/live/feeds_gen.go", generated)
@@ -226,12 +228,30 @@ func TestMissingMain(t *testing.T) {
 }
 
 func TestMissingMigration(t *testing.T) {
-	root := project(t)
-	if err := os.Remove(filepath.Join(root, migrationPath)); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{"api/db/kit/00011_live.sql", "api/db/kit/00016_live_tenant.sql"} {
+		t.Run(path, func(t *testing.T) {
+			root := project(t)
+			if err := os.Remove(filepath.Join(root, path)); err != nil {
+				t.Fatal(err)
+			}
+			got := run(t, root)
+			if got.Status != doctor.Warn || !strings.Contains(got.Message, path) || !strings.Contains(got.Try, "spinup upgrade") || !strings.Contains(got.Try, "spinup module add live") || !strings.Contains(got.Try, path) {
+				t.Fatalf("%+v", got)
+			}
+		})
 	}
-	got := run(t, root)
-	if got.Status != doctor.Warn || !strings.Contains(got.Message, migrationPath) || !strings.Contains(got.Try, "spinup upgrade") || !strings.Contains(got.Try, "spinup module add live") {
+}
+
+// TestBothMigrations checks that an app with both live migrations passes
+// (ADR 0043 section 11.2).
+func TestBothMigrations(t *testing.T) {
+	root := project(t)
+	for _, path := range []string{"api/db/kit/00011_live.sql", "api/db/kit/00016_live_tenant.sql"} {
+		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := run(t, root); got.Status != doctor.OK || got.Message != okMessage {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -301,6 +321,7 @@ func TestFeedWithPublish(t *testing.T) {
 	}{
 		{"owned key", "api/internal/handlers/notes.go", handler},
 		{"shared key", "api/internal/handlers/notes.go", strings.Replace(handler, `live.OwnedKey("notes", user.ID)`, `live.SharedKey("notes")`, 1)},
+		{"tenant key", "api/internal/handlers/notes.go", strings.Replace(handler, `live.OwnedKey("notes", user.ID)`, `live.TenantKey("notes", user.TenantID)`, 1)},
 		{"aliased import", "api/internal/handlers/notes.go", strings.NewReplacer(
 			`import "github.com/stopyellingatme/spinup/kit/x/live"`, `import feeds "github.com/stopyellingatme/spinup/kit/x/live"`,
 			"live.", "feeds.",

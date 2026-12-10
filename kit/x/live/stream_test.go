@@ -27,6 +27,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/app"
 	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/config"
+	"github.com/stopyellingatme/spinup/kit/internal/packsql"
 	"github.com/stopyellingatme/spinup/kit/testkit"
 	"github.com/stopyellingatme/spinup/kit/x/live"
 	"github.com/stopyellingatme/spinup/kit/x/live/livetest"
@@ -37,22 +38,17 @@ import (
 
 const (
 	wait      = 5 * time.Second
-	liveMigr  = "../../../internal/templates/packs/live/files/api/db/kit/00011_live.sql"
 	cursorTry = "The since cursor is not valid. Try: pass the cursor of the snapshot, such as 1731500000000-42, or omit since."
 )
 
-// streamDB returns a pool on a new database with the live migration. It skips
-// the test when DATABASE_URL is empty.
+// streamDB returns a pool on a new database with the kit migrations of the
+// live pack. It skips the test when DATABASE_URL is empty.
 func streamDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Skip("DATABASE_URL is empty")
 	}
-	data, err := os.ReadFile(liveMigr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	kit := fstest.MapFS{"00011_live.sql": &fstest.MapFile{Data: data, Mode: 0o644}}
+	kit := packsql.Kit(t, "live")
 	return testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(kit))
 }
 

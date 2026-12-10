@@ -17,21 +17,16 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/stopyellingatme/spinup/kit/internal/packsql"
 	"github.com/stopyellingatme/spinup/kit/testkit"
 )
 
-// migrationPath is the kit migration of the live pack (main loop only).
-const migrationPath = "../../../internal/templates/packs/live/files/api/db/kit/00011_live.sql"
-
-// kitFS returns the kit migration space with the live migration only. The
-// live tables have no foreign key to users, so no auth migration is needed.
+// kitFS returns the kit migration space with the kit migrations of the live
+// pack only. The live tables have no foreign key to users or tenants, so no
+// auth migration is needed.
 func kitFS(t *testing.T) fstest.MapFS {
 	t.Helper()
-	data, err := os.ReadFile(migrationPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fstest.MapFS{"00011_live.sql": &fstest.MapFile{Data: data, Mode: 0o644}}
+	return packsql.Kit(t, "live")
 }
 
 // skipNoDB skips the test when DATABASE_URL is empty.

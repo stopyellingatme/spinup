@@ -39,7 +39,7 @@ func TestMigrationUpDownUp(t *testing.T) {
 	if got := tables(); got != 2 {
 		t.Fatalf("after up: %d tables, want 2", got)
 	}
-	if err := m.KitDown(ctx); err != nil {
+	if err := m.KitDownTo(ctx, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := tables(); got != 0 {

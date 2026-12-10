@@ -18,11 +18,20 @@ $ spinup g live note
 ...
 $ grep -c "spinup:live-feed notes registerNotesFeed" api/internal/live/notes.go
 1
+$ grep -c "kitlive.TenantKey(notesFeed, user.TenantID)" api/internal/live/notes.go
+1
 ```
 
 The command writes `api/internal/live/<plural>.go` with a snapshot loader and a stream route.
 It updates `api/internal/live/feeds_gen.go` from the markers in the feed files.
-The feed uses the owner scope and the roles of the resource.
+The feed uses the scope and the roles of the resource.
+
+- A resource with the column `tenant_id` gets one feed for each tenant. The key is `kitlive.TenantKey("<plural>", user.TenantID)`.
+  A user with no active tenant gets 401.
+- A resource made with `--shared` gets one feed for all signed-in users. The key is `kitlive.SharedKey("<plural>")`.
+
+One feed name has one scope. A feed for one user is a manual edit to `kitlive.OwnedKey`.
+See [Tenant feeds](../build/live.md#tenant-feeds).
 
 The command preserves the existing handlers and pages.
 Follow the printed `Next:` instructions to publish each write in its transaction.

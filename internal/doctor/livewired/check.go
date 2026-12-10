@@ -21,7 +21,6 @@ import (
 
 const (
 	mainPath      = "api/cmd/api/main.go"
-	migrationPath = "api/db/kit/00011_live.sql"
 	internalDir   = "api/internal"
 	genDir        = "api/internal/gen"
 	appPath       = "github.com/stopyellingatme/spinup/kit/app"
@@ -29,6 +28,15 @@ const (
 	appLiveSuffix = "/api/internal/live"
 	docsHint      = " (see docs/build/live.md)"
 )
+
+// migrationPaths are the kit migrations of the live pack, in number order.
+var migrationPaths = []string{"api/db/kit/00011_live.sql", "api/db/kit/00016_live_tenant.sql"}
+
+// migrationMissing says what an app lacks without each kit migration.
+var migrationMissing = map[string]string{
+	"api/db/kit/00011_live.sql":        "The tables live_feeds and live_outbox have no migration.",
+	"api/db/kit/00016_live_tenant.sql": "The feeds of the old user scope stay in live_feeds, and a tenant can read them (ADR 0043 section 11.2).",
+}
 
 // The wiring lines of api/cmd/api/main.go, in the form of the generated file.
 const (
@@ -42,7 +50,7 @@ const (
 	lineShutdown    = "app.WithShutdown(liveHub.Close),"
 	okMessage       = "live wiring is present"
 	publishTryLine  = "add live.Publish to the handlers of the resource (see docs/build/live.md), or remove the feed"
-	migrationTry    = "run spinup upgrade, or spinup module add live, to restore " + migrationPath
+	migrationTry    = "run spinup upgrade, or spinup module add live, to restore "
 	generatedTryFmt = "run spinup g live <resource> --force, or add %s(mux, h, d) to " + genlive.GeneratedPath
 )
 
@@ -80,8 +88,10 @@ func checkProject(root string) doctor.Result {
 	if result := checkWiring(source); result.Status != doctor.OK {
 		return result
 	}
-	if _, err := os.Stat(filepath.Join(root, migrationPath)); err != nil {
-		return warn(migrationPath+" is missing. The tables live_feeds and live_outbox have no migration.", migrationTry)
+	for _, path := range migrationPaths {
+		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
+			return warn(path+" is missing. "+migrationMissing[path], migrationTry+path)
+		}
 	}
 	return checkFeeds(root)
 }
@@ -290,8 +300,8 @@ func generatedCalls(root string) (map[string]bool, error) {
 // publishedFeeds returns the feed names that some non-test Go file under
 // api/internal publishes to. The directories api/internal/live and
 // api/internal/gen do not count. A file counts for a feed when it calls Publish
-// of the kit live package and calls OwnedKey or SharedKey with the feed name as
-// the first argument. The name is a string literal or a string constant of the file.
+// of the kit live package and calls OwnedKey, TenantKey, or SharedKey with the
+// feed name as the first argument. The name is a string literal or a string constant of the file.
 func publishedFeeds(root string) (map[string]bool, error) {
 	out := map[string]bool{}
 	base := filepath.Join(root, internalDir)
@@ -345,7 +355,7 @@ func fileFeeds(file *ast.File) []string {
 	}
 	constants := stringConstants(file)
 	var names []string
-	for _, fn := range []string{"OwnedKey", "SharedKey"} {
+	for _, fn := range []string{"OwnedKey", "TenantKey", "SharedKey"} {
 		for _, c := range calls(file, alias, fn) {
 			if len(c.Args) == 0 {
 				continue

@@ -28,7 +28,8 @@ type FeedSpec struct {
 	Module string
 	// Name is the resource name.
 	Name fields.Name
-	// Owned scopes the feed to its owner.
+	// Owned scopes the feed to the active tenant of the user (ADR 0043 section
+	// 11.1). The name stays for the callers of the resource generator.
 	Owned bool
 	// Shared shares the feed between signed-in users.
 	Shared bool

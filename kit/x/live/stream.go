@@ -67,6 +67,12 @@ var (
 // The handler sends server-sent events: ready, then patch events, and at the
 // end a sync or a bye event. Pass IsStream to app.WithRequestTimeoutExempt, so
 // the request deadline does not end the stream. A nil key panics.
+//
+// The handler calls key once, when the stream connects (ADR 0043 section 11.3).
+// So the kit checks the user and builds the key of the tenant at the connect.
+// It does not watch a role or a membership while the stream is open. A stream
+// lives at most WithMaxStreamAge, 15 minutes by default. A member that an
+// admin removes can read the live changes of the tenant for that time at most.
 func (h *Hub) Stream(key KeyFunc) http.Handler {
 	if key == nil {
 		panic("live: Stream requires a KeyFunc.\nTry: pass a function that authorizes the request and returns the key of its feed.")
