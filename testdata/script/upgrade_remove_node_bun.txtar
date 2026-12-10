@@ -63,8 +63,9 @@ exists web/node-removed/src/lib/server/auth.ts web/node-removed/src/routes/todos
 exists web/src/routes/todos/+page.svelte
 exec git status --porcelain
 ! stdout .
-# Git shows each move as a rename with no changed line.
-exec git log --format=%s -1 --stat
+# Git shows each move as a rename with no changed line. The step g openapi can add a commit
+# after the lock commit, so the log shows each commit.
+exec git log --format=%s --stat
 stdout 'web/\{ => node-removed\}/src/hooks.server.ts +\| +0$'
 
 # The doctor reports the moved files until the user deletes web/node-removed/.

@@ -2,6 +2,7 @@
 # A stub bun stands in for the real one. upgrade_remove_node_bun.txtar uses the real bun.
 # The spies node, npm, npx, pnpm, and corepack log each call: the upgrade must not call one.
 chmod 0755 stub/bun
+chmod 0755 stub/bunx
 chmod 0755 stub/node
 chmod 0755 stub/npm
 chmod 0755 stub/npx
@@ -83,8 +84,9 @@ exists web/node-removed/src/lib/server/auth.ts web/node-removed/src/routes/todos
 exists web/src/routes/todos/+page.svelte
 exec git status --porcelain
 ! stdout .
-# Git shows each move as a rename with no changed line.
-exec git log --format=%s -1 --stat
+# Git shows each move as a rename with no changed line. The step g openapi can add a commit
+# after the lock commit, so the log shows each commit.
+exec git log --format=%s --stat
 stdout 'web/\{ => node-removed\}/src/hooks.server.ts +\| +0$'
 
 # The doctor reports the moved files until the user deletes web/node-removed/.
@@ -98,6 +100,10 @@ stdout 'Try: follow docs/upgrade/remove-node.md'
 case "$1" in
 install) printf '%s\n' "$*" >> "$WORK/stub/install.log"; printf '{}\n' > bun.lock ;;
 esac
+exit 0
+-- stub/bunx --
+#!/bin/sh
+# A stub bunx: the upgrade step g openapi runs the client tool in web/.
 exit 0
 -- stub/node --
 #!/bin/sh
