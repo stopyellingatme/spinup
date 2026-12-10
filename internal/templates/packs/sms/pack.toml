@@ -12,6 +12,12 @@ path = "api/db/kit/00021_sms.sql"
 source = "files/api/db/kit/00021_sms.sql"
 class = "seed"
 
+# The number orders of a tenant (ADR 0054 section 6.1).
+[[files]]
+path = "api/db/kit/00022_sms_number_orders.sql"
+source = "files/api/db/kit/00022_sms_number_orders.sql"
+class = "seed"
+
 # The handler of a reply. The API process and the worker pass it to the binding (section 11.2).
 [[files]]
 path = "api/internal/sms/sms.go"

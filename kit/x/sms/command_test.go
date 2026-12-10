@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stopyellingatme/spinup/kit/config"
 	"github.com/stopyellingatme/spinup/kit/x/sms"
 )
 
@@ -150,9 +152,9 @@ func TestEnvOptions(t *testing.T) {
 		env     sms.Env
 		storage bool
 	}{
-		{sms.Env{VendorStorage: "keep", MaxPerDay: 100, RetentionDays: 30}, true},
-		{sms.Env{VendorStorage: "remove", MaxPerDay: 1, RetentionDays: 0}, true},
-		{sms.Env{VendorStorage: "", MaxPerDay: 100000, RetentionDays: 3650}, false},
+		{sms.Env{VendorStorage: "keep", MaxPerDay: 100, RetentionDays: 30, MaxNumbers: 1}, true},
+		{sms.Env{VendorStorage: "remove", MaxPerDay: 1, RetentionDays: 0, MaxNumbers: 1}, true},
+		{sms.Env{VendorStorage: "", MaxPerDay: 100000, RetentionDays: 3650, MaxNumbers: 1}, false},
 	} {
 		opts, err := c.env.Options()
 		if err != nil {
@@ -173,16 +175,40 @@ func TestEnvOptions(t *testing.T) {
 		env  sms.Env
 		name string
 	}{
-		{sms.Env{VendorStorage: "forever", MaxPerDay: 100, RetentionDays: 30}, "SMS_VENDOR_STORAGE"},
-		{sms.Env{VendorStorage: "keep", MaxPerDay: 0, RetentionDays: 30}, "SMS_MAX_PER_DAY"},
-		{sms.Env{VendorStorage: "keep", MaxPerDay: 100001, RetentionDays: 30}, "SMS_MAX_PER_DAY"},
-		{sms.Env{VendorStorage: "keep", MaxPerDay: 100, RetentionDays: -1}, "SMS_RETENTION_DAYS"},
-		{sms.Env{VendorStorage: "keep", MaxPerDay: 100, RetentionDays: 3651}, "SMS_RETENTION_DAYS"},
+		{sms.Env{VendorStorage: "forever", MaxPerDay: 100, RetentionDays: 30, MaxNumbers: 1}, "SMS_VENDOR_STORAGE"},
+		{sms.Env{VendorStorage: "keep", MaxPerDay: 0, RetentionDays: 30, MaxNumbers: 1}, "SMS_MAX_PER_DAY"},
+		{sms.Env{VendorStorage: "keep", MaxPerDay: 100001, RetentionDays: 30, MaxNumbers: 1}, "SMS_MAX_PER_DAY"},
+		{sms.Env{VendorStorage: "keep", MaxPerDay: 100, RetentionDays: -1, MaxNumbers: 1}, "SMS_RETENTION_DAYS"},
+		{sms.Env{VendorStorage: "keep", MaxPerDay: 100, RetentionDays: 3651, MaxNumbers: 1}, "SMS_RETENTION_DAYS"},
+		{sms.Env{VendorStorage: "keep", MaxPerDay: 100, RetentionDays: 30, MaxNumbers: 0}, "SMS_MAX_NUMBERS"},
+		{sms.Env{VendorStorage: "keep", MaxPerDay: 100, RetentionDays: 30, MaxNumbers: 101}, "SMS_MAX_NUMBERS"},
 	} {
 		_, err := c.env.Options()
 		wantTry(t, err)
 		if !strings.Contains(err.Error(), c.name) {
 			t.Errorf("%+v: error %q does not name %s", c.env, err, c.name)
+		}
+	}
+}
+
+// TestEnvMaxNumbers checks ADR 0054 section 9.2: the default of SMS_MAX_NUMBERS is 1.
+func TestEnvMaxNumbers(t *testing.T) {
+	t.Parallel()
+	var env sms.Env
+	if err := config.LoadFrom(&env, func(string) (string, bool) { return "", false }, os.ReadFile); err != nil {
+		t.Fatal(err)
+	}
+	if env.MaxNumbers != 1 {
+		t.Fatalf("MaxNumbers = %d, want 1", env.MaxNumbers)
+	}
+	for _, n := range []int{1, 100} {
+		env.MaxNumbers = n
+		opts, err := env.Options()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sms.New(lazyPool(t), nil, opts...); err != nil {
+			t.Fatalf("New with SMS_MAX_NUMBERS %d: %v", n, err)
 		}
 	}
 }
@@ -202,6 +228,14 @@ func (s *countingSender) Redact(context.Context, string) error { return nil }
 // vendorWords are names of outside services. The package sms knows no vendor (ADR 0050 section 1.5).
 var vendorWords = []string{"twilio", "vonage", "nexmo", "plivo", "telnyx", "bandwidth", "messagebird", "sinch", "retell", "stripe"}
 
+// numberNames are the exported names of ADR 0054 sections 2 and 3. TestPackageRule
+// checks that each one exists, so the rule covers them (ADR 0054 section 2.2).
+var numberNames = []string{"NumberSearch", "AvailableNumber", "OwnedNumber", "ErrNumberNotOwned", "NumberProvider", "PurchaseGuard",
+	"CanBuy", "BuyError", "OrderStatus", "OrderStarted", "OrderBought", "OrderFailed", "OrderUnknown", "OrderReleasing", "OrderReleased",
+	"NumberOrder", "CallsRoutedAt", "WithNumbers", "UseInboundURL", "WithMaxNumbers", "SearchNumbers", "BuyNumber", "FindNumber",
+	"ReleaseNumber", "NumberOrders", "ReleaseTenantNumbers", "FailNumberOrder", "ErrOrderKeyReused", "ErrPurchaseRefused",
+	"ErrNumberHasOrder", "MaxNumbers"}
+
 // TestPackageRule checks that the package sms imports no adapter package and
 // that no exported name and no file name holds a vendor word (ADR 0050 section 1.5).
 func TestPackageRule(t *testing.T) {
@@ -212,6 +246,7 @@ func TestPackageRule(t *testing.T) {
 	}
 	adapter := regexp.MustCompile(`^"github.com/stopyellingatme/spinup/kit/x/sms/`)
 	fset := token.NewFileSet()
+	seen := map[string]bool{}
 	for _, name := range files {
 		check := func(kind, text string) {
 			lower := strings.ToLower(text)
@@ -237,8 +272,14 @@ func TestPackageRule(t *testing.T) {
 		ast.Inspect(file, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && id.IsExported() {
 				check("name", id.Name)
+				seen[id.Name] = true
 			}
 			return true
 		})
+	}
+	for _, name := range numberNames {
+		if !seen[name] {
+			t.Errorf("the package has no exported name %s", name)
+		}
 	}
 }
