@@ -4,9 +4,11 @@
 	import { FLAGS_DEP } from '#lib/auth.js';
 	import {
 		FLAGS_ADMIN_DEP,
+		clearTenant,
 		clearUser,
 		pendingKey,
 		putRule,
+		putTenant,
 		putUser,
 		type FlagErrors,
 		type FlagForm,
@@ -19,7 +21,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { clearSchema, ruleSchema, userSchema } from './schema';
+	import { clearSchema, clearTenantSchema, ruleSchema, tenantSchema, userSchema } from './schema';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -34,9 +36,11 @@
 
 	// The inputs of each form. A field error of another field shows as the form message.
 	const inputs: Record<Kind, string[]> = {
-		rule: ['enabled', 'roles', 'percentage'],
+		rule: ['enabled', 'operators', 'roles', 'percentage'],
 		user: ['email', 'enabled'],
-		clearUser: []
+		clearUser: [],
+		tenant: ['tenant_id', 'enabled'],
+		clearTenant: []
 	};
 
 	function values(form: HTMLFormElement): Record<string, unknown> {
@@ -45,9 +49,17 @@
 			key: String(fd.get('key') ?? ''),
 			email: String(fd.get('email') ?? ''),
 			enabled: fd.get('enabled') === 'on',
+			operators: fd.get('operators') === 'on',
 			roles: fd.getAll('roles').map(String),
-			percentage: fd.has('percentage') ? Number(fd.get('percentage')) : 0
+			percentage: fd.has('percentage') ? Number(fd.get('percentage')) : 0,
+			// An empty field gives 0, which the schema refuses with its message.
+			tenant_id: Number(fd.get('tenant_id') ?? 0)
 		};
+	}
+
+	// account names the row of a clear button: the email address or the tenant ID.
+	function account(kind: Kind, raw: Record<string, unknown>): string {
+		return kind === 'clearTenant' || kind === 'tenant' ? String(raw.tenant_id) : String(raw.email);
 	}
 
 	function fail(kind: Kind, key: string, errors: FlagErrors) {
@@ -57,8 +69,16 @@
 		failed = { kind, key, fields, message };
 	}
 
+	const schemas = {
+		rule: ruleSchema,
+		user: userSchema,
+		clearUser: clearSchema,
+		tenant: tenantSchema,
+		clearTenant: clearTenantSchema
+	};
+
 	function send(kind: Kind, raw: Record<string, unknown>): Promise<FlagResult<unknown>> | Record<string, string> {
-		const schema = kind === 'rule' ? ruleSchema : kind === 'user' ? userSchema : clearSchema;
+		const schema = schemas[kind];
 		const parsed = schema.safeParse(raw);
 		if (!parsed.success) {
 			const fields: Record<string, string> = {};
@@ -67,11 +87,19 @@
 		}
 		if (kind === 'rule') {
 			const v = ruleSchema.parse(raw);
-			return putRule(fetch, v.key, { enabled: v.enabled, roles: v.roles, percentage: v.percentage });
+			return putRule(fetch, v.key, { enabled: v.enabled, operators: v.operators, roles: v.roles, percentage: v.percentage });
 		}
 		if (kind === 'user') {
 			const v = userSchema.parse(raw);
 			return putUser(fetch, v.key, v.email, v.enabled);
+		}
+		if (kind === 'tenant') {
+			const v = tenantSchema.parse(raw);
+			return putTenant(fetch, v.key, v.tenant_id, v.enabled);
+		}
+		if (kind === 'clearTenant') {
+			const v = clearTenantSchema.parse(raw);
+			return clearTenant(fetch, v.key, v.tenant_id);
 		}
 		const v = clearSchema.parse(raw);
 		return clearUser(fetch, v.key, v.email);
@@ -81,7 +109,7 @@
 		event.preventDefault();
 		const raw = values(event.currentTarget as HTMLFormElement);
 		const key = String(raw.key);
-		const id = pendingKey(kind, key, String(raw.email));
+		const id = pendingKey(kind, key, account(kind, raw));
 		if (pending[id]) return;
 		const started = session.generation;
 		pending[id] = true;
@@ -111,8 +139,8 @@
 		}
 	}
 
-	function busy(kind: Kind, key: string, email = ''): boolean {
-		return pending[pendingKey(kind, key, email)] === true;
+	function busy(kind: Kind, key: string, row: string | number = ''): boolean {
+		return pending[pendingKey(kind, key, row)] === true;
 	}
 
 	const live = $derived(data.admin.flags.filter((f) => !f.stale));
@@ -165,6 +193,10 @@
 						<label class="flex items-center gap-2 text-sm font-medium">
 							<input type="checkbox" name="enabled" class={box} checked={flag.enabled} />
 							On for everyone, signed-out visitors included
+						</label>
+						<label class="flex items-center gap-2 text-sm font-medium">
+							<input type="checkbox" name="operators" class={box} checked={flag.operators} />
+							On for operators of this app
 						</label>
 						<fieldset class="grid gap-2">
 							<legend class="text-sm font-medium">Roles</legend>
@@ -262,6 +294,69 @@
 						{/if}
 						{#if messageFor('user', flag.key)}
 							<p role="alert" class="text-destructive text-sm">{messageFor('user', flag.key)}</p>
+						{/if}
+					</div>
+
+					<div class="grid gap-2">
+						<h2 class="text-sm font-medium">Tenant rules</h2>
+						<p class="text-muted-foreground text-sm">A user rule wins over a tenant rule. A tenant rule wins over the rule above.</p>
+						{#if messageFor('clearTenant', flag.key)}
+							<p role="alert" class="text-destructive text-sm">{messageFor('clearTenant', flag.key)}</p>
+						{/if}
+						{#if flag.tenant_rules.length > 0}
+							<Table.Root>
+								<Table.Body>
+									{#each flag.tenant_rules as rule (rule.tenant_id)}
+										<Table.Row>
+											<Table.Cell>{rule.tenant_name}</Table.Cell>
+											<Table.Cell class="text-muted-foreground">ID {rule.tenant_id}</Table.Cell>
+											<Table.Cell>{rule.enabled ? 'on' : 'off'}</Table.Cell>
+											<Table.Cell class="text-right">
+												<form method="POST" onsubmit={(e) => submit(e, 'clearTenant')}>
+													<input type="hidden" name="key" value={flag.key} />
+													<input type="hidden" name="tenant_id" value={rule.tenant_id} />
+													<Button
+														type="submit"
+														variant="outline"
+														size="sm"
+														disabled={busy('clearTenant', flag.key, rule.tenant_id)}
+													>
+														Clear<span class="sr-only"> the rule of {rule.tenant_name}</span>
+													</Button>
+												</form>
+											</Table.Cell>
+										</Table.Row>
+									{/each}
+								</Table.Body>
+							</Table.Root>
+						{:else}
+							<p class="text-muted-foreground text-sm">No tenant has a rule.</p>
+						{/if}
+						<form method="POST" onsubmit={(e) => submit(e, 'tenant')} class="flex flex-wrap items-end gap-2">
+							<input type="hidden" name="key" value={flag.key} />
+							<div class="grid gap-2">
+								<label for="tenant-{flag.key}" class="text-sm font-medium">Tenant ID</label>
+								<Input
+									id="tenant-{flag.key}"
+									name="tenant_id"
+									type="number"
+									min="1"
+									step="1"
+									required
+									aria-invalid={errorsFor('tenant', flag.key, 'tenant_id') ? true : undefined}
+								/>
+							</div>
+							<label class="flex items-center gap-2 pb-2 text-sm">
+								<input type="checkbox" name="enabled" class={box} checked />
+								On
+							</label>
+							<Button type="submit" variant="outline" disabled={busy('tenant', flag.key)}>Add tenant rule</Button>
+						</form>
+						{#if errorsFor('tenant', flag.key, 'tenant_id')}
+							<p class="text-destructive text-sm">{errorsFor('tenant', flag.key, 'tenant_id')}</p>
+						{/if}
+						{#if messageFor('tenant', flag.key)}
+							<p role="alert" class="text-destructive text-sm">{messageFor('tenant', flag.key)}</p>
 						{/if}
 					</div>
 				</Card.Content>
