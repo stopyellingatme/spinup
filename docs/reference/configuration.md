@@ -424,7 +424,7 @@ Outside dev, an empty `DATA_KEYS` does not stop the app. The API logs one warnin
 ## Texts
 
 The [sms](../build/texts.md) module has no table in `spinup.toml`.
-It reads six variables of its own:
+It reads seven variables of its own:
 
 | Variable | Secret | Default | What it does |
 | --- | --- | --- | --- |
@@ -434,12 +434,14 @@ It reads six variables of its own:
 | `SMS_VENDOR_STORAGE` | no | none. With no value no text goes out. | `keep` or `remove`: what happens to the body of a sent text at the vendor. |
 | `SMS_MAX_PER_DAY` | no | `100` | The send limit of each tenant for 24 hours. The range is 1 to 100000. |
 | `SMS_RETENTION_DAYS` | no | `30` | The age in days at which the worker removes the body and the number of a finished text. `0` keeps them. The range is 0 to 3650. |
+| `SMS_MAX_NUMBERS` | no | `1` | The maximum number of live number orders of one tenant. An `unknown` order is a live order. The range is 1 to 100. |
 
 A value outside its range stops the start of the API and of the worker. The error ends with a `Try:` line.
 An account SID with no token stops the start, and a token with no account SID stops the start.
 When both are empty, the app starts, logs one warning, and sends no text.
 In dev, with both empty and with `SPINUP_DEV_FAKES` set, the adapter uses the fake under `<SPINUP_DEV_FAKES>/twilio`.
 The module also reads `WEBHOOK_ORIGIN` (see [The webhooks module](#the-webhooks-module)).
+A bought number gets the address of the replies from that origin. With no valid origin, the API and the worker log one warning, and `BuyNumber` refuses each purchase. See [Buy a number for a tenant](../build/texts.md#buy-a-number-for-a-tenant).
 On a VM, set the token with `spinup secrets`. Put a production value of each other name into a file of the secrets directory.
 
 ## Vendor fakes and the voice adapter

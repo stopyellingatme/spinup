@@ -194,6 +194,8 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if has "webhooks" .modu
 	default:
 		smsSender = smsProvider
 		smsOptions = append(smsOptions, kitsms.WithReceiver(smsProvider))
+		// The number side of the adapter lets the worker settle and release the number orders (ADR 0054).
+		smsOptions = append(smsOptions, kitsms.WithNumbers(smsProvider))
 	}
 	smsSvc, err := kitsms.New(pool, smsSender, append(smsOptions, kitsms.WithLogger(logger))...)
 	if err != nil {
@@ -213,6 +215,19 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if has "webhooks" .modu
 	if err != nil {
 		return nil, err
 	}
+[[- if has "sms" .modules ]]
+	if smsSender != nil {
+		// A bought number sends its replies to the receiver of the texts. The
+		// address is the line that webhooks urls prints (ADR 0054 section 9.3).
+		smsURL, err := hooks.URL("twilio_sms")
+		if err == nil {
+			err = smsSvc.UseInboundURL(smsURL)
+		}
+		if err != nil {
+			logger.Warn("sms: the address for the replies to a bought number is not known, so BuyNumber refuses each purchase. Try: set WEBHOOK_ORIGIN to the external origin of the API, then restart the API and the worker. Read [[ docurl "build/texts.md" ]]", "error", err)
+		}
+	}
+[[- end ]]
 	hooks.Work(w)
 [[- end ]]
 	return w, nil
