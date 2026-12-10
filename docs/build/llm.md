@@ -320,7 +320,7 @@ func TestTicketSummary(t *testing.T) {
         MaxOutputTokens: 512,
     })
     if err != nil || resp.Stop != kitllm.StopEnd || len(fake.Requests()) != 1 {
-        t.Fatalf("Complete = %+v, %v with %d requests", resp, err, len(fake.Requests()))
+        t.Fatalf("Complete stop = %q, error = %v, with %d requests", resp.Stop, err, len(fake.Requests()))
     }
 }
 ```
