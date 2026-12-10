@@ -310,6 +310,7 @@ A loader that has its own smaller limit calls `kitlive.MarkMore(ctx)` when it le
 
 Keep the marker `// spinup:live-feed <feed> register<Name>Feed` on the line before the function.
 The generators read it to write `feeds_gen.go`. After you add a feed file, run `spinup g live <resource> --force` for any resource, or add the call to `feeds_gen.go`.
+`spinup upgrade` and `spinup module add` also read the markers, and write `feeds_gen.go` again with each feed.
 
 Then publish each write in its transaction, with the same key:
 

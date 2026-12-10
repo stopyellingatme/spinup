@@ -377,6 +377,8 @@ The event passed the check when it arrived, and the signature of a vendor has a 
 A value outside its range stops the start of the API and of the worker.
 When `WEBHOOK_ORIGIN` is empty, the origin is `http://localhost:<PORT>` in dev, and `PUBLIC_ORIGIN` in each other environment.
 Outside dev, the scheme must be `https`. The value has no path, no query, and no trailing slash.
+An origin that fails this check stops the start of the API, the start of the worker, and the app command `webhooks`.
+The app commands `migrate`, `jobs-migrate`, and the other app commands do not need the origin, so they still run.
 The generated deploy serves the web app and `/api/` on one host, so production needs no value.
 
 `spinup dev` never sets `WEBHOOK_ORIGIN`. To test with a real vendor in dev, start a tunnel of your choice.

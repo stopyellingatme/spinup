@@ -107,6 +107,8 @@ It applies the template changes, runs codemods, updates the Go and bun dependenc
 
 Before verification, it regenerates billing, API keys, flags, and roles from `spinup.toml` for the modules that your app has.
 It also rebuilds MCP registrations from the tool files in `api/internal/mcp/`.
+It rebuilds `api/internal/live/feeds_gen.go` from the feed files in `api/internal/live/`, so each live feed stays registered.
+An app with no live feed gets `feeds_gen.go` from the template. `spinup module add` does the same steps.
 The lock records these outputs, so `spinup check` accepts the generated files without a manual generation step.
 If a generator fails, the upgrade stops and names the generator command that helps you correct the inputs.
 
@@ -286,7 +288,8 @@ The module can change a file that you already have, such as a `main.go` file. `m
 
 Step 3 is a review, not a paste. After a clean write or a clean merge, add nothing.
 After a conflict, or when your app keeps its wiring in another file, add only the missing lines.
-The `Next:` lines of `module add` show each line of the wiring. Do not paste a line that is already present.
+The `Next:` lines of `module add` show each line of the wiring. They come at the end of the output, after the `git merge` line.
+Do not paste a line that is already present.
 See [Signed webhooks](build/webhooks.md#add-webhooks-to-an-existing-app) for an example.
 
 ## Upgrade PostgreSQL

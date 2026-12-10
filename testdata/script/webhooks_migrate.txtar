@@ -1,0 +1,26 @@
+# A migration needs no vendor origin (ADR 0044 section 8). Outside dev, with no
+# WEBHOOK_ORIGIN and the http default of PUBLIC_ORIGIN, the server start and the command
+# webhooks fail with the origin error, and migrate and jobs-migrate run.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec spinup new demo --modules auth,jobs,webhooks --module example.com/demo --no-git --non-interactive
+cd demo/api
+exec go build -o $WORK/demo-api ./cmd/api
+cd $WORK/demo
+env SPINUP_ENV=production
+
+# The commands that need the origin fail with the text of the check.
+! exec $WORK/demo-api
+stderr 'PUBLIC_ORIGIN "http://localhost:5173" is not a valid external origin: the scheme is not https outside dev'
+stderr 'Try:'
+! exec $WORK/demo-api webhooks urls
+stderr 'PUBLIC_ORIGIN "http://localhost:5173" is not a valid external origin: the scheme is not https outside dev'
+
+# The migrations run with no valid origin.
+[!env:DATABASE_URL] skip 'the migrations need DATABASE_URL'
+exec spinup db migrate up
+stdout 'applied  kit 00019_webhook_events\.sql'
+! stderr 'external origin'
+exec $WORK/demo-api migrate status
+! stderr 'external origin'
+exec $WORK/demo-api jobs-migrate status
+! stderr 'external origin'

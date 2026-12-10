@@ -1,0 +1,35 @@
+# spinup module add and spinup upgrade keep the live feeds of the app. The file
+# api/internal/live/feeds_gen.go is managed, but the feed markers of the app decide its
+# content, so the upgrade renders it again from the markers, as spinup g live does.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+mkversion 0.0.1
+env SPINUP_TEMPLATES_DIR=$WORK/templates
+exec spinup new demo --modules auth,jobs,live --module example.com/demo --non-interactive
+cd demo
+exec spinup g resource Faq question:string
+exec spinup g live faq
+grep 'registerFaqsFeed\(mux, h, d\)' api/internal/live/feeds_gen.go
+exec git add -A
+exec git commit -q -m 'Add the faqs feed'
+
+# module add at the locked template version keeps the feed.
+exec spinup module add webhooks --yes --non-interactive --no-verify --offline
+stdout 'git merge spinup/module-webhooks'
+grep 'registerFaqsFeed\(mux, h, d\)' .spinup/upgrade/0.0.0-dev/api/internal/live/feeds_gen.go
+exec git worktree remove .spinup/upgrade/0.0.0-dev
+exec git merge -q spinup/module-webhooks
+grep 'registerFaqsFeed\(mux, h, d\)' api/internal/live/feeds_gen.go
+exists api/internal/webhooks/webhooks.go
+cd api
+exec go build ./...
+cd ..
+
+# An upgrade to a new template version keeps the feed.
+exec spinup upgrade --yes --no-verify --offline
+stdout 'git merge spinup/upgrade-0.0.1'
+grep 'registerFaqsFeed\(mux, h, d\)' .spinup/upgrade/0.0.1/api/internal/live/feeds_gen.go
+exec git worktree remove .spinup/upgrade/0.0.1
+exec git merge -q spinup/upgrade-0.0.1
+grep 'registerFaqsFeed\(mux, h, d\)' api/internal/live/feeds_gen.go
+cd api
+exec go build ./...
