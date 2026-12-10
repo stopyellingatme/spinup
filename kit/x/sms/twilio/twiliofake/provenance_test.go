@@ -29,6 +29,18 @@ var adrTable = []struct{ id, page, status string }{
 	{"T16", "", "control"},
 	{"T17", "", "control"},
 	{"T18", "", "control"},
+	// ADR 0054 section 8.5.
+	{"T19", docs + "phone-numbers/api/availablephonenumberlocal-resource", "verified"},
+	{"T20", "", "assumed"},
+	{"T21", docs + "phone-numbers/api/incomingphonenumber-resource", "partly"},
+	{"T22", docs + "api/errors/21422", "partly"},
+	{"T23", docs + "phone-numbers/api/incomingphonenumber-resource", "partly"},
+	{"T24", docs + "phone-numbers/api/incomingphonenumber-resource", "partly"},
+	{"T25", docs + "phone-numbers/api/incomingphonenumber-resource", "verified"},
+	{"T26", "", "assumed"},
+	{"T27", docs + "phone-numbers/api/incomingphonenumber-resource", "partly"},
+	{"T28", "", "assumed"},
+	{"T29", "", "control"},
 }
 
 func TestProvenance(t *testing.T) {
@@ -54,6 +66,10 @@ func TestProvenance(t *testing.T) {
 		"POST /_fake/numbers": "T16",
 		"POST /_fake/inbound": "T17",
 		"GET /_fake/messages": "T18",
+		"GET /2010-04-01/Accounts/{AccountSid}/AvailablePhoneNumbers/{CountryCode}/Local.json": "T19",
+		"POST /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers.json":                     "T21",
+		"GET /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers.json":                      "T23",
+		"DELETE /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers/{Sid}.json":             "T24",
 	} {
 		found := false
 		for _, f := range Provenance {
@@ -68,8 +84,8 @@ func TestProvenance(t *testing.T) {
 			t.Errorf("no entry names the route %s", route)
 		}
 	}
-	if len(routeNames()) != 5 {
-		t.Errorf("the fake has %d routes, want 5", len(routeNames()))
+	if len(routeNames()) != 9 {
+		t.Errorf("the fake has %d routes, want 9", len(routeNames()))
 	}
 	// A route that no entry names fails the check.
 	if err := devfakes.CheckFacts(Provenance, append(routeNames(), "GET /2010-04-01/Accounts/{AccountSid}/Messages.json")); err == nil {

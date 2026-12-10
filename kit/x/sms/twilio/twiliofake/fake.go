@@ -100,10 +100,12 @@ type block struct{ sender, person string }
 
 // Fake is a concurrent, in-memory texts API and reply sender.
 type Fake struct {
-	mu       sync.Mutex
-	o        Options
-	seq      int
-	numbers  map[string]string
+	mu      sync.Mutex
+	o       Options
+	seq     int
+	numbers map[string]*numberEntry
+	// offered is the list of Offer. Nil means the default numbers of ADR 0054 section 8.2.
+	offered  []string
 	messages []*Message
 	blocked  map[block]bool
 	requests []Request
@@ -124,7 +126,7 @@ func New(o Options) *Fake {
 	if o.Client == nil {
 		o.Client = &http.Client{Timeout: 10 * time.Second}
 	}
-	return &Fake{o: o, numbers: map[string]string{}, blocked: map[block]bool{}}
+	return &Fake{o: o, numbers: map[string]*numberEntry{}, blocked: map[block]bool{}}
 }
 
 // route is one route of the fake. Each one has an entry in Provenance.
@@ -144,6 +146,10 @@ var routes = []route{
 	{"POST /_fake/numbers", "POST /_fake/numbers", true, (*Fake).controlNumber},
 	{"POST /_fake/inbound", "POST /_fake/inbound", true, (*Fake).controlInbound},
 	{"GET /_fake/messages", "GET /_fake/messages", true, (*Fake).controlMessages},
+	{"GET " + searchPath, "GET " + searchPath, false, (*Fake).search},
+	{"POST " + numbersPath, "POST " + numbersPath, false, (*Fake).buy},
+	{"GET " + numbersPath, "GET " + numbersPath, false, (*Fake).listNumbers},
+	{"DELETE " + numberPath, "DELETE /2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers/{file}", false, (*Fake).release},
 }
 
 // routeNames returns "METHOD path" for each route of Handler, in the form of the vendor page.
@@ -215,8 +221,14 @@ func (t transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := r.Context().Err(); err != nil {
 		return nil, err
 	}
+	served := r
+	if served.Body == nil {
+		// A client request with no body has a nil Body, and a handler reads a server request.
+		served = r.Clone(r.Context())
+		served.Body = http.NoBody
+	}
 	rec := httptest.NewRecorder()
-	t.h.ServeHTTP(rec, r)
+	t.h.ServeHTTP(rec, served)
 	res := rec.Result()
 	res.Request = r
 	return res, nil
@@ -246,11 +258,16 @@ func (f *Fake) FailNext(path string, status, code int) {
 }
 
 // AddNumber makes a sender number. inboundURL is the address that gets the replies to it. It can be empty.
-// A second call for the same number replaces the address.
+// A second call for the same number replaces the address. The number is a number
+// of the account with an empty label (ADR 0054 section 8.3).
 func (f *Fake) AddNumber(number, inboundURL string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.numbers[number] = inboundURL
+	if n, ok := f.numbers[number]; ok {
+		n.inbound = inboundURL
+		return
+	}
+	f.numbers[number] = &numberEntry{sid: f.nextNumberSID(), inbound: inboundURL}
 }
 
 // Messages returns each text that the fake accepted, in order. The body is empty after a redact.
@@ -423,7 +440,7 @@ var errNoNumber = errors.New("twiliofake: the fake has no such number")
 // It sends the request one time, and does not send it again after a failure (T15).
 func (f *Fake) Inbound(ctx context.Context, in InboundInput) (messageSID string, err error) {
 	f.mu.Lock()
-	target, ok := f.numbers[in.To]
+	n, ok := f.numbers[in.To]
 	if !ok {
 		f.mu.Unlock()
 		return "", fmt.Errorf("send a reply: %w\nTry: add the number with AddNumber or POST /_fake/numbers first", errNoNumber)
@@ -436,6 +453,7 @@ func (f *Fake) Inbound(ctx context.Context, in InboundInput) (messageSID string,
 		delete(f.blocked, block{in.To, in.From})
 	}
 	messageSID = f.nextSID()
+	target := n.inbound
 	f.mu.Unlock()
 	if target == "" {
 		return messageSID, nil

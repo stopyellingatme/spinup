@@ -2,6 +2,7 @@ package sms
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -275,6 +276,14 @@ func (s *Service) runNumbersFail(ctx context.Context, args []string, out io.Writ
 		return commandError(action, "the order ID is not a positive number")
 	}
 	if err := s.FailNumberOrder(ctx, id, owned); err != nil {
+		// The error holds no value of the vendor (ADR 0050 section 4.3). The operator
+		// reads the tag and the address of the number here (ADR 0054 section 4.7).
+		var held *ownedNumberError
+		if errors.As(err, &held) {
+			if _, werr := fmt.Fprintf(out, "order %d: the account at the vendor has the number with tag=%q inbound_url=%q\n", id, held.tag, held.inboundURL); werr != nil {
+				return werr
+			}
+		}
 		return err
 	}
 	if _, err := fmt.Fprintf(out, "order %d: %s (%s)\n", id, OrderFailed, codeClosedByOperator); err != nil {
