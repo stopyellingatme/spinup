@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"mime"
 	"net/http"
 	"slices"
@@ -26,20 +27,36 @@ const catalogTTL = 5 * time.Minute
 const bodyLimit = 16 << 10
 
 // Routes registers the session routes, the public plans route, and the
-// webhook. Without a jobs client or a webhook secret, it does not register the
-// webhook and logs an error once.
+// webhook. The session routes act on the active tenant (ADR 0043 section 12.3).
+// GET answers for each member. Checkout, the portal, and the sync need the
+// admin role of a.Roles() in the tenant. Without a jobs client or a webhook
+// secret, it does not register the webhook and logs an error once.
 func (s *Service) Routes(a *auth.Auth) func(*http.ServeMux) {
+	admin := a.Roles().Admin
 	return func(m *http.ServeMux) {
-		session := func(pattern string, h http.HandlerFunc) {
+		session := func(pattern string, manage bool, h func(http.ResponseWriter, *http.Request, auth.User)) {
+			inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				u, ok := member(w, r)
+				if !ok {
+					return
+				}
+				if manage && u.Role != admin {
+					problem(w, r, http.StatusForbidden, fmt.Sprintf("Only a member with the role %q can manage the billing of the tenant. Try: ask a member with that role.", admin))
+					return
+				}
+				h(w, r, u)
+			})
 			m.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
-				a.RequireUser(sessionOnly(h)).ServeHTTP(w, r)
+				a.RequireUser(sessionOnly(inner)).ServeHTTP(w, r)
 			}))
 		}
-		session("GET "+SessionPrefix, s.getBilling)
-		session("POST "+SessionPrefix+"/checkout", s.checkout)
-		session("POST "+SessionPrefix+"/portal", s.portal)
-		session("POST "+SessionPrefix+"/sync", s.syncRoute)
+		session("GET "+SessionPrefix, false, func(w http.ResponseWriter, r *http.Request, u auth.User) {
+			s.getBilling(w, r, u, u.Role == admin)
+		})
+		session("POST "+SessionPrefix+"/checkout", true, s.checkout)
+		session("POST "+SessionPrefix+"/portal", true, s.portal)
+		session("POST "+SessionPrefix+"/sync", true, s.syncRoute)
 		m.HandleFunc("GET /api/billing/plans", s.plans)
 		if s.jobs == nil || len(s.secrets) == 0 {
 			s.webhookOnce.Do(func() {
@@ -64,7 +81,19 @@ func sessionOnly(next http.Handler) http.Handler {
 	})
 }
 
-// billingJSON is the body of GET /api/me/billing.
+// member returns the user of a session route with an active tenant. With no
+// tenant it answers 401 and returns false.
+func member(w http.ResponseWriter, r *http.Request) (auth.User, bool) {
+	u, ok := auth.UserFrom(r.Context())
+	if !ok || u.TenantID == 0 {
+		problem(w, r, http.StatusUnauthorized, "The session has no active tenant. Try: sign in again.")
+		return auth.User{}, false
+	}
+	return u, true
+}
+
+// billingJSON is the body of GET /api/me/billing. CanManage is true when the
+// caller holds the admin role in the active tenant.
 type billingJSON struct {
 	Plan              string     `json:"plan"`
 	Features          []string   `json:"features"`
@@ -72,6 +101,7 @@ type billingJSON struct {
 	CurrentPeriodEnd  *time.Time `json:"current_period_end"`
 	CancelAtPeriodEnd bool       `json:"cancel_at_period_end"`
 	HasCustomer       bool       `json:"has_customer"`
+	CanManage         bool       `json:"can_manage"`
 }
 
 func billingView(e Entitlement) billingJSON {
@@ -98,14 +128,15 @@ func (s *Service) stripeFailed(w http.ResponseWriter, r *http.Request, action st
 	problem(w, r, http.StatusBadGateway, "Stripe did not answer the request. Try: retry later.")
 }
 
-func (s *Service) getBilling(w http.ResponseWriter, r *http.Request) {
-	u, _ := auth.UserFrom(r.Context())
-	e, err := s.Entitlement(r.Context(), u.ID)
+func (s *Service) getBilling(w http.ResponseWriter, r *http.Request, u auth.User, canManage bool) {
+	e, err := s.Entitlement(r.Context(), u.TenantID)
 	if err != nil {
 		s.internal(w, r, "read the entitlement", err)
 		return
 	}
-	_ = httpx.WriteJSON(w, http.StatusOK, billingView(e))
+	v := billingView(e)
+	v.CanManage = canManage
+	_ = httpx.WriteJSON(w, http.StatusOK, v)
 }
 
 // decodeBody reads a strict JSON body (ADR 0027). An empty body is allowed
@@ -141,49 +172,51 @@ func withTry(p httpx.Problem) httpx.Problem {
 	return p
 }
 
-// customerOf returns the Stripe customer of the user, or "".
-func (s *Service) customerOf(ctx context.Context, userID int64) (string, error) {
+// customerOf returns the Stripe customer of the tenant, or "".
+func (s *Service) customerOf(ctx context.Context, tenantID int64) (string, error) {
 	var id string
-	err := s.pool.QueryRow(ctx, `SELECT customer_id FROM billing_customers WHERE user_id=$1`, userID).Scan(&id)
+	err := s.pool.QueryRow(ctx, `SELECT customer_id FROM billing_customers WHERE tenant_id=$1`, tenantID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
 	return id, err
 }
 
-// ensureCustomer returns the Stripe customer of the user and creates it when
-// it is missing. The idempotency key customer:<user id> makes a race safe.
-func (s *Service) ensureCustomer(ctx context.Context, userID int64) (string, error) {
-	id, err := s.customerOf(ctx, userID)
+// ensureCustomer returns the Stripe customer of the tenant and creates it when
+// it is missing (ADR 0043 section 12.2). The customer gets the email of the
+// caller, the name of the tenant, and the metadata tenant_id. The idempotency
+// key customer:tenant:<tenant id> makes a race safe.
+func (s *Service) ensureCustomer(ctx context.Context, tenantID int64, email string) (string, error) {
+	id, err := s.customerOf(ctx, tenantID)
 	if err != nil || id != "" {
 		return id, err
 	}
-	var email string
-	if err := s.pool.QueryRow(ctx, `SELECT email FROM users WHERE id=$1`, userID).Scan(&email); err != nil {
+	var name string
+	if err := s.pool.QueryRow(ctx, `SELECT name FROM tenants WHERE id=$1`, tenantID).Scan(&name); err != nil {
 		return "", err
 	}
-	user := strconv.FormatInt(userID, 10)
-	c, err := s.client.CreateCustomer(ctx, stripe.CustomerParams{Email: email, Metadata: map[string]string{"user_id": user}}, "customer:"+user)
+	tenant := strconv.FormatInt(tenantID, 10)
+	c, err := s.client.CreateCustomer(ctx, stripe.CustomerParams{Email: email, Name: name, Metadata: map[string]string{"tenant_id": tenant}}, "customer:tenant:"+tenant)
 	if err != nil {
 		return "", err
 	}
 	err = audit.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO billing_customers(user_id,customer_id) VALUES($1,$2) ON CONFLICT (user_id) DO NOTHING`, userID, c.ID)
+		_, err := tx.Exec(ctx, `INSERT INTO billing_customers(tenant_id,customer_id) VALUES($1,$2) ON CONFLICT (tenant_id) DO NOTHING`, tenantID, c.ID)
 		return err
 	})
 	if err != nil {
 		return "", err
 	}
-	return s.customerOf(ctx, userID)
+	return s.customerOf(ctx, tenantID)
 }
 
-func (s *Service) hasLiveSubscription(ctx context.Context, userID int64) (bool, error) {
+func (s *Service) hasLiveSubscription(ctx context.Context, tenantID int64) (bool, error) {
 	var found bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_subscriptions WHERE user_id=$1 AND status = ANY($2::text[]))`, userID, liveStatuses).Scan(&found)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_subscriptions WHERE tenant_id=$1 AND status = ANY($2::text[]))`, tenantID, liveStatuses).Scan(&found)
 	return found, err
 }
 
-func (s *Service) checkout(w http.ResponseWriter, r *http.Request) {
+func (s *Service) checkout(w http.ResponseWriter, r *http.Request, u auth.User) {
 	if !s.configured(w, r) {
 		return
 	}
@@ -200,14 +233,13 @@ func (s *Service) checkout(w http.ResponseWriter, r *http.Request) {
 			Errors: []httpx.FieldError{{Field: "price", Message: "Use a declared price lookup key."}}})
 		return
 	}
-	u, _ := auth.UserFrom(ctx)
-	found, err := s.hasLiveSubscription(ctx, u.ID)
+	found, err := s.hasLiveSubscription(ctx, u.TenantID)
 	if err != nil {
 		s.internal(w, r, "read the subscriptions", err)
 		return
 	}
 	if found {
-		problem(w, r, http.StatusConflict, "You already have a subscription. Try: open the billing portal to change the plan.")
+		problem(w, r, http.StatusConflict, "The tenant already has a subscription. Try: open the billing portal to change the plan.")
 		return
 	}
 	prices, err := s.catalog(ctx)
@@ -273,7 +305,7 @@ func (s *Service) checkout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	customer, err := s.ensureCustomer(ctx, u.ID)
+	customer, err := s.ensureCustomer(ctx, u.TenantID, u.Email)
 	if err != nil {
 		var se *stripe.Error
 		if errors.As(err, &se) {
@@ -283,18 +315,18 @@ func (s *Service) checkout(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, "store the customer", err)
 		return
 	}
-	user := strconv.FormatInt(u.ID, 10)
+	tenant := strconv.FormatInt(u.TenantID, 10)
 	session, err := s.client.CreateCheckoutSession(ctx, stripe.CheckoutParams{
 		Customer:            customer,
 		Price:               price.ID,
-		ClientReferenceID:   user,
+		ClientReferenceID:   tenant,
 		SuccessURL:          s.origin + "/settings/billing?session_id={CHECKOUT_SESSION_ID}",
 		CancelURL:           s.origin + "/pricing",
 		TrialDays:           s.cfg.TrialDays,
 		AutomaticTax:        s.cfg.AutomaticTax,
 		ManagedPayments:     s.managedPayments,
 		AllowPromotionCodes: s.cfg.AllowPromotionCodes,
-		Metadata:            map[string]string{"user_id": user},
+		Metadata:            map[string]string{"tenant_id": tenant},
 		Metered:             chosenMetered,
 		MeteredPrices:       meteredIDs,
 	}, "")
@@ -307,7 +339,7 @@ func (s *Service) checkout(w http.ResponseWriter, r *http.Request) {
 	}{session.URL})
 }
 
-func (s *Service) portal(w http.ResponseWriter, r *http.Request) {
+func (s *Service) portal(w http.ResponseWriter, r *http.Request, u auth.User) {
 	if !s.configured(w, r) {
 		return
 	}
@@ -316,14 +348,13 @@ func (s *Service) portal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	u, _ := auth.UserFrom(ctx)
-	customer, err := s.customerOf(ctx, u.ID)
+	customer, err := s.customerOf(ctx, u.TenantID)
 	if err != nil {
 		s.internal(w, r, "read the customer", err)
 		return
 	}
 	if customer == "" {
-		problem(w, r, http.StatusConflict, "You have no billing account yet. Try: subscribe to a plan on /pricing first.")
+		problem(w, r, http.StatusConflict, "The tenant has no billing account yet. Try: subscribe to a plan on /pricing first.")
 		return
 	}
 	session, err := s.client.CreatePortalSession(ctx, customer, s.origin+"/settings/billing")
@@ -336,7 +367,11 @@ func (s *Service) portal(w http.ResponseWriter, r *http.Request) {
 	}{session.URL})
 }
 
-func (s *Service) syncRoute(w http.ResponseWriter, r *http.Request) {
+// syncRoute applies the return from Checkout. The reference of the session must
+// be the active tenant, so a session from before the move to tenants, with a
+// user ID as its reference, fails the check (ADR 0043 section 12.3). The webhook
+// still applies its subscription.
+func (s *Service) syncRoute(w http.ResponseWriter, r *http.Request, u auth.User) {
 	if !s.configured(w, r) {
 		return
 	}
@@ -354,8 +389,7 @@ func (s *Service) syncRoute(w http.ResponseWriter, r *http.Request) {
 		notFound()
 		return
 	}
-	u, _ := auth.UserFrom(ctx)
-	customer, err := s.customerOf(ctx, u.ID)
+	customer, err := s.customerOf(ctx, u.TenantID)
 	if err != nil {
 		s.internal(w, r, "read the customer", err)
 		return
@@ -374,7 +408,7 @@ func (s *Service) syncRoute(w http.ResponseWriter, r *http.Request) {
 		s.stripeFailed(w, r, "read the Checkout session", err)
 		return
 	}
-	if session.ClientReferenceID != strconv.FormatInt(u.ID, 10) || session.Customer != customer {
+	if session.ClientReferenceID != strconv.FormatInt(u.TenantID, 10) || session.Customer != customer {
 		notFound()
 		return
 	}
@@ -387,12 +421,14 @@ func (s *Service) syncRoute(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, "sync the customer", err)
 		return
 	}
-	e, err := s.Entitlement(ctx, u.ID)
+	e, err := s.Entitlement(ctx, u.TenantID)
 	if err != nil {
 		s.internal(w, r, "read the entitlement", err)
 		return
 	}
-	_ = httpx.WriteJSON(w, http.StatusOK, billingView(e))
+	v := billingView(e)
+	v.CanManage = true
+	_ = httpx.WriteJSON(w, http.StatusOK, v)
 }
 
 // catalog returns the active Stripe prices of the declared lookup keys. It

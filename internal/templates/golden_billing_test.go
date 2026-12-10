@@ -56,8 +56,8 @@ func TestGoldenBilling(t *testing.T) {
 	testutil.Deterministic(t, render)
 	for _, prefix := range []string{"", "apikeys"} {
 		for path, want := range map[string][]string{
-			"api/cmd/api/main.go":       {"kitbilling.New", "kitbilling.WithRoles(roles.Set)", "kitbilling.WithPublicOrigin(web.PublicOrigin)", "kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret)", "billingSvc.Routes(authn)", `app.WithCommand("billing", billingSvc.Command())`},
-			"api/cmd/worker/main.go":    {"kitbilling.New", "kitbilling.WithRoles(roles.Set)", "kitbilling.WithPublicOrigin(billingEnv.PublicOrigin)", "billingSvc.Register(w)"},
+			"api/cmd/api/main.go":       {"kitbilling.New", "kitbilling.WithPublicOrigin(web.PublicOrigin)", "kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret)", "billingSvc.Routes(authn)", `app.WithCommand("billing", billingSvc.Command())`},
+			"api/cmd/worker/main.go":    {"kitbilling.New", "kitbilling.WithPublicOrigin(billingEnv.PublicOrigin)", "billingSvc.Register(w)"},
 			"deploy/compose.yml":        {"STRIPE_SECRET_KEY_FILE: /run/secrets/STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/STRIPE_WEBHOOK_SECRET"},
 			"web/src/routes/+layout.ts": {"billing: base.user ? await loadBilling(fetch) : null"},
 			// The browser leaves the app for Stripe only through redirectTo, which accepts http and https only.

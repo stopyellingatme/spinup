@@ -8,6 +8,11 @@ source = "files/api/db/kit/00010_billing.sql"
 class = "seed"
 
 [[files]]
+path = "api/db/kit/00017_billing_tenant.sql"
+source = "files/api/db/kit/00017_billing_tenant.sql"
+class = "seed"
+
+[[files]]
 path = "api/internal/billing/billing.gen.go"
 source = "files/api/internal/billing/billing.gen.go"
 class = "managed"

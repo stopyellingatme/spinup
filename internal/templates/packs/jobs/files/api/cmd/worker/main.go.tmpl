@@ -14,7 +14,6 @@ import (
 
 [[ if has "billing" .modules ]]
  appbilling "[[ .module ]]/api/internal/billing"
- "[[ .module ]]/api/internal/roles"
  kitbilling "github.com/stopyellingatme/spinup/kit/x/billing"
  "github.com/stopyellingatme/spinup/kit/x/billing/stripe"
 [[- if has "apikeys" .modules ]]
@@ -132,7 +131,6 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
 [[- end ]]
  billingSvc, err := kitbilling.New(pool, appbilling.Config, stripeClient,
   kitbilling.WithJobs(jobsClient),
-  kitbilling.WithRoles(roles.Set),
   kitbilling.WithPublicOrigin(billingEnv.PublicOrigin),
   kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret),
   kitbilling.WithLogger(logger),

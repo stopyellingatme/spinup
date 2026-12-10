@@ -459,21 +459,6 @@ func (s *Store) SetPlanForTenant(ctx context.Context, tx pgx.Tx, tenantID int64,
 	return nil
 }
 
-// SetPlanForUser assigns a declared plan to the personal tenant of the user
-// with the ID, in the transaction tx. The caller owns the transaction and the
-// audit actor. It stays until kit/x/billing sets the plan of a tenant (ADR 0043
-// section 9.6).
-func (s *Store) SetPlanForUser(ctx context.Context, tx pgx.Tx, userID int64, plan string) error {
-	if _, ok := s.cfg.Plans[plan]; !ok {
-		return s.unknownPlan(plan)
-	}
-	tenantID, err := ensurePersonalTenant(ctx, tx, userID)
-	if err != nil {
-		return storeFailure("assign the plan", err)
-	}
-	return s.SetPlanForTenant(ctx, tx, tenantID, plan)
-}
-
 // DefaultPlan returns the name of the plan of a tenant with no plan row.
 func (s *Store) DefaultPlan() string { return s.cfg.DefaultPlan }
 

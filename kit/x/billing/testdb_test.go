@@ -71,6 +71,10 @@ func billingDB(t *testing.T, withAudit bool) *pgxpool.Pool {
 	}
 	fsys := packsql.Kit(t, packs...)
 	pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(fsys))
+	// Move the tenant IDs past the user IDs, so a test that mixes the two IDs fails.
+	if _, err := pool.Exec(t.Context(), `SELECT setval(pg_get_serial_sequence('tenants', 'id'), 1000)`); err != nil {
+		t.Fatal(err)
+	}
 	hook := jobs.MigrationHook(jobs.WithMigrateOutput(io.Discard))
 	if err := hook.AfterUp(t.Context(), testkit.URL(t, pool)); err != nil {
 		t.Fatal(err)
@@ -167,7 +171,7 @@ func newFixture(t *testing.T, fo fixtureOptions) *fixture {
 	if fo.cfg != nil {
 		cfg = *fo.cfg
 	}
-	opts := []Option{WithLogger(slog.New(slog.NewTextHandler(f.logs, nil))), WithClock(f.clock.Now), WithAPIKeys(f.keys), WithRoles(testRoles()),
+	opts := []Option{WithLogger(slog.New(slog.NewTextHandler(f.logs, nil))), WithClock(f.clock.Now), WithAPIKeys(f.keys),
 		WithPublicOrigin(testOrigin), WithWebhookSecrets(testSecret)}
 	if !fo.noJobs {
 		jc, err := jobs.New(f.pool, jobs.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
@@ -218,17 +222,14 @@ func (f *fixture) do(c call) *httptest.ResponseRecorder {
 	return w
 }
 
-// register signs a user up and returns its ID and session cookie.
+// register signs a user up and returns its ID and session cookie. A new
+// account is the admin of its personal tenant (ADR 0043 section 4.6), and the
+// session has that tenant as the active tenant.
 func (f *fixture) register(email string) (int64, string) {
 	f.t.Helper()
 	w := f.do(call{method: "POST", path: "/api/auth/register", body: `{"email":"` + email + `","password":"` + testPassword + `"}`})
 	if w.Code != http.StatusCreated {
 		f.t.Fatalf("register %s: %d %s", email, w.Code, w.Body)
-	}
-	// A new account is the admin of its personal tenant (ADR 0043 section 4.6).
-	// These tests start from the default role.
-	if _, err := f.pool.Exec(f.t.Context(), `WITH u AS (UPDATE users SET role='staff' WHERE email=$1 RETURNING id) UPDATE memberships SET role='staff' WHERE user_id=(SELECT id FROM u)`, email); err != nil {
-		f.t.Fatal(err)
 	}
 	var id int64
 	if err := f.pool.QueryRow(f.t.Context(), `SELECT id FROM users WHERE email=$1`, email).Scan(&id); err != nil {
@@ -243,30 +244,48 @@ func (f *fixture) register(email string) (int64, string) {
 	return 0, ""
 }
 
-// user inserts a user with the role and returns its ID.
+// user inserts a user with a personal tenant, as kit auth makes it, and the
+// membership role in it. It returns the user ID. f.tenant returns the tenant.
 func (f *fixture) user(email, role string) int64 {
 	f.t.Helper()
-	var id int64
-	if err := f.pool.QueryRow(f.t.Context(), `INSERT INTO users(email,password_hash,role) VALUES($1,'unused',$2) RETURNING id`, email, role).Scan(&id); err != nil {
+	ctx := f.t.Context()
+	var id, tenant int64
+	if err := f.pool.QueryRow(ctx, `INSERT INTO users(email,password_hash,role) VALUES($1,'unused',$2) RETURNING id`, email, role).Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.pool.QueryRow(ctx, `INSERT INTO tenants(name,personal_user_id) VALUES($1,$2) RETURNING id`, email, id).Scan(&tenant); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,$3)`, tenant, id, role); err != nil {
 		f.t.Fatal(err)
 	}
 	return id
 }
 
-// customer creates the Stripe customer of the user through the service.
-func (f *fixture) customer(userID int64) string {
+// tenant returns the personal tenant of the user.
+func (f *fixture) tenant(userID int64) int64 {
 	f.t.Helper()
-	id, err := f.svc.ensureCustomer(f.t.Context(), userID)
+	var id int64
+	if err := f.pool.QueryRow(f.t.Context(), `SELECT id FROM tenants WHERE personal_user_id=$1`, userID).Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
+// customer creates the Stripe customer of the tenant through the service.
+func (f *fixture) customer(tenantID int64) string {
+	f.t.Helper()
+	id, err := f.svc.ensureCustomer(f.t.Context(), tenantID, "billing@example.com")
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	return id
 }
 
-// subscribe completes a Checkout of the price for the user and returns the subscription ID.
-func (f *fixture) subscribe(userID int64, lookupKey string) string {
+// subscribe completes a Checkout of the price for the tenant and returns the subscription ID.
+func (f *fixture) subscribe(tenantID int64, lookupKey string) string {
 	f.t.Helper()
-	customer := f.customer(userID)
+	customer := f.customer(tenantID)
 	var priceID string
 	metered := false
 	for _, p := range testPrices() {
@@ -274,7 +293,7 @@ func (f *fixture) subscribe(userID int64, lookupKey string) string {
 			priceID, metered = p.ID, p.Recurring.UsageType == "metered"
 		}
 	}
-	session, err := f.client.CreateCheckoutSession(f.t.Context(), stripe.CheckoutParams{Customer: customer, Price: priceID, ClientReferenceID: strconv.FormatInt(userID, 10),
+	session, err := f.client.CreateCheckoutSession(f.t.Context(), stripe.CheckoutParams{Customer: customer, Price: priceID, ClientReferenceID: strconv.FormatInt(tenantID, 10),
 		SuccessURL: testOrigin + "/settings/billing", CancelURL: testOrigin + "/pricing", Metered: metered}, "")
 	if err != nil {
 		f.t.Fatal(err)
@@ -328,22 +347,13 @@ func (f *fixture) work(list []queued) {
 // drain runs every queued sync job.
 func (f *fixture) drain() { f.t.Helper(); f.work(f.queuedSyncs()) }
 
-func (f *fixture) entitlement(userID int64) Entitlement {
+func (f *fixture) entitlement(tenantID int64) Entitlement {
 	f.t.Helper()
-	e, err := f.svc.Entitlement(f.t.Context(), userID)
+	e, err := f.svc.Entitlement(f.t.Context(), tenantID)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	return e
-}
-
-func (f *fixture) role(userID int64) string {
-	f.t.Helper()
-	var role string
-	if err := f.pool.QueryRow(f.t.Context(), `SELECT role FROM users WHERE id=$1`, userID).Scan(&role); err != nil {
-		f.t.Fatal(err)
-	}
-	return role
 }
 
 func (f *fixture) count(query string, args ...any) int {

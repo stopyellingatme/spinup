@@ -30,7 +30,7 @@ func TestSelectBilling(t *testing.T) {
 func TestBillingNextSteps(t *testing.T) {
 	for _, want := range []string{
 		"[billing]", "[[billing.plans]]", "spinup g billing", "stripe.New", "stripe.WithBaseURL",
-		"kitbilling.New", "kitbilling.WithJobs", "kitbilling.WithRoles(roles.Set)",
+		"kitbilling.New", "kitbilling.WithJobs",
 		"kitbilling.WithPublicOrigin", "kitbilling.WithWebhookSecrets", "kitbilling.WithLogger",
 		"kitbilling.WithAPIKeys(keyStore)", "apikeys.WithSessionOnly(kitbilling.SessionPrefix)",
 		"app.WithRoutes(billingSvc.Routes(authn))", `app.WithCommand("billing", billingSvc.Command())`,
@@ -40,6 +40,12 @@ func TestBillingNextSteps(t *testing.T) {
 	} {
 		if !strings.Contains(BillingNextSteps(), want) {
 			t.Errorf("missing %q", want)
+		}
+	}
+	// A plan grants no role since ADR 0043 section 12.5.
+	for _, gone := range []string{"WithRoles", "api/internal/roles", `role = "pro"`} {
+		if strings.Contains(BillingNextSteps(), gone) {
+			t.Errorf("the next steps still name %q", gone)
 		}
 	}
 }

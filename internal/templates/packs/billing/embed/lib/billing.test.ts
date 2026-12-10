@@ -30,7 +30,8 @@ const summary = {
 	status: 'active',
 	current_period_end: '2026-12-27T00:00:00Z',
 	cancel_at_period_end: false,
-	has_customer: true
+	has_customer: true,
+	can_manage: true
 };
 const price = {
 	lookup_key: 'pro_monthly',
@@ -89,6 +90,12 @@ describe('requests', () => {
 		expect(result).toEqual({ ok: true, data: { ...summary, features: [] } });
 		expect(sent).toEqual([{ url: '/api/me/billing', method: 'GET', body: undefined }]);
 		expect(mocks.observed).toBe(1);
+	});
+
+	it('shows no billing action without can_manage', async () => {
+		// JSON leaves out a field with the value undefined.
+		const { fetch } = fake(() => json(200, { ...summary, can_manage: undefined }));
+		expect(await getBilling(fetch)).toEqual({ ok: true, data: { ...summary, can_manage: false } });
 	});
 
 	it('reads the plans and normalizes empty lists', async () => {
