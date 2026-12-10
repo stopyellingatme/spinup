@@ -3,7 +3,7 @@
 [!bun] skip 'no bun at or above the floor'
 
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec spinup new allmodules --modules apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,teams,tofu --module example.com/allmodules --no-git --non-interactive
+exec spinup new allmodules --modules apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,teams,tofu,webhooks --module example.com/allmodules --no-git --non-interactive
 cd allmodules
 exec spinup g resource note body:text --live
 
@@ -33,5 +33,7 @@ stdout '(?s)"id": "sqlc-drift",\s+"status": "ok"'
 stdout '(?s)"id": "client-drift",\s+"status": "ok"'
 stdout '(?s)"id": "web-bundle",\s+"status": "ok"'
 stdout '(?s)"id": "live-wired",\s+"status": "ok"'
+# A new app has no webhook source, so webhooks-wired warns and does not fail.
+stdout '(?s)"id": "webhooks-wired",\s+"status": "warn"'
 ! exec sh -c 'sed -e \'/"id": "docker"/,/^[[:space:]]*}/d\' doctor.json | grep \'"status": "fail"\''
 ! exec grep '\[\[ \.' .
