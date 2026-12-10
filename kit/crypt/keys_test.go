@@ -4,6 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +60,9 @@ func TestParseRefusals(t *testing.T) {
 		{"short key", "k1:" + short, "entry 1"},
 		{"same key two times", "k1:" + testKey(3) + ",k2:" + testKey(3), "entry 2"},
 		{"all same byte", "k1:" + same, "entry 1"},
+		{"line feed in key", "k1:" + testKey(1)[:20] + "\n" + testKey(1)[20:], "entry 1"},
+		{"carriage return in key", "k1:" + testKey(1)[:20] + "\r" + testKey(1)[20:], "entry 1"},
+		{"line break in second key", "k1:" + testKey(1) + ",k2:" + testKey(2)[:10] + "\r\n" + testKey(2)[10:], "entry 2"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -105,6 +112,11 @@ func TestLoad(t *testing.T) {
 		{"production bad value", "production", "k1", nil, nil, "entry 1"},
 		{"dev bad value", "dev", "k1", nil, nil, "entry 1"},
 		{"staging bad value", "staging", "k1:short", nil, nil, "entry 1"},
+		{"production white space", "production", "   ", nil, nil, "no entry"},
+		{"staging white space", "staging", "\t", nil, nil, "no entry"},
+		{"dev white space", "dev", " \n ", nil, nil, "no entry"},
+		{"dev padded list", "dev", " " + good + " \n", []string{"k1"}, nil, ""},
+		{"production padded list", "production", "\n" + good + "\n", []string{"k1"}, nil, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -160,5 +172,38 @@ func TestDevKeyOpensInDevOnly(t *testing.T) {
 	}
 	if _, err := prod.Open(testContext(), sealed); !errors.Is(err, ErrUnknownKey) {
 		t.Fatalf("Open of a dev value in production = %v, want ErrUnknownKey", err)
+	}
+}
+
+// TestKeyBytesCompareInConstantTime proves that no code of the package compares
+// bytes with a function of the package bytes. A compare of key bytes uses
+// subtle.ConstantTimeCompare.
+func TestKeyBytesCompareInConstantTime(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "bytes" {
+				switch sel.Sel.Name {
+				case "Equal", "Compare", "Count", "HasPrefix", "Index":
+					t.Errorf("%s: bytes.%s compares bytes in a time that depends on the bytes. Use subtle.ConstantTimeCompare", fset.Position(sel.Pos()), sel.Sel.Name)
+				}
+			}
+			return true
+		})
 	}
 }

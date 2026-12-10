@@ -183,6 +183,8 @@ The start fails for a value that breaks a rule. These rules apply:
 - Each entry has a colon, and each ID is used one time.
 - Each key decodes to 32 bytes, and no two entries have the same key.
 - A key does not have the same byte 32 times.
+- A key holds no line break.
+- A value of only white space has no entry. It is not an empty value.
 
 The error names the entry, such as `entry 2`, and the rule. It never shows the key.
 
@@ -192,9 +194,11 @@ The error names the entry, such as `entry 2`, and the rule. It never shows the k
 
 | Case | Result |
 | --- | --- |
-| `DATA_KEYS` is set | The keyring of the value, in each environment. |
+| `DATA_KEYS` is set | The keyring of the value, in each environment. A value that breaks a rule fails the start. |
 | `DATA_KEYS` is empty, and `SPINUP_ENV` is `dev` | A public dev key with the ID `dev`. A dev value opens after each start. |
 | `DATA_KEYS` is empty, in each other environment | No keyring, and the error `crypt.ErrNoKeys`. |
+
+Only the empty text is empty. A value of only white space is set, and the start fails in each environment.
 
 With no key in production, the app starts and logs one warning.
 Each function that needs a key fails: a route answers 503, and a call returns an error that wraps `crypt.ErrNoKeys`.
@@ -277,7 +281,8 @@ A restore with a key that is gone gives rows that do not open.
 | `crypt: no data key is set` | `DATA_KEYS` is empty outside dev. | Set `DATA_KEYS` with `spinup secrets`, then start the process again. |
 | `DATA_KEYS entry 2: ...` at the start | The entry breaks a rule. | Correct the entry that the error names. |
 | `the key of the value is not in the keyring` | Somebody removed the entry of the key too soon. | Put the entry back. |
-| `the value does not open` | The value is damaged, or it moved to another place. | Seal the value again from its source. |
+| `the value does not open` | The value is damaged, or it moved to another place. A line break in the value also stops it. | Seal the value again from its source. |
+| `the database answered with SQLSTATE ...` | The query of a rotator failed. The error names the table, the columns, and the SQLSTATE, and never the text of the database. | Look up the SQLSTATE. Check the table, the columns, and the `Row` expression of the rotator. |
 
 ## See also
 
