@@ -34,7 +34,7 @@ A study of the code on 2026-12-09 (base `c1632d14`) found these facts. Appendix 
 - `migrate up` runs the kit space first, then the app space. A kit migration cannot name an app table (ADR 0028).
 - `internal/gen/resource` finds a parent table only in a `CREATE TABLE` body, and it finds the owner key only in a unique clause or a unique index.
 - A lock entry does not name the resource of a file. A codemod gets no flag (`internal/migrate/contract.go`).
-- `spinup upgrade` runs each codemod in the worktree `.spinup/upgrade/<version>`. `spinup upgrade --continue` resets that worktree before it plans again.
+- `spinup upgrade` runs each `Before` codemod two times: first in a preview on a temporary tree, before the worktree exists, and then in the worktree `.spinup/upgrade/<version>`. A codemod that fails in the preview leaves no file behind.
 - The kit has no code path that deletes a user.
 
 ## Decisions
@@ -151,6 +151,8 @@ Each new table also gets the truncate trigger `<table>_audit_truncate`, as the e
 3.7 Each new kit migration carries the lint markers of the migration lint (`-- spinup:safe`, or `-- spinup:allow-destructive <reason>` where it drops or deletes), and its first statement sets the audit actor: `SELECT set_config('spinup.audit', '{"kind":"system","source":"migrate"}', true);`.
 
 3.8 The tests of the kit read the kit migrations of the packs through the package new: `kit/internal/packsql`. `func Kit(t testing.TB, packs ...string) fstest.MapFS` returns each `*.sql` file of `internal/templates/packs/<pack>/files/api/db/kit/` for the named packs, with the file name as the key. M1a-1 adds the package and moves the test helpers of `kit/x/apikeys`, `kit/x/billing`, `kit/x/flags`, and `kit/audit/authsink` to it. Reason: a helper that names each file needs an edit in each unit that adds a kit migration, and those units run in parallel.
+
+3.9 The script harness gets the command `migration <VAR> <name>` (M1a-1, in `internal/testutil/scripttest/scripttest_test.go`). It sets the environment variable `<VAR>` of the script to the path `api/db/migrations/<number>_<name>.sql` under the current directory. It fails when no file matches, or when more than one file matches. Reason: each new kit migration moves the number of the next app migration, and a script must not name that number.
 
 ### 4. `kit/auth`
 
@@ -391,13 +393,13 @@ Before the move, each row with an owner belonged to one user, and that user's da
 
 6.6 The guard. `audit_events_immutable` refuses the `UPDATE`. The backfill runs in a `DO` block that executes `ALTER TABLE audit_events DISABLE TRIGGER audit_events_immutable`, the `UPDATE`, and `ALTER TABLE audit_events ENABLE TRIGGER audit_events_immutable`, in the transaction of the migration. Verified on PostgreSQL 18.6: the owner of the table can do this without superuser rights, and a failed migration rolls the disable back.
 
-6.7 The fallback. A role that does not own `audit_events` gets `insufficient_privilege`. The `DO` block catches exactly this error, raises a notice (`audit: the tenant backfill of old events was skipped`), and continues. The schema change still applies. Old events then have an empty tenant and do not show in a tenant History. The upgrade guide gives the three statements for the table owner. The migration adds no permanent bypass to `audit_immutable`. Reason: a setting that turns the guard off would stay as a way around the guard for good.
+6.7 The fallback. `ADD COLUMN` and `DISABLE TRIGGER` both need the role that owns `audit_events`. That is the role that ran `00006`. With another role, `00013` fails at its first statement with the error of PostgreSQL, and nothing changes. The guide tells the owner to run `migrate up` with the role that owns the tables. The `DO` block of the backfill is between the comment lines `-- spinup:audit-backfill begin` and `-- spinup:audit-backfill end`. It catches exactly `insufficient_privilege` around its three statements, raises a notice (`audit: the tenant backfill of old events was skipped`), and continues. This path is for a host that refuses the `DISABLE TRIGGER` statement to the owner. Old events then have an empty tenant and do not show in a tenant History. The upgrade guide gives the three statements for a role that can run them. The migration adds no permanent bypass to `audit_immutable`. Reason: a setting that turns the guard off would stay as a way around the guard for good.
 
 6.8 `00013` attaches `memberships_audit` and `memberships_audit_truncate` when they are absent (3.4).
 
 ### 7. The resource list
 
-7.1 The file `spinup.resources.toml` in the app root is the list of the app tables and their scope. The generator, the doctor checks, and codemod `0009_tenancy` read it. The owner commits it.
+7.1 The file `spinup.resources.toml` in the app root is the list of the app tables and their scope. The resource generator, the generator `spinup g tenancy` (7.5), the doctor checks, and codemod `0009_tenancy` read it. The owner commits it.
 
 ```toml
 # The tables of this app and their tenant scope (ADR 0043).
@@ -461,7 +463,23 @@ func (l List) Find(name string) (Table, bool)
 func (l *List) Put(t Table)
 ```
 
-7.4 `g resource` adds or replaces the entry of its table through an in-place edit (`gen.Output.Edits`). When it creates the file, it writes `confirmed = true`. It never changes `confirmed` in a file that exists. A hand edit of the file must not make the doctor check `gen-drift` report it. Reason: the later codemods of the tenancy line then need no second reconstruction of the resources.
+7.4 `g resource` adds or replaces the entry of its table through an in-place edit (`gen.Output.Edits`). When it creates the file, it writes `confirmed = true`. It never changes `confirmed` in a file that exists. `spinup destroy resource` removes the entry of its table. A hand edit of the file must not make the doctor check `gen-drift` report it. Reason: the later codemods of the tenancy line then need no second reconstruction of the resources.
+
+7.5 `spinup g tenancy` (new: `internal/gen/tenancy`, M1h-1) writes or completes the list from the migrations of the app. It takes no argument. It needs the `auth` module. It works on an app of an older template version, because it reads only `spinup.lock` and `api/db/migrations`.
+
+- With no list, it writes one with `confirmed = false` and one entry for each table of the app space.
+- With a list, it adds an entry for each table that has none. It changes no entry that exists, and it never changes `confirmed`.
+- Its `Next:` lines tell the owner to check the scope of each table and to set `confirmed = true`. `--dry-run --diff` shows the entries before a write.
+
+The proposal rules are in `func Propose(root string, lock *manifest.Lock) (List, error)` of new: `internal/tenancy`:
+
+- A table with `tenant_id` and a unique key on `(tenant_id, id)` gets the scope `tenant`.
+- A table in the form before this ADR, with `user_id bigint NOT NULL REFERENCES users` and a unique key on `(user_id, id)`, gets the scope `tenant`.
+- A generated table with no `user_id` and no `tenant_id` gets the scope `shared` and the reason `generated with --shared`.
+- Each other table gets the scope `manual` and a reason that names what the rules did not find.
+- `generated` is true when the lock holds the query file of the table (`api/db/queries/<table>.sql`) as a file of the resource generator.
+
+Reason: the upgrade cannot write a proposal (15.3), and a handwritten table needs an entry after the upgrade too.
 
 ### 8. Doctor checks and the schema assertion
 
@@ -504,7 +522,7 @@ SELECT count(*) FROM notes;
 - a foreign key from a tenant table to a tenant table is not the composite form of 5.2,
 - a table with the scope `shared` has a column `tenant_id`.
 
-A table with the scope `manual` gives a warning. A statement that changes a constraint in a form that the check cannot read gives a warning that names the file and the line.
+A table with the scope `manual` gives a warning. A statement that changes a constraint in a form that the check cannot read gives a warning that names the file and the line. The failure for a table with no entry, and the failure for a list file that is missing, end with a `Try:` line that names `spinup g tenancy`.
 
 8.5 Both packages register themselves in `init()`. The main loop adds the two blank imports to `cmd/spinup/wire_gen.go`.
 
@@ -554,7 +572,7 @@ The trigger rule of 3.3 surrounds these statements. `api_keys.user_id` stays. It
 
 | Route | Guard | Rule |
 |---|---|---|
-| `GET /api/me/keys` | session | The keys that the caller made in the active tenant. For a member with the admin role: each key of the active tenant. Each entry gets `role`, `maker_email`, and `mine`. |
+| `GET /api/me/keys` | session | The keys that the caller made in the active tenant. For a member with the admin role: each key of the active tenant. Each entry gets `role`, `maker_email`, and `mine`. The body also gets `assignable_roles`: the declared roles that the caller can give a key, the highest first. |
 | `POST /api/me/keys` | session | Creates the key in the active tenant (9.3). |
 | `DELETE /api/me/keys/{id}` | session | The maker revokes an own key. A member with the admin role revokes each key of the active tenant. A key of another tenant answers 404. |
 | `GET /api/admin/apikeys` | operator | One account for each tenant: the tenant ID, the tenant name, the plan, and the keys. |
@@ -613,7 +631,7 @@ CREATE TABLE feature_flag_tenants (
 
 Reason: the most specific rule decides. A user override is above a tenant override, so that support can turn a feature off for one person of a tenant.
 
-10.4 The routes under `/api/admin/flags` use the operator guard (4.8). `PUT /api/admin/flags/{key}` accepts the field `operators`. Two routes are new: `PUT /api/admin/flags/{key}/tenants/{id}` with the body `{"enabled": true}`, and `DELETE /api/admin/flags/{key}/tenants/{id}`. A tenant that does not exist answers 404. `GET /api/admin/flags` returns `operators` and `tenant_rules` (the tenant ID, the tenant name, and the value) for each flag. The command `flags` of the app binary gets the tenant override actions in the form of its user override actions, with `--tenant <id>`. The page `/admin/flags` shows both.
+10.4 The routes under `/api/admin/flags` use the operator guard (4.8). `PUT /api/admin/flags/{key}` accepts the field `operators`. Two routes are new: `PUT /api/admin/flags/{key}/tenants/{id}` with the body `{"enabled": true}`, and `DELETE /api/admin/flags/{key}/tenants/{id}`. A tenant that does not exist answers 404. `GET /api/admin/flags` returns `operators` and `tenant_rules` (the tenant ID, the tenant name, and the value) for each flag. The command `flags` of the app binary gets the action `flags tenant KEY --tenant <id> (--on|--off|--clear)`, in the form of its action `user`, and `flags set` gets `--operators=<true|false>`. The page `/admin/flags` shows both.
 
 ### 11. Live data
 
@@ -644,13 +662,13 @@ The backfill sets `tenant_id` to the personal tenant of `user_id` in each table.
 
 12.3 The routes. `GET /api/me/billing` answers for the active tenant, for each member. `POST /api/me/billing/checkout`, `/portal`, and `/sync` need the admin role of the active tenant. A request with an API key gets 403, as today. A Checkout that started before the maintenance stop and returns after it fails the return check, because its reference is a user ID. The webhook still applies its subscription.
 
-12.4 Entitlements. `Entitlement(ctx, tenantID int64)` reads the row of the tenant. `Has` and `Require` read the tenant with `auth.TenantFrom`. They work for a session and for an API key.
+12.4 Entitlements. `Entitlement(ctx, tenantID int64)` reads the row of the tenant. `Has` and `Require` read the tenant with `auth.TenantFrom`. They work for a session and for an API key. The actions `billing status` and `billing sync` of the app binary take `--tenant <id>` in place of the email argument.
 
-12.5 A plan grants an entitlement to the tenant and nothing else. `applyRole`, `Plan.Role`, and `billing.WithRoles` are removed. No billing code writes `memberships.role` or `users.role`. The key `role` of a plan in `[billing]` of `spinup.toml` stays valid and has no effect. The doctor check `billing-drift` warns on it: `plan <name> sets role, which has no effect since ADR 0043. Try: remove the key and guard the route with billing.Require.` Reason: with one admin in each personal tenant, a plan role would never apply, and a route with that role guard would refuse a paying customer.
+12.5 A plan grants an entitlement to the tenant and nothing else. `applyRole` and `billing.WithRoles` are removed. No billing code writes `memberships.role` or `users.role`. The field `Plan.Role` of `kit/x/billing` stays for this release and has no effect, so that a generated `billing.gen.go` from before the change compiles. The key `role` of a plan in `[billing]` of `spinup.toml` stays valid and has no effect. The doctor check `billing-drift` warns on it: `plan <name> sets role, which has no effect since ADR 0043. Try: remove the key and guard the route with billing.Require.` Reason: with one admin in each personal tenant, a plan role would never apply, and a route with that role guard would refuse a paying customer.
 
 12.6 The API key plan of a billing plan goes to the tenant through `apikeys.SetPlanForTenant`. The usage report sums the usage of the keys of the tenant.
 
-12.7 The main loop changes `internal/project/billing.go`: the generated file no longer holds a role for a plan, and the role checks of a plan go away. The unit reports the exact text.
+12.7 The main loop changes `internal/project/billing.go`: the generated file no longer writes `Role` for a plan. The check that a plan role is a declared role stays, so an old `spinup.toml` stays valid. The unit reports the exact text. The later release of 15.9 removes `Plan.Role`.
 
 ### 13. Teams in the kit
 
@@ -665,11 +683,11 @@ The backfill sets `tenant_id` to the personal tenant of `user_id` in each table.
 | Route | Guard | Rule |
 |---|---|---|
 | `PUT /api/tenant` | admin role | Body `{"name": "Acme"}`. Answers 200 with `{"tenant": {...}}`. |
-| `GET /api/tenant/members` | member | `{"members": [{"user_id", "email", "role", "created_at"}]}`, sorted by email. |
+| `GET /api/tenant/members` | member | `{"members": [{"user_id", "email", "role", "created_at"}], "roles": ["manager", "staff"], "can_manage": true}`. The members are sorted by email. `roles` is `Roles.Names` in the declared order. `can_manage` is true when the caller holds the admin role in the active tenant. |
 | `PUT /api/tenant/members/{user_id}` | admin role | Body `{"role": "staff"}`. 409 for `ErrLastAdmin`. |
 | `DELETE /api/tenant/members/{user_id}` | admin role, or the member for the own row | 409 for `ErrLastAdmin` and for `ErrPersonalMember`. Answers 204. |
 
-A user that is not a member of the active tenant gets 404 for each `{user_id}`.
+A user that is not a member of the active tenant gets 404 for each `{user_id}`. Reason for `roles` and `can_manage`: the web app has no file with the declared roles, and the team page must not guess them. The server checks the guard again on each write.
 
 13.5 Kit migration `00018_invitations.sql`:
 
@@ -727,17 +745,22 @@ The two public routes use the rate limit class that `POST /api/auth/reset/confir
 
 ### 15. The upgrade path
 
-15.1 The release. M1 ships as one release of the kit and the templates. It holds the kit migrations 00012 to 00018, the codemods `0009_tenancy` (stage `Before`) and `0010_tenancy_report` (stage `After`), and the guide new: `docs/upgrade/tenancy.md`. Both codemods use the constant `TenancySince` of new: `internal/migrate/0009_tenancy.go`. The main loop sets its value to the template version of the release. The script harness gives each script `TENANCY_SINCE` and `TENANCY_BEFORE`, as it does for the removal of the old web server.
+15.1 The release. M1 ships as one release of the kit and the templates. It holds the kit migrations 00012 to 00018, the generator `spinup g tenancy` (7.5), the codemods `0009_tenancy` (stage `Before`) and `0010_tenancy_report` (stage `After`), and the guide new: `docs/upgrade/tenancy.md`. Both codemods use the constant `TenancySince` of new: `internal/migrate/0009_tenancy.go`. The main loop sets its value to the template version of the release. The script harness gives each script `TENANCY_SINCE` and `TENANCY_BEFORE`, as it does for the removal of the old web server.
 
 15.2 The maintenance stop. The deploy of this release stops the app, runs `migrate up` (the kit space, then the app space), and starts the new version. Reason: four kit tables get a new primary key, each app table gets a new column that is not null, and the old binary cannot write either form. Each migration is one transaction with one `UPDATE` for each table, so the stop is short for the data sizes of an app on one VM. The guide says how to measure it on a copy of the database.
 
-15.3 The resource list and the two runs. A codemod gets no flag, so the owner confirms through the committed file of section 7.
+15.3 The resource list and the two runs. A codemod gets no flag. The upgrade also runs `Plan` and `Apply` of each `Before` codemod in a preview on a temporary tree, before it asks for the confirmation and before the worktree exists. So the codemod cannot leave a proposal for the owner. The owner makes the list with `spinup g tenancy` (7.5) and confirms through the committed file.
 
-- First run. `0009_tenancy` finds no `spinup.resources.toml`. It reads the migrations of the app, writes a proposed list with `confirmed = false` into the upgrade worktree, and stops the upgrade with this error: `cannot move the app to tenants: the resource list is not confirmed. The proposed list is <worktree>/spinup.resources.toml. Try: copy it to the app root, check the scope of each table, set confirmed = true, commit it, run spinup upgrade --abort, then run spinup upgrade again.`
-- The proposal. A table with `user_id bigint NOT NULL REFERENCES users` and a unique key on `(user_id, id)` gets the scope `tenant`. A generated table with no `user_id` gets the scope `shared` and the reason `generated with --shared`. Each other table gets the scope `manual` and a reason. `generated` is true when the lock holds the query file of the table as a file of the resource generator.
-- Second run. The list is in the commit that the worktree starts from, with `confirmed = true`. The codemod checks that each table of the app space has an entry, and writes.
-- A list that is present with `confirmed = false`, or a list that misses a table, stops the upgrade with an error that names the cause and ends with a `Try:` line. The codemod does not change a list that exists.
-- `spinup upgrade --plan` shows the same: the `Plan` function is pure and returns the changes of the run that would happen.
+- First run. `0009_tenancy` finds no `spinup.resources.toml`. Its `Plan` returns this error, and the upgrade stops in the preview: `cannot move the app to tenants: spinup.resources.toml is missing. Try: run spinup g tenancy, check the scope of each table, set confirmed = true, commit the file, then run spinup upgrade again.` The upgrade wrote nothing, and there is no worktree to remove.
+- The owner runs `spinup g tenancy`, reads each entry, sets `confirmed = true`, and commits the list and the lock.
+- Second run. The list is in the last commit with `confirmed = true`. The codemod checks that each table of the app space has an entry, and writes.
+- A list with `confirmed = false` stops the upgrade with `cannot move the app to tenants: the resource list is not confirmed. Try: check the scope of each table in spinup.resources.toml, set confirmed = true, commit the file, then run spinup upgrade again.`
+- A list that misses a table stops the upgrade with `cannot move the app to tenants: the resource list has no entry for the table <table>. Try: run spinup g tenancy, check the new entry, commit the file, then run spinup upgrade again.`
+- An app with no `auth` module, or with no table in the app space, needs no list. The codemod writes nothing for it.
+- A table with the scope `tenant` that is in the old form and has no `user_id` column stops the upgrade with `cannot move the table <table> to tenants: it has no user_id column that gives the tenant of a row. Try: set its scope to manual in spinup.resources.toml, commit the file, and move the table by hand (docs/upgrade/tenancy.md).`
+- A table that already has the tenant key of 5.2 needs no change. The codemod skips it.
+- The codemod never changes the list. `Plan` is pure. `spinup upgrade --plan` shows the same errors and the same changes as the run.
+- The preview copies only the paths that it knows into its temporary tree. `addPlanGeneratorPaths` of `internal/upgrade/run_plan.go` adds `tenancy.ListPath` to them (M1h-2). Without this line the codemod of the preview never finds the list.
 
 15.4 What `0009_tenancy` writes on the second run, for the tables with the scope `tenant`:
 
@@ -768,15 +791,17 @@ Then, for each composite reference `(<ref>_id, user_id)`, it drops the constrain
 
 15.8 Operators after the upgrade. No account is an operator after the migrations. Until the owner runs `user set-operator`, the pages under `/admin/` answer 403 for each account. Reason: only the app binary sets the mark, and a migration cannot know which admin of the old app is staff.
 
-15.9 What a later release drops, with a later ADR: `users.role`, and the five kit columns of 3.5. The app tables keep `user_id` as the maker column. A kit migration cannot drop a column of an app table.
+15.9 What a later release drops, with a later ADR: `users.role`, the five kit columns of 3.5, and the field `Plan.Role` of `kit/x/billing`. The app tables keep `user_id` as the maker column. A kit migration cannot drop a column of an app table.
 
 15.10 Rollback. Before the first sign-up on the new version, `migrate down` (the app file) and `migrate kit down` (00018 to 00012) restore the old schema. After that, the rule of 3.6 applies, and the way back is the backup that the guide tells the owner to take in the stop.
 
-15.11 The script new: `testdata/script/upgrade_tenancy.txtar` proves the path on an app with every module, a tenant resource with `--audit`, a shared resource, a resource with a reference, and a resource with `--live`. It covers the first run, the copy and the commit of the list, the second run, a build, and the doctor checks. Then the main loop runs the upgrade on the dogfood app on a branch.
+15.11 The script new: `testdata/script/upgrade_tenancy.txtar` proves the path. M1h-2 writes it for an app with the modules `auth`, `audit`, `live`, `apikeys`, and `mcp`, with a tenant resource that has `--audit`, `--live`, and `--mcp` and a reference to a second tenant resource, a shared resource, and a handwritten table. It covers the first run and its error, `spinup g tenancy`, the confirmation and the commit of the list, the second run, a build, the doctor checks, and, with a database, the backfill of rows that exist. M1h-3 extends it to an app with every module and adds the lines of the report. Then the main loop runs the upgrade on the dogfood app on a branch.
+
+15.12 The frozen files of an app in the form before this ADR are in new: `testdata/corpus/tenancy/old/` (M1h-2). The CLI of commit `c1632d14` makes them. No unit makes them again with a later CLI. The tests of the two codemods and the script start from these files. Reason: after M1b-2 no CLI of the branch can write the old form, and a codemod that is tested against a hand copy of the old form proves nothing.
 
 ### 16. Docs
 
-Each unit changes the page of its feature in its file set, with runnable blocks: `docs/build/auth-security.md`, `docs/build/roles.md`, `docs/commands/generate-resource.md`, `docs/commands/generate-audit.md`, `docs/reference/doctor-checks.md`, `docs/build/api-keys.md`, `docs/build/mcp.md`, `docs/build/flags.md`, `docs/build/live.md`, `docs/build/billing.md`, `docs/commands/new.md`, `docs/reference/app-commands.md` (M1h-2, for the commands of each unit), and `docs/contributing/upgrade-matrix.md`. M1 adds two pages: new: `docs/build/teams.md` and new: `docs/upgrade/tenancy.md`.
+Each unit changes the page of its feature in its file set, with runnable blocks: `docs/build/auth-security.md`, `docs/build/roles.md`, `docs/commands/generate-resource.md`, `docs/commands/generate-audit.md`, `docs/reference/doctor-checks.md`, `docs/build/api-keys.md`, `docs/build/mcp.md`, `docs/build/flags.md`, `docs/build/live.md`, `docs/build/billing.md`, `docs/commands/new.md`, `docs/reference/app-commands.md` (M1h-3, for the commands of each unit), and `docs/contributing/upgrade-matrix.md`. M1 adds three pages: new: `docs/build/teams.md`, new: `docs/commands/generate-tenancy.md`, and new: `docs/upgrade/tenancy.md`. The file `docs/llms.txt` is generated from the titles and the first sentences of the pages, and `TestLLMSIsCurrent` of `internal/cli` compares it. No unit writes it. The main loop writes it again after each merge, as it does for the golden trees.
 
 ### 17. Amendments to other ADRs
 
@@ -827,10 +852,11 @@ Each claim was checked on 2026-12-09 in the worktree at `c1632d14`.
 | Five kit triggers name `user_id` as the owner | Verified | `00009_api_keys.sql` (two), `00010_billing.sql` (three) |
 | The flags trigger names `user_id` as a key column | Verified. It needs no change, because `feature_flag_users` stays. | `00008_feature_flags.sql` |
 | The audit guard refuses an `UPDATE` | Verified | `internal/templates/packs/audit/files/api/db/kit/00006_audit_events.sql` (`audit_events_immutable`) |
-| The table owner can disable the guard inside the migration | Verified by run on PostgreSQL 18.6, with a role that is not a superuser. A role that is not the owner gets `insufficient_privilege`, and an exception handler can continue. | a test database on the lane server, dropped after the run |
+| The table owner can disable the guard inside the migration | Verified by run on PostgreSQL 18.6, with a role that is not a superuser. A role that is not the owner gets `insufficient_privilege` for the `DISABLE TRIGGER` statement, and an exception handler can continue. Such a role also cannot add the column (6.7). | a test database on the lane server, dropped after the run |
 | The kit space runs before the app space | Verified | `docs/adr/0028-kit-migration-space.md` |
 | A codemod gets no flag, and its root is the upgrade worktree | Verified | `internal/migrate/contract.go`, `internal/upgrade/phases.go`, `internal/upgrade/run.go` |
-| A failed `Before` codemod leaves the worktree in place | Read in the code, not run. The script of 15.11 proves it. | `internal/upgrade/run.go` (`resume`, `Continue`, `Abort`) |
+| The upgrade runs `Plan` and `Apply` of a `Before` codemod in a preview on a temporary tree, before the worktree exists | Verified. A codemod that fails in its first run leaves no file behind, so 15.3 uses `spinup g tenancy`. | `internal/upgrade/run.go` (`Run`), `internal/upgrade/run_plan.go` (`preview`, `previewMigrations`) |
+| The preview tree holds only the lock files, `spinup.toml`, the migrations, and the paths of two helper functions | Verified. The list file needs one line in `addPlanGeneratorPaths`. | `internal/upgrade/run_plan.go` (`addPlanGeneratorPaths`, `copyPlanTree`) |
 | The generator reads a parent only from `CREATE TABLE` | Verified | `internal/gen/resource/sql.go` (`findTable`), `internal/gen/resource/owner.go` (`hasOwnerKey`) |
 | The golden trees of the resource generator render the real `auth` pack | Verified. A new kit migration moves the number of the generated migration. | `internal/gen/resource/resource_test.go` |
 | The session layer already leaves the session on an identity change | Verified | `internal/templates/packs/web/embed/lib/session.svelte.ts.tmpl` (`changed`, `sameUser`, `leaveSession`) |
@@ -844,5 +870,6 @@ The unit files are in the run directory. Each unit names its file set, its tests
 - Chain A, each one after the one before: M1a-2 (the switch endpoint, the member functions, the `user` command, the operator guard of the admin routes), M1d (API keys and MCP, kit migration 00014), M1e-1 (flags, kit migration 00015), M1f (billing, kit migration 00017), M1g-1 (teams in the kit, kit migration 00018, the end of the `users.role` mirror), M1g-2 (the web app).
 - Chain B, each one after the one before: M1b-1 (`kit/audit` and kit migration 00013, `testkit.AssertTenantSchema`, `live.TenantKey`), M1b-2 (the tenant resource and new: `internal/tenancy`), M1b-3 (the resource options, parents in the `ALTER TABLE` form, `g audit`).
 - After M1b-3, side by side: M1c (the doctor checks) and M1e-2 (live, kit migration 00016, `g live`).
-- M1h-1: codemod `0009_tenancy`. After M1c.
-- M1h-2: codemod `0010_tenancy_report`, the guide, the script, `docs/reference/app-commands.md`. After M1h-1, M1e-2, and M1g-2.
+- M1h-1: `spinup g tenancy` and `tenancy.Propose`. After M1c.
+- M1h-2: codemod `0009_tenancy`, the frozen files of 15.12, the harness variables, the script. After M1h-1.
+- M1h-3: codemod `0010_tenancy_report`, the guide, the script with every module, `docs/reference/app-commands.md`. After M1h-2, M1e-2, and M1g-2.
