@@ -1,0 +1,305 @@
+package sms_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/stopyellingatme/spinup/kit/x/sms"
+	"github.com/stopyellingatme/spinup/kit/x/webhooks"
+)
+
+// TestBindingStop checks the flow of ADR 0050 sections 6.4, 6.5, and 15.4.
+func TestBindingStop(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := t.Context()
+	f.optIn(f.A, person1, "f1")
+	committed := -1
+	h := f.newHooks(func(context.Context, pgx.Tx, int64, sms.Inbound) error {
+		// A read on another connection sees the ledger row, so it is committed before handle.
+		committed = f.count(`SELECT count(*) FROM sms_consent WHERE tenant_id = $1 AND number = $2 AND kind = 'stop'`, f.A, person1)
+		return nil
+	})
+	in := reply("SM0001", person1, numA1, " Stop ")
+	id := h.post(in)
+	if id == 0 {
+		t.Fatal("the post stored no event")
+	}
+	h.run()
+	if s := h.status(id); s != "done" {
+		t.Fatalf("event status = %s, want done", s)
+	}
+	if committed != 1 {
+		t.Fatalf("handle saw %d stop rows, want 1 committed row", committed)
+	}
+	list := f.ledger(f.A, person1)
+	last := list[len(list)-1]
+	if len(list) != 2 || last.Kind != "stop" || last.Source != "inbound" || last.SourceRef != "SM0001" || !last.At.Equal(h.receivedAt(id)) {
+		t.Fatalf("ledger = %+v, want the stop of the reply with the arrival time", list)
+	}
+	calls := h.handled()
+	if len(calls) != 1 || calls[0].tenantID != f.A || calls[0].in.Keyword != sms.KeywordStop || calls[0].in.ID != "SM0001" {
+		t.Fatalf("handle calls = %+v", calls)
+	}
+
+	// A second copy of the event makes no second row, and neither does a replay.
+	h.post(in)
+	h.run()
+	if err := h.m.Replay(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	h.run()
+	if n := f.count(`SELECT count(*) FROM sms_consent WHERE kind = 'stop'`); n != 1 {
+		t.Fatalf("the ledger holds %d stop rows, want 1", n)
+	}
+	if len(h.handled()) != 2 {
+		t.Fatalf("handle ran %d times, want 2 (the first run and the replay)", len(h.handled()))
+	}
+
+	// A stop holds for each number of the tenant (6.5).
+	for _, from := range []string{numA1, numA2} {
+		m := msg("k-" + from)
+		m.From = from
+		_, err := f.send(f.A, m)
+		wantIs(t, err, sms.ErrNoConsent)
+	}
+	if f.requests() != 0 {
+		t.Fatalf("the sender got %d requests, want 0", f.requests())
+	}
+
+	// A reply to a number of no tenant is unresolved.
+	other := h.post(reply("SM0002", person1, numFree, "STOP"))
+	h.run()
+	if s := h.status(other); s != "unresolved" {
+		t.Fatalf("a reply to a free number: status %s, want unresolved", s)
+	}
+
+	// A binding needs a receiver.
+	svc, err := sms.New(f.pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Binding(nil)
+	wantTry(t, err)
+}
+
+// TestBindingHandleFails checks that a stop holds when handle fails each time (6.4),
+// and that each try keeps one row of the key table (7.5).
+func TestBindingHandleFails(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.optIn(f.A, person1, "f1")
+	exec(t, f.pool, `CREATE TABLE app_replies (body text NOT NULL)`)
+	h := f.newHooks(func(ctx context.Context, tx pgx.Tx, _ int64, _ sms.Inbound) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO app_replies VALUES ('synthetic')`); err != nil {
+			return err
+		}
+		return errors.New("synthetic handle failure")
+	}, webhooks.WithMaxAttempts(3))
+	id := h.post(reply("SM0001", person1, numA1, "STOP"))
+	keyRow := func() {
+		t.Helper()
+		var n int
+		var owner int64
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*), max(event_id) FROM sms_inbound_keys`).Scan(&n, &owner); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 || owner != id {
+			t.Fatalf("the key table holds %d rows with the event %d, want 1 row with the event %d", n, owner, id)
+		}
+	}
+	h.run()
+	if n := f.count(`SELECT count(*) FROM sms_consent WHERE kind = 'stop'`); n != 1 {
+		t.Fatalf("after the first try the ledger holds %d stop rows, want 1", n)
+	}
+	keyRow()
+	h.run()
+	keyRow()
+	h.run()
+	keyRow()
+	if s := h.status(id); s != "failed" {
+		t.Fatalf("event status = %s, want failed", s)
+	}
+	if len(h.handled()) != 3 {
+		t.Fatalf("handle ran %d times, want 3", len(h.handled()))
+	}
+	if n := f.count(`SELECT count(*) FROM sms_consent WHERE kind = 'stop'`); n != 1 {
+		t.Fatalf("the ledger holds %d stop rows, want 1", n)
+	}
+	if st := f.state(f.A, person1); st.Allowed {
+		t.Fatal("the failed handle removed the stop")
+	}
+	for _, from := range []string{numA1, numA2} {
+		m := msg("k-" + from)
+		m.From = from
+		_, err := f.send(f.A, m)
+		wantIs(t, err, sms.ErrNoConsent)
+	}
+	if f.requests() != 0 {
+		t.Fatalf("the sender got %d requests, want 0", f.requests())
+	}
+	if n := f.count(`SELECT count(*) FROM app_replies`); n != 0 {
+		t.Fatalf("the rows of the failed handle stayed: %d", n)
+	}
+}
+
+// TestLateStart checks the order rule of ADR 0050 section 6.7.
+func TestLateStart(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	h := f.newHooks(nil)
+	starts := func(number string) int {
+		return f.count(`SELECT count(*) FROM sms_consent WHERE tenant_id = $1 AND number = $2 AND kind = 'start'`, f.A, number)
+	}
+
+	// A START arrives, then a STOP. The event of the STOP runs first.
+	f.optIn(f.A, person1, "f1")
+	start := h.post(reply("SM-start-1", person1, numA1, "START"))
+	f.clock.Add(time.Minute)
+	stop := h.post(reply("SM-stop-1", person1, numA1, "STOP"))
+	h.runOnly(stop)
+	h.run()
+	if s := h.status(start); s != "done" {
+		t.Fatalf("the late start: status %s, want done", s)
+	}
+	if starts(person1) != 0 {
+		t.Fatal("the late START added a row")
+	}
+	if f.state(f.A, person1).Allowed {
+		t.Fatal("the late START opened the number")
+	}
+	var line string
+	for l := range strings.SplitSeq(f.logs.String(), "\n") {
+		if strings.Contains(l, "late_start") {
+			if line != "" {
+				t.Fatalf("two log lines hold late_start:\n%s\n%s", line, l)
+			}
+			line = l
+		}
+	}
+	if line == "" || strings.Contains(line, person1[2:]) {
+		t.Fatalf("the late_start line = %q, want one line with no number", line)
+	}
+	calls := h.handled()
+	if len(calls) != 2 || calls[1].in.Keyword != sms.KeywordStart {
+		t.Fatalf("handle calls = %+v, want the stop and then the start", calls)
+	}
+
+	// A START that arrives after the STOP opens the number.
+	f.clock.Add(time.Minute)
+	h.post(reply("SM-start-2", person1, numA1, "START"))
+	h.run()
+	if starts(person1) != 1 || !f.state(f.A, person1).Allowed {
+		t.Fatal("a START after the STOP did not open the number")
+	}
+
+	// A START whose event has the same time as the stop row adds no row.
+	f.optIn(f.A, person2, "f2")
+	stop = h.post(reply("SM-stop-3", person2, numA1, "STOP"))
+	h.post(reply("SM-start-3", person2, numA1, "start"))
+	h.runOnly(stop)
+	h.run()
+	if starts(person2) != 0 || f.state(f.A, person2).Allowed {
+		t.Fatal("a START with the time of the STOP opened the number")
+	}
+
+	// An older START after an OptOut of the app adds no row.
+	f.optIn(f.A, person3, "f3")
+	h.post(reply("SM-start-4", person3, numA1, "START"))
+	f.clock.Add(time.Minute)
+	f.optOut(f.A, person3, "c3")
+	h.run()
+	if starts(person3) != 0 || f.state(f.A, person3).Allowed {
+		t.Fatal("a START that is older than the OptOut opened the number")
+	}
+}
+
+// TestMovedNumberAfterTenantRemoval checks ADR 0050 section 7.5: a copy of an
+// old reply of a removed tenant writes nothing in the next tenant.
+func TestMovedNumberAfterTenantRemoval(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	h := f.newHooks(nil)
+	in := reply("SM0001", person1, numA1, "START")
+	id := h.post(in)
+	h.run()
+	if s := h.status(id); s != "done" || !f.state(f.A, person1).Allowed {
+		t.Fatalf("the first reply: status %s", s)
+	}
+	exec(t, f.pool, `DELETE FROM tenants WHERE id = $1`, f.A)
+	if n := f.count(`SELECT count(*) FROM webhook_events WHERE id = $1`, id); n != 0 {
+		t.Fatal("the delete of the tenant kept its event")
+	}
+	if n := f.count(`SELECT count(*) FROM sms_inbound_keys WHERE event_key = 'SM0001' AND event_id = $1`, id); n != 1 {
+		t.Fatal("the delete of the tenant removed the key row")
+	}
+	f.clock.Add(time.Minute)
+	f.setNumber(f.B, numA1)
+	copyID := h.post(in)
+	if copyID == 0 {
+		t.Fatal("the copy made no event")
+	}
+	h.run()
+	if s := h.status(copyID); s != "unresolved" {
+		t.Fatalf("the copy: status %s, want unresolved", s)
+	}
+	if len(f.ledger(f.B, person1)) != 0 || f.state(f.B, person1).Allowed {
+		t.Fatal("the copy wrote consent in tenant B")
+	}
+	if len(h.handled()) != 1 {
+		t.Fatalf("handle ran %d times, want 1", len(h.handled()))
+	}
+}
+
+// TestMovedNumberAllocation checks ADR 0050 section 7.4: a reply resolves only
+// to the allocation that was active when it arrived.
+func TestMovedNumberAllocation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := t.Context()
+	h := f.newHooks(nil)
+	early := h.post(reply("SM0001", person2, numA1, "START"))
+	f.clock.Add(time.Minute)
+	if err := f.svc.RemoveNumber(ctx, f.pool, f.A, numA1); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Add(time.Minute)
+	f.setNumber(f.B, numA1)
+	check := func(when string) {
+		t.Helper()
+		if s := h.status(early); s != "unresolved" {
+			t.Fatalf("%s: the early reply has the status %s, want unresolved", when, s)
+		}
+		if len(f.ledger(f.A, person2)) != 0 || len(f.ledger(f.B, person2)) != 0 {
+			t.Fatalf("%s: the early reply wrote a ledger row", when)
+		}
+		if len(h.handled()) != 0 {
+			t.Fatalf("%s: handle ran", when)
+		}
+	}
+	h.run()
+	check("the first run")
+	if err := h.m.Replay(ctx, early, false); err != nil {
+		t.Fatal(err)
+	}
+	h.run()
+	check("the replay")
+
+	f.clock.Add(time.Minute)
+	late := h.post(reply("SM0002", person2, numA1, "START"))
+	h.run()
+	if s := h.status(late); s != "done" {
+		t.Fatalf("the late reply: status %s, want done", s)
+	}
+	if !f.state(f.B, person2).Allowed || len(f.ledger(f.A, person2)) != 0 {
+		t.Fatal("the late reply does not belong to tenant B")
+	}
+	if calls := h.handled(); len(calls) != 1 || calls[0].tenantID != f.B {
+		t.Fatalf("handle calls = %+v, want one call in tenant B", calls)
+	}
+}

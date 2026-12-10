@@ -1,0 +1,179 @@
+package sms
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/stopyellingatme/spinup/kit/audit"
+)
+
+const commandUsage = "sms list [--tenant <id>] [--status <status>] [--limit <n>] | sms consent --tenant <id> --number <number> | sms prune --before <duration>"
+
+// The limits of the list.
+const (
+	defaultListLimit = 50
+	maxListLimit     = 1000
+)
+
+var listStatuses = []string{statusSending, statusSent, statusFailed, statusUnknown}
+
+// Command returns the app command sms (section 12).
+//
+//	sms list [--tenant <id>] [--status <status>] [--limit <n>]
+//	sms consent --tenant <id> --number <number>
+//	sms prune --before <duration>
+//
+// No output holds a number of a person or a body.
+func (s *Service) Command() func(ctx context.Context, args []string) error {
+	return func(ctx context.Context, args []string) error { return s.runCommand(ctx, args, os.Stdout) }
+}
+
+func commandError(action, why string) error {
+	return fmt.Errorf("%s: %s.\nTry: %s", action, why, commandUsage)
+}
+
+func (s *Service) runCommand(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return commandError("sms", "no action was given")
+	}
+	name, rest := args[0], args[1:]
+	action := "sms " + name
+	f := flag.NewFlagSet(name, flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	var (
+		tenant         int64
+		status, number string
+		limit          int
+		before         time.Duration
+	)
+	switch name {
+	case "list":
+		f.Int64Var(&tenant, "tenant", 0, "tenant ID")
+		f.StringVar(&status, "status", "", "status")
+		f.IntVar(&limit, "limit", defaultListLimit, "number of lines")
+	case "consent":
+		f.Int64Var(&tenant, "tenant", 0, "tenant ID")
+		f.StringVar(&number, "number", "", "number")
+	case "prune":
+		f.DurationVar(&before, "before", 0, "age")
+	default:
+		return commandError("sms", fmt.Sprintf("unknown action %q", name))
+	}
+	if err := f.Parse(rest); err != nil {
+		return commandError(action, err.Error())
+	}
+	if f.NArg() > 0 {
+		return commandError(action, "unexpected argument "+f.Arg(0))
+	}
+	ctx = audit.WithActor(ctx, audit.Operator())
+	switch name {
+	case "list":
+		switch {
+		case tenant < 0:
+			return commandError(action, "--tenant must be a positive tenant ID")
+		case status != "" && !slices.Contains(listStatuses, status):
+			return commandError(action, fmt.Sprintf("--status %q is not one of %s", status, strings.Join(listStatuses, ", ")))
+		case limit < 1 || limit > maxListLimit:
+			return commandError(action, fmt.Sprintf("--limit %d is outside the range 1 to %d", limit, maxListLimit))
+		}
+		return s.list(ctx, out, tenant, status, limit)
+	case "consent":
+		switch {
+		case tenant <= 0:
+			return commandError(action, "--tenant <id> is required and must be a positive tenant ID")
+		case !numberPattern.MatchString(number):
+			return commandError(action, "--number is required and must be a number in E.164 form, for example +15555550123")
+		}
+		return s.consentReport(ctx, out, tenant, number)
+	default:
+		if before <= 0 {
+			return commandError(action, "--before <duration> is required and must be a positive age, for example 720h")
+		}
+		n, err := s.Prune(ctx, s.now().Add(-before))
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "pruned %d texts\n", n)
+		return err
+	}
+}
+
+// timeText prints a time in UTC, or "-" for no time.
+func timeText(t *time.Time) string {
+	if t == nil {
+		return "-"
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// list prints one line for each text, newest first. With no tenant it lists the
+// texts of each tenant, for an operator.
+func (s *Service) list(ctx context.Context, out io.Writer, tenant int64, status string, limit int) error {
+	rows, err := s.pool.Query(ctx, `SELECT id, tenant_id, status, error_code, provider_id, created_at, finished_at, pruned_at
+FROM sms_messages WHERE ($1 = 0 OR tenant_id = $1) AND ($2 = '' OR status = $2) ORDER BY id DESC LIMIT $3`, tenant, status, limit)
+	if err != nil {
+		return dbError("list the texts", err)
+	}
+	var (
+		id, tenantID         int64
+		st, code, providerID string
+		created              time.Time
+		finished, pruned     *time.Time
+	)
+	_, err = pgx.ForEachRow(rows, []any{&id, &tenantID, &st, &code, &providerID, &created, &finished, &pruned}, func() error {
+		if code == "" {
+			code = "-"
+		}
+		if providerID == "" {
+			providerID = "-"
+		}
+		_, err := fmt.Fprintf(out, "%d tenant=%d status=%s code=%s provider_id=%s created=%s finished=%s pruned=%s\n",
+			id, tenantID, st, code, providerID, timeText(&created), timeText(finished), timeText(pruned))
+		return err
+	})
+	if err != nil {
+		return dbError("list the texts", err)
+	}
+	return nil
+}
+
+// consentReport prints the state and each ledger row of a number. It does not print the number.
+func (s *Service) consentReport(ctx context.Context, out io.Writer, tenant int64, number string) error {
+	st, err := s.Consent(ctx, s.pool, tenant, number)
+	if err != nil {
+		return err
+	}
+	entries, err := s.Ledger(ctx, s.pool, tenant, number)
+	if err != nil {
+		return err
+	}
+	state := "not allowed"
+	if st.Allowed {
+		state = "allowed"
+	}
+	last := "no row"
+	if st.Kind != "" {
+		last = st.Kind + " at " + timeText(&st.At)
+	}
+	if _, err := fmt.Fprintf(out, "state: %s (%s)\n", state, last); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		ref := e.SourceRef
+		if ref == "" {
+			ref = "-"
+		}
+		if _, err := fmt.Fprintf(out, "%d %s source=%s ref=%s at=%s\n", e.ID, e.Kind, e.Source, ref, timeText(&e.At)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
