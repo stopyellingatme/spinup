@@ -283,19 +283,52 @@ export const nav: NavItem[] = [{ href: '/todos', label: 'Todos' }];
 export const home: string = '/todos';
 ```
 
-`spinup g resource` and `spinup destroy resource` write this file again.
-Do not edit it, because your change is lost.
-`home` is the first link, or `/` when the app has no resource pages.
+`spinup g resource`, `spinup destroy resource`, and `spinup g nav` rebuild this file.
+`spinup g page --nav` also rebuilds it.
+Do not edit the file because a rebuild replaces your changes.
+`home` is the first link, or `/` when the app has no entries.
 With the `auth` module, a signed-in user who opens `/` goes to `home`.
 A visitor who is not signed in sees no sidebar.
 
-To add a link by hand, edit `web/src/lib/components/app/app-sidebar.svelte`.
-Add a list item inside the `<ul>`, after the `{#each}` block.
-The list shows only when `nav` has at least one link.
+To add a page with a sidebar entry, run:
+
+```console
+$ spinup new demo --module example.com/demo --no-git --non-interactive
+...
+$ cd demo
+$ spinup g page calls --nav --nav-label "Call log" --nav-order 20
+Created 1, updated 1 files
+...
+```
+
+For an existing page, add one marker line to its `+page.svelte`:
 
 ```svelte
-<li><a href="/about" class={link}>About</a></li>
+<!-- spinup:nav label="Call log" order=20 -->
 ```
+
+A bare `<!-- spinup:nav -->` uses the route label and order 100.
+The label has 1 to 40 characters without quotes, backslashes, angle brackets, or line breaks.
+The order is an integer from 0 to 9999.
+Entries sort by order, then by address.
+Groups such as `(app)` do not enter the address.
+Each page can have one marker, on a line of its own.
+
+After a manual edit or a page removal, rebuild the navigation:
+
+```console
+$ spinup g nav
+Created 0, updated 0 files
+```
+
+Markers cannot enter the root page, a route with parameters, or a route under `admin/`.
+Two entries cannot use the same address.
+The sidebar shows each entry to each signed-in user.
+A role guard on a page still controls access to that page.
+See [generate nav](commands/generate-nav.md) for the rebuild command.
+
+The sidebar component, `web/src/lib/components/app/app-sidebar.svelte`, remains a scaffold file.
+The owner can edit it to change the shell.
 
 The bottom of the sidebar has an "API docs" link to [the API reference](api-docs.md).
 The other shell parts are in `web/src/lib/components/app/`:

@@ -45,6 +45,39 @@ The browser guard controls navigation only.
 The load waits for the root load with `await parent()`, then calls `requireUser`.
 The Go API must authorize each data endpoint.
 
+## Add a sidebar entry
+
+Use `--nav` to add a sidebar entry for the page.
+The generator writes a marker as the first line of `+page.svelte`.
+It also rebuilds `web/src/lib/nav.gen.ts` in the same plan.
+
+```console
+$ spinup g page calls --nav --nav-label "Call log" --nav-order 20
+Created 1, updated 1 files
+...
+```
+
+The page starts with this marker:
+
+```svelte
+<!-- spinup:nav label="Call log" order=20 -->
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--nav` | Add the marker and rebuild navigation. |
+| `--nav-label <text>` | Set a label of 1 to 40 characters. Requires `--nav`. |
+| `--nav-order <n>` | Set an order from 0 to 9999. Requires `--nav`. |
+
+The default label uses the last plain segment of the route.
+The default order is 100.
+Entries sort by order, then by address.
+A label cannot contain quotes, backslashes, angle brackets, or line breaks.
+A marker cannot enter the root page, a route with parameters, or a route under `admin/`.
+
+Without `--nav`, the generator writes the same page as before.
+After a manual marker edit or a page removal, run [`spinup g nav`](generate-nav.md).
+
 ## Route rules
 
 Each part of the route is one of these:
@@ -172,6 +205,7 @@ It needs bun, and it runs `bun install` first when `web/node_modules` is missing
 
 ## See also
 
+- [generate nav](generate-nav.md): rebuild the sidebar links
 - [generate component](generate-component.md): add shadcn-svelte components to a page
 - [generate resource](generate-resource.md): the API behind the pages
 - [The web app](../web.md) and [Roles](../build/roles.md)

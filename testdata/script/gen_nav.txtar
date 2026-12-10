@@ -1,0 +1,40 @@
+# Marked pages enter navigation. Edits and removals take effect on a rebuild.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec spinup new demo --module example.com/demo --no-git --non-interactive
+cd demo
+exec spinup g page calls --nav
+grep '^<!-- spinup:nav -->$' web/src/routes/calls/+page.svelte
+grep 'href: ''/calls''' web/src/lib/nav.gen.ts
+
+exec spinup g page reports/monthly
+cp $WORK/marked.svelte web/src/routes/reports/monthly/+page.svelte
+exec spinup g nav
+grep 'href: ''/calls''' web/src/lib/nav.gen.ts
+grep 'href: ''/reports/monthly'', label: ''Monthly''' web/src/lib/nav.gen.ts
+
+rm -r web/src/routes/calls
+exec spinup g nav
+! grep 'href: ''/calls''' web/src/lib/nav.gen.ts
+grep 'href: ''/reports/monthly''' web/src/lib/nav.gen.ts
+
+# A dry run leaves the navigation and lock unchanged.
+cp web/src/lib/nav.gen.ts $WORK/nav.before
+cp spinup.lock $WORK/lock.before
+rm -r web/src/routes/reports
+exec spinup g nav --dry-run
+stdout '^update web/src/lib/nav\.gen\.ts \(managed\)$'
+cmp web/src/lib/nav.gen.ts $WORK/nav.before
+cmp spinup.lock $WORK/lock.before
+exec spinup g nav
+! grep 'href: ''/' web/src/lib/nav.gen.ts
+exec spinup g nav
+stdout '^Created 0, updated 0 files$'
+
+! exec spinup g nav calls
+stderr 'Try: '
+! exec spinup g page calls --nav-label 'Call log'
+stderr 'Try: '
+
+-- marked.svelte --
+<!-- spinup:nav -->
+<h1>Monthly</h1>

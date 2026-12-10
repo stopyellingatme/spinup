@@ -18,6 +18,7 @@ import (
 
 	"github.com/stopyellingatme/spinup/internal/gen"
 	"github.com/stopyellingatme/spinup/internal/gen/registry"
+	"github.com/stopyellingatme/spinup/internal/gen/resource"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/project"
 	"github.com/stopyellingatme/spinup/internal/vfs"
@@ -37,6 +38,9 @@ func init() {
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("server", false, "also write +page.ts with a browser load function")
 			fs.String("role", "", "comma-separated roles that can use the page")
+			fs.Bool("nav", false, "add a sidebar entry and rebuild navigation")
+			fs.String("nav-label", "", "sidebar label, requires --nav")
+			fs.Int("nav-order", 100, "sidebar sort value from 0 to 9999, requires --nav")
 		},
 		Run: plan,
 	})
@@ -117,13 +121,17 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	if len(roles) > 0 && !slices.Contains(in.Lock.Packs, "auth") {
 		return nil, fmt.Errorf("cannot generate a role-guarded page because the auth module is missing\nTry: spinup module add auth")
 	}
+	marker, err := pageNavMarker(in.Flags)
+	if err != nil {
+		return nil, err
+	}
 	header, err := hasPageHeader(in.Root)
 	if err != nil {
 		return nil, err
 	}
 	dir := "web/src/routes/" + strings.Join(segments, "/")
 	name := title(segments)
-	files := []vfs.File{{Path: dir + "/+page.svelte", Data: pageSvelte(dir, name, server, header), Class: string(manifest.Scaffold)}}
+	files := []vfs.File{{Path: dir + "/+page.svelte", Data: append([]byte(marker), pageSvelte(dir, name, server, header)...), Class: string(manifest.Scaffold)}}
 	if server {
 		auth := slices.Contains(in.Lock.Packs, "auth")
 		files = append(files, vfs.File{Path: dir + "/+page.ts", Data: pageLoadTS(name, auth, roles), Class: string(manifest.Scaffold)})
@@ -131,6 +139,12 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	var p vfs.Plan
 	for _, f := range files {
 		if err := p.Add(f); err != nil {
+			return nil, err
+		}
+	}
+	if marker != "" {
+		p, err = resource.PlanNav(in.Root, p, nil)
+		if err != nil {
 			return nil, err
 		}
 	}

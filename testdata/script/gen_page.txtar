@@ -20,6 +20,13 @@ stderr 'Try: '
 ! exec spinup g page api/users
 stderr 'goes to the Go API'
 
+# --nav writes the marker and the managed navigation in one plan.
+exec spinup g page calls --nav --nav-label 'Call log' --nav-order 20
+grep '^<!-- spinup:nav label="Call log" order=20 -->$' web/src/routes/calls/+page.svelte
+grep 'href: ''/calls'', label: ''Call log''' web/src/lib/nav.gen.ts
+! exec spinup g page reports --nav-order 20
+stderr 'Try: add --nav'
+
 # g component runs shadcn-svelte at the lock registry version. A dry run prints the command.
 exec spinup g component dialog --dry-run
 stdout '^run bunx --bun shadcn-svelte@1\.7\.0 add dialog --yes --no-deps-install \(in web\)$'

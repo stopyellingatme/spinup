@@ -38,6 +38,7 @@ The [CLI reference](../site/commands/index.md) lists every flag of every command
 | See every generator | [generate](generate.md) |
 | Add a CRUD API for a table | [generate resource](generate-resource.md) |
 | Add a web page | [generate page](generate-page.md) |
+| Rebuild the sidebar links | [generate nav](generate-nav.md) |
 | Add a UI component to the web app | [generate component](generate-component.md) |
 | Rebuild the web client from the API | [generate client](generate-client.md) |
 | Bundle the OpenAPI files and the Go types | [generate openapi](generate-openapi.md) |
