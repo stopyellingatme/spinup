@@ -33,7 +33,8 @@ func TestAdminHandlerListsAndRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := authtest.AsUser(a.RequireOperator(audit.AdminHandler(pool)), auth.User{ID: f.AdminA.ID, Email: "operator@example.com", TenantID: f.TenantA, Operator: true})
-	for _, tt := range []struct {
+	seen := make(map[int64]bool)
+	for i, tt := range []struct {
 		query  string
 		count  int
 		tenant int64
@@ -62,10 +63,14 @@ func TestAdminHandlerListsAndRecords(t *testing.T) {
 			}
 		}
 		listed, err := audit.List(t.Context(), pool, audit.Filter{Action: "admin.audit.listed"})
-		if err != nil || len(listed) == 0 {
+		if err != nil || len(listed) != i+1 {
 			t.Fatalf("listed: %v %v", listed, err)
 		}
 		e := listed[0]
+		if seen[e.ID] {
+			t.Fatalf("request %d reused event ID %d", i+1, e.ID)
+		}
+		seen[e.ID] = true
 		var changes map[string]struct {
 			New *int64 `json:"new"`
 		}
@@ -94,28 +99,68 @@ func TestAdminHandlerFilters(t *testing.T) {
 	}
 	pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(packsql.Kit(t, "auth", "audit")))
 	f := authtest.TwoTenants(t, pool, auth.DefaultRoles())
-	actor := audit.Actor{Kind: audit.KindUser, ID: f.AdminA.ID, Email: "actor@example.com", Source: audit.SourceAPI}
-	for _, record := range []string{"one", "two"} {
-		if err := audit.Record(t.Context(), pool, audit.Event{Action: "test.filtered", Table: "examples", RecordID: record, TenantID: f.TenantA, Actor: actor}); err != nil {
+	var ids [3]int64
+	for i, row := range []struct {
+		table, record, email, at string
+		tenant                   int64
+	}{
+		{"examples", "one", "actor@example.com", "2025-01-01T00:00:00Z", f.TenantA},
+		{"other", "two", "other@example.com", "2035-01-01T00:00:00Z", f.TenantB},
+		{"other", "three", "other@example.com", "2045-01-01T00:00:00Z", f.TenantB},
+	} {
+		err := pool.QueryRow(t.Context(), `INSERT INTO audit_events
+			(occurred_at, action, table_name, record_id, tenant_id, actor_kind, actor_email, source)
+			VALUES ($1::timestamptz, 'test.filtered', $2, $3, $4, 'user', $5, 'api') RETURNING id`,
+			row.at, row.table, row.record, row.tenant, row.email).Scan(&ids[i])
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	h := authtest.AsOperator(audit.AdminHandler(pool), f.AdminA.ID, f.TenantA)
-	for _, query := range []string{
-		"table=examples&record_id=one&action=test.filtered&actor_email=actor%40example.com&since=2000-01-01T00:00:00Z&until=2100-01-01T00:00:00Z",
-		"action=test.filtered&limit=1&offset=1",
+	for _, tt := range []struct {
+		query string
+		want  [3]bool
+	}{
+		{"table=examples", [3]bool{true, false, false}},
+		{"record_id=one", [3]bool{true, false, false}},
+		{"actor_email=actor%40example.com", [3]bool{true, false, false}},
+		{"since=2030-01-01T00:00:00Z", [3]bool{false, true, true}},
+		{"until=2040-01-01T00:00:00Z", [3]bool{true, true, false}},
+		{fmt.Sprintf("tenant_id=%d", f.TenantA), [3]bool{true, false, false}},
 	} {
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/admin/audit?"+query, nil))
-		var out struct {
-			Events []audit.Event `json:"events"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatal(err)
-		}
-		if w.Code != 200 || len(out.Events) != 1 || out.Events[0].RecordID != "one" {
-			t.Errorf("filter: %d %s", w.Code, w.Body)
-		}
+		t.Run(tt.query, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/admin/audit?"+tt.query, nil))
+			var out struct {
+				Events []audit.Event `json:"events"`
+			}
+			if w.Code != 200 {
+				t.Fatalf("filter: %d %s", w.Code, w.Body)
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			got := make(map[int64]bool)
+			for _, e := range out.Events {
+				got[e.ID] = true
+			}
+			for i, id := range ids {
+				if got[id] != tt.want[i] {
+					t.Errorf("event %d: got %t, want %t", id, got[id], tt.want[i])
+				}
+			}
+		})
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/admin/audit?action=test.filtered&limit=1&offset=1", nil))
+	var page struct {
+		Events []audit.Event `json:"events"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 200 || len(page.Events) != 1 || page.Events[0].ID != ids[1] {
+		t.Errorf("page: %d %s", w.Code, w.Body)
 	}
 	for _, query := range []string{"tenant_id=-1", "tenant_id=0", "tenant_id=x", "limit=x", "limit=201", "limit=-1", "offset=-1", "offset=10001", "since=x", "until=x"} {
 		w := httptest.NewRecorder()
