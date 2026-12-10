@@ -197,7 +197,7 @@ type TenantZone struct {
 // -- spinup:tenant-scope resolver: <reason>.
 type TenantZoneSource func(ctx context.Context, tx pgx.Tx) ([]TenantZone, error)
 
-// AllTenantsIn returns the source of each row of the kit table tenants, each with the zone name zone.
+// AllTenantsIn returns the source of each active tenant with the zone name zone.
 // The auth module makes the table.
 func AllTenantsIn(zone string) TenantZoneSource {
 	return func(ctx context.Context, tx pgx.Tx) ([]TenantZone, error) {
