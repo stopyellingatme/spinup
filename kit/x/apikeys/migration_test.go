@@ -73,10 +73,8 @@ func TestMigrationAPIKeysTenant(t *testing.T) {
 			if withAudit {
 				packs = append(packs, "audit")
 			}
-			kit := packsql.Kit(t, packs...)
-			// Each KitDown below runs the Down part of 00014, so the kit stops before
-			// kit migration 00018 of the auth pack.
-			delete(kit, "00018_invitations.sql")
+			// Stop at 00014 so each KitDown tests its Down part.
+			kit := packsql.Before(packsql.Kit(t, packs...), "00015")
 			if _, ok := kit["00014_api_keys_tenant.sql"]; !ok {
 				t.Fatal("the apikeys pack has no kit migration 00014_api_keys_tenant.sql")
 			}

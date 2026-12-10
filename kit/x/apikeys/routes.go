@@ -33,9 +33,10 @@ func (s *Store) Routes(a *auth.Auth) func(*http.ServeMux) {
 				guard(h).ServeHTTP(w, r)
 			}))
 		}
-		register("GET /api/me/keys", a.RequireUser, s.getKeys)
-		register("POST /api/me/keys", a.RequireUser, s.createKey)
-		register("DELETE /api/me/keys/{id}", a.RequireUser, s.revokeOwn)
+		member := func(next http.Handler) http.Handler { return a.RequireUser(auth.RefuseInEntry(next)) }
+		register("GET /api/me/keys", member, s.getKeys)
+		register("POST /api/me/keys", member, s.createKey)
+		register("DELETE /api/me/keys/{id}", member, s.revokeOwn)
 		admin := a.RequireOperator
 		register("GET /api/admin/apikeys", admin, s.getAccounts)
 		register("PUT /api/admin/apikeys/tenants/{id}/plan", admin, s.setPlanRoute)
