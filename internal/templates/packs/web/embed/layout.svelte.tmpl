@@ -14,6 +14,9 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
+[[- if has "connect" .modules ]]
+	import { canManageConnections } from '#lib/connect-role.js';
+[[- end ]]
 	import { nav } from '#lib/nav.gen.js';
 [[- if has "mail" .modules ]]
 	import { followResetVisit } from '#lib/reset-token.js';
@@ -48,7 +51,7 @@
 	// verified. Signed-out visitors get no sidebar. The sign-in pages stay centered.
 	const verified = $derived(!session.changingUser && data.sessionError === null);
 	const shell = $derived(verified && data.user !== null);
-[[- if or (has "apikeys" .modules) (has "billing" .modules) (has "webhooks" .modules) ]]
+[[- if or (has "apikeys" .modules) (has "billing" .modules) (has "webhooks" .modules) (has "connect" .modules) ]]
 
 	// The links under Account in the user menu. An operator gets the admin links (ADR 0043 section 14.3).
 	const menuLinks = $derived.by(() => {
@@ -67,6 +70,9 @@
 [[- end ]]
 [[- if has "billing" .modules ]]
 		links.push({ href: '/settings/billing', label: 'Billing' });
+[[- end ]]
+[[- if has "connect" .modules ]]
+		if (canManageConnections(data.user)) links.push({ href: '/settings/connections', label: 'Connections' });
 [[- end ]]
 		return links;
 	});
@@ -89,7 +95,7 @@
 		<TopBar appName="[[ .app_name ]]" items={nav} pathname={page.url.pathname} menu={shell}>
 			{#snippet actions()}
 				{#if shell && data.user}
-[[- if or (has "apikeys" .modules) (has "billing" .modules) (has "webhooks" .modules) ]]
+[[- if or (has "apikeys" .modules) (has "billing" .modules) (has "webhooks" .modules) (has "connect" .modules) ]]
 					<UserMenu email={data.user.email} links={menuLinks} />
 [[- else if has "flags" .modules ]]
 					<UserMenu

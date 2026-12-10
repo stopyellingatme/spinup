@@ -172,6 +172,8 @@ func moduleNextSteps(added []string, module string) string {
 		{"live", modules.LiveNextSteps},
 		// module add writes the wiring into both main.go files, so the steps start with a review (ADR 0044 section 11.5).
 		{"webhooks", modules.WebhooksNextSteps},
+		// Only the API main.go gets the wiring of connect (ADR 0049 section 11.5).
+		{"connect", modules.ConnectNextSteps},
 	} {
 		if slices.Contains(added, step.name) {
 			b.WriteString(strings.ReplaceAll(step.steps(), "<module>", module))

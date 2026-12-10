@@ -345,3 +345,22 @@ func TestModuleNextStepsAfterRun(t *testing.T) {
 		t.Fatalf("the next steps do not follow the merge line one time:\n%s", out)
 	}
 }
+
+// TestModuleConnectNextSteps prints the next steps of the connect module (ADR 0049 section 11.5).
+func TestModuleConnectNextSteps(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["connect/pack.toml"] = &fstest.MapFile{Data: []byte("name='connect'\nrequires=['api']\n[[files]]\npath='api/internal/connect/connect.go'\nsource='connect.go'\nclass='scaffold'\n")}
+	fsys["connect/connect.go"] = &fstest.MapFile{Data: []byte("package connect\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"connect"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	if !strings.Contains(out, strings.ReplaceAll(modules.ConnectNextSteps(), "<module>", "example.com/demo")) {
+		t.Fatalf("output=%s", out)
+	}
+	if !strings.Contains(out, `appconnect "example.com/demo/api/internal/connect"`) || strings.Contains(out, "<module>") {
+		t.Fatalf("output does not name the module path of the app: %s", out)
+	}
+}

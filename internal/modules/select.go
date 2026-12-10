@@ -205,6 +205,7 @@ var embedPageSources = map[string]string{
 	"auth":     "embed/routes/login/+page.ts",
 	"apikeys":  "embed/routes/settings/api-keys/+page.ts",
 	"billing":  "embed/routes/settings/billing/+page.ts",
+	"connect":  "embed/routes/settings/connections/+page.ts",
 	"webhooks": "embed/routes/admin/webhooks/+page.ts",
 }
 

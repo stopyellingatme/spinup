@@ -72,6 +72,7 @@ If your app uses an [executable plugin](../plugins-exec.md), the plugin can add 
 | [`tenant-schema`](#tenant-schema) | no | App migrations follow the tenant schema rules. | A table, key, or foreign key breaks a rule. |
 | [`roles-drift`](#roles-drift) | yes | The roles file matches `[auth]`. | The two differ. |
 | [`audit-wired`](#audit-wired) | yes | The audit module is wired into the API. | `main.go` or a migration lacks the wiring. |
+| [`connect-wired`](#connect-wired) | yes | The connect module is wired into the API. | A route, the keyring, the session prefix, or a module file is missing (fails). `Providers` returns no provider, or the `crypt` command is missing (warns). |
 | [`webhooks-wired`](#webhooks-wired) | yes | The webhooks module is wired into the API and the worker. | The public route, the worker call, or a module file is missing (fails). `Bindings` returns no binding (warns). |
 | [`lock-valid`](#lock-valid) | no | `spinup.lock` is valid. | The file is damaged. |
 | [`cli-version`](#cli-version) | yes | The CLI version fits the version that wrote `spinup.lock`. | The CLI is older, or much newer. |
@@ -346,6 +347,22 @@ It skips an app without the webhooks module. It fails when:
 It warns when `Bindings` in `api/internal/webhooks/webhooks.go` returns no binding. A new app has no source yet, so the warning is correct there.
 
 **Fix:** add the line that `Try:` shows. To end the warning, add a binding. See [Signed webhooks](../build/webhooks.md).
+
+### connect-wired
+
+The connect module needs wiring in the API. The check reads each Go file under `api/cmd/api/` and `api/internal/`, so a wiring in a helper package counts.
+It skips an app without the connect module. It fails when:
+
+- The file `api/internal/connect/connect.go` or the file `api/db/kit/00020_connect.sql` is missing.
+- A Go file mounts a path under `/api/connect/` with `app.WithPublicRoute`. That mount has no session.
+- No Go file passes the method `Routes` of the connect service to `app.WithRoutes`.
+- No Go file calls `crypt.Load`, so the service has no data key.
+- The app has the apikeys module, and no Go file passes `kitconnect.SessionPrefix` to `apikeys.WithSessionOnly`.
+
+It warns when `Providers` in `api/internal/connect/connect.go` returns no provider. A new app has no provider yet, so the warning is correct there.
+It also warns when no Go file mounts the app command `crypt`.
+
+**Fix:** add the line that `Try:` shows. To end the warning, declare a provider. See [Connected accounts](../build/connected-accounts.md).
 
 ### lock-valid
 

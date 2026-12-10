@@ -67,6 +67,7 @@ auth        off    web           Accounts with kit auth: register, log in, log o
 backups     off    deploy        Continuous PostgreSQL backups with pgBackRest: full, differential, and WAL to encrypted S3-compatible storage.
 billing     off    auth,jobs     Subscriptions, feature gates, and API key usage with Stripe Checkout and the Customer Portal.
 ci          on     -             Build, test, deploy, verify backups, and propose upgrades with GitHub Actions.
+connect     off    auth          Connected accounts: an admin of a team connects an outside account with OAuth, and the kit keeps and refreshes its tokens, sealed with the data keys.
 console     on     deploy        Operator overview of one deployed app.
 deploy      on     api           Production Compose for blue/green deploys, Caddy, a Postgres image with pgBackRest, cloud-init, and environments.
 flags       off    auth          Feature flags: declared in spinup.toml, targeted by role, user, or percentage, and changed at runtime with an app command or an admin page.
@@ -90,6 +91,7 @@ webhooks    off    auth,jobs     Signed vendor webhooks: a public route, an even
 | `jobs` | Background jobs and a worker process | [Background jobs](build/jobs.md) |
 | `billing` | Stripe subscriptions, feature gates, and metered API calls | [Billing with Stripe](build/billing.md) |
 | `webhooks` | Signed vendor webhooks with an event store, a job for each event, and an operator page | [Signed webhooks](build/webhooks.md) |
+| `connect` | Outside accounts of a team, connected with OAuth, with tokens that the kit seals and refreshes | [Connected accounts](build/connected-accounts.md) |
 | `mail` | Typed emails and a development inbox | [Mail](mail.md) |
 | `ci` | GitHub Actions workflows | [Generated CI](ci.md) |
 | `console` | An operator overview through SSH | [Operator console](console.md) |

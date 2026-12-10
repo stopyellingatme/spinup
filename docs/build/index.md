@@ -69,6 +69,8 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | Help AI coding agents work in the app | [Agent guidance](agents.md) |
 | Call an outside HTTP service | [Outbound HTTP clients](http-clients.md) |
 | Receive signed events from a vendor | [Signed webhooks](webhooks.md) |
+| Connect an outside account of a team with OAuth | [Connected accounts](connected-accounts.md) |
+| Keep a secret in a database column | [Encryption at rest](encryption.md) |
 | Answer phone calls with a voice agent | [Voice agents](voice.md) |
 | Run the app in dev with no vendor account | [Vendor fakes in dev](vendor-fakes.md) |
 

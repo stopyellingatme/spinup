@@ -4,7 +4,7 @@ import (
  "context"
  "errors"
  "fmt"
-[[- if has "billing" .modules ]]
+[[- if or (has "billing" .modules) (has "connect" .modules) ]]
  "log/slog"
 [[- end ]]
  "net/http"
@@ -39,6 +39,11 @@ import (
 [[- if has "webhooks" .modules ]]
  appwebhooks "[[ .module ]]/api/internal/webhooks"
  kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"
+[[- end ]]
+[[- if has "connect" .modules ]]
+ appconnect "[[ .module ]]/api/internal/connect"
+ "github.com/stopyellingatme/spinup/kit/crypt"
+ kitconnect "github.com/stopyellingatme/spinup/kit/x/connect"
 [[- end ]]
 
 [[ if has "auth" .modules ]] kitmigrations "[[ .module ]]/api/db/kit"
@@ -115,7 +120,7 @@ func run() (err error) {
  if err := config.Load(&apikeysEnv); err != nil {
   return err
  }
- keyStore, err := apikeys.NewStore(pool, appapikeys.Config[[ if has "billing" .modules ]], apikeys.WithSessionOnly(kitbilling.SessionPrefix)[[ end ]][[ if has "mcp" .modules ]], apikeys.WithRPCPath(kitmcp.Path)[[ end ]])
+ keyStore, err := apikeys.NewStore(pool, appapikeys.Config[[ if or (has "billing" .modules) (has "connect" .modules) ]], apikeys.WithSessionOnly([[ if has "billing" .modules ]]kitbilling.SessionPrefix[[ end ]][[ if and (has "billing" .modules) (has "connect" .modules) ]], [[ end ]][[ if has "connect" .modules ]]kitconnect.SessionPrefix[[ end ]])[[ end ]][[ if has "mcp" .modules ]], apikeys.WithRPCPath(kitmcp.Path)[[ end ]])
  if err != nil {
   return err
  }
@@ -234,6 +239,31 @@ func run() (err error) {
  hooks, err := kitwebhooks.New(pool, appwebhooks.Bindings(), append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
  if err != nil { return err }
 [[- end ]]
+[[- if has "connect" .modules ]]
+ // The connect module keeps the tokens of outside accounts, sealed with the
+ // data keys (ADR 0049). With no key outside dev the app still starts, and the
+ // connect routes answer 503 (ADR 0048 section 6.2).
+ var cryptEnv crypt.Env
+ if err := config.Load(&cryptEnv); err != nil { return err }
+ keys, err := crypt.Load(cfg, cryptEnv)
+ if errors.Is(err, crypt.ErrNoKeys) {
+  slog.Warn("crypt: DATA_KEYS is not set, so no secret can be sealed and the connect routes answer 503. Try: set DATA_KEYS with spinup secrets (openssl rand -base64 32 prints a key), then restart the API.")
+ } else if err != nil {
+  return err
+ }
+ // Declare the providers in api/internal/connect/connect.go.
+ connectProviders, err := appconnect.Providers(cfg)
+ if err != nil { return err }
+ connectSvc, err := kitconnect.New(pool, keys, connectProviders,
+  kitconnect.WithPublicOrigin(web.PublicOrigin),
+  kitconnect.WithRoles(roles.Set),
+  kitconnect.WithLogger(slog.Default()),
+[[- if has "audit" .modules ]]
+  kitconnect.WithAudit(),
+[[- end ]]
+ )
+ if err != nil { return err }
+[[- end ]]
  a := app.New(
   app.WithName([[ quote .app_name ]]),
   app.WithVersion(version),
@@ -284,6 +314,11 @@ func run() (err error) {
   app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),
   app.WithRoutes(hooks.Routes(authn)),
   app.WithCommand("webhooks", hooks.Command()),
+[[- end ]]
+[[- if has "connect" .modules ]]
+  // The connect routes need a session. Never mount them with app.WithPublicRoute.
+  app.WithRoutes(connectSvc.Routes(authn)),
+  app.WithCommand("crypt", crypt.Command(keys, connectSvc.Rotator())),
 [[- end ]]
 [[- if has "mcp" .modules ]]
   app.WithRoutes(mcpServer.Routes(web.PublicOrigin)),
