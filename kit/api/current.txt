@@ -60,6 +60,7 @@ kit/audit field Event.OccurredAt time.Time
 kit/audit field Event.OwnerID int64
 kit/audit field Event.RecordID string
 kit/audit field Event.Table string
+kit/audit field Event.TenantID int64
 kit/audit field Filter.Action string
 kit/audit field Filter.ActorEmail string
 kit/audit field Filter.BeforeID int64
@@ -69,6 +70,7 @@ kit/audit field Filter.OwnerID int64
 kit/audit field Filter.RecordID string
 kit/audit field Filter.Since time.Time
 kit/audit field Filter.Table string
+kit/audit field Filter.TenantID int64
 kit/audit field Filter.Unattributed bool
 kit/audit field Filter.Until time.Time
 kit/audit func ActorFrom(context.Context) (Actor, bool)
@@ -429,10 +431,14 @@ kit/telemetry func Tracer(string) trace.Tracer
 kit/telemetry type Options struct
 kit/testkit const ImageEnv = "SPINUP_TEST_PG_IMAGE"
 kit/testkit const PostgresImage = "postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336"
+kit/testkit func AssertTenantSchema(testing.TB, *pgxpool.Pool, ...TenantSchemaOption)
 kit/testkit func DB(testing.TB) *pgxpool.Pool
 kit/testkit func DBWithMigrations(testing.TB, fs.FS, ...DBOption) *pgxpool.Pool
 kit/testkit func DecodeJSON[T any](testing.TB, *httptest.ResponseRecorder) T
 kit/testkit func Do(testing.TB, http.Handler, string, string, io.Reader) *httptest.ResponseRecorder
+kit/testkit func SharedTables(...string) TenantSchemaOption
+kit/testkit func SkipTablesOf(fs.FS) TenantSchemaOption
 kit/testkit func URL(testing.TB, *pgxpool.Pool) string
 kit/testkit func WithKitMigrations(fs.FS) DBOption
 kit/testkit type DBOption func(*dbConfig)
+kit/testkit type TenantSchemaOption func(*tenantSchema)
