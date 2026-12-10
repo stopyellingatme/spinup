@@ -1,0 +1,44 @@
+name = "connect"
+description = "Connected accounts: an admin of a team connects an outside account with OAuth, and the kit keeps and refreshes its tokens, sealed with the data keys."
+# A connection belongs to a tenant, and only the admin role of the tenant connects an account
+# (ADR 0049 section 6.3). The pack has no generator: no file of it comes from spinup.toml.
+requires = ["auth"]
+
+# The connection and flow tables (ADR 0049 section 2). A released kit migration never changes.
+[[files]]
+path = "api/db/kit/00020_connect.sql"
+source = "files/api/db/kit/00020_connect.sql"
+class = "seed"
+
+# The providers of the app. The API process builds the service from them (section 11.2).
+[[files]]
+path = "api/internal/connect/connect.go"
+source = "files/api/internal/connect/connect.go.tmpl"
+class = "scaffold"
+
+# The browser page of embed mode (section 11.3). The Go API checks the admin role on every call.
+[[files]]
+path = "web/src/lib/connect.ts"
+source = "embed/lib/connect.ts"
+class = "managed"
+
+[[files]]
+path = "web/src/lib/connect.test.ts"
+source = "embed/lib/connect.test.ts"
+class = "managed"
+
+# The admin role of the page. Write the value of [auth] admin_role here when it is not manager.
+[[files]]
+path = "web/src/lib/connect-role.ts"
+source = "embed/lib/connect-role.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/settings/connections/+page.ts"
+source = "embed/routes/settings/connections/+page.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/settings/connections/+page.svelte"
+source = "embed/routes/settings/connections/+page.svelte"
+class = "scaffold"

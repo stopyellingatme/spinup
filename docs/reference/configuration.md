@@ -404,6 +404,23 @@ On a VM, set the value with `spinup secrets`. In dev, put it in `.env`.
 A value that breaks a rule stops the start. The error names the entry and ends with a `Try:` line. It never shows a key.
 Outside dev, the start also fails for an entry with the ID `dev` or with the dev key.
 
+## Connected accounts
+
+The [connect](../build/connected-accounts.md) module has no table in `spinup.toml`. Its providers are Go code in `api/internal/connect/connect.go`.
+Each provider reads its own variables. `<NAME>` is the provider name in upper case:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `CONNECT_<NAME>_CLIENT_ID` | no | none | The client ID of the app at the service. |
+| `CONNECT_<NAME>_CLIENT_SECRET` | yes | none | The client secret. |
+| `CONNECT_<NAME>_API_BASE` | no | empty | The base URL of a fake. Empty means the real endpoints. A value outside dev stops the start. |
+
+A client ID with no client secret stops the start, and a secret with no ID stops the start. The error ends with a `Try:` line.
+When both are empty, the provider is not configured. The app leaves it out and starts.
+In dev, with both empty and with `SPINUP_DEV_FAKES` set, a provider uses the OAuth fake under `<SPINUP_DEV_FAKES>/oauth`.
+The module also reads `DATA_KEYS` (see [Encryption at rest](#encryption-at-rest)) and `PUBLIC_ORIGIN`, the origin of the redirect URL.
+Outside dev, an empty `DATA_KEYS` does not stop the app. The API logs one warning, and the connect routes answer 503.
+
 ## Vendor fakes and the voice adapter
 
 The [voice adapter](../build/voice.md) and the [vendor fakes](../build/vendor-fakes.md) have no table in `spinup.toml`.

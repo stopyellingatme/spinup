@@ -1,0 +1,68 @@
+# Add connect to an app with auth and with no edit of main.go (ADR 0049 section 11.5, ADR 0044 section 11.4).
+# module add writes a tracked file with the hash of the lock again from the template
+# (decidePlanTracked in internal/upgrade/plan.go), so the merge brings the wiring.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec chmod +x tools/go tools/bun tools/bunx
+env PATH=$WORK/tools:$PATH
+
+exec spinup new retrofit --modules auth --module example.com/retrofit --non-interactive
+cd retrofit
+! exists api/internal/connect/connect.go
+! grep 'kitconnect' api/cmd/api/main.go
+
+# The review branch holds the pack, and the command prints the next steps.
+exec spinup module add connect --yes --non-interactive
+stdout 'git merge spinup/module-connect'
+stdout 'Next: after the merge, check api/cmd/api/main.go, and add only what is missing\.'
+stdout 'appconnect "example.com/retrofit/api/internal/connect"'
+stdout 'kitconnect "github.com/stopyellingatme/spinup/kit/x/connect"'
+stdout 'keys, err := crypt.Load\(cfg, cryptEnv\)'
+stdout 'app.WithRoutes\(connectSvc.Routes\(authn\)\),'
+stdout 'app.WithCommand\("crypt", crypt.Command\(keys, connectSvc.Rotator\(\)\)\),'
+stdout 'DATA_KEYS'
+stdout 'Next: run spinup db migrate\. It applies the kit migration 00020_connect\.sql\.'
+stdout 'Next: run spinup doctor and read the connect-wired check\.'
+stdout 'build/connected-accounts.md'
+! stdout 'api/cmd/worker/main.go'
+exists .spinup/upgrade/0.0.0-dev/api/db/kit/00020_connect.sql
+exists .spinup/upgrade/0.0.0-dev/api/internal/connect/connect.go
+exists .spinup/upgrade/0.0.0-dev/web/src/routes/settings/connections/+page.svelte
+grep '^modules = .*connect' .spinup/upgrade/0.0.0-dev/spinup.toml
+grep 'app.WithRoutes\(connectSvc.Routes\(authn\)\)' .spinup/upgrade/0.0.0-dev/api/cmd/api/main.go
+grep 'settings/connections' .spinup/upgrade/0.0.0-dev/web/src/routes/+layout.svelte
+
+# The main checkout stays clean until the merge.
+! exists api/internal/connect/connect.go
+exec git status --porcelain
+! stdout .
+exec git merge spinup/module-connect
+exists api/db/kit/00020_connect.sql
+exists api/internal/connect/connect.go
+exists web/src/routes/settings/connections/+page.svelte
+
+# The API main.go holds the wiring one time, with no edit by hand. The worker gets none.
+exec sh -c 'test "$(grep -c "connectSvc.Routes(authn)" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "crypt.Load(cfg, cryptEnv)" api/cmd/api/main.go)" -eq 1'
+grep 'app.WithCommand\("crypt", crypt.Command\(keys, connectSvc.Rotator\(\)\)\),' api/cmd/api/main.go
+exec sh -c 'test "$(grep -c "settings/connections" web/src/routes/+layout.svelte)" -eq 1'
+
+# The doctor check passes. It warns only because Providers holds no provider yet.
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'warn\tconnect-wired\tconnect wiring is present, but Providers'
+! stdout 'fail\tconnect-wired'
+
+-- tools/go --
+#!/bin/sh
+case "$*" in
+  'mod edit -json') printf '%s\n' '{"Require":[]}' ;;
+  'version') printf '%s\n' 'go version go1.27.2 darwin/arm64' ;;
+esac
+exit 0
+
+-- tools/bun --
+#!/bin/sh
+exit 0
+
+-- tools/bunx --
+#!/bin/sh
+exit 0
