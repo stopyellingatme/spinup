@@ -305,7 +305,10 @@ func TestCompleteRecordsUse(t *testing.T) {
 			t.Errorf("the call has %d reservations during the try, want 1", n)
 		}
 		// No lock and no transaction is open during the call of the vendor (ADR 0053 section 7.1).
-		if n := f.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'`); n != 0 {
+		if n := f.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+AND classid::bigint = ((hashtext('llm:tenant:' || $1::bigint)::bigint >> 32) & 4294967295)
+AND objid::bigint = (hashtext('llm:tenant:' || $1::bigint)::bigint & 4294967295) AND objsubid = 1`, f.ten.TenantA); n != 0 {
 			t.Errorf("%d advisory locks are held during the try", n)
 		}
 		if n := f.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`); n != 0 {
@@ -1206,12 +1209,14 @@ func TestMigrationFileMarkers(t *testing.T) {
 	}
 }
 
-// waitForLockWaiter waits until one session of the test database waits for an advisory lock.
-func (f *fixture) waitForLockWaiter() {
+// waitForLockWaiter waits for the lock of the tenant.
+func (f *fixture) waitForLockWaiter(tenant int64) {
 	f.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	for f.count(`SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
-WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()`) == 0 {
+	for f.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+AND classid::bigint = ((hashtext('llm:tenant:' || $1::bigint)::bigint >> 32) & 4294967295)
+AND objid::bigint = (hashtext('llm:tenant:' || $1::bigint)::bigint & 4294967295) AND objsubid = 1 AND NOT granted`, tenant) == 0 {
 		if time.Now().After(deadline) {
 			f.t.Fatal("no admission waits for the lock of the tenant")
 		}
@@ -1243,7 +1248,7 @@ func TestAdmissionWaitsAcrossMidnight(t *testing.T) {
 		_, err := f.complete(a, req)
 		done <- err
 	}()
-	f.waitForLockWaiter()
+	f.waitForLockWaiter(a)
 	f.clock.Set(time.Date(2026, 12, 11, 0, 0, 1, 0, time.UTC))
 	if err := tx.Rollback(t.Context()); err != nil {
 		t.Fatal(err)

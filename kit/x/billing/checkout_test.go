@@ -223,7 +223,10 @@ func TestCheckoutOneOpenSession(t *testing.T) {
 	wg.Go(func() { answers[1] = tf.checkout(fx.AdminA, "pro_monthly") })
 	// The second request waits for the lock of the first one.
 	deadline := time.Now().Add(5 * time.Second)
-	for tf.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`) == 0 {
+	for tf.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+AND classid::bigint = ((hashtext('billing-checkout:tenant:' || $1::bigint)::bigint >> 32) & 4294967295)
+AND objid::bigint = (hashtext('billing-checkout:tenant:' || $1::bigint)::bigint & 4294967295) AND objsubid = 1 AND NOT granted`, fx.TenantA) == 0 {
 		if time.Now().After(deadline) {
 			close(release)
 			t.Fatal("the second request does not wait for the lock")
@@ -447,8 +450,15 @@ func TestCheckoutLockHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessionOf(t, tf.checkout(fx.AdminA, "pro_monthly"))
+	if _, err := conn.Exec(t.Context(), `SELECT pg_advisory_lock(hashtext('other:test'))`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = conn.Exec(t.Context(), `SELECT pg_advisory_unlock(hashtext('other:test'))`) }()
 	// The route releases its lock.
-	if n := tf.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'`); n != 0 {
+	if n := tf.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+AND classid::bigint = ((hashtext('billing-checkout:tenant:' || $1::bigint)::bigint >> 32) & 4294967295)
+AND objid::bigint = (hashtext('billing-checkout:tenant:' || $1::bigint)::bigint & 4294967295) AND objsubid = 1`, fx.TenantA); n != 0 {
 		t.Fatalf("%d advisory locks stay", n)
 	}
 }
