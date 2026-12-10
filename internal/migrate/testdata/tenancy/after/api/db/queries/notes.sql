@@ -12,17 +12,17 @@ LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 SELECT count(*) FROM notes WHERE tenant_id = $1;
 
 -- name: GetNote :one
-SELECT id, tenant_id, user_id, title, body, project_id, created_at, updated_at FROM notes
+SELECT id, user_id, title, body, project_id, created_at, updated_at, tenant_id FROM notes
 WHERE id = $1 AND tenant_id = $2;
 
 -- name: CreateNote :one
 INSERT INTO notes (title, body, project_id, tenant_id, user_id) VALUES ($1, $2, $3, $4, $5)
-RETURNING id, tenant_id, user_id, title, body, project_id, created_at, updated_at;
+RETURNING id, user_id, title, body, project_id, created_at, updated_at, tenant_id;
 
 -- name: UpdateNote :one
 UPDATE notes SET title = $2, body = $3, project_id = $4, updated_at = now()
 WHERE id = $1 AND tenant_id = $5
-RETURNING id, tenant_id, user_id, title, body, project_id, created_at, updated_at;
+RETURNING id, user_id, title, body, project_id, created_at, updated_at, tenant_id;
 
 -- name: DeleteNote :execrows
 DELETE FROM notes WHERE id = $1 AND tenant_id = $2;

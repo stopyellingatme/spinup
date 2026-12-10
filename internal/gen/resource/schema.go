@@ -362,6 +362,20 @@ func (d *tableDef) column(name string) int {
 	return -1
 }
 
+// columnNames returns the columns of the table in the order of the migrated schema. A
+// column that ALTER TABLE added comes last, as in the database. Body moves tenant_id, but
+// this order does not.
+func (d tableDef) columnNames() []string {
+	var names []string
+	for _, def := range d.defs {
+		words := strings.Fields(def)
+		if len(words) > 1 && !isConstraint(words[0]) {
+			names = append(names, unqualified(words[0]))
+		}
+	}
+	return names
+}
+
 // hasColumn reports whether the table has the column name.
 func (d tableDef) hasColumn(name string) bool { return d.column(name) >= 0 }
 

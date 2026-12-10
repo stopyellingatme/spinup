@@ -115,7 +115,7 @@ func queriesSQL(spec Spec) []byte {
 		sets = append(sets, fmt.Sprintf("%s = $%d", f.Column(), i+2))
 	}
 	columns = append(columns, "created_at", "updated_at")
-	all := strings.Join(columns, ", ")
+	all := strings.Join(schemaOrder(columns, spec.columnOrder), ", ")
 	singular, plural := spec.Name.Pascal(), spec.Name.PluralPascal()
 	var b strings.Builder
 	queriesHeader(&b, table)
@@ -138,6 +138,23 @@ func queriesSQL(spec Spec) []byte {
 	fmt.Fprintf(&b, "-- name: Delete%s :execrows\n%s", singular, annotation)
 	fmt.Fprintf(&b, "DELETE FROM %s\nWHERE id = $1;\n", table)
 	return []byte(b.String())
+}
+
+// schemaOrder returns columns in the order of the migrated table, when order holds exactly
+// the same columns. A table that codemod 0009_tenancy moved has tenant_id last (ADR 0043
+// section 15.5). sqlc returns the model of the table only when a column list follows the
+// order of the table. In each other case, and for a new table, it returns columns as they
+// are, so the output for a new app does not change.
+func schemaOrder(columns, order []string) []string {
+	if len(order) != len(columns) {
+		return columns
+	}
+	for _, c := range columns {
+		if !slices.Contains(order, c) {
+			return columns
+		}
+	}
+	return slices.Clone(order)
 }
 
 // sharedWriteAnnotation marks each write statement of a shared resource.
@@ -167,7 +184,7 @@ func tenantQueriesSQL(spec Spec) []byte {
 	writable = append(writable, "tenant_id", "user_id")
 	placeholders = append(placeholders, fmt.Sprintf("$%d", n+1), fmt.Sprintf("$%d", n+2))
 	columns = append(columns, "created_at", "updated_at")
-	all := strings.Join(columns, ", ")
+	all := strings.Join(schemaOrder(columns, spec.columnOrder), ", ")
 	singular, plural := spec.Name.Pascal(), spec.Name.PluralPascal()
 	var b strings.Builder
 	queriesHeader(&b, table)
