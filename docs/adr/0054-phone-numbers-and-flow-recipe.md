@@ -606,6 +606,9 @@ Reason: the packages `sms` and `voice` do not import each other, and an app can 
 ```go
 // CallRouter is an optional part of a NumberProvider. It sends the calls of a number to the voice trunk of the account.
 type CallRouter interface {
+	// CheckTrunk returns nil when the adapter has a trunk. With no trunk it returns
+	// an error that wraps ErrCallsNotConfigured. It sends no request.
+	CheckTrunk() error
 	// RouteCalls sends each inbound call of the number with providerID to the trunk. A repeat is safe.
 	RouteCalls(ctx context.Context, providerID string) error
 }
@@ -618,10 +621,14 @@ func (s *Service) RouteCalls(ctx context.Context, tenantID int64, number string)
 ```
 
 - `RouteCalls` works only for a number with a `bought` order of the tenant. Each other case is an error with a `Try:` line.
-- With a provider that is no `CallRouter`, or with no trunk, it returns `ErrCallsNotConfigured` with a `Try:` line, before a write and before a request.
-- It first sets `calls_routed_at` of the order to `now()` when the column is empty, with `WHERE status = 'bought'`. Then it calls `CallRouter.RouteCalls` with the provider ID of the order.
+- With a provider that is no `CallRouter`, or when `CheckTrunk` fails, it returns `ErrCallsNotConfigured` with a `Try:` line. It does this before a read, a write, and a request.
+- The first transaction locks the order row with `SELECT ... FOR UPDATE`. It checks `bought` and the tenant. It sets `calls_routed_at` to `now()` when the column is empty, and commits.
   Reason for this order: the column means that a route request can be at the vendor. The release reads it (11.6), so the service stores it before the request.
-- The adapter. `Provider.RouteCalls` is one request: `POST /2010-04-01/Accounts/<account SID>/IncomingPhoneNumbers/<number SID>.json` with the form body `TrunkSid=<trunk ID>`. It is one `httpc.Do` call with no retry policy and a time limit of 30 seconds. A 2xx status is a success. Each other answer is an error with the status and no body. The request sets one value, so a repeat by the app is safe.
+- The second transaction locks the order row again and checks `bought` again. It calls `CallRouter.RouteCalls` with the provider ID while it holds the lock, and commits after the answer.
+  Reason: the first transaction of a release (3.9) updates the same row. So a release waits for the request, or the request sees `releasing` and is refused with a `Try:` line. The lock and one pool connection last at most the 30-second limit of the request.
+- The service never removes the value of `calls_routed_at`. A value with no successful route only makes the release run the function of `BeforeRelease` one more time.
+  Reason: a rollback of the value could remove the value that a parallel successful route used. Then the release would skip the function.
+- The adapter. `Provider.CheckTrunk` returns an error that wraps `sms.ErrCallsNotConfigured` when `TWILIO_TRUNK_SID` is empty. `Provider.RouteCalls` makes the same check before its request. It is one request: `POST /2010-04-01/Accounts/<account SID>/IncomingPhoneNumbers/<number SID>.json` with the form body `TrunkSid=<trunk ID>`. It is one `httpc.Do` call with no retry policy and a time limit of 30 seconds. A 2xx status is a success. Each other answer is an error with the status and no body. The request sets one value, so a repeat by the app is safe.
 - `twilio.Env` of ADR 0050 section 9.1 gets the field `TrunkSID string` with `env:"TWILIO_TRUNK_SID"`. An empty value means no trunk. A value that is not 1 to 64 letters and digits fails the start. Reason for the loose check: the exact form of a trunk ID is not verified.
 - The purchase does not send the trunk (7.3). Reason: the purchase request stays small, and an app with no voice vendor sets no trunk.
 
@@ -664,6 +671,7 @@ func (s *Service) BeforeRelease(fn func(ctx context.Context, tenantID int64, num
 ```
 
 - `ReleaseNumber` and `ReleaseTenantNumbers` run the function for each order with a value in `calls_routed_at`. It runs after the first commit of 3.9 and before the release at the vendor. An error of the function stops the release. The order stays `releasing`, and the worker tries again (4.8).
+- The function must be safe for a number that the texts vendor never routed and that the voice vendor never imported. `RouteCalls` sets `calls_routed_at` before its request, and the service never removes the value. So a failed route, or a route that a release refused, also makes the function run. `ForgetNumber` of 11.5 is a success for a number that the voice vendor does not have, so the function of the docs page obeys this rule.
 - The function of the app calls `voice.Provider.ForgetNumber`. The docs page shows the lines for both programs.
 - A process with no function refuses `ReleaseNumber` for an order with a value in `calls_routed_at`, before its first transaction, with a `Try:` line. The worker of such a process does not touch a `releasing` order with that value, and it writes one error line in each run.
 
