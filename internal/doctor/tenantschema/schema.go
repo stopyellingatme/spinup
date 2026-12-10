@@ -389,6 +389,8 @@ func (s *Schema) apply(words []string, indexes map[string]string) bool {
 			case exists && slices.Equal(action[start+1:], []string{"drop", "not", "null"}):
 				value.NotNull = false
 				table.Columns[col] = value
+			case exists && (at(action, start+1) == "set" || at(action, start+1) == "drop") && at(action, start+2) == "default":
+				// A column default changes no key and no foreign key.
 			case exists && at(action, start+1) == "type":
 				value.Type = at(action, start+2)
 				table.Columns[col] = value

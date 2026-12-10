@@ -80,3 +80,23 @@ func TestReadExclusionConstraint(t *testing.T) {
 		})
 	}
 }
+
+func TestReadColumnDefaults(t *testing.T) {
+	for _, change := range []string{
+		"ALTER TABLE notes ALTER COLUMN title SET DEFAULT 'a';",
+		"ALTER TABLE notes ALTER title SET DEFAULT now()::text;",
+		"ALTER TABLE notes ALTER COLUMN title DROP DEFAULT;",
+	} {
+		t.Run(change, func(t *testing.T) {
+			root := t.TempDir()
+			put(t, root, filepath.Join("api/db/migrations", "2_notes.sql"), "CREATE TABLE notes (id bigint, tenant_id bigint NOT NULL, title text, UNIQUE (tenant_id, id));\n"+change)
+			schema, err := Read(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(schema.Warnings) != 0 || !schema.Tables["notes"].tenantKey() {
+				t.Fatalf("schema = %+v", schema)
+			}
+		})
+	}
+}
