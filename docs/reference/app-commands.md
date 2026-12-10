@@ -144,11 +144,14 @@ Manages accounts. The only way to change a role is this command. See [Roles](../
 | Action | What it does |
 | --- | --- |
 | `user create --email E --role R --password-stdin` | Makes an account. The password comes from standard input. |
-| `user set-role --email E --role R` | Changes the role of an account. |
-| `user list` | Prints the email and role of each account. |
+| `user set-role --email E --role R [--tenant ID]` | Changes the role of an account in its personal tenant. With `--tenant`, it changes the role in that tenant. |
+| `user add-member --email E --tenant ID --role R` | Adds an account to a tenant with a role. |
+| `user remove-member --email E --tenant ID` | Removes an account from a tenant. |
+| `user set-operator --email E [--off]` | Makes an account an operator. With `--off`, it removes the mark. |
+| `user list` | Prints one line for each membership of each account: the email, the operator mark, the tenant ID, the tenant name, and the role. |
 | `user backfill` | Gives `default_role` to each account with no role. It prints the count. |
 
-`user create` and `user set-role` also take `--reason TEXT`. With the [audit trail](../audit.md), the text goes in the event.
+Each action that changes data also takes `--reason TEXT`. With the [audit trail](../audit.md), the text goes in the event.
 
 <!-- doctest: skip -->
 ```console

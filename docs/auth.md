@@ -205,13 +205,13 @@ $ printf '%s' 'correct horse battery' | go run ./cmd/api user create --email ada
 created ada@example.com	manager
 ```
 
-The page [App binary commands](reference/app-commands.md#user) lists every action (`create`, `set-role`, `list`, and `backfill`) and the flag `--reason`.
+The page [App binary commands](reference/app-commands.md#user) lists every action and the flag `--reason`.
 It also shows how to run the command in the `api` container of a deployed app.
 These rules apply to the command:
 
 - The command checks `--role` against the declared roles. An unknown role fails with the list of declared roles and a `Try:` line.
 - `user set-role` fails when the change removes the last account with `admin_role`. Give the role to another account first.
-- `user list` marks an empty role as `<default_role> (default)`. If `default_role` equals `admin_role`, it prints `(none)`. It marks a role that the app no longer declares as `(undeclared)`.
+- `user list` prints one line for each membership of each account. It marks an empty role with `(default)`, and it marks a role that the app no longer declares with `(undeclared)`.
 - `user backfill` refuses to run when `default_role` equals `admin_role`. Run `user set-role` for each account instead.
 
 A role change applies to the next request with the same cookie.
