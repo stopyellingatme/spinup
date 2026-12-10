@@ -264,7 +264,7 @@ func Command(k *Keyring, rotators ...Rotator) func(ctx context.Context, args []s
 
 9.1 No error of the package holds a plaintext, a key, a sealed value, or the `Row` of a `Context`. An error can hold the table name, the column name, a key ID, and the position of an entry. Reason: `Row` can hold an account name of an outside service, and that is personal data.
 
-9.2 `Keyring` and `Env` implement `fmt.Stringer`, `fmt.GoStringer`, and `slog.LogValuer`. Each form prints the key IDs and no key byte, for example `crypt.Keyring(primary=k2, keys=2)`. Reason: a log line with `%v` or with a `slog` attribute of a config struct is a common accident.
+9.2 `Keyring` and `Env` implement `fmt.Stringer`, `fmt.GoStringer`, `fmt.Formatter`, and `slog.LogValuer`. The `Format` method prints the `String` text for each verb. Each form prints the key IDs and no key byte, for example `crypt.Keyring(primary=k2, keys=2)`. Reason: a log line with `%v` or with a `slog` attribute of a config struct is a common accident.
 
 9.3 The package writes no log line. Reason: a log line near a secret tends to hold it.
 
