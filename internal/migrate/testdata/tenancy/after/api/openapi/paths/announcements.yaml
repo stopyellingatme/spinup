@@ -1,0 +1,268 @@
+# Operations of the announcement resource. spinup bundles them into api/openapi/bundle.gen.yaml.
+/api/announcements:
+  get:
+    operationId: listAnnouncements
+    summary: List announcements
+    tags: [announcements]
+    parameters:
+      - name: limit
+        in: query
+        description: The number of announcements to return.
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+          default: 50
+      - name: offset
+        in: query
+        description: The number of announcements to skip.
+        schema:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 10000
+          default: 0
+    responses:
+      "200":
+        description: A page of announcements in id order.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnouncementList"
+      "400":
+        description: The request is malformed.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "422":
+        description: The request has invalid values.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "401":
+        description: A signed-in user is required.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      default:
+        description: An unexpected error.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+  post:
+    operationId: createAnnouncement
+    summary: Create a announcement
+    tags: [announcements]
+    requestBody:
+      description: A JSON object of at most 1 MiB.
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AnnouncementInput"
+    responses:
+      "201":
+        description: The new announcement.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Announcement"
+      "400":
+        description: The request is malformed.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "409":
+        description: The request conflicts with other data.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "413":
+        description: The request body exceeds 1 MiB.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "422":
+        description: The request has invalid values.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "401":
+        description: A signed-in user is required.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "403":
+        description: Only an operator can change announcements.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      default:
+        description: An unexpected error.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+/api/announcements/{id}:
+  parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+  get:
+    operationId: getAnnouncement
+    summary: Get a announcement
+    tags: [announcements]
+    responses:
+      "200":
+        description: The announcement.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Announcement"
+      "400":
+        description: The request is malformed.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "404":
+        description: The announcement does not exist.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "401":
+        description: A signed-in user is required.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      default:
+        description: An unexpected error.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+  put:
+    operationId: updateAnnouncement
+    summary: Replace a announcement
+    tags: [announcements]
+    requestBody:
+      description: A JSON object of at most 1 MiB.
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AnnouncementInput"
+    responses:
+      "200":
+        description: The updated announcement.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Announcement"
+      "400":
+        description: The request is malformed.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "404":
+        description: The announcement does not exist.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "409":
+        description: The request conflicts with other data.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "413":
+        description: The request body exceeds 1 MiB.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "422":
+        description: The request has invalid values.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "401":
+        description: A signed-in user is required.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "403":
+        description: Only an operator can change announcements.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      default:
+        description: An unexpected error.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+  delete:
+    operationId: deleteAnnouncement
+    summary: Delete a announcement
+    tags: [announcements]
+    responses:
+      "204":
+        description: The announcement is deleted.
+      "400":
+        description: The request is malformed.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "404":
+        description: The announcement does not exist.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "409":
+        description: The request conflicts with other data.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "401":
+        description: A signed-in user is required.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      "403":
+        description: Only an operator can change announcements.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
+      default:
+        description: An unexpected error.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"

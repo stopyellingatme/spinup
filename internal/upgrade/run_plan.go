@@ -16,6 +16,7 @@ import (
 	"github.com/stopyellingatme/spinup/internal/migrate"
 	"github.com/stopyellingatme/spinup/internal/project"
 	"github.com/stopyellingatme/spinup/internal/templates"
+	"github.com/stopyellingatme/spinup/internal/tenancy"
 )
 
 // PlanReport contains the plans for the complete version chain.
@@ -206,6 +207,10 @@ func (r *Runner) preview(ctx context.Context, lock *manifest.Lock, versions []st
 // addPlanGeneratorPaths includes generator inputs that need not appear in the lock.
 func addPlanGeneratorPaths(source string, paths map[string]bool) error {
 	paths[project.ConfigFile] = true
+	// The codemod 0009_tenancy reads the resource list, and the resource generator reads the
+	// modules of the lock (ADR 0043 section 15.3).
+	paths[tenancy.ListPath] = true
+	paths[project.LockFile] = true
 	root, err := os.OpenRoot(source)
 	if err != nil {
 		return fmt.Errorf("open generator inputs for planning: %w\nTry: check the project permissions", err)

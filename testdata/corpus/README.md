@@ -66,3 +66,22 @@ To freeze a release corpus:
 Keep the per-PR matrix limited to default answers.
 Reserve additional answer combinations for the nightly matrix.
 See `docs/contributing/upgrade-matrix.md` for the checks and digest review procedure.
+
+## Tenancy corpus
+
+The `tenancy/old/` directory holds the frozen files of an app from before tenants (ADR 0043 section 15.12).
+The CLI of commit `c1632d14` made them.
+Do not make them again with a later CLI, because no later CLI writes the old form.
+
+The directory holds `spinup.lock` and each file that the resource generator wrote or changed.
+These commands made the app:
+
+```text
+spinup new old --module example.com/old --modules auth,audit,live,apikeys,mcp --non-interactive
+spinup g resource project name:string
+spinup g resource note title:string body:text project:ref:project --audit --live --mcp
+spinup g resource announcement title:string --shared
+```
+
+The tests of the codemod `0009_tenancy` and the script `upgrade_tenancy` start from these files.
+The other files of the app come from the current packs.

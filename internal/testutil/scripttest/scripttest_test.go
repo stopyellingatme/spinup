@@ -77,6 +77,10 @@ func TestScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tenancyVersions, err := tenancyEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Find bun once, in the test process, for [bun] and nonode (ADR 0039 section 12.11.2).
 	bun := findScriptBun(t)
 	cmds := map[string]func(ts *testscript.TestScript, neg bool, args []string){
@@ -159,6 +163,10 @@ func TestScripts(t *testing.T) {
 			env.Setenv("SPINUP_REPO", root)
 			// REMOVE_NODE_SINCE and REMOVE_NODE_BEFORE frame the window of 0007 and 0008.
 			for key, value := range removeNode {
+				env.Setenv(key, value)
+			}
+			// TENANCY_SINCE and TENANCY_BEFORE frame the window of 0009_tenancy (ADR 0043).
+			for key, value := range tenancyVersions {
 				env.Setenv(key, value)
 			}
 			// Each script gets its own spies of testutil.WriteSpies, and a final check of

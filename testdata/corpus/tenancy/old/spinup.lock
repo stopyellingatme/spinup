@@ -1,0 +1,1632 @@
+{
+  "answers": {
+    "agent_guidance": true,
+    "api_client": "openapi-fetch",
+    "app_name": "old",
+    "auth_oidc": false,
+    "db_version": "18",
+    "module": "example.com/old",
+    "modules": [
+      "auth",
+      "audit",
+      "live",
+      "apikeys",
+      "mcp"
+    ],
+    "shadcn_registry": "1.7.0"
+  },
+  "applied_migrations": [],
+  "behavior_version": 1,
+  "cli_version": "dev",
+  "files": {
+    ".claude/skills/spinup/SKILL.md": {
+      "class": "managed",
+      "hash": "sha256:e0d242a8d8b174b6d995cfa6b040b6c308ff3db5d2be407c68d658dc3526cfea",
+      "mode": "0644",
+      "template": "base/files/.claude/skills/spinup/SKILL.md"
+    },
+    ".env.example": {
+      "class": "scaffold",
+      "hash": "sha256:4687cd5c3aa3ac13fcc34de52c2da247daea3fdc6c78d9713b6810057d3b4ef8",
+      "mode": "0644",
+      "template": "base/files/.env.example"
+    },
+    ".gitattributes": {
+      "class": "managed",
+      "hash": "sha256:07dff92dce1448aaad127c249c0b66a779ac4c5fb47235efebffb3be49374e20",
+      "mode": "0644",
+      "template": "base/files/.gitattributes"
+    },
+    ".gitignore": {
+      "class": "scaffold",
+      "hash": "sha256:df77389da0acc7b5d18f609d641b5bd53fd690a843c117c9a4f386d02984bd14",
+      "mode": "0644",
+      "template": "base/files/.gitignore"
+    },
+    "AGENTS.md": {
+      "class": "managed",
+      "hash": "sha256:ced0a9ecbc971f48fd3e2c6ab3632b76c8128ba9d46aa61b589d161bc5353199",
+      "mode": "0644",
+      "template": "base/files/AGENTS.md.tmpl"
+    },
+    "AGENTS.project.md": {
+      "class": "seed",
+      "hash": "sha256:62628896b6732a1367d3b73c21a52d3265cc64a65b1602d550092d75274acd11",
+      "mode": "0644",
+      "template": "base/files/AGENTS.project.md.tmpl"
+    },
+    "CLAUDE.md": {
+      "class": "seed",
+      "hash": "sha256:bcbf9db017ed0c2c4fb3d73e1ab2d909fd6bf0703c008d00cdc0e9de9361709c",
+      "mode": "0644",
+      "template": "base/files/CLAUDE.md"
+    },
+    "README.md": {
+      "class": "seed",
+      "hash": "sha256:30f1e1741a901ee4a45adebfd2f82a7fbb2f30503cd41979a3d5d4ce748c4a29",
+      "mode": "0644",
+      "template": "base/files/README.md.tmpl"
+    },
+    "api/.air.toml": {
+      "class": "managed",
+      "hash": "sha256:ff5a9e68f563fcaff9dded106f9d08a955a8096405181ed8baccf10b26e870f0",
+      "mode": "0644",
+      "template": "api/files/api/.air.toml.tmpl"
+    },
+    "api/.dockerignore": {
+      "class": "managed",
+      "hash": "sha256:c72686830df6a8e015ac31482de4aa4a76e0f089ca9650f779284483c11a548e",
+      "mode": "0644",
+      "template": "api/files/api/dockerignore"
+    },
+    "api/cmd/api/main.go": {
+      "class": "scaffold",
+      "hash": "sha256:734170fa0434148a026e711a65d9329609381c2cce33517b13ae9ee2ebdddc39",
+      "mode": "0644",
+      "template": "api/files/api/cmd/api/main.go.tmpl"
+    },
+    "api/db/kit/00002_create_auth.sql": {
+      "class": "seed",
+      "hash": "sha256:74ca245801d30c235044c791a835699d17213fd51fb0108b968152a98da17ff3",
+      "mode": "0644",
+      "template": "auth/files/api/db/kit/00002_create_auth.sql"
+    },
+    "api/db/kit/00005_users_role.sql": {
+      "class": "seed",
+      "hash": "sha256:a6be7d45502ced162639e58c33dcd25ea42a405b6604dedb4aa2b529b6517398",
+      "mode": "0644",
+      "template": "auth/files/api/db/kit/00005_users_role.sql"
+    },
+    "api/db/kit/00006_audit_events.sql": {
+      "class": "seed",
+      "hash": "sha256:32665f5b5d80a3e022d53cde04183ad58a90b5dbb65f5983a056408d9bac8be9",
+      "mode": "0644",
+      "template": "audit/files/api/db/kit/00006_audit_events.sql"
+    },
+    "api/db/kit/00007_users_auth_version.sql": {
+      "class": "seed",
+      "hash": "sha256:f36889e8e4798027515329a471e932a754e387359e24198ee31f4942402d165a",
+      "mode": "0644",
+      "template": "auth/files/api/db/kit/00007_users_auth_version.sql"
+    },
+    "api/db/kit/00009_api_keys.sql": {
+      "class": "seed",
+      "hash": "sha256:1a8255d050e20616e52e67cda33166fa39a7116fef50e3e14c99843370a4bf5f",
+      "mode": "0644",
+      "template": "apikeys/files/api/db/kit/00009_api_keys.sql"
+    },
+    "api/db/kit/00011_live.sql": {
+      "class": "seed",
+      "hash": "sha256:35059f057b63d947a5bfb2ba1c8607456bc475fc0001313f2963f9971bdece50",
+      "mode": "0644",
+      "template": "live/files/api/db/kit/00011_live.sql"
+    },
+    "api/db/kit/embed.go": {
+      "class": "managed",
+      "hash": "sha256:c8ee87a834ea291629ba0b326b794402966ab468f48dffffee5f48ca657b5e76",
+      "mode": "0644",
+      "template": "auth/files/api/db/kit/embed.go"
+    },
+    "api/db/migrations/00001_init.sql": {
+      "class": "seed",
+      "hash": "sha256:2bac9dbdcb93b85937f8ce0dd55157fb7da8297c6aa01eda1c83858206741b86",
+      "mode": "0644",
+      "template": "api/files/api/db/migrations/00001_init.sql"
+    },
+    "api/db/migrations/00012_create_projects.sql": {
+      "class": "seed",
+      "hash": "sha256:7b7b0a7da4fd959d8048baa270eb16eced4babbb72437668055337758b0627df",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/db/migrations/00013_create_notes.sql": {
+      "class": "seed",
+      "hash": "sha256:fa16ce613d36b9e86d874f0a4a1065f607e2dae6416c55b844928990fed660b2",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/db/migrations/00014_create_announcements.sql": {
+      "class": "seed",
+      "hash": "sha256:02a38126e5213f5414854e1b2816930c00668ab15cedcaf3f8b7d53a2c3dd346",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/db/migrations/embed.go": {
+      "class": "managed",
+      "hash": "sha256:c6835b686b2b17e872833a33491dae60af169e8a87ea70b18071c0ba920965c4",
+      "mode": "0644",
+      "template": "api/files/api/db/migrations/embed.go.tmpl"
+    },
+    "api/db/queries/.gitkeep": {
+      "class": "seed",
+      "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mode": "0644",
+      "template": "api/files/api/db/queries/.gitkeep"
+    },
+    "api/db/queries/announcements.sql": {
+      "class": "scaffold",
+      "hash": "sha256:25354a540845c7fe6584b4dcc49c995b802d50b3583f6782a3861f9e9e46f037",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/db/queries/notes.sql": {
+      "class": "scaffold",
+      "hash": "sha256:4073cd53360a32adfe7014fc327173838af0b5bd82f90d872b92f92834960997",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/db/queries/projects.sql": {
+      "class": "scaffold",
+      "hash": "sha256:aba119afca522dd629c86816a06ebbb0d3d5594beadafb4d9a6acc77675333bd",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/db/seeds/.gitkeep": {
+      "class": "seed",
+      "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mode": "0644",
+      "template": "api/files/api/db/seeds/.gitkeep"
+    },
+    "api/go.mod": {
+      "class": "scaffold",
+      "hash": "sha256:1d90cecaa92d62e5ea27863d9d547e47b83667893d05d66dc848c9cda8d21d6a",
+      "mode": "0644",
+      "template": "api/files/api/go.mod.tmpl"
+    },
+    "api/go.sum": {
+      "class": "scaffold",
+      "hash": "sha256:d9c03eabee47be91da21d0a6147697a6e71078ed6833ad9fd085ab024f84032b",
+      "mode": "0644",
+      "template": "api/files/api/go.sum"
+    },
+    "api/internal/apikeys/apikeys.gen.go": {
+      "class": "managed",
+      "hash": "sha256:c5f12c1939d866d2a83c2769f0883156f6751e0c08cbbc582074dc1cb68d28e3",
+      "mode": "0644",
+      "template": "apikeys/files/api/internal/apikeys/apikeys.gen.go"
+    },
+    "api/internal/gen/generate.go": {
+      "class": "managed",
+      "hash": "sha256:cdd41177adf3fceb26dcbe13e68dee8509441b4122d8df99c9cfe126cd6d1f30",
+      "mode": "0644",
+      "template": "api/files/api/internal/gen/generate.go.tmpl"
+    },
+    "api/internal/handlers/announcements.go": {
+      "class": "scaffold",
+      "hash": "sha256:7a1c94891cf4ebfd77e7745170f3c774d5451bc62ee803c6520aebf96344c4e4",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/announcements_history.go": {
+      "class": "scaffold",
+      "hash": "sha256:f013a8fbf47a10b304d9e6ee0d0ae5416c3a6f728fec8ec5ff8a55ef0c83efe9",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/announcements_test.go": {
+      "class": "scaffold",
+      "hash": "sha256:8d86cd0445f6c1554e252cf311853c60c528ff8171c78e7d726a01a7d480c0a5",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/notes.go": {
+      "class": "scaffold",
+      "hash": "sha256:7e8f71160a592e0acb6551da18f98e4dbe43527255a29728ce08c433e2070c33",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/notes_history.go": {
+      "class": "scaffold",
+      "hash": "sha256:1247f87b85dd55e1a70318f57185e6cdb9201862b69faa98f33b2c90b13031c2",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/notes_test.go": {
+      "class": "scaffold",
+      "hash": "sha256:75dfddb73876f9297eba2974e2a7c82ddbea797d67ef162a280a451801149e06",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/projects.go": {
+      "class": "scaffold",
+      "hash": "sha256:ea6a9184dfa49e4cdefae3dd36171c33755e8fb683cc5c86ac9072827b45e0da",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/projects_history.go": {
+      "class": "scaffold",
+      "hash": "sha256:aed2cdaf4d5b19625cd627b5ddf175ecae63926b0c5c982c39a9b73b5f746018",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/projects_test.go": {
+      "class": "scaffold",
+      "hash": "sha256:2f68f36f14ee04065a1c0900d9cead7633a9ecaf9c221b2a86829e8e2f73c743",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/server.go": {
+      "class": "scaffold",
+      "hash": "sha256:1a3ed21ae5670fbe099c03a0ec0bf206ebb3313be754920d6529e97ec7c7212c",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/handlers/validation.go": {
+      "class": "scaffold",
+      "hash": "sha256:412839adcf77622baaa9338e0607ee72c6e66dcee2d164f9861177103797dab0",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/live/feeds_gen.go": {
+      "class": "managed",
+      "hash": "sha256:c2a8c32cb66a1027e768119fd5987906de2ea1a2f414154c28e089e5d662f9f6",
+      "mode": "0644",
+      "template": "live/files/api/internal/live/feeds_gen.go.tmpl"
+    },
+    "api/internal/live/live.go": {
+      "class": "scaffold",
+      "hash": "sha256:314d7990be07087f1099cda2e83785a759ef872c1f8b044c084ad72d426d0bc1",
+      "mode": "0644",
+      "template": "live/files/api/internal/live/live.go.tmpl"
+    },
+    "api/internal/live/notes.go": {
+      "class": "scaffold",
+      "hash": "sha256:316831ffecda7e65ae01bef33ccd04d3cf91e6771ceb50c4e3f147ef61e8c36f",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/mcp/notes_tools.go": {
+      "class": "scaffold",
+      "hash": "sha256:8dc5d3465771c05b0632ee1426f35f789f4c56afa6408589aafb3cac815c3cd4",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/mcp/server.go": {
+      "class": "scaffold",
+      "hash": "sha256:70bff6d76e02d03316bac395d2c07b206212eea88cba8d571e55dcb23c6c7871",
+      "mode": "0644",
+      "template": "mcp/files/api/internal/mcp/server.go.tmpl"
+    },
+    "api/internal/mcp/tools_gen.go": {
+      "class": "managed",
+      "hash": "sha256:c9f3a3cc1ff1e00c33aaf7da768f74f032427c9adff95ddaa30b8a6d74aaed04",
+      "mode": "0644",
+      "template": "mcp/files/api/internal/mcp/tools_gen.go.tmpl"
+    },
+    "api/internal/mcp/whoami.go": {
+      "class": "seed",
+      "hash": "sha256:da7b42d206a1644a94fef655999a0de88d1ff7bb04e4368ecf6e2b93b87a7df1",
+      "mode": "0644",
+      "template": "mcp/files/api/internal/mcp/whoami.go.tmpl"
+    },
+    "api/internal/roles/roles.gen.go": {
+      "class": "managed",
+      "hash": "sha256:3080e8e992978b77b73d76dacf64a4251762ba76d4f6a1e5b95346b23e3de94c",
+      "mode": "0644",
+      "template": "auth/files/api/internal/roles/roles.gen.go"
+    },
+    "api/internal/routes/routes.go": {
+      "class": "scaffold",
+      "hash": "sha256:8bb2a22547d075d4cb9a073e50b816e957fd1d44ef4a03a084fd10a2fb7134c4",
+      "mode": "0644",
+      "template": "api/files/api/internal/routes/routes.go.tmpl"
+    },
+    "api/internal/routes/routes_gen.go": {
+      "class": "managed",
+      "hash": "sha256:819ced0546f22cb735c17185b4c07b727bef30029552e82cdaa9b661c3c7ebfc",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/internal/routes/routes_test.go": {
+      "class": "scaffold",
+      "hash": "sha256:62ae7e893e70e563ed20e972dbccb7223205c5edebf3b55a0885cfe2aa762bf3",
+      "mode": "0644",
+      "template": "api/files/api/internal/routes/routes_test.go.tmpl"
+    },
+    "api/internal/webdist/.gitignore": {
+      "class": "managed",
+      "hash": "sha256:fe56da5f27d174b011ca65d2c1c9be83ca19ce1428e1594f8ed3ca037e8814ed",
+      "mode": "0644",
+      "template": "web/embed/webdist/gitignore"
+    },
+    "api/internal/webdist/embed.go": {
+      "class": "managed",
+      "hash": "sha256:e315523c5049bc65295a356919c799a78f593c65d124e70790fdcb471d1961e9",
+      "mode": "0644",
+      "template": "web/embed/webdist/embed.go.tmpl"
+    },
+    "api/internal/webdist/stub.go": {
+      "class": "managed",
+      "hash": "sha256:0e617aef217800b62f4256fb3d24d11fa66e2a7021c242e996613671d290ebcb",
+      "mode": "0644",
+      "template": "web/embed/webdist/stub.go.tmpl"
+    },
+    "api/oapi-codegen.yaml": {
+      "class": "managed",
+      "hash": "sha256:c2b3ba73998922ca6074edea0022c0a37e47883d1ddf661cd6450f16ed43858f",
+      "mode": "0644",
+      "template": "api/files/api/oapi-codegen.yaml.tmpl"
+    },
+    "api/openapi/embed.go": {
+      "class": "managed",
+      "hash": "sha256:5fdee64ec629fbb6cb5fc29f455720316de6b9a14ece7ccb48f2ba7a3db26884",
+      "mode": "0644",
+      "template": "api/files/api/openapi/embed.go.tmpl"
+    },
+    "api/openapi/openapi.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:68349a32bccf45378b6f820198505c2ecc29355eca36ae5ab5301c8ff20309c6",
+      "mode": "0644",
+      "template": "api/files/api/openapi/openapi.yaml.tmpl"
+    },
+    "api/openapi/paths/.gitkeep": {
+      "class": "seed",
+      "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mode": "0644",
+      "template": "api/files/api/openapi/paths/.gitkeep"
+    },
+    "api/openapi/paths/announcements.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:6fec294d06e765d5a3847732960495085120456634963aab746628e08326bf37",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/openapi/paths/announcements_history.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:49bb5f9140554aedf347b1f811a3d5f6df072bc102fcefbe27e141a0f7a38572",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/openapi/paths/notes.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:167192560410e84d962cefadd7c823fa799880b7ec9e49e344442ebb74b08e1e",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/openapi/paths/notes_history.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:ce6dcd7767965f885273be3f067c6a47fdd4afc3fc4dba1463c75b9e99d52779",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/openapi/paths/projects.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:f90119e7c9ea75234f46972b568520a370cdb9603f15b56a1eea42e0ee7401dd",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/openapi/paths/projects_history.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:14b31339b14f547aa9091c047e76aa2e06f8dcbcb7e03e17ca072e71fb55e538",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/openapi/schemas/.gitkeep": {
+      "class": "seed",
+      "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mode": "0644",
+      "template": "api/files/api/openapi/schemas/.gitkeep"
+    },
+    "api/openapi/schemas/announcement.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:39bcb33687f4f0163581feca6f5ba9f6cfd2c9ca76689afdbbfcd16276b052cc",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/openapi/schemas/audit_event.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:d3e92fb64bd1f5bb7ecd4ecbebda6cff9e4f2d70e41acd921bd9cbc4f2c7e6fb",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/openapi/schemas/note.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:3014d9d1b672da47a21dae2914d7a9239ab43bff1907628df96b2585993c950c",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/openapi/schemas/project.yaml": {
+      "class": "scaffold",
+      "hash": "sha256:855c0391788f658dc880af5254f5cf9667e279492921d8ceebd0e57f883eb45e",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "api/sqlc.yaml": {
+      "class": "managed",
+      "hash": "sha256:0aa03f6d5c50e3f44b864f3f947502be244580b3ed122da9e56fc90cbd03c267",
+      "mode": "0644",
+      "template": "api/files/api/sqlc.yaml.tmpl"
+    },
+    "api/tools.mod": {
+      "class": "managed",
+      "hash": "sha256:8368194d70b5c8b203db343538572df426b3f122cffbccb3b558e7a9188351b0",
+      "mode": "0644",
+      "template": "api/files/api/tools.mod.tmpl"
+    },
+    "api/tools.sum": {
+      "class": "managed",
+      "hash": "sha256:337710fd9bd62e77cbe0fcd9ac76307774ec96ebd56b5a29e2fb1d41b015c998",
+      "mode": "0644",
+      "template": "api/files/api/tools.sum"
+    },
+    "deploy/Dockerfile.api": {
+      "class": "managed",
+      "hash": "sha256:a636cf85198d3d4579785b6774b896dcef950d2bfd3037fbb28f0581fb16d0f2",
+      "mode": "0644",
+      "template": "api/files/deploy/Dockerfile.api.tmpl"
+    },
+    "deploy/compose.dev.yml": {
+      "class": "managed",
+      "hash": "sha256:8f4103711a918120f3c4aa3c8789bb8ff75ca27005f05cdbcf44343a41c95bf7",
+      "mode": "0644",
+      "template": "api/files/deploy/compose.dev.yml.tmpl"
+    },
+    "renovate.json": {
+      "class": "seed",
+      "hash": "sha256:2f01b079749626a30c0b04b966650cdfe21913827bbeb74645bca6009da2f8aa",
+      "mode": "0644",
+      "template": "base/files/renovate.json.tmpl"
+    },
+    "spinup.toml": {
+      "class": "scaffold",
+      "hash": "sha256:c562d50412d985ffe731454f8bcf93fe649f0fb564903b01d043f1e6807ac30e",
+      "mode": "0644",
+      "template": "base/files/spinup.toml.tmpl"
+    },
+    "web/.dockerignore": {
+      "class": "managed",
+      "hash": "sha256:c3e5385af09641dfd8e01b9f7cfac5b3ecf23112930a245c5e8c529f37dddea0",
+      "mode": "0644",
+      "template": "web/files/web/dockerignore"
+    },
+    "web/.gitignore": {
+      "class": "managed",
+      "hash": "sha256:4047385d498398dab39adf05514226a666a89fcaa2e545845fcfc14e647d88a4",
+      "mode": "0644",
+      "template": "web/files/web/gitignore"
+    },
+    "web/bun.lock": {
+      "class": "seed",
+      "hash": "sha256:70269d517c7e35f507679312679ff00d10d98ce3a966ab0360579ce46737710c",
+      "mode": "0644",
+      "template": "web/files/web/bun.lock"
+    },
+    "web/components.json": {
+      "class": "scaffold",
+      "hash": "sha256:bc73455ae56c8db94e9d93e2a8ab49d21048ef46e4fa814f3cd1ab6e7738a0cf",
+      "mode": "0644",
+      "template": "web/files/web/components.json"
+    },
+    "web/e2e/smoke.spec.ts": {
+      "class": "seed",
+      "hash": "sha256:27b53fef93e712a9c6a7f90ec681e70d907af3ac2b5e9da2a0897f1ff4cf692d",
+      "mode": "0644",
+      "template": "web/files/web/e2e/smoke.spec.ts.tmpl"
+    },
+    "web/package.json": {
+      "class": "scaffold",
+      "hash": "sha256:9ec1ece5d7c2168a61bed3a2d1bfe87b7fbe4c9f61072ba764b4ca84ad9c9273",
+      "mode": "0644",
+      "template": "web/files/web/package.json.tmpl"
+    },
+    "web/playwright.config.ts": {
+      "class": "managed",
+      "hash": "sha256:7cca63f0fa499da981ace1bc4489fb4ae90b6ae4e7d3edb94ebae0764a13830a",
+      "mode": "0644",
+      "template": "web/files/web/playwright.config.ts.tmpl"
+    },
+    "web/src/app.css": {
+      "class": "scaffold",
+      "hash": "sha256:6133d1915e0e6774523b96a31d144c6b33850375ee833628550d2b92cc70e286",
+      "mode": "0644",
+      "template": "web/files/web/src/app.css"
+    },
+    "web/src/app.d.ts": {
+      "class": "scaffold",
+      "hash": "sha256:9759f38b303f6958d2f6e7f4f6ad6a0b4d21e16541b002f0b84356a523d0725f",
+      "mode": "0644",
+      "template": "web/files/web/src/app.d.ts.tmpl"
+    },
+    "web/src/app.html": {
+      "class": "scaffold",
+      "hash": "sha256:5c783208cbd105198c73780b83f3449dea8c4dbe2c6ceb2dfbf6aee5abd5f26c",
+      "mode": "0644",
+      "template": "web/files/web/src/app.html.tmpl"
+    },
+    "web/src/env.ts": {
+      "class": "scaffold",
+      "hash": "sha256:05c74ad24b906022c460fa64f9049112cf9216a4b1255682f11a01148532caaf",
+      "mode": "0644",
+      "template": "web/files/web/src/env.ts"
+    },
+    "web/src/lib/api/client.ts": {
+      "class": "scaffold",
+      "hash": "sha256:c427dfa9f0a5a655cc8dfc7fe1cb320e07260c31aa04a6a2d0979b0a5898be2b",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/api/client.ts"
+    },
+    "web/src/lib/api/schema.d.ts": {
+      "class": "seed",
+      "hash": "sha256:be9278f47a91291225d35fb7fa8a041c5d32df2da9b552960b4a6f377519620b",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/api/schema.d.ts"
+    },
+    "web/src/lib/apikeys.gen.ts": {
+      "class": "managed",
+      "hash": "sha256:7cf68943283ebd653300358572cab1d24477c7321ff15d06a939e6a172d61324",
+      "mode": "0644",
+      "template": "apikeys/files/web/src/lib/apikeys.gen.ts"
+    },
+    "web/src/lib/apikeys.test.ts": {
+      "class": "managed",
+      "hash": "sha256:4af81a7eb42460450ce28a9ab4a14ebb0cedce9b0989508e7678b528b8fb50bd",
+      "mode": "0644",
+      "template": "apikeys/embed/lib/apikeys.test.ts"
+    },
+    "web/src/lib/apikeys.ts": {
+      "class": "managed",
+      "hash": "sha256:6115fb9ac002355ab4d7319b56a9333a83b829df9c83591fc62f68262f0944e6",
+      "mode": "0644",
+      "template": "apikeys/embed/lib/apikeys.ts"
+    },
+    "web/src/lib/auth-form.ts": {
+      "class": "managed",
+      "hash": "sha256:c626aa582deef5f91072978095d7df047e3e3c7462b3cb41346ee4fb2ae0aee9",
+      "mode": "0644",
+      "template": "auth/embed/lib/auth-form.ts"
+    },
+    "web/src/lib/auth.test.ts": {
+      "class": "managed",
+      "hash": "sha256:771a79cb7ae997a639ddd8d99aea8a1b85c8c41d7f134629274409eaf85c3486",
+      "mode": "0644",
+      "template": "web/embed/lib/auth.test.ts"
+    },
+    "web/src/lib/auth.ts": {
+      "class": "managed",
+      "hash": "sha256:356acbeab2f0f2e1d33bf67b3d9ceae8944c351d88e2acd433f823baaee74aac",
+      "mode": "0644",
+      "template": "web/embed/lib/auth.ts"
+    },
+    "web/src/lib/components/app/app-sidebar.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:bef053980ddcba5a076af93524436c6de43948f30b2ed653dc315d1d46a8ae6f",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/app/app-sidebar.svelte"
+    },
+    "web/src/lib/components/app/field.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:1ae2a8580e8d44e1da53879e3bd5ddca0eaee7b87813af7bc4436b03531593d4",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/app/field.svelte"
+    },
+    "web/src/lib/components/app/history-list.svelte": {
+      "class": "managed",
+      "hash": "sha256:0254a3c983b285025aed754ba21fafe00fa39ac275191ed86d5ee9756a9e990e",
+      "mode": "0644",
+      "template": "audit/files/web/src/lib/components/app/history-list.svelte"
+    },
+    "web/src/lib/components/app/page-header.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:427b2164751eb3dbcff9d1da7f256f8bf5543549f00072cbe07fb8ec038a52e7",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/app/page-header.svelte"
+    },
+    "web/src/lib/components/app/row-menu.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:7123a560e557c50a0600e0ad0da74b3a971fd7f4a231187d5d2861a964bd91d9",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/app/row-menu.svelte"
+    },
+    "web/src/lib/components/app/top-bar.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:6c1d8388f54df7cc2e79e4b9cd9207bec1b4d8b52cd18f67bbc27951e700c596",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/app/top-bar.svelte"
+    },
+    "web/src/lib/components/app/user-menu.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:446d09e0dda21ce116fa23c6fd4026f537fd4eb502af622101310f457b695548",
+      "mode": "0644",
+      "template": "web/embed/components/app/user-menu.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-action.svelte": {
+      "class": "seed",
+      "hash": "sha256:46992b399e65d088577fc65b529dd4f7b13cc05d87eed2bac690a43d826dc9f0",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-action.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-cancel.svelte": {
+      "class": "seed",
+      "hash": "sha256:557759825cdc2b697ad7d1dc31fae8513a8c6d9ab78c073eac73500f16e85729",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-cancel.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-content.svelte": {
+      "class": "seed",
+      "hash": "sha256:d59afcd94489439135dd43286e71c6b26242183bd00b47ad01c8cd34b586f106",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-content.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-description.svelte": {
+      "class": "seed",
+      "hash": "sha256:384a22aacde77f8a7c87fa3e3a91c30b9d5516b1e33915392620580bea1cd753",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-description.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-footer.svelte": {
+      "class": "seed",
+      "hash": "sha256:e0ea370a1ae6b16c2561e5ec1f8604ab33f4f7886bc6715c0dd373d198c194c2",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-footer.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-header.svelte": {
+      "class": "seed",
+      "hash": "sha256:1588f4d5a7bcc27fc31e647b06fb174eb509b9cbc286b2f8945146219f3c0f19",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-header.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-media.svelte": {
+      "class": "seed",
+      "hash": "sha256:ec64c8b45011c8e6e48707995b4fe8ed10c0fd7b2dae67a2d6f7d99171a088c8",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-media.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-overlay.svelte": {
+      "class": "seed",
+      "hash": "sha256:caaf2f9e0e4adf1038ed4d49b5cb5dab13cea4939341aaa979d23748903fc0ec",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-overlay.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-portal.svelte": {
+      "class": "seed",
+      "hash": "sha256:0979d2c7fb096434b1339c047f2d0c6bb8b5894e23cb82f3d304644c3c855f46",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-portal.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-title.svelte": {
+      "class": "seed",
+      "hash": "sha256:549161876f5b7613ef5bba5f0420dca813c5fc67f720b2c535aa25ee7e97ca75",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-title.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog-trigger.svelte": {
+      "class": "seed",
+      "hash": "sha256:e752721879d70621d40095eff1758f843fc35444554c85d91d55c1f6413e115d",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog-trigger.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/alert-dialog.svelte": {
+      "class": "seed",
+      "hash": "sha256:3c1fcf5e5ce4fe37c365f2bda61a9dd42c1f3aa5c97074908f661a5760f7191b",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/alert-dialog.svelte"
+    },
+    "web/src/lib/components/ui/alert-dialog/index.ts": {
+      "class": "seed",
+      "hash": "sha256:94dc7681aa010d35916faa44b27eecba06cafe9a896e0904f129f2597dd61fe5",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/alert-dialog/index.ts"
+    },
+    "web/src/lib/components/ui/badge/badge.svelte": {
+      "class": "seed",
+      "hash": "sha256:45eaafe1f33eab79a979b4f99428509509bb94175ef9e0fcabc963823afb4d43",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/badge/badge.svelte"
+    },
+    "web/src/lib/components/ui/badge/index.ts": {
+      "class": "seed",
+      "hash": "sha256:1dc9eba432869188db370b8e984ca8ff97430c609746a8274a0edecc0d55b765",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/badge/index.ts"
+    },
+    "web/src/lib/components/ui/button/button.svelte": {
+      "class": "seed",
+      "hash": "sha256:b279d9c2023ed937f728cf0f2a32702b5b4aef2ad7f4cc40fdff32fe4b32bbeb",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/button/button.svelte"
+    },
+    "web/src/lib/components/ui/button/index.ts": {
+      "class": "seed",
+      "hash": "sha256:0f6b6f040d92b4153821d3f9b4d6b9cbc567247e4fda913e64c1d0fcc4a2f386",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/button/index.ts"
+    },
+    "web/src/lib/components/ui/card/card-action.svelte": {
+      "class": "seed",
+      "hash": "sha256:6c39ba7370572e79affeea180665ce1c0df82167a5b4a8fa997920de87743a4e",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/card/card-action.svelte"
+    },
+    "web/src/lib/components/ui/card/card-content.svelte": {
+      "class": "seed",
+      "hash": "sha256:8ef688abc5787461889a067853821904d28af27568f0ea3ec83c2f84ae5e0ea2",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/card/card-content.svelte"
+    },
+    "web/src/lib/components/ui/card/card-description.svelte": {
+      "class": "seed",
+      "hash": "sha256:287848fd17d3e939337b770ff17069dd6bac0f18eee76e412b6d8b2d72f9202b",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/card/card-description.svelte"
+    },
+    "web/src/lib/components/ui/card/card-footer.svelte": {
+      "class": "seed",
+      "hash": "sha256:1ef454b784eb48ee5d7a92b024135b28fcb49ced237914ed4a1b85e83c6483ab",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/card/card-footer.svelte"
+    },
+    "web/src/lib/components/ui/card/card-header.svelte": {
+      "class": "seed",
+      "hash": "sha256:4ca467104d37c449d731336fd527233568188493ed461f13ede998f8f9471bf5",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/card/card-header.svelte"
+    },
+    "web/src/lib/components/ui/card/card-title.svelte": {
+      "class": "seed",
+      "hash": "sha256:5ded185314ad23aadb8827a00c7edcbb480180907a62a9fc9fbaf5f5aecaf63f",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/card/card-title.svelte"
+    },
+    "web/src/lib/components/ui/card/card.svelte": {
+      "class": "seed",
+      "hash": "sha256:5e99735f3ed68900465d7d572468e0bd0f94f9e203284f26e1bde3cd554cb3e2",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/card/card.svelte"
+    },
+    "web/src/lib/components/ui/card/index.ts": {
+      "class": "seed",
+      "hash": "sha256:41b4e0bf782f5e2bbed1863de169ad9f623b47a73f9fc57ba6776779e4be9edb",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/card/index.ts"
+    },
+    "web/src/lib/components/ui/checkbox/checkbox.svelte": {
+      "class": "seed",
+      "hash": "sha256:b8dfc551530c7b0ae4ed6b4cbd5eafe7fc1a25434b5aec7c0c5909c8c732a400",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/checkbox/checkbox.svelte"
+    },
+    "web/src/lib/components/ui/checkbox/index.ts": {
+      "class": "seed",
+      "hash": "sha256:39b322ab4a26c63f60c64588ff4b18552c8b596e8472b9261fb68429b8cff1d6",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/checkbox/index.ts"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-checkbox-group.svelte": {
+      "class": "seed",
+      "hash": "sha256:96f8cf7d2ce72fd2fd4ff5e579067b1a32101abbbe5a20612aa00a69e5df205d",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-checkbox-group.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-checkbox-item.svelte": {
+      "class": "seed",
+      "hash": "sha256:4c3ab9b9a9074da0b1c58aab38179e0bcffcb5694dbdb55e3f34e651ed315951",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-checkbox-item.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-content.svelte": {
+      "class": "seed",
+      "hash": "sha256:add4e44644214b2514a0e8fb7211cd53b78cc9708513a698ed22f7fc00ce998c",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-content.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-group-heading.svelte": {
+      "class": "seed",
+      "hash": "sha256:6dcd1519d0e438bd8ef90295a6b36e155d83e6f9995245566ed7b796c1999ed5",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-group-heading.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-group.svelte": {
+      "class": "seed",
+      "hash": "sha256:75f1eaeff2b3cf25f957d7f9137d3addb409815ec480e1a3bb4036bb82e8d60c",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-group.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-item.svelte": {
+      "class": "seed",
+      "hash": "sha256:5e1bb485f0803a35fd88f0cf870a248665e7f0ec44fe5da2c7be01605f2f1a35",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-item.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-label.svelte": {
+      "class": "seed",
+      "hash": "sha256:0d991a19e191e7cc595e35d9414aa5bcb7e259eb41e4dcd2f68de4d9511c9353",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-label.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-portal.svelte": {
+      "class": "seed",
+      "hash": "sha256:38f6abf9c1d47d2ab4912556d05845ec9ba1ee6825405adb5f8831d6a30ac08b",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-portal.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-radio-group.svelte": {
+      "class": "seed",
+      "hash": "sha256:ac025c63e0ade7c26cef7db98de2fe217208fe9387eb8bfaf97730ab3f013da2",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-radio-group.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-radio-item.svelte": {
+      "class": "seed",
+      "hash": "sha256:12d1f4d945a042ee1f11db3f54421d9b1b578187747937fb93c203eaf8002b1e",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-radio-item.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-separator.svelte": {
+      "class": "seed",
+      "hash": "sha256:a602b19d179cb1c3f9da32ee9794950002960e48bac947601096d21457d9bd64",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-separator.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-shortcut.svelte": {
+      "class": "seed",
+      "hash": "sha256:d7619ea5aafb8b00b3cef5c03b3d204ab7001fc2f53852712ce045d06ad59227",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-shortcut.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-sub-content.svelte": {
+      "class": "seed",
+      "hash": "sha256:a2c6df149bfeccc833945e30783794dd099d4e6fe976d130ec67ffc72b006836",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-sub-content.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-sub-trigger.svelte": {
+      "class": "seed",
+      "hash": "sha256:e5c978993cfec9ccfae3b3ba9b9970d9775fd705cadc0de0b5ec30f7c2b91b24",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-sub-trigger.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-sub.svelte": {
+      "class": "seed",
+      "hash": "sha256:1208155828183ef72dc8c96ff58c90fcd5584cce28d938a23545253013cfb9c5",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-sub.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu-trigger.svelte": {
+      "class": "seed",
+      "hash": "sha256:bdad1ff46fd23466dec6d1212186e9ac4e34edf862987308821956c6b24f709c",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu-trigger.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/dropdown-menu.svelte": {
+      "class": "seed",
+      "hash": "sha256:d49b60f3d9832a870e5eed726d39f9c0e09abb2bc061deb1ef0dfec97aa319e5",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/dropdown-menu.svelte"
+    },
+    "web/src/lib/components/ui/dropdown-menu/index.ts": {
+      "class": "seed",
+      "hash": "sha256:843e6f031021c365665e0de10bb9862fa8dba12066336fbd3348fa0078028bcc",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/dropdown-menu/index.ts"
+    },
+    "web/src/lib/components/ui/input/index.ts": {
+      "class": "seed",
+      "hash": "sha256:4e0ad69d49a27194c7f3dfd0cdd5933ee13fc40cc13a77138b547d300701d390",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/input/index.ts"
+    },
+    "web/src/lib/components/ui/input/input.svelte": {
+      "class": "seed",
+      "hash": "sha256:5343861a4adc5fcc2cce89002bda31f5cedf52d0e2cecdd72fb9c902de04b88a",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/input/input.svelte"
+    },
+    "web/src/lib/components/ui/label/index.ts": {
+      "class": "seed",
+      "hash": "sha256:ea17621b03066fc6c0ab811ec97aac0cb2de4b504c0a1fc3f480c8fc4bef12f1",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/label/index.ts"
+    },
+    "web/src/lib/components/ui/label/label.svelte": {
+      "class": "seed",
+      "hash": "sha256:d5b56cb1d4c517686f02c93183c8ce1e7bf0e14ebc7056d4b05c06bce668e1e8",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/label/label.svelte"
+    },
+    "web/src/lib/components/ui/pagination/index.ts": {
+      "class": "seed",
+      "hash": "sha256:f44e6beed47819f055bb611fef35e554b9ac4cd0678d5234e1cf7a88adc7fe4e",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/index.ts"
+    },
+    "web/src/lib/components/ui/pagination/pagination-content.svelte": {
+      "class": "seed",
+      "hash": "sha256:536fdb72a996f5b6fcd5cefd7c8a26d7a53cc58db23f6e30b67b27b173d86481",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/pagination-content.svelte"
+    },
+    "web/src/lib/components/ui/pagination/pagination-ellipsis.svelte": {
+      "class": "seed",
+      "hash": "sha256:e05d859bf65addeea85393f8c4d82cc9c4881666d7c734d609cba98cd10b0cc9",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/pagination-ellipsis.svelte"
+    },
+    "web/src/lib/components/ui/pagination/pagination-item.svelte": {
+      "class": "seed",
+      "hash": "sha256:ed68b2103962facf4c5c471f185dc00951f9746930e71d749780d07b18dacf33",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/pagination-item.svelte"
+    },
+    "web/src/lib/components/ui/pagination/pagination-link.svelte": {
+      "class": "seed",
+      "hash": "sha256:1c949852df93408610c3698f64b2faf82e23082ed1a378a2baf3ea8c7c603c40",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/pagination-link.svelte"
+    },
+    "web/src/lib/components/ui/pagination/pagination-next-button.svelte": {
+      "class": "seed",
+      "hash": "sha256:85a322629995a827497a475971e73bb4247f810fee4ab0a795be88dabc7213e6",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/pagination-next-button.svelte"
+    },
+    "web/src/lib/components/ui/pagination/pagination-next.svelte": {
+      "class": "seed",
+      "hash": "sha256:72f2d6427fc7ff42f8496f525c83e91125fdb62095362fafb79192909cbffb2c",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/pagination-next.svelte"
+    },
+    "web/src/lib/components/ui/pagination/pagination-prev-button.svelte": {
+      "class": "seed",
+      "hash": "sha256:30c1a00b7a7bb3c6de80379965bd3f3adef46242ddd7c2d05fbef86079f856d9",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/pagination-prev-button.svelte"
+    },
+    "web/src/lib/components/ui/pagination/pagination-previous.svelte": {
+      "class": "seed",
+      "hash": "sha256:36ed945dc40f3aeef59e12c01ed034b2e34fc847bd54614a6021b5dbca2974b3",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/pagination-previous.svelte"
+    },
+    "web/src/lib/components/ui/pagination/pagination.svelte": {
+      "class": "seed",
+      "hash": "sha256:9f2ab031d96c4afad5197804e86a29b4834a69db13fdcae98b81161b085cd304",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/pagination/pagination.svelte"
+    },
+    "web/src/lib/components/ui/separator/index.ts": {
+      "class": "seed",
+      "hash": "sha256:beeaaaab286f1aeff1e43a8ef1c02a60de5e6349780d12af73e9646c6db98bf6",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/separator/index.ts"
+    },
+    "web/src/lib/components/ui/separator/separator.svelte": {
+      "class": "seed",
+      "hash": "sha256:09dcdc6bcf02d30be0c3ab46d17c6c6c39fc0a693dc3787c7ff1d25f6cec181f",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/separator/separator.svelte"
+    },
+    "web/src/lib/components/ui/sheet/index.ts": {
+      "class": "seed",
+      "hash": "sha256:76e46597c822fc9a41b6b63b517ba313792cc4419c6e9ec2d6697e485dda9d06",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/index.ts"
+    },
+    "web/src/lib/components/ui/sheet/sheet-close.svelte": {
+      "class": "seed",
+      "hash": "sha256:5513573158c75ade2db6b5a07b59cf40f60f26e456cd811cd1f492057608216d",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet-close.svelte"
+    },
+    "web/src/lib/components/ui/sheet/sheet-content.svelte": {
+      "class": "seed",
+      "hash": "sha256:30b1ea1b7fbe3a58cb532385420f5cd88781da41bdabdc15dbdd5423006f305d",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet-content.svelte"
+    },
+    "web/src/lib/components/ui/sheet/sheet-description.svelte": {
+      "class": "seed",
+      "hash": "sha256:5081b2bf64a1655fd0a87fdd60237739b8ea211062ec920b5393ea729c06f3fa",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet-description.svelte"
+    },
+    "web/src/lib/components/ui/sheet/sheet-footer.svelte": {
+      "class": "seed",
+      "hash": "sha256:5a4579f6aab15dffcd4930695f23823a42154672dda740aeb5d7e4c4501ad42c",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet-footer.svelte"
+    },
+    "web/src/lib/components/ui/sheet/sheet-header.svelte": {
+      "class": "seed",
+      "hash": "sha256:a8ad1b42c07e56134371f5148dd122a1c7132d0400acd43f4d83bcb8a33fbf23",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet-header.svelte"
+    },
+    "web/src/lib/components/ui/sheet/sheet-overlay.svelte": {
+      "class": "seed",
+      "hash": "sha256:5ba999cc3aa47b95750b08018e0ac24583bad15785cdd7d8dfcfb3a305af3d11",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet-overlay.svelte"
+    },
+    "web/src/lib/components/ui/sheet/sheet-portal.svelte": {
+      "class": "seed",
+      "hash": "sha256:9391a12d66727280eadc465b8edfa04134f92a28468218683140624feebe5c94",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet-portal.svelte"
+    },
+    "web/src/lib/components/ui/sheet/sheet-title.svelte": {
+      "class": "seed",
+      "hash": "sha256:a3bfbdee47c70dd0a1c0c037f1dfe93b926ccbb65fd1e18fd797754a78b6ab3a",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet-title.svelte"
+    },
+    "web/src/lib/components/ui/sheet/sheet-trigger.svelte": {
+      "class": "seed",
+      "hash": "sha256:5e22ce7c04bbe478db7c37a43128902563c90d53febe6aa5684a706c959ca05b",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet-trigger.svelte"
+    },
+    "web/src/lib/components/ui/sheet/sheet.svelte": {
+      "class": "seed",
+      "hash": "sha256:eed2a698206fc1fb24ca85f7ff351c8520a8fcc3f8fd489c04b974738088f00e",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sheet/sheet.svelte"
+    },
+    "web/src/lib/components/ui/skeleton/index.ts": {
+      "class": "seed",
+      "hash": "sha256:25f4d78e3dbd09eaf8eaa356a6a907f2e9b8f701190bcc402ee698a39974ca65",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/skeleton/index.ts"
+    },
+    "web/src/lib/components/ui/skeleton/skeleton.svelte": {
+      "class": "seed",
+      "hash": "sha256:b7f9ae7601a915dd14c265302d63a0b1fea7ff273ab4c7cbe66568a8fa8caa26",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/skeleton/skeleton.svelte"
+    },
+    "web/src/lib/components/ui/sonner/index.ts": {
+      "class": "seed",
+      "hash": "sha256:a72067e92f2db255eb6133c065bf75ef5650abcd9487ddbd9db118ca99b9dcca",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sonner/index.ts"
+    },
+    "web/src/lib/components/ui/sonner/sonner.svelte": {
+      "class": "seed",
+      "hash": "sha256:037576058d1b11efbf8cdafd399f4dd22887ec3e294e7fecd057862d3a24dad1",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/sonner/sonner.svelte"
+    },
+    "web/src/lib/components/ui/table/index.ts": {
+      "class": "seed",
+      "hash": "sha256:25acd0f0d67391720a63212a88a31b27490041addf0000284e3200a18e808eea",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/table/index.ts"
+    },
+    "web/src/lib/components/ui/table/table-body.svelte": {
+      "class": "seed",
+      "hash": "sha256:044cb3ef4b5b6d08372384ec16a7b2958a980a8d41b609d1bede05f0a6230f8a",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/table/table-body.svelte"
+    },
+    "web/src/lib/components/ui/table/table-caption.svelte": {
+      "class": "seed",
+      "hash": "sha256:f2326de31e35ce96c4ec9057055af1a17c4872afae678dbac65cfcae216c9ece",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/table/table-caption.svelte"
+    },
+    "web/src/lib/components/ui/table/table-cell.svelte": {
+      "class": "seed",
+      "hash": "sha256:123d293adadd2bcdacabd00129532c695669b14eccb403140d39d18ab3c77a8c",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/table/table-cell.svelte"
+    },
+    "web/src/lib/components/ui/table/table-footer.svelte": {
+      "class": "seed",
+      "hash": "sha256:d0116b0b2e337c4f326be556db1dbc70805c089b3c1e0c6d73e38d887f4b3fe3",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/table/table-footer.svelte"
+    },
+    "web/src/lib/components/ui/table/table-head.svelte": {
+      "class": "seed",
+      "hash": "sha256:5326183d1cee25f580c29429018811c9e5bb6013ed8406c32f8e1430fa884fcc",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/table/table-head.svelte"
+    },
+    "web/src/lib/components/ui/table/table-header.svelte": {
+      "class": "seed",
+      "hash": "sha256:cd4cbf2cf266ce48683932500846945f9b8056e54031e3f88285a5ed940bbe59",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/table/table-header.svelte"
+    },
+    "web/src/lib/components/ui/table/table-row.svelte": {
+      "class": "seed",
+      "hash": "sha256:b5b47af35e449c918ec46ffb18e2fd89aef417ad7a756848603dc53baec20d30",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/table/table-row.svelte"
+    },
+    "web/src/lib/components/ui/table/table.svelte": {
+      "class": "seed",
+      "hash": "sha256:6ab5018d209887dff9947c1308e4a0e3987603d168db8dc3a102563d1a282da0",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/components/ui/table/table.svelte"
+    },
+    "web/src/lib/live-session.test.ts": {
+      "class": "managed",
+      "hash": "sha256:bf785af27e2ee38298b9ac3b5ab98f9337ff86ff02632895f5e59bafc3a11c1f",
+      "mode": "0644",
+      "template": "live/embed/lib/live-session.test.ts"
+    },
+    "web/src/lib/live.core.test.ts": {
+      "class": "managed",
+      "hash": "sha256:8e7d05c3be7c932333d32c57e55234ef66ffd2691d622e53343bd8fbe81637bb",
+      "mode": "0644",
+      "template": "live/files/web/src/lib/live.core.test.ts"
+    },
+    "web/src/lib/live.core.ts": {
+      "class": "managed",
+      "hash": "sha256:f440c2d094262f7c9ddef01a8027c5dfc618b3a04d2263ebd15836f6990b0545",
+      "mode": "0644",
+      "template": "live/files/web/src/lib/live.core.ts"
+    },
+    "web/src/lib/live.svelte.ts": {
+      "class": "managed",
+      "hash": "sha256:ca59ffb405f92696167f373792d3471a1881e69baac12ecfdf426cb48caf2000",
+      "mode": "0644",
+      "template": "live/embed/lib/live.svelte.ts"
+    },
+    "web/src/lib/nav.gen.ts": {
+      "class": "managed",
+      "hash": "sha256:43d6e63d383ac6fbac2eb66baaf6a01e08b112bbd1e6cecb91c0b738b34b9507",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/lib/session-watch.test.ts": {
+      "class": "managed",
+      "hash": "sha256:311a801450ac1c8463284b019b1cc9c1f2f63f35996fa21caad090ffd7f883a9",
+      "mode": "0644",
+      "template": "web/embed/lib/session-watch.test.ts"
+    },
+    "web/src/lib/session-watch.ts": {
+      "class": "managed",
+      "hash": "sha256:46c77941045591586b8e66fedb2d2b46b23b138a74f9578583bc98b2092daa2e",
+      "mode": "0644",
+      "template": "web/embed/lib/session-watch.ts"
+    },
+    "web/src/lib/session.svelte.ts": {
+      "class": "managed",
+      "hash": "sha256:0919f326a46349b28f8c2669c0fb22d2ae292a33f270d3e2d895d89cde2209ad",
+      "mode": "0644",
+      "template": "web/embed/lib/session.svelte.ts.tmpl"
+    },
+    "web/src/lib/sign-out.test.ts": {
+      "class": "managed",
+      "hash": "sha256:e33ac54ee6b638665c1a35db78d0d57df44e392ea1e65c8036c129861c6a211c",
+      "mode": "0644",
+      "template": "web/embed/lib/sign-out.test.ts"
+    },
+    "web/src/lib/sign-out.ts": {
+      "class": "managed",
+      "hash": "sha256:509b7e35c69d3b18bc94e270e6761698a6e44a800ae77916ca3f8fb9242b5cf2",
+      "mode": "0644",
+      "template": "web/embed/lib/sign-out.ts"
+    },
+    "web/src/lib/utils.ts": {
+      "class": "scaffold",
+      "hash": "sha256:b846c14c4061d4f7b07f34eb602c9e1f5632cc36f45fdc1ac0d9447a32cd32e3",
+      "mode": "0644",
+      "template": "web/files/web/src/lib/utils.ts"
+    },
+    "web/src/routes/+error.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:f00110a9e7df4a2b1342e5572e36ae7e8a9466891a0efd20df5091efcfd3dd07",
+      "mode": "0644",
+      "template": "web/files/web/src/routes/+error.svelte"
+    },
+    "web/src/routes/+layout.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:d988ab466ad51976c42ec3c52ee83a99cbfc12a767a5c4262094e6684c4f508d",
+      "mode": "0644",
+      "template": "web/embed/layout.svelte.tmpl"
+    },
+    "web/src/routes/+layout.ts": {
+      "class": "scaffold",
+      "hash": "sha256:27fadadc1cc192fe2be39bb89fed3018246d0e093ce9cd0a341267eb91e77c04",
+      "mode": "0644",
+      "template": "web/embed/layout.ts.tmpl"
+    },
+    "web/src/routes/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:c91eea4b3f5c08726ab17ff184431a4a07b3ee4ae05792e1345ddb6f9ddd35e1",
+      "mode": "0644",
+      "template": "web/files/web/src/routes/+page.svelte.tmpl"
+    },
+    "web/src/routes/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:1c2754318fb1de1b829dc35adbfd97adb902364d390ece3c4544d1b2a9ea3214",
+      "mode": "0644",
+      "template": "web/embed/routes/+page.ts"
+    },
+    "web/src/routes/account/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:9169c4bed0dd5b76fef40d09e71522d188b2c4542391c2fbb585d4bb33ba36bd",
+      "mode": "0644",
+      "template": "auth/embed/routes/account/+page.svelte"
+    },
+    "web/src/routes/account/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:4cb96152efcdc234676950c543ae1caf0e40517cb6026024026dc8a59828dfb5",
+      "mode": "0644",
+      "template": "auth/embed/routes/account/+page.ts"
+    },
+    "web/src/routes/admin/apikeys/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:dfca2d059015b5e8b4d89677735d374f9fc3e48eeaad3798e9eb8397f7c61999",
+      "mode": "0644",
+      "template": "apikeys/embed/routes/admin/apikeys/+page.svelte"
+    },
+    "web/src/routes/admin/apikeys/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:ec94e5a3a9e2bcc48b58078b4d495ee938533d1f64e2c89dba98500a7672f06a",
+      "mode": "0644",
+      "template": "apikeys/embed/routes/admin/apikeys/+page.ts"
+    },
+    "web/src/routes/admin/apikeys/schema.ts": {
+      "class": "scaffold",
+      "hash": "sha256:e082d34059e05fb16a8c0c2bceace9839666dccb7c2ab1c7a41e5765500d9b3a",
+      "mode": "0644",
+      "template": "apikeys/files/web/src/routes/admin/apikeys/schema.ts"
+    },
+    "web/src/routes/announcements/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:856763736f5cffb1093e8027e0751f48f818351f810bc135707817ed03796566",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:74eed1de3ab41e6cba33b38bfdb7582599936a4cd573617f46855d8e35a45b15",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/[id]/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:c8523e103c8696fd818eea19d8322a45ec811a06c77ab74684b37d5ce1d2884b",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/[id]/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:be9c7d01b38f81d5299b421ca725add3ca2331f51f4e67df50a401ac6426814c",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/[id]/edit/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:f64e49fc0ae77a72a07eefd48ba5c030e4824fa420dea4ad04e634a21ff3d382",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/[id]/edit/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:02a8ae4fd38046db26d74b16520761f8502442fa714fa84c866c7855807e581a",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/[id]/history/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:eeb2067256083a637faa12acb32af6d6c0c5e200f8951eb6fe7abc223fc32a03",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/[id]/history/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:58e1e8b58cb2f6928366a6eb387fc85521561114e916cdd2a7bdcea3ae07ba90",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/fields.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:8d792a1c5270056b6bcdcebe836aa33ac1b1bdbd7efaea3d91b7d2f856d786dc",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/form.ts": {
+      "class": "scaffold",
+      "hash": "sha256:a551d05c974d4d606e83eeec5ad255b1104348ebcc93a6df0e96a0c47f23b702",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/new/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:923018ec1f87bb4ec1ec9ea968ce628f133b5ffe93b19e60a1a81087c3ef1d5e",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/new/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:082319a0918900c193d1b4ac3e4b49bd51967f4066c4bdc7b96aad33bc065e1e",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/announcements/schema.ts": {
+      "class": "scaffold",
+      "hash": "sha256:5523016b4d09e4ba5e297d48407e6f1e7f6764892e2f4ff9a7c9f9aebf5fc559",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/login/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:4885eb4e4850abac6048f487c51a916f97d7844271804d2e39868e3a94be5c3c",
+      "mode": "0644",
+      "template": "auth/embed/routes/login/+page.svelte.tmpl"
+    },
+    "web/src/routes/login/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:d99cca3e194966848da6b69f64d04e97804fed0941ff107f89b096d1818585be",
+      "mode": "0644",
+      "template": "auth/embed/routes/login/+page.ts"
+    },
+    "web/src/routes/login/schema.ts": {
+      "class": "scaffold",
+      "hash": "sha256:1cf23c032180a1647402e7c69c576fff22f6f2126b8d8bfb7c43b1df31b28aae",
+      "mode": "0644",
+      "template": "auth/embed/routes/login/schema.ts"
+    },
+    "web/src/routes/notes/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:677206e0500f249f926712e49eb25f7c9fba5313d6625b457334d6a6b2ee9218",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:ba6f392e8d2e8822e86ff50efc76da61ee8b688391f8a540ead73961d5da8c85",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/[id]/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:394fa6a034381de62769acfcfa01eefbf5d195aa1567307391bbde543ed54943",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/[id]/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:be9c7d01b38f81d5299b421ca725add3ca2331f51f4e67df50a401ac6426814c",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/[id]/edit/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:36c72e6c135cbd632b4661b0b318b68566f3d3f9e1b05c174d465a9ede257111",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/[id]/edit/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:02a8ae4fd38046db26d74b16520761f8502442fa714fa84c866c7855807e581a",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/[id]/history/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:6a8218f429c46b2c7e686aa813c26d7ec8b91d12d72ed0aa87987a7356ca9c40",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/[id]/history/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:884fab52b3f11a22c75e4532cb7015703e0cee61533bfd72a40a44fe836cb5b1",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/fields.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:a4c6ddd5442eb16dcdd3093eb00fd6ef4daa4939c2234ab66454f9125f7b5243",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/form.ts": {
+      "class": "scaffold",
+      "hash": "sha256:998de49096ac9d30f958e026a074ddc36387742889115ec2db882d1da4d21760",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/new/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:961c1e3d48c71c3261cba00361aaffeb4698a9d4db8a9c737f0b188ac8f08552",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/new/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:082319a0918900c193d1b4ac3e4b49bd51967f4066c4bdc7b96aad33bc065e1e",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/notes/schema.ts": {
+      "class": "scaffold",
+      "hash": "sha256:caeccdd3f181a84a4ba7b6ab5f3df59f21ce3d168b20923a41bd9ce8755696e6",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:971f4a078404d460acb2be737249f8061022b1667ce19c9214b36c4ea28f6247",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:eacdf692cabbe55e667e7bb0a49c0d75a3a0771bd964c20fd869ff3f74c847f5",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/[id]/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:10a0d39205e45793678c53840412c77970f7bb8c2a76174114a11abc22746f36",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/[id]/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:be9c7d01b38f81d5299b421ca725add3ca2331f51f4e67df50a401ac6426814c",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/[id]/edit/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:952d0dd23fa66288357bacb73a1a6ea745616bb0f9dbbe5cc2a0fae9799085c5",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/[id]/edit/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:02a8ae4fd38046db26d74b16520761f8502442fa714fa84c866c7855807e581a",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/[id]/history/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:7927ce342ae664f4367da62fbc653c48214a6aac6ff90a523e07fcde8d964193",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/[id]/history/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:d607f76231bc1d98aa43e82fcd7f39677cce54384488977090273c7fb83be7c6",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/fields.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:6e3c7098067aa24a2c0354be53ac9ba29b1dc9faf528ebf801a75299cc7cc17c",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/form.ts": {
+      "class": "scaffold",
+      "hash": "sha256:2a59e19220d96bc4cf4c547d1f45df79f9da6deba3720174905e754e46f22870",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/new/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:87f09e656a6986de95ab1bf7a0b5851803ce404ba42c6f2aae36bc4bdf7874d0",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/new/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:082319a0918900c193d1b4ac3e4b49bd51967f4066c4bdc7b96aad33bc065e1e",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/projects/schema.ts": {
+      "class": "scaffold",
+      "hash": "sha256:221ceca50bc3a8bf4b6e474baebf61b14b3bb2a819e5f7a0bf7b94782bb41bd0",
+      "mode": "0644",
+      "template": "gen/resource"
+    },
+    "web/src/routes/register/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:5f6e26e909d8c6cdba0bcf802e6d72b17483c61160bf61a91563d28342a15238",
+      "mode": "0644",
+      "template": "auth/embed/routes/register/+page.svelte"
+    },
+    "web/src/routes/register/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:b037d2a681eb54f275409bed607e99686649a4438a89bde3d9fdbb767de5dac5",
+      "mode": "0644",
+      "template": "auth/embed/routes/register/+page.ts"
+    },
+    "web/src/routes/settings/api-keys/+page.svelte": {
+      "class": "scaffold",
+      "hash": "sha256:b246d07e4c19b36e9d93574aa600d1f7ff49770bff6d40c46642e12eaffcd7d2",
+      "mode": "0644",
+      "template": "apikeys/embed/routes/settings/api-keys/+page.svelte.tmpl"
+    },
+    "web/src/routes/settings/api-keys/+page.ts": {
+      "class": "scaffold",
+      "hash": "sha256:db0926e68651a5b5384d13aa4de50d762ac0c15a4e04d90df4ff2c99771c0bb5",
+      "mode": "0644",
+      "template": "apikeys/embed/routes/settings/api-keys/+page.ts"
+    },
+    "web/src/routes/settings/api-keys/schema.ts": {
+      "class": "scaffold",
+      "hash": "sha256:f51392a3673e97b2547eec16dad5d8a33566c5733965fb50312955374d4528e5",
+      "mode": "0644",
+      "template": "apikeys/files/web/src/routes/settings/api-keys/schema.ts"
+    },
+    "web/tsconfig.json": {
+      "class": "managed",
+      "hash": "sha256:9539657d4b925c2f6ca6bd156293d6d8c31f03cd01f0053fe8bf192fc1324102",
+      "mode": "0644",
+      "template": "web/files/web/tsconfig.json"
+    },
+    "web/vite.config.js": {
+      "class": "managed",
+      "hash": "sha256:8c216b6f910adb618b55edbfaa70ba8f323aa3439a9d2003ba83c23e4bbffd84",
+      "mode": "0644",
+      "template": "web/embed/vite.config.js.tmpl"
+    }
+  },
+  "formatter_go": "go1.27.4",
+  "kit": {
+    "module": "github.com/stopyellingatme/spinup/kit",
+    "version": "v0.1.0"
+  },
+  "min_cli": "0.0.0-dev",
+  "orphans": [],
+  "packs": [
+    "base",
+    "api",
+    "web",
+    "auth",
+    "apikeys",
+    "audit",
+    "live",
+    "mcp"
+  ],
+  "plugins": [],
+  "schema": 2,
+  "stack_versions": {
+    "alloy": "grafana/alloy:v1.20.1@sha256:2aa2099af76c0098d4af7a4d6e48f86cb66dc1a000222ad927a1c67c6542d13f",
+    "blackbox-exporter": "prom/blackbox-exporter:v0.29.0@sha256:9613f2884689b6fad9f1939f6a3b0388c93a022cfaededb19545b329b5c83dea",
+    "caddy": "caddy:2.11.7@sha256:f2a1290d0463aad60660d4ec134943f183ee2a5f6c3eb7bf32dd984f2f020772",
+    "cadvisor": "ghcr.io/google/cadvisor:v0.60.6@sha256:b8e7d1093144fd088f425ff003d75a4aa405de075db78dae3bc563730b1bd07a",
+    "distroless-static": "gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab",
+    "distroless-static-debian13": "gcr.io/distroless/static-debian13:nonroot@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99",
+    "docker-dind": "docker:29.9.0-dind@sha256:0b6d18a4a222e71c88be6034926b4f6cde2fc33c2218643d03ccfddc65995470",
+    "golang": "golang:1.27-alpine@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d",
+    "grafana": "grafana/grafana:13.2.4@sha256:dbbc38ea21103cefb50396340cd88afec779c7e070b0a7bf5a75b4ce46651d3f",
+    "loki": "grafana/loki:3.7.8@sha256:1107dd5274e0ada47e42472b7a7e71f3b2a2fe878878108f3e2f9e51528f0193",
+    "mailpit": "axllent/mailpit:v1.31.5@sha256:94f6b70c1436defae6799d9ac7ff0eeff9540465b842026d5cdb018f1c0234ea",
+    "node-exporter": "prom/node-exporter:v1.12.1@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0",
+    "otel-lgtm": "grafana/otel-lgtm:0.36.0@sha256:57c04cbd8e7022f32bb84c4ac005d79baf8b08e2c5be44facf11f5f1f9944ba2",
+    "oven-bun": "oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895",
+    "oven-bun-slim": "oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61",
+    "postgres": "postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336",
+    "postgres-16": "postgres:16.15@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d",
+    "postgres-17": "postgres:17.11@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3",
+    "postgres-exporter": "prometheuscommunity/postgres-exporter:v0.20.1@sha256:ac5ec343104fae0e2d84a27bb8d69b38430a11910c5382cad85d478d2bab713e",
+    "prometheus": "prom/prometheus:v3.15.0@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e",
+    "python": "python:3.15.2-slim-trixie@sha256:c4158543ecb725b99e57d129dfd43d761d4c43e4577b5e23326aabb223cf7f4e",
+    "rust": "rust:1.99.1-alpine3.24@sha256:b1d5dd5a22a09404d3e798c0cf051b689077360374eb505fa5bb93c479693d87",
+    "seaweedfs": "chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d",
+    "tempo": "grafana/tempo:3.1.0@sha256:3076b8dcdfb32fd6bc5ccef85e7b7313e6199b9cb84366257fc17ecb696db5fd",
+    "trivy": "aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa",
+    "uv": "ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0"
+  },
+  "template_version": "0.0.0-dev",
+  "tombstones": []
+}
