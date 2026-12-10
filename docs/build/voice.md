@@ -37,6 +37,8 @@ A `voice.Provider` has five methods:
 | --- | --- |
 | `PutAgent(ctx, ref, spec)` | Makes the agent of `spec` when `ref` is the zero value. With a ref it changes that agent. It returns the ref to store. |
 | `BindNumber(ctx, number, ref)` | Sends each inbound call of `number` to the agent of `ref`. The number is in E.164 form. |
+| `ImportNumber(ctx, number)` | Makes a number of the texts vendor known at the voice vendor, so that `BindNumber` can use it. See [One number for calls and texts](#one-number-for-calls-and-texts). |
+| `ForgetNumber(ctx, number)` | Removes an imported number at the voice vendor. A number that the vendor does not have is a success. |
 | `Source()` | Returns the webhook source that verifies the events of the vendor. |
 | `EventTypes()` | Returns the event names that `ParseEvent` maps to a neutral type. |
 | `ParseEvent(payload)` | Reads a verified payload into a `voice.Event`. |
@@ -80,6 +82,9 @@ The adapter reads these variables. Load them with `config.Load` into `retell.Env
 | `RETELL_API_KEY` is set | `https://api.retellai.com` | `RETELL_API_KEY` |
 | Both are empty, `SPINUP_ENV` is `dev`, and `SPINUP_DEV_FAKES` is set | `<SPINUP_DEV_FAKES>/retell` | `retell.DevKey` |
 | Each other case | none | `retell.New` returns `voice.ErrNotConfigured` |
+
+The adapter also reads the variables of a phone trunk: `RETELL_SIP_TERMINATION_URI`, `RETELL_SIP_USERNAME`, and `RETELL_SIP_PASSWORD`.
+[One number for calls and texts](#one-number-for-calls-and-texts) explains them with `TWILIO_TRUNK_SID` of the texts module.
 
 Outside dev the adapter does not read `SPINUP_DEV_FAKES`, so a fake never serves a real tenant.
 An app that gets `voice.ErrNotConfigured` still starts.
@@ -354,7 +359,8 @@ Put the agent of an event test with `voice.StoreContent`.
 Use a phone number from the range for fiction, for example `+15555550100`.
 
 In dev, the fake also has two control routes that the vendor does not have.
-`POST /_fake/numbers` with `{"number": "+15555550100"}` makes a phone number.
+`POST /_fake/numbers` with `{"number": "+15555550100"}` makes a phone number. The fake gives it the type of a number that the vendor sold, so `ImportNumber` refuses it.
+The fake also serves the import, the read, and the delete of a number. `Fake.Imported` returns the termination address and the user name of an imported number.
 `POST /_fake/calls` with `agent_id` and the optional fields `from`, `to`, `transcript`, `summary`, and `duration_ms` runs one call and sends its events.
 
 Each behavior of the fake has an entry in `retellfake.Provenance`: the page of the vendor, the date, and a status.
@@ -574,9 +580,170 @@ A test posts the body straight to the handler.
 The fake sends the request one time, also after an answer outside 2xx.
 
 In dev, the control route `POST /_fake/tool-calls` runs one tool call.
-The body holds `agent_id`, `name`, and the optional fields `args` and `call_id`.
+The body holds `agent_id`, `name`, and the optional fields `args`, `call_id`, and `from_number`.
+`from_number` is the caller number in the call object of the request. Use it to try a tool that reads the signed caller number.
 The answer holds the status and the body of the answer of the app.
 The vendor does not have this route. At the vendor a caller makes a tool call by speaking.
+
+## One number for calls and texts
+
+One number of a tenant can get texts through the texts vendor and calls through the voice vendor.
+The texts vendor sends each call of the number to a phone trunk, and the voice vendor imports the number.
+The [texts module](texts.md#buy-a-number-for-a-tenant) buys the number.
+The kit makes each API call for one number. You make the trunk one time, by hand.
+
+### Make the phone trunk
+
+The voice vendor describes the trunk in its guide [Connect a Twilio number](https://docs.retellai.com/deploy/twilio).
+The guide gives console steps only, and no API call for the trunk. So the kit does not make the trunk.
+Do these steps one time for the account at the texts vendor:
+
+1. Make one elastic SIP trunk in the console of the texts vendor.
+2. Give the trunk a termination address. Let the voice vendor use it with an allowlist or with a credential list. The guide gives the address range of the allowlist.
+3. Add the SIP address of the voice vendor that the guide names as the origination address.
+4. Give the app the values of the trunk. The next table names the variables.
+
+The kit holds no address range and no SIP address of a vendor. The guide is the source of both, and a copy would go out of date.
+
+### The variables of the trunk
+
+| Name | Secret | Default | Meaning |
+| --- | --- | --- | --- |
+| `TWILIO_TRUNK_SID` | no | empty | The ID of the phone trunk at the texts vendor. Empty means no trunk: `RouteCalls` returns `ErrCallsNotConfigured`. |
+| `RETELL_SIP_TERMINATION_URI` | no | empty | The termination address of the trunk, as a host name. Empty means no trunk: `ImportNumber` returns `voice.ErrTrunkNotConfigured`. |
+| `RETELL_SIP_USERNAME` | no | empty | The user name of the credential list of the trunk. Leave it empty with an allowlist. |
+| `RETELL_SIP_PASSWORD` | yes | none | The password of the credential list of the trunk. It needs the user name, and the user name needs it. |
+
+The termination address is a host name with no scheme, no port, and no path.
+A user name with no password, a password with no user name, and an address that is not a host name stop the start.
+The password goes only into the body of the import request. No error and no log line holds it.
+On a VM, set the password with `spinup secrets`. In dev, put the values in `.env`.
+A production value of each other variable of the table also goes into a file of the secrets directory.
+
+### Give a number to the voice vendor
+
+Do these three calls in this order, after the order of the number is `bought`:
+
+| Step | Call | Effect |
+| --- | --- | --- |
+| 1 | `smsSvc.RouteCalls(ctx, tenantID, number)` | The texts vendor sends each call of the number to the trunk. |
+| 2 | `provider.ImportNumber(ctx, number)` | The voice vendor knows the number and the trunk. |
+| 3 | `provider.BindNumber(ctx, number, ref)` | The voice vendor sends each call of the number to the agent of the tenant. |
+
+Each call is safe to do again.
+`ImportNumber` and `ForgetNumber` read the number first, and the read tries up to 3 times.
+The import and the delete are one request each, with no retry.
+`ImportNumber` sends no agent and no label. `BindNumber` sets the agent.
+
+The kit has no function that does the three calls together.
+The packages for texts and voice do not import each other, and an app can use only one of them.
+So make the three calls a step of your [flow with steps](multi-step-flows.md).
+Store which call is done in your own row. After a failure, the step starts again at the call that failed.
+
+This example adds a column to the table `tenant_setup` of the flow recipe:
+
+```sql
+-- +goose Up
+ALTER TABLE tenant_setup
+    ADD COLUMN calls_step text NOT NULL DEFAULT 'route' CHECK (calls_step IN ('route', 'import', 'bind', 'done'));
+
+-- +goose Down
+ALTER TABLE tenant_setup DROP COLUMN calls_step;
+```
+
+Save this file as `api/internal/calls/number.go`:
+
+```go
+package calls
+
+import (
+    "context"
+    "fmt"
+
+    "github.com/jackc/pgx/v5/pgxpool"
+
+    kitsms "github.com/stopyellingatme/spinup/kit/x/sms"
+    "github.com/stopyellingatme/spinup/kit/x/voice"
+)
+
+// HandOver gives the bought number of a tenant to the voice vendor.
+// It stores each finished call in tenant_setup.calls_step, so a new run starts at the call that failed.
+func HandOver(ctx context.Context, db *pgxpool.Pool, texts *kitsms.Service, p voice.Provider, tenantID int64, number string, ref voice.AgentRef) error {
+    var step string
+    if err := db.QueryRow(ctx, `SELECT calls_step FROM tenant_setup WHERE tenant_id = $1`, tenantID).Scan(&step); err != nil {
+        return err
+    }
+    for step != "done" {
+        var err error
+        var next string
+        switch step {
+        case "route":
+            next = "import"
+            err = texts.RouteCalls(ctx, tenantID, number)
+        case "import":
+            next = "bind"
+            err = p.ImportNumber(ctx, number)
+        case "bind":
+            next = "done"
+            err = p.BindNumber(ctx, number, ref)
+        default:
+            return fmt.Errorf("calls: the step %q is not known.\nTry: set calls_step to route", step)
+        }
+        if err != nil {
+            return err
+        }
+        _, err = db.Exec(ctx, `UPDATE tenant_setup SET calls_step = $3, updated_at = now()
+WHERE tenant_id = $1 AND calls_step = $2`, tenantID, step, next)
+        if err != nil {
+            return err
+        }
+        step = next
+    }
+    return nil
+}
+```
+
+The row of the flow holds the order ID and `calls_step`.
+The table `voice_agents` of [Put an agent and bind a number](#put-an-agent-and-bind-a-number) holds the ref of the agent.
+The texts module stores the time of step 1 in the order. The release reads it.
+
+### Release a number with routed calls
+
+When the calls of a number go to the trunk, the voice vendor must forget the number before the texts vendor releases it.
+Otherwise the voice vendor keeps a number that the account gave back.
+`BeforeRelease` sets a function that runs before each such release.
+Add these lines to `api/cmd/api/main.go` and to `api/cmd/worker/main.go`, after `smsSvc` and the voice provider exist:
+
+```go
+smsSvc.BeforeRelease(func(ctx context.Context, tenantID int64, number string) error {
+    if voiceProvider == nil {
+        return errors.New("calls: the voice adapter has no API key, so the number stays at the voice vendor.\nTry: set RETELL_API_KEY")
+    }
+    return voiceProvider.ForgetNumber(ctx, number)
+})
+```
+
+`ForgetNumber` deletes only an imported number. A number that the voice vendor does not have is a success.
+A number that the voice vendor sold gives an error, because its delete would give the number back to the carrier.
+If the function fails, the order stays `releasing`, and the worker tries again.
+A program with no function refuses the release of a number with routed calls.
+
+### Before the first real number
+
+These points are not verified at the vendors.
+Do a smoke test with a real account and a real number before a tenant depends on this path.
+Check the first point first. Each other point depends on it.
+
+1. Check that a number whose calls go to the trunk still sends and gets texts through the API of the texts vendor. If it does not, a tenant needs two numbers: one for texts, and one for the three calls above.
+2. Check the status of the update of a number with a trunk, and the form of a trunk ID.
+3. Record the status of a read and of a delete of a number that the voice vendor does not have.
+4. Check what the delete does with an imported number, and the answer to a second import of one number.
+5. Check whether the voice vendor bills an imported number, and what the texts vendor bills for a trunk and its calls.
+6. Check which way of the trunk the calls in each direction need: the allowlist or the credential list.
+7. A call from the agent to a person through the trunk is not covered. This path covers inbound calls only.
+8. Check whether the purchase can take the trunk. The kit does not send it.
+
+The guide of the voice vendor also has a connection test in its dashboard. Use it when you import the first number by hand.
 
 ## Limits
 
@@ -584,7 +751,7 @@ The vendor does not have this route. At the vendor a caller makes a tool call by
 - An update call or a number call that gets 404 returns an error that wraps `voice.ErrNotFound`. Put the agent again with a zero ref. The fake in dev forgets its objects at each start.
 - The adapter never publishes a version of an agent. The vendor refuses an update of a published version. Do not publish a version by hand in the dashboard of the vendor.
 - Which version of an agent takes an inbound call when no version is published is not verified. A test with the real vendor must prove it.
-- The interface does not cover a web call, an outbound call, the purchase of a number, or the audio of a call. Buy or import a number in the dashboard of the vendor.
+- The interface does not cover a web call, an outbound call, the purchase of a number at the voice vendor, or the audio of a call. Buy a number of the voice vendor in its dashboard. To import a number of the texts vendor, see [One number for calls and texts](#one-number-for-calls-and-texts).
 
 These facts are not verified, so the fake does not hold them:
 

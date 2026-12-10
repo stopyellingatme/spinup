@@ -24,7 +24,7 @@ const (
 	read = "2026-12-10"
 )
 
-// Provenance lists each behavior of the fake (ADR 0046 section 6.5 and ADR 0049 section T4.2). Each page
+// Provenance lists each behavior of the fake (ADR 0046 section 6.5, ADR 0049 section T4.2, and ADR 0054 section 11.8). Each page
 // was read on the date of its entry. No account was made and no vendor API was called.
 var Provenance = []Fact{
 	{ID: "F1", Behavior: "Each API call needs the header `Authorization: Bearer <key>`.",
@@ -98,6 +98,31 @@ var Provenance = []Fact{
 			"The fake sends none of these.", Date: read, Status: "partly"},
 	{ID: "F28", Behavior: "`POST /_fake/tool-calls` runs one synthetic tool call.",
 		Reason: "A developer with no vendor account needs a tool call in dev. At the vendor a caller makes it by speaking.", Date: read, Status: "control"},
+	// F29 to F37: the import of a number that the account bought at the texts vendor (ADR 0054 section 11.8).
+	{ID: "F29", Behavior: "An import is `POST /import-phone-number` with `phone_number` and `termination_uri`, and with `sip_trunk_auth_username` and " +
+		"`sip_trunk_auth_password` as optional fields. The answer is 201 with the number, and its `phone_number_type` is `custom`.",
+		URL: docs + "api-references/import-phone-number", Reason: "The page states the call, the fields, and the status. The type of an imported number " +
+			"is from the list of values on the page of the read call. No page says which value an imported number gets.", Date: read, Status: "partly"},
+	{ID: "F30", Behavior: "An import with no `phone_number` or with no `termination_uri` answers 400.",
+		URL: docs + "api-references/import-phone-number", Reason: "The page lists the status 400 and the two required fields. " +
+			"That this status is the answer to a missing field is a guess.", Date: read, Status: "partly"},
+	{ID: "F31", Behavior: "An import of a number that the fake has answers 400.",
+		Reason: "No page states this answer. The adapter reads first, so it does not depend on it.", Date: read, Status: "assumed"},
+	{ID: "F32", Behavior: "A read is `GET /get-phone-number/{number}`. It answers 200 with `phone_number` and `phone_number_type`.",
+		URL: docs + "api-references/get-phone-number", Date: read, Status: "verified"},
+	{ID: "F33", Behavior: "A read of a number that the fake does not have answers 404.",
+		Reason: "The page lists the statuses 400, 401, 422, and 500, and it does not say which one is the answer for such a number. " +
+			"The adapter takes each 4xx status that is not 401, 403, or 429.", Date: read, Status: "assumed"},
+	{ID: "F34", Behavior: "A delete is `DELETE /delete-phone-number/{number}`. It answers 204, and the fake then does not have the number.",
+		URL: docs + "api-references/delete-phone-number", Reason: "The page states the call and the status. It states the effect only for a number " +
+			"that the vendor sold: the vendor gives it back to its carrier.", Date: read, Status: "partly"},
+	{ID: "F35", Behavior: "A delete of a number that the fake does not have answers 404.",
+		Reason: "As F33: the page lists the statuses 401, 422, and 500, and no status for such a number. " +
+			"The adapter reads first, so it does not depend on it.", Date: read, Status: "assumed"},
+	{ID: "F36", Behavior: "`PATCH /update-phone-number/{phone_number}` works for an imported number as for each other number.",
+		Reason: "The page of the update call names no type of number.", Date: read, Status: "assumed"},
+	{ID: "F37", Behavior: "`Imported` is a method of the fake, and a number of `AddNumber` has the type `retell-twilio`.",
+		Reason: "A test needs the result, and a number of the control route of F20 must differ from an imported one.", Date: read, Status: "control"},
 }
 
 var datePattern = regexp.MustCompile(`^20[0-9]{2}-[01][0-9]-[0-3][0-9]$`)

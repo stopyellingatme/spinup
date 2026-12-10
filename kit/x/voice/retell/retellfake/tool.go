@@ -139,12 +139,14 @@ func (f *Fake) controlToolCall(w http.ResponseWriter, r *http.Request, body []by
 		Name    string         `json:"name"`
 		Args    map[string]any `json:"args"`
 		CallID  string         `json:"call_id"`
+		// FromNumber is the signed caller number of the tool request.
+		FromNumber string `json:"from_number"`
 	}
 	if err := json.Unmarshal(body, &in); err != nil || in.AgentID == "" || in.Name == "" {
-		writeError(w, http.StatusBadRequest, "the body must be JSON with agent_id and name, and can hold args and call_id")
+		writeError(w, http.StatusBadRequest, "the body must be JSON with agent_id and name, and can hold args, call_id, and from_number")
 		return
 	}
-	status, out, err := f.ToolCall(r.Context(), ToolCallInput{AgentID: in.AgentID, Name: in.Name, Args: in.Args, CallID: in.CallID})
+	status, out, err := f.ToolCall(r.Context(), ToolCallInput{AgentID: in.AgentID, Name: in.Name, Args: in.Args, CallID: in.CallID, FromNumber: in.FromNumber})
 	if errors.Is(err, errToolTarget) {
 		writeError(w, http.StatusNotFound, "the agent or the tool does not exist")
 		return

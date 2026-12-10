@@ -16,7 +16,10 @@ import (
 // package voice holds (ADR 0046 section 1.3).
 var vendorWords = []string{"retell", "llm", "voice_id", "response_engine", "data_storage"}
 
-const voicePath = "github.com/stopyellingatme/spinup/kit/x/voice"
+const (
+	voicePath = "github.com/stopyellingatme/spinup/kit/x/voice"
+	textsPath = "github.com/stopyellingatme/spinup/kit/x/sms"
+)
 
 // packageFiles parses each Go file of the package voice that is not a test.
 func packageFiles(t *testing.T) []*ast.File {
@@ -64,6 +67,10 @@ func TestNoAdapterImport(t *testing.T) {
 			p, _ := strconv.Unquote(imp.Path.Value)
 			if strings.HasPrefix(p, voicePath+"/") {
 				t.Errorf("the package voice imports %s. It must import no package under its own directory", p)
+			}
+			// The texts packages and the voice package do not import each other (ADR 0054 section 11.3).
+			if p == textsPath || strings.HasPrefix(p, textsPath+"/") {
+				t.Errorf("the package voice imports the texts package %s", p)
 			}
 		}
 	}

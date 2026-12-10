@@ -127,7 +127,7 @@ type Fake struct {
 	counters map[string]int
 	llms     map[string]*llm
 	agents   map[string]*Agent
-	numbers  map[string]string
+	numbers  map[string]*phoneNumber
 	requests []Request
 	failures []failure
 	// storage holds one problem for each agent call with a missing storage field.
@@ -145,7 +145,7 @@ func New(o Options) *Fake {
 	if o.Client == nil {
 		o.Client = &http.Client{Timeout: 10 * time.Second}
 	}
-	return &Fake{o: o, counters: map[string]int{}, llms: map[string]*llm{}, agents: map[string]*Agent{}, numbers: map[string]string{}}
+	return &Fake{o: o, counters: map[string]int{}, llms: map[string]*llm{}, agents: map[string]*Agent{}, numbers: map[string]*phoneNumber{}}
 }
 
 // route is one route of the fake. Each one has an entry in Provenance.
@@ -161,6 +161,9 @@ var routes = []route{
 	{http.MethodPost, "/create-agent", false, (*Fake).createAgent},
 	{http.MethodPatch, "/update-agent/{agent_id}", false, (*Fake).updateAgent},
 	{http.MethodPatch, "/update-phone-number/{phone_number}", false, (*Fake).updateNumber},
+	{http.MethodPost, "/import-phone-number", false, (*Fake).importNumber},
+	{http.MethodGet, "/get-phone-number/{number}", false, (*Fake).getNumber},
+	{http.MethodDelete, "/delete-phone-number/{number}", false, (*Fake).deleteNumber},
 	{http.MethodPost, "/_fake/numbers", true, (*Fake).controlNumber},
 	{http.MethodPost, "/_fake/calls", true, (*Fake).controlCall},
 	{http.MethodPost, "/_fake/tool-calls", true, (*Fake).controlToolCall},
@@ -225,6 +228,10 @@ type transport struct{ h http.Handler }
 func (t transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body != nil {
 		defer r.Body.Close()
+	} else {
+		// A client request with no body has a nil Body. A handler expects http.NoBody, as on a server.
+		r = r.Clone(r.Context())
+		r.Body = http.NoBody
 	}
 	if err := r.Context().Err(); err != nil {
 		return nil, err
@@ -278,21 +285,38 @@ func (f *Fake) view(a *Agent) Agent {
 	return out
 }
 
-// AddNumber makes a phone number that BindNumber can use.
+// AddNumber makes a phone number that BindNumber can use. The number has the
+// type retell-twilio: a number that the vendor sold (F37).
 func (f *Fake) AddNumber(number string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.numbers[number]; !ok {
-		f.numbers[number] = ""
+		f.numbers[number] = &phoneNumber{typ: typeSold}
 	}
 }
 
-// Number returns the agent ID that the number is bound to.
+// Number returns the agent ID that the number is bound to. It works for a
+// number of AddNumber and for an imported number.
 func (f *Fake) Number(number string) (agentID string, ok bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	id := f.numbers[number]
-	return id, id != ""
+	n := f.numbers[number]
+	if n == nil {
+		return "", false
+	}
+	return n.agent, n.agent != ""
+}
+
+// Imported returns the termination address and the user name of an imported number.
+// hasPassword says whether the import sent a password. The fake does not return the password.
+func (f *Fake) Imported(number string) (terminationURI, username string, hasPassword, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := f.numbers[number]
+	if n == nil || n.typ != typeImported {
+		return "", "", false, false
+	}
+	return n.termination, n.username, n.hasPassword, true
 }
 
 // CheckStorage returns an error that names the first create or update call of an agent
@@ -587,7 +611,8 @@ func (f *Fake) updateNumber(w http.ResponseWriter, r *http.Request, body []byte)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	number := r.PathValue("phone_number")
-	if _, ok := f.numbers[number]; !ok {
+	n := f.numbers[number]
+	if n == nil {
 		writeError(w, http.StatusNotFound, "the phone number does not exist")
 		return
 	}
@@ -611,7 +636,7 @@ func (f *Fake) updateNumber(w http.ResponseWriter, r *http.Request, body []byte)
 	if len(in.InboundAgents) > 0 {
 		agent = in.InboundAgents[0].AgentID
 	}
-	f.numbers[number] = agent
+	n.agent = agent
 	writeJSON(w, http.StatusOK, map[string]any{"phone_number": number, "inbound_agents": in.InboundAgents})
 }
 

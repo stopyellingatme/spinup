@@ -1,7 +1,9 @@
 // Package voice is the neutral interface of a voice vendor (ADR 0046).
 //
 // A [Provider] puts an agent at the vendor, binds a phone number to the agent,
-// and reads the call events that the vendor sends. An adapter package of a
+// and reads the call events that the vendor sends. It also imports a number
+// that the account bought at another vendor, and forgets it again (ADR 0054
+// section 11). An adapter package of a
 // vendor implements it. The package voice imports no adapter.
 //
 // [Binding] joins a provider with the webhooks module (ADR 0044): the module
@@ -36,6 +38,11 @@ type Provider interface {
 	PutAgent(ctx context.Context, ref AgentRef, spec AgentSpec) (AgentRef, error)
 	// BindNumber sends each inbound call of number to the agent of ref. number is in E.164 form.
 	BindNumber(ctx context.Context, number string, ref AgentRef) error
+	// ImportNumber makes number known at the vendor, so that BindNumber can use it. number is in E.164 form.
+	// A number that the vendor has from an earlier import is a success.
+	ImportNumber(ctx context.Context, number string) error
+	// ForgetNumber removes an imported number at the vendor. A number that the vendor does not have is a success.
+	ForgetNumber(ctx context.Context, number string) error
 	// Source returns the webhook source that verifies the events of the vendor (ADR 0044 section 3).
 	Source() webhooks.Source
 	// EventTypes returns the event names of the vendor that ParseEvent maps to a neutral type.
@@ -136,6 +143,9 @@ var ErrNotFound = errors.New("voice: the vendor does not know this object")
 
 // ErrNotConfigured marks an adapter with no credential.
 var ErrNotConfigured = errors.New("voice: the adapter has no API key")
+
+// ErrTrunkNotConfigured marks an adapter that has no phone trunk for an import.
+var ErrTrunkNotConfigured = errors.New("voice: no phone trunk is configured")
 
 // ResolveAgent finds the tenant of an agent ID. It returns webhooks.ErrUnresolved for an unknown agent.
 type ResolveAgent func(ctx context.Context, tx pgx.Tx, agentID string) (tenantID int64, err error)
