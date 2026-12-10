@@ -44,3 +44,9 @@ class = "managed"
 path = "api/db/kit/00025_operator_entries.sql"
 source = "files/api/db/kit/00025_operator_entries.sql"
 class = "seed"
+
+# Tenant exports and removal records (ADR 0056).
+[[files]]
+path = "api/db/kit/00027_tenant_lifecycle.sql"
+source = "files/api/db/kit/00027_tenant_lifecycle.sql"
+class = "seed"

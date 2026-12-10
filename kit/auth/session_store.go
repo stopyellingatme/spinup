@@ -42,16 +42,18 @@ type entryRenewal struct {
 // sessionLookup is the result of FindCtx for one request. Middleware puts an
 // empty lookup into the request context, FindCtx fills it, and loadUser reads it.
 type sessionLookup struct {
-	done          bool  // FindCtx found a session row
-	userID        int64 // sessions.user_id, or 0 when the column is NULL
-	found         bool  // the users row of userID exists
-	member        bool  // the membership or entry of the active tenant is valid
-	user          User  // ID, Email, TenantID, and Operator; Role is the stored membership role
-	personal      bool  // the active tenant is the personal tenant of the user
-	entry         Entry
-	writeReason   string
-	entryReadOnly bool
-	version       int64 // users.auth_version
+	done        bool  // FindCtx found a session row
+	userID      int64 // sessions.user_id, or 0 when the column is NULL
+	found       bool  // the users row of userID exists
+	member      bool  // the membership or entry of the active tenant is valid
+	user        User  // ID, Email, TenantID, and Operator; Role is the stored membership role
+	personal    bool  // the active tenant is the personal tenant of the user
+	entry       Entry
+	writeReason string
+	readOnly    bool
+	tenantState string
+	deleteAfter *time.Time
+	version     int64 // users.auth_version
 }
 
 // lookupFrom returns the lookup that Middleware put into ctx, or nil.
@@ -64,11 +66,11 @@ func lookupFrom(ctx context.Context) *sessionLookup {
 // the active tenant (ADR 0043 section 4.3). It skips a dead row of DeleteCtx.
 const findSessionSQL = `SELECT s.data, s.user_id, s.tenant_id, u.email, u.auth_version, u.operator,
  m.role, coalesce(t.personal_user_id = m.user_id, false),
- e.id, e.expires_at, e.write_until, coalesce(e.write_reason, ''), t.id
+ e.id, e.expires_at, e.write_until, coalesce(e.write_reason, ''), t.id, t.state, t.delete_after
 FROM sessions AS s
 LEFT JOIN users AS u ON u.id = s.user_id
 LEFT JOIN memberships AS m ON m.tenant_id = s.tenant_id AND m.user_id = s.user_id AND s.entry_id IS NULL
-LEFT JOIN tenants AS t ON t.id = s.tenant_id
+LEFT JOIN tenants AS t ON t.id = s.tenant_id AND t.state <> 'removing'
 LEFT JOIN operator_entries AS e ON e.id = s.entry_id AND e.operator_id = s.user_id
  AND e.tenant_id = s.tenant_id AND e.ended_at IS NULL AND current_timestamp < e.expires_at
 WHERE s.token = $1 AND current_timestamp < s.expiry AND octet_length(s.data) > 0`
@@ -84,8 +86,10 @@ func (s sessionStore) FindCtx(ctx context.Context, token string) ([]byte, bool, 
 	var entryID, liveTenant *int64
 	var expires, writeUntil *time.Time
 	var writeReason string
+	var state *string
+	var deleteAfter *time.Time
 	err := s.a.pool.QueryRow(ctx, findSessionSQL, token).
-		Scan(&data, &userID, &tenantID, &email, &version, &operator, &role, &personal, &entryID, &expires, &writeUntil, &writeReason, &liveTenant)
+		Scan(&data, &userID, &tenantID, &email, &version, &operator, &role, &personal, &entryID, &expires, &writeUntil, &writeReason, &liveTenant, &state, &deleteAfter)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -93,7 +97,10 @@ func (s sessionStore) FindCtx(ctx context.Context, token string) ([]byte, bool, 
 		return nil, false, schemaHint(err)
 	}
 	if l := lookupFrom(ctx); l != nil {
-		*l = sessionLookup{done: true}
+		*l = sessionLookup{done: true, deleteAfter: deleteAfter}
+		if state != nil {
+			l.tenantState = *state
+		}
 		if userID != nil {
 			l.userID = *userID
 			l.found = email != nil
@@ -130,8 +137,8 @@ func (s sessionStore) FindCtx(ctx context.Context, token string) ([]byte, bool, 
 // It updates only a live row: a row that is expired, or a dead row of
 // DeleteCtx, stays as it is.
 func (s sessionStore) CommitCtx(ctx context.Context, token string, data []byte, expiry time.Time) error {
-	// An entry refusal must not refresh the idle expiry or make another query.
-	if l := lookupFrom(ctx); l != nil && l.entryReadOnly {
+	// A read-only refusal must not refresh the idle expiry or make another query.
+	if l := lookupFrom(ctx); l != nil && l.readOnly {
 		return nil
 	}
 	_, values, err := s.a.sessions.Codec.Decode(data)

@@ -64,7 +64,7 @@ func restorePersonalTenant(ctx context.Context, tx pgx.Tx, userID int64, email, 
 	err := tx.QueryRow(ctx, `INSERT INTO tenants (name, personal_user_id) VALUES (left($2, 254), $1) ON CONFLICT (personal_user_id) DO NOTHING RETURNING id`, userID, email).Scan(&tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The row exists, or a concurrent call committed it. A new statement sees it.
-		err = tx.QueryRow(ctx, `SELECT id FROM tenants WHERE personal_user_id = $1`, userID).Scan(&tenantID)
+		err = tx.QueryRow(ctx, `SELECT id FROM tenants WHERE personal_user_id = $1 AND state <> 'removing'`, userID).Scan(&tenantID)
 	}
 	if err != nil {
 		return schemaHint(err)
@@ -95,7 +95,7 @@ func (a *Auth) firstMembership(ctx context.Context, tx pgx.Tx, user User) (User,
 // personal tenant when the user is a member of it, then the oldest membership.
 const pickTenantSQL = `SELECT m.tenant_id, m.role, coalesce(t.personal_user_id = m.user_id, false)
 FROM memberships AS m JOIN tenants AS t ON t.id = m.tenant_id
-WHERE m.user_id = $1
+WHERE m.user_id = $1 AND t.state <> 'removing'
 ORDER BY coalesce(t.personal_user_id = m.user_id, false) DESC, m.created_at, m.tenant_id
 LIMIT 1`
 

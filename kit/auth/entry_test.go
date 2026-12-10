@@ -533,6 +533,12 @@ func TestEntryTenantStateAndLimits(t *testing.T) {
 		t.Fatalf("marked = %d %s", res.Code, res.Body)
 	}
 	cookie := sessionCookie(res).Value
+	res = f.do(t, request{method: http.MethodPost, path: "/api/admin/entry/write", cookie: cookie, body: map[string]any{"reason": "Change a test record"}})
+	wantProblem(t, "marked entry write", res, http.StatusForbidden, "")
+	if !strings.HasSuffix(problemOf(t, res).Type, "tenant_marked") {
+		t.Fatalf("marked entry write: %s", res.Body)
+	}
+	exec(t, f.pool, `UPDATE tenants SET state='active',delete_after=NULL WHERE id=$1`, target)
 	for _, body := range []any{map[string]any{"reason": "short"}, map[string]any{"reason": "Change a test record", "minutes": 0}, map[string]any{"reason": "Change a test record", "minutes": 16}} {
 		if res := f.do(t, request{method: http.MethodPost, path: "/api/admin/entry/write", cookie: cookie, body: body}); res.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("write validation = %d", res.Code)

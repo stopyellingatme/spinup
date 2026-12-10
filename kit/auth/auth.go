@@ -387,10 +387,12 @@ func UserFrom(ctx context.Context) (User, bool) {
 //   - rejects unsafe requests from an untrusted origin with a 403 problem,
 //   - loads the session from the cookie and saves it before the response,
 //   - loads the signed-in user, so [UserFrom] returns it,
+//   - refuses writes for a marked tenant,
 //   - checks the entry mode and records each view or write before the handler.
 func (a *Auth) Middleware() httpx.Middleware {
 	return func(next http.Handler) http.Handler {
-		inner := a.csrf.Handler(a.sessions.LoadAndSave(a.loadUser(a.entryMiddleware(next))))
+		guarded := a.tenantStateMiddleware(a.entryMiddleware(next))
+		inner := a.csrf.Handler(a.sessions.LoadAndSave(a.loadUser(guarded)))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if w.Header().Get("Content-Security-Policy") == "" {
 				w.Header().Set("Content-Security-Policy", DefaultCSP)
@@ -406,7 +408,7 @@ func (a *Auth) Middleware() httpx.Middleware {
 				// back to the cookie session (ADR 0030 decision 6.2).
 				scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 				if strings.EqualFold(scheme, "Bearer") {
-					a.serveBearer(w, r, next, token)
+					a.serveBearer(w, r, guarded, token)
 					return
 				}
 			}
