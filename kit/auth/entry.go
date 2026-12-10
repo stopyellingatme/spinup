@@ -138,9 +138,14 @@ func (a *Auth) entryUnavailable(w http.ResponseWriter, r *http.Request, err erro
 var ErrSessionChanged = errors.New("auth: the session changed")
 
 // Recheck reads the session from the database and compares it with r.
+// A bearer request has no session. The key middleware checks the key on each connect.
+// The maximum stream age still ends the stream.
 func (a *Auth) Recheck(ctx context.Context, r *http.Request) error {
+	if viaBearer(r.Context()) {
+		return nil
+	}
 	user, ok := UserFrom(r.Context())
-	if !ok || viaBearer(r.Context()) {
+	if !ok {
 		return ErrSessionChanged
 	}
 	cookie, err := r.Cookie(CookieName)

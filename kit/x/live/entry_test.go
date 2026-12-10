@@ -240,3 +240,60 @@ func TestStreamWithoutCheckKeepsSessionAtConnect(t *testing.T) {
 		}
 	}
 }
+
+type streamBearer struct{}
+
+func (streamBearer) AuthenticateBearer(ctx context.Context, _ string) (context.Context, auth.User, error) {
+	return ctx, auth.User{ID: 42, TenantID: 7}, nil
+}
+
+func TestBearerStreamSurvivesChecks(t *testing.T) {
+	t.Setenv("AUTH_RATE_LIMIT", "off")
+	pool := entryStreamDB(t)
+	a, err := auth.New(pool, auth.WithBearer(streamBearer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close(context.Background()) })
+	checks := make(chan error, 4)
+	check := func(ctx context.Context, r *http.Request) error {
+		err := a.Recheck(ctx, r)
+		checks <- err
+		return err
+	}
+	hub := livetest.Hub(t, pool, live.WithHeartbeat(time.Hour), live.WithPollInterval(5*time.Millisecond), live.WithStreamCheck(check, 30*time.Millisecond))
+	stream := livetest.Open(t, a.Middleware()(hub.Stream(shared("notes"))), "http://example.com/api/live/notes/live", func(r *http.Request) { r.Header.Set("Authorization", "Bearer synthetic") })
+	next(t, stream, "ready")
+	for range 2 {
+		select {
+		case err := <-checks:
+			if err != nil {
+				t.Fatalf("bearer check = %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("check did not run")
+		}
+	}
+	publishTx(t, pool, live.SharedKey("notes"), live.Touch("sample"))
+	next(t, stream, "patch")
+}
+
+func TestEntryStreamEndsAtExpiry(t *testing.T) {
+	pool := streamDB(t)
+	expiry := time.Now().Add(200 * time.Millisecond)
+	hub := livetest.Hub(t, pool, live.WithHeartbeat(time.Hour), live.WithPollInterval(5*time.Millisecond), live.WithStreamCheck(func(context.Context, *http.Request) error { return nil }, 5*time.Second))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := auth.ContextWithEntry(r.Context(), auth.Entry{ID: 1, ExpiresAt: expiry})
+		hub.Stream(shared("notes")).ServeHTTP(w, r.WithContext(ctx))
+	})
+	stream := livetest.Open(t, handler, "http://example.com/api/live/notes/live")
+	next(t, stream, "ready")
+	event, err := stream.Next(time.Until(expiry) + 500*time.Millisecond)
+	if err != nil || event.Name != "bye" || event.Data != `{"reason":"session"}` {
+		t.Fatalf("entry end = %+v, %v", event, err)
+	}
+	publishTx(t, pool, live.SharedKey("notes"), live.Touch("sample"))
+	if _, err := stream.Next(time.Second); !errors.Is(err, io.EOF) {
+		t.Fatalf("after expiry = %v, want EOF", err)
+	}
+}
