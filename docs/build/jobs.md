@@ -158,6 +158,78 @@ Only the leader inserts the start job. Each restart of the leader inserts one mo
 For a long interval, add a guard in the function so that a repeat run does nothing.
 For example, write a row with the date when the job finishes. At the start of the job, return if the row for today exists.
 
+## Jobs for a tenant
+
+A job has no active tenant, as a request has.
+A job that works for one tenant states the tenant in its arguments.
+Add a field `TenantID` and a method `Tenant` that returns it:
+
+```go
+type SendDigestArgs struct {
+	TenantID int64  `json:"tenant_id"`
+	Period   string `json:"period"` // for example "2026-12-10"
+}
+
+func (SendDigestArgs) Kind() string    { return "send_digest" }
+func (a SendDigestArgs) Tenant() int64 { return a.TenantID }
+```
+
+With the method, the arguments are `jobs.TenantArgs`.
+`Insert` and `InsertTx` refuse them when the tenant ID is 0 or negative.
+The error wraps `jobs.ErrNoTenant` and names the job kind.
+
+Register the function with `jobs.RegisterTenant` instead of `jobs.Register`.
+The function gets the tenant ID as a parameter:
+
+```go
+jobs.RegisterTenant(w, func(ctx context.Context, tenantID int64, job jobs.Job[SendDigestArgs]) error {
+	// Put tenant_id = tenantID into each query of the job.
+	return nil
+})
+```
+
+The context of the function holds the audit actor of the job, and no tenant.
+A job row with no tenant, for example a row that SQL wrote, is cancelled, and the function does not run.
+`RegisterTenant` does not check that the tenant exists. A job for a deleted tenant finds no rows.
+
+### One job for each tenant
+
+`FanOutTx` inserts one job for each tenant in your transaction.
+It returns the number of jobs that it inserted.
+After the commit all jobs exist, or none.
+
+```go
+n, err := jobsClient.FanOutTx(ctx, tx, jobs.AllTenants, func(tenantID int64) jobs.TenantArgs {
+	return jobsapp.SendDigestArgs{TenantID: tenantID, Period: today}
+})
+```
+
+`jobs.AllTenants` reads each row of the `tenants` table, in ascending order. The `auth` module makes the table.
+For a part of the tenants, write your own `jobs.TenantSource`.
+Its SQL lists tenants and has no tenant filter, so mark it with `-- spinup:tenant-scope resolver: <reason>`.
+
+### A schedule for each tenant
+
+Call `jobs.PeriodicTenants` in `newWorker`, before `w.Start`:
+
+```go
+jobs.PeriodicTenants(w, 24*time.Hour, jobs.AllTenants, func(tenantID int64) jobsapp.SendDigestArgs {
+	return jobsapp.SendDigestArgs{TenantID: tenantID, Period: time.Now().UTC().Format(time.DateOnly)}
+}, jobs.UniqueByArgs())
+```
+
+At each interval the leader inserts one job of the kind `jobs_tenant_fanout`.
+That job reads the tenants, inserts one `send_digest` job for each tenant, and completes in the same transaction.
+When the source fails, the fan-out job fails and River tries it again. No tenant job exists.
+The rules of `Periodic` apply, and a restart begins the interval again.
+`jobs.PeriodicTenantsOnStart` also fans out when the worker starts, as `PeriodicOnStart` does.
+Each kind can have one tenant schedule. A second schedule for the kind panics.
+
+Do not pass `jobs.UniqueByArgs()` when the arguments are the same at each interval.
+River keeps a completed job for 24 hours, and the option counts it.
+With fixed arguments the option stops each fan-out inside those 24 hours.
+To get at most one job for each tenant and each period, put the period into the arguments, as `Period` above, and pass `jobs.UniqueByArgs()`.
+
 ## Retries
 
 A job that returns an error is tried again, with a longer wait after each failure.
@@ -300,6 +372,7 @@ It needs `DATABASE_URL`.
 | The worker logs `no job is registered` | The `jobs` package has no job yet. | Run `spinup g job <name>`. |
 | A job stops after one minute | The default time limit of a job is one minute. | Set `jobs.WithJobTimeout`, or add a `Timeout` method to the job arguments. |
 | A periodic job never runs | The worker restarts before the first interval ends, because River keeps the schedule in memory. | Call `PeriodicOnStart`, and guard the job against a repeat run. |
+| `jobs: insert a "..." job` with no tenant | Tenant arguments hold a tenant ID of 0. | Set `TenantID` to the ID of the tenant. |
 | A job is cancelled at shutdown | It ran longer than `SHUTDOWN_TIMEOUT`. | Make it check `ctx.Done()`, or raise the timeout. |
 
 ## See also

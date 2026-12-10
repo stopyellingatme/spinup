@@ -218,13 +218,15 @@ func insertOpts(opts []InsertOption) *river.InsertOpts {
 	return o
 }
 
-// Insert adds a job and returns its ID.
+// Insert adds a job and returns its ID. It refuses [TenantArgs] whose tenant
+// ID is not positive with an error that wraps [ErrNoTenant].
 func (c *Client) Insert(ctx context.Context, args Args, opts ...InsertOption) (int64, error) {
 	return insert(ctx, c.river, nil, args, opts)
 }
 
 // InsertTx adds a job in the transaction tx and returns its ID. The job is
-// visible to workers only after tx commits.
+// visible to workers only after tx commits. It refuses [TenantArgs] whose
+// tenant ID is not positive with an error that wraps [ErrNoTenant].
 func (c *Client) InsertTx(ctx context.Context, tx pgx.Tx, args Args, opts ...InsertOption) (int64, error) {
 	if tx == nil {
 		return 0, &userError{what: "jobs: insert a job", why: "the transaction is nil", try: "pass the pgx.Tx from pool.Begin, or call Insert"}
@@ -235,6 +237,9 @@ func (c *Client) InsertTx(ctx context.Context, tx pgx.Tx, args Args, opts ...Ins
 func insert(ctx context.Context, rc *river.Client[pgx.Tx], tx pgx.Tx, args Args, opts []InsertOption) (int64, error) {
 	if args == nil {
 		return 0, &userError{what: "jobs: insert a job", why: "the args are nil", try: "pass a job args value, such as SendDigestArgs{}"}
+	}
+	if err := checkTenant(args); err != nil {
+		return 0, err
 	}
 	do := func() (*rivertype.JobInsertResult, error) { return rc.Insert(ctx, args, insertOpts(opts)) }
 	if tx != nil {
