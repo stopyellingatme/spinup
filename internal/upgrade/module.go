@@ -34,6 +34,9 @@ type moduleChange struct {
 	Packs   []string       `json:"packs"`
 	Added   []string       `json:"added"`
 	Answers map[string]any `json:"answers"`
+	// Module is the Go module path of the app for the next steps. A state of an older
+	// CLI has no value, and the steps then show <module>.
+	Module string `json:"module,omitempty"`
 }
 
 func (m *moduleChange) branch() string { return "spinup/module-" + strings.Join(m.Names, "-") }
@@ -98,7 +101,7 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 	names := slices.Clone(o.Names)
 	slices.Sort(names)
 	names = slices.Compact(names)
-	change := &moduleChange{Names: names, Packs: selection.Packs, Added: selection.Added, Answers: selection.Answers}
+	change := &moduleChange{Names: names, Packs: selection.Packs, Added: selection.Added, Answers: selection.Answers, Module: cfg.App.Module}
 	o.Options.To = lock.TemplateVersion
 	versions := []string{lock.TemplateVersion}
 	// Planning uses the user's checkout, but application always starts from a clean HEAD.
@@ -120,45 +123,9 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 	if _, err := r.preview(ctx, lock, versions, o.Options, change); err != nil {
 		return err
 	}
-	if slices.Contains(selection.Added, "audit") {
-		// main.go is a scaffold file, so the owner wires the audit module by hand (ADR 0025).
-		if _, err := fmt.Fprint(r.Out, modules.AuditNextSteps()); err != nil {
-			return err
-		}
-	}
-	if slices.Contains(selection.Added, "flags") {
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.FlagsNextSteps(), "<module>", cfg.App.Module)); err != nil {
-			return err
-		}
-	}
-	if slices.Contains(selection.Added, "apikeys") {
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.APIKeysNextSteps(), "<module>", cfg.App.Module)); err != nil {
-			return err
-		}
-	}
-	if slices.Contains(selection.Added, "billing") {
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.BillingNextSteps(), "<module>", cfg.App.Module)); err != nil {
-			return err
-		}
-	}
-	if slices.Contains(selection.Added, "mcp") {
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.MCPNextSteps(), "<module>", cfg.App.Module)); err != nil {
-			return err
-		}
-	}
-	if slices.Contains(selection.Added, "live") {
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.LiveNextSteps(), "<module>", cfg.App.Module)); err != nil {
-			return err
-		}
-	}
-	if slices.Contains(selection.Added, "webhooks") {
-		// module add writes the wiring into both main.go files, so the steps start with a review (ADR 0044 section 11.5).
-		if _, err := fmt.Fprint(r.Out, strings.ReplaceAll(modules.WebhooksNextSteps(), "<module>", cfg.App.Module)); err != nil {
-			return err
-		}
-	}
 	if o.Options.DryRun {
-		return nil
+		_, err := fmt.Fprint(r.Out, moduleNextSteps(selection.Added, cfg.App.Module))
+		return err
 	}
 	if err := r.confirm(ctx, o.Options, "Add modules"); err != nil {
 		return err
@@ -182,6 +149,35 @@ func (r *Runner) AddModules(ctx context.Context, o ModuleOptions) error {
 		return err
 	}
 	return r.resume(ctx, state)
+}
+
+// moduleNextSteps returns the manual steps of the added modules, in a fixed order.
+// A dry run prints them after the preview. A run prints them after the merge line at its
+// end, so the plan output of a large app does not hide them.
+func moduleNextSteps(added []string, module string) string {
+	if module == "" {
+		module = "<module>"
+	}
+	var b strings.Builder
+	for _, step := range []struct {
+		name  string
+		steps func() string
+	}{
+		// main.go is a scaffold file, so the owner wires the audit module by hand (ADR 0025).
+		{"audit", modules.AuditNextSteps},
+		{"flags", modules.FlagsNextSteps},
+		{"apikeys", modules.APIKeysNextSteps},
+		{"billing", modules.BillingNextSteps},
+		{"mcp", modules.MCPNextSteps},
+		{"live", modules.LiveNextSteps},
+		// module add writes the wiring into both main.go files, so the steps start with a review (ADR 0044 section 11.5).
+		{"webhooks", modules.WebhooksNextSteps},
+	} {
+		if slices.Contains(added, step.name) {
+			b.WriteString(strings.ReplaceAll(step.steps(), "<module>", module))
+		}
+	}
+	return b.String()
 }
 
 // editPlan changes configuration through the TOML editor and preserves user comments.

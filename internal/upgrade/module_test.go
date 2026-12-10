@@ -325,3 +325,23 @@ func TestModuleWebhooksNextSteps(t *testing.T) {
 		t.Fatalf("output does not name the module path of the app: %s", out)
 	}
 }
+
+// TestModuleNextStepsAfterRun prints the next steps of a module one time, after the merge
+// line at the end of the run. The plan output of a large app is long, so next steps in the
+// middle of the output scroll away before the owner reads them.
+func TestModuleNextStepsAfterRun(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["webhooks/pack.toml"] = &fstest.MapFile{Data: []byte("name='webhooks'\nrequires=['api']\n[[files]]\npath='api/internal/webhooks/webhooks.go'\nsource='webhooks.go'\nclass='scaffold'\n")}
+	fsys["webhooks/webhooks.go"] = &fstest.MapFile{Data: []byte("package webhooks\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"webhooks"}, Options: Options{Yes: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	steps := strings.ReplaceAll(modules.WebhooksNextSteps(), "<module>", "example.com/demo")
+	merge := strings.Index(out, "Next: git merge spinup/module-webhooks")
+	if strings.Count(out, steps) != 1 || merge < 0 || strings.Index(out, steps) < merge {
+		t.Fatalf("the next steps do not follow the merge line one time:\n%s", out)
+	}
+}

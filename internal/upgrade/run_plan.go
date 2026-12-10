@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	livegen "github.com/stopyellingatme/spinup/internal/gen/live"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/migrate"
 	"github.com/stopyellingatme/spinup/internal/project"
@@ -216,16 +217,20 @@ func addPlanGeneratorPaths(source string, paths map[string]bool) error {
 		return fmt.Errorf("open generator inputs for planning: %w\nTry: check the project permissions", err)
 	}
 	defer root.Close()
-	entries, err := fs.ReadDir(root.FS(), "api/internal/mcp")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("inspect MCP inputs for planning: %w\nTry: check permissions on api/internal/mcp", err)
-	}
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".go") {
-			paths["api/internal/mcp/"+entry.Name()] = true
+	// The MCP tools and the live feeds of the app need no lock entry, but their markers
+	// decide tools_gen.go and feeds_gen.go.
+	for _, dir := range []string{"api/internal/mcp", livegen.Dir} {
+		entries, err := fs.ReadDir(root.FS(), dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect generator inputs for planning: %w\nTry: check permissions on %s", err, dir)
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".go") {
+				paths[dir+"/"+entry.Name()] = true
+			}
 		}
 	}
 	return nil

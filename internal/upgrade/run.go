@@ -535,11 +535,15 @@ func (r *Runner) resume(ctx context.Context, state *runState) error {
 	if err := r.clearState(); err != nil {
 		return err
 	}
+	steps := ""
+	if state.Module != nil {
+		steps = moduleNextSteps(state.Module.Added, state.Module.Module)
+	}
 	if len(state.CommittedConflicts) > 0 {
-		_, err := fmt.Fprintf(r.Out, "Warning: committed conflict markers in: %s\nResolve these files before running git merge %s.\nWorktree: %s\n", strings.Join(state.CommittedConflicts, ", "), state.Branch, state.Worktree)
+		_, err := fmt.Fprintf(r.Out, "Warning: committed conflict markers in: %s\nResolve these files before running git merge %s.\nWorktree: %s\n%s", strings.Join(state.CommittedConflicts, ", "), state.Branch, state.Worktree, steps)
 		return err
 	}
-	_, err := fmt.Fprintf(r.Out, "Next: git merge %s\nWorktree: %s\nRemove it with: git worktree remove %s\n", state.Branch, state.Worktree, state.Worktree)
+	_, err := fmt.Fprintf(r.Out, "Next: git merge %s\nWorktree: %s\nRemove it with: git worktree remove %s\n%s", state.Branch, state.Worktree, state.Worktree, steps)
 	return err
 }
 

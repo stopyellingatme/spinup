@@ -229,6 +229,8 @@ $ spinup upgrade --yes
 $ spinup module add webhooks --yes --non-interactive
 ...
 Next: git merge spinup/module-webhooks
+...
+Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing. ...
 ```
 
 The branch holds the kit migration, `api/internal/webhooks/webhooks.go`, and the page `/admin/webhooks`.
@@ -239,7 +241,8 @@ It also brings the wiring into `api/cmd/api/main.go` and `api/cmd/worker/main.go
 - If the merge cannot join the two sides, the command stops with a conflict. Fix it as in [If files conflict](#if-files-conflict).
 
 After the merge, review the two `main.go` files. Check that each line of the wiring is present one time.
-The `Next:` lines of the command show each line. Add only a line that is missing, for example after a conflict.
+The `Next:` lines of the command show each line. They come at the end of the output, after the `git merge` line.
+Add only a line that is missing, for example after a conflict.
 Then run `spinup db migrate up` and `spinup doctor`. The check `webhooks-wired` proves the wiring.
 [Signed webhooks](../build/webhooks.md#add-webhooks-to-an-existing-app) shows each step.
 
