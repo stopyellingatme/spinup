@@ -101,7 +101,9 @@ func TestUserCommandStore(t *testing.T) {
 	if err := f.auth.SetRole(t.Context(), "cook@example.com", "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pool.Exec(t.Context(), `INSERT INTO users(email, password_hash, role) VALUES ('empty@example.com', 'unused', ''), ('retired@example.com', 'unused', 'retired')`); err != nil {
+	run("create", "--email", "empty@example.com", "--role", "owner", "--password-stdin")
+	run("create", "--email", "retired@example.com", "--role", "owner", "--password-stdin")
+	if _, err := f.pool.Exec(t.Context(), `UPDATE memberships AS m SET role = CASE u.email WHEN 'empty@example.com' THEN '' ELSE 'retired' END FROM users AS u WHERE u.id = m.user_id AND u.email IN ('empty@example.com', 'retired@example.com')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -111,7 +113,8 @@ func TestUserCommandStore(t *testing.T) {
 	if got, want := run("backfill"), "backfilled 1 accounts\n"; got != want {
 		t.Errorf("user backfill output = %q, want %q", got, want)
 	}
-	if got, want := run("list"), "cook@example.com\towner\nempty@example.com\tcook\nowner@example.com\towner\nretired@example.com\tretired (undeclared)\n"; got != want {
+	// The backfill resolves the empty role of a personal tenant to the admin role (ADR 0043 section 2.3).
+	if got, want := run("list"), "cook@example.com\towner\nempty@example.com\towner\nowner@example.com\towner\nretired@example.com\tretired (undeclared)\n"; got != want {
 		t.Errorf("user list after backfill = %q, want %q", got, want)
 	}
 }

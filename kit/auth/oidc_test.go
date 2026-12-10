@@ -177,6 +177,11 @@ func newOIDCTestApp(t *testing.T, p *oidcTestProvider) *oidcTestApp {
 		app.linked++
 		return User{ID: 42, Email: email}, 1, nil
 	}
+	// The test app has no database: the user is a member of tenant 7.
+	h.tenant = func(_ context.Context, u User) (User, error) {
+		u.TenantID, u.Role = 7, "manager"
+		return u, nil
+	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /api/auth/oidc/{provider}/start", a.endpoint(h.start))
 	mux.Handle("GET /api/auth/oidc/{provider}/callback", a.endpoint(h.callback))
@@ -472,6 +477,7 @@ func TestOIDCAccounts(t *testing.T) {
 			app := newOIDCTestApp(t, p)
 			app.h.auth = f.auth
 			app.h.user = f.auth.oidcUser
+			app.h.tenant = f.auth.sessionTenant
 			app.session = oldSession
 			mux := http.NewServeMux()
 			mux.Handle("GET /api/auth/oidc/{provider}/start", f.auth.endpoint(app.h.start))

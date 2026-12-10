@@ -35,6 +35,8 @@ type userResponse struct {
 //	POST /api/auth/logout                         -> 204
 //	GET  /api/session                             -> 200 {"user"}, 401
 //
+// The user holds the active tenant (tenant_id) and the operator mark (operator).
+//
 // Errors are problem details. A 422 problem lists field errors for "email" and
 // "password". Register and login set the session cookie with a new token.
 // When every password hash slot is busy, they answer 503 with Retry-After.
@@ -105,7 +107,7 @@ func (a *Auth) register(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := a.startSession(r.Context(), user, version); err != nil {
+	if user, err = a.startSession(r.Context(), user, version); err != nil {
 		a.internalError(w, r, "start a session", err)
 		return
 	}
@@ -200,7 +202,7 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	// The session stores the auth version of the credential read. A password
 	// reset that commits after that read increments the version, so loadUser
 	// rejects this session, even when its commit comes after the reset.
-	if err := a.startSession(ctx, user, version); err != nil {
+	if user, err = a.startSession(ctx, user, version); err != nil {
 		a.internalError(w, r, "start a session", err)
 		return
 	}
@@ -234,7 +236,18 @@ func (a *Auth) session(w http.ResponseWriter, r *http.Request) {
 // startSession signs user in on a new session token. The old token stops working,
 // which prevents session fixation. version is the auth version of user that the
 // login read. loadUser accepts the session only while users.auth_version equals it.
-func (a *Auth) startSession(ctx context.Context, user User, version int64) error {
+// It picks the active tenant of the session (ADR 0043 section 4.5) and returns
+// user with that tenant and the role of the membership in it.
+func (a *Auth) startSession(ctx context.Context, user User, version int64) (User, error) {
+	user, err := a.sessionTenant(ctx, user)
+	if err != nil {
+		return User{}, err
+	}
+	return user, a.putSession(ctx, user, version)
+}
+
+// putSession puts user, its tenant, and version on a new session token.
+func (a *Auth) putSession(ctx context.Context, user User, version int64) error {
 	if err := a.sessions.Clear(ctx); err != nil {
 		return err
 	}
@@ -243,6 +256,7 @@ func (a *Auth) startSession(ctx context.Context, user User, version int64) error
 	}
 	a.sessions.Put(ctx, sessionUserKey, user.ID)
 	a.sessions.Put(ctx, sessionVersionKey, version)
+	a.sessions.Put(ctx, sessionTenantKey, user.TenantID)
 	return nil
 }
 

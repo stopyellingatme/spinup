@@ -14,9 +14,11 @@ import (
 type RegistrationMode string
 
 const (
-	// RegistrationOpen allows accounts with the default role.
+	// RegistrationOpen allows each visitor to register. Each account gets a
+	// personal tenant with the administrator role in it.
 	RegistrationOpen RegistrationMode = "open"
-	// RegistrationFirstUser allows only the first account, with the administrator role.
+	// RegistrationFirstUser allows only the first account. It gets a personal
+	// tenant with the administrator role in it, and no operator mark.
 	RegistrationFirstUser RegistrationMode = "first-user"
 	// RegistrationClosed prevents self-service account creation.
 	RegistrationClosed RegistrationMode = "closed"
@@ -63,8 +65,9 @@ func firstUser(ctx context.Context, tx pgx.Tx) (bool, error) {
 	return count == 0, nil
 }
 
-// registrationRole checks the mode and returns the role for a new account.
-// Its transaction retains the first-user lock until commit or rollback.
+// registrationRole checks the mode and returns the role of a new account in its
+// personal tenant. In each mode it is the admin role (ADR 0043 section 4.7). Its
+// transaction retains the first-user lock until commit or rollback.
 func (a *Auth) registrationRole(ctx context.Context, tx pgx.Tx) (string, error) {
 	switch a.registration {
 	case RegistrationClosed:
@@ -77,8 +80,6 @@ func (a *Auth) registrationRole(ctx context.Context, tx pgx.Tx) (string, error) 
 		if !first {
 			return "", errRegistrationClosed
 		}
-		return a.roles.Admin, nil
-	default:
-		return a.roles.Default, nil
 	}
+	return a.roles.Admin, nil
 }

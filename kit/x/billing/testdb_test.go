@@ -21,6 +21,7 @@ import (
 
 	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/httpx"
+	"github.com/stopyellingatme/spinup/kit/internal/packsql"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/testkit"
 	"github.com/stopyellingatme/spinup/kit/x/apikeys"
@@ -64,24 +65,11 @@ func billingDB(t *testing.T, withAudit bool) *pgxpool.Pool {
 		t.Skipf("PostgreSQL is unavailable: %v", err)
 	}
 	_ = conn.Close(ctx)
-	files := map[string][]string{
-		"auth":    {"00002_create_auth.sql", "00005_users_role.sql", "00007_users_auth_version.sql"},
-		"apikeys": {"00009_api_keys.sql"},
-		"billing": {"00010_billing.sql"},
-	}
+	packs := []string{"auth", "apikeys", "billing"}
 	if withAudit {
-		files["audit"] = []string{"00006_audit_events.sql"}
+		packs = append(packs, "audit")
 	}
-	fsys := fstest.MapFS{}
-	for pack, names := range files {
-		for _, name := range names {
-			data, err := os.ReadFile("../../../internal/templates/packs/" + pack + "/files/api/db/kit/" + name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fsys[name] = &fstest.MapFile{Data: data, Mode: 0o644}
-		}
-	}
+	fsys := packsql.Kit(t, packs...)
 	pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(fsys))
 	hook := jobs.MigrationHook(jobs.WithMigrateOutput(io.Discard))
 	if err := hook.AfterUp(t.Context(), testkit.URL(t, pool)); err != nil {
@@ -236,6 +224,11 @@ func (f *fixture) register(email string) (int64, string) {
 	w := f.do(call{method: "POST", path: "/api/auth/register", body: `{"email":"` + email + `","password":"` + testPassword + `"}`})
 	if w.Code != http.StatusCreated {
 		f.t.Fatalf("register %s: %d %s", email, w.Code, w.Body)
+	}
+	// A new account is the admin of its personal tenant (ADR 0043 section 4.6).
+	// These tests start from the default role.
+	if _, err := f.pool.Exec(f.t.Context(), `WITH u AS (UPDATE users SET role='staff' WHERE email=$1 RETURNING id) UPDATE memberships SET role='staff' WHERE user_id=(SELECT id FROM u)`, email); err != nil {
+		f.t.Fatal(err)
 	}
 	var id int64
 	if err := f.pool.QueryRow(f.t.Context(), `SELECT id FROM users WHERE email=$1`, email).Scan(&id); err != nil {

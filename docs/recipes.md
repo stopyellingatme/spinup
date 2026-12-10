@@ -43,8 +43,6 @@ A resource is a table with a CRUD API and web pages. Name each field as `name:ty
 ```console
 $ spinup g resource task title:string done:bool --dry-run
 ...
-create api/db/migrations/00008_create_tasks.sql (seed)
-...
 create web/src/routes/tasks/+page.svelte (scaffold)
 ...
 ```
@@ -59,7 +57,7 @@ The example adds `priority` to `task`. Start with a migration. See [Write and ap
 
 ```console
 $ spinup db new add_priority --dry-run
-Would create api/db/migrations/00008_add_priority.sql
+...
 ```
 
 Fill in the new file:
@@ -138,11 +136,13 @@ Remove `--dry-run` to run the Go tests. Run the web tests with `bun --bun run te
 
 ```console
 $ spinup db new add_notes --dry-run
-Would create api/db/migrations/00008_add_notes.sql
+...
 $ spinup db migrate up --dry-run
 go run ./cmd/api migrate up
 ```
 
+The dry run prints the path `api/db/migrations/<number>_add_notes.sql`.
+The number comes after the last migration of the kit and of the app.
 Edit the new file, then run `spinup db migrate up` without `--dry-run`.
 The command `spinup g migration <name>` does the same as `spinup db new <name>`.
 

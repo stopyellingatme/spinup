@@ -45,7 +45,9 @@ func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Han
 		ctx = r.Context()
 	}
 	user.Role = a.effectiveRole(user.Role)
-	ctx = context.WithValue(ctx, userContextKey, user)
+	// A key never carries the rights of an operator (ADR 0043 section 4.1).
+	user.Operator = false
+	ctx = context.WithValue(context.WithValue(ctx, userContextKey, user), bearerContextKey, true)
 	if a.actorContext != nil {
 		ctx = a.actorContext(ctx, user)
 	}

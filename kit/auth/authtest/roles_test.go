@@ -20,6 +20,8 @@ func TestRoleHelpers(t *testing.T) {
 		{"AsUser", func(h http.Handler) http.Handler {
 			return AsUser(h, auth.User{ID: 42, Email: "a@example.com", Role: "front_desk"})
 		}, auth.User{ID: 42, Email: "a@example.com", Role: "front_desk"}},
+		{"AsMember", func(h http.Handler) http.Handler { return AsMember(h, 42, 7, "staff") }, auth.User{ID: 42, Role: "staff", TenantID: 7}},
+		{"AsOperator", func(h http.Handler) http.Handler { return AsOperator(h, 42, 7) }, auth.User{ID: 42, TenantID: 7, Operator: true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
