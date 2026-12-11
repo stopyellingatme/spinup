@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { adminEmail, baseURL, openSignOut, register, signIn, uniqueEmail, watchCSP } from '../helpers';
 
 // The embed shell with the module pages (ADR 0039 section 11.7). The user menu lists the links
-// under Account in this order: API keys, API plans (admin only), Billing.
+// under Account in this order: Tenants, Audit trail, API keys, API plans, Billing.
+// Only an operator sees Tenants, Audit trail, and API plans.
 
 /** menuItems opens the user menu and returns the text of each item in order. */
 async function menuItems(page: Page, email: string): Promise<string[]> {
@@ -38,16 +39,26 @@ test('a user has the API keys and Billing links, and no API plans link', async (
 	expect(await violations()).toEqual([]);
 });
 
-test('the admin has the links in the order API keys, API plans, Billing, and each opens its page', async ({
+test('an operator has the tenant, audit, key, plan, and billing links, and each opens its page', async ({
 	page
 }) => {
 	expect(adminEmail, 'run.sh sets E2E_ADMIN_EMAIL in the module fixture').not.toBe('');
 	const violations = await watchCSP(page);
 	await signIn(page, adminEmail);
-	expect(await menuItems(page, adminEmail)).toEqual(['Account', 'API keys', 'API plans', 'Billing', 'Sign out']);
+	expect(await menuItems(page, adminEmail)).toEqual([
+		'Account',
+		'Tenants',
+		'Audit trail',
+		'API keys',
+		'API plans',
+		'Billing',
+		'Sign out'
+	]);
 	await page.keyboard.press('Escape');
 
 	const pages = [
+		{ label: 'Tenants', path: '/admin/tenants', heading: 'Tenants' },
+		{ label: 'Audit trail', path: '/admin/audit', heading: 'Audit trail' },
 		{ label: 'API keys', path: '/settings/api-keys', heading: 'API keys' },
 		{ label: 'API plans', path: '/admin/apikeys', heading: 'API plans' },
 		{ label: 'Billing', path: '/settings/billing', heading: 'Billing' }
