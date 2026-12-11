@@ -894,8 +894,8 @@ func TestProvenance(t *testing.T) {
 	if err := devfakes.CheckFacts(Provenance, []string{expireRoute}); err != nil {
 		t.Fatal(err)
 	}
-	if len(Provenance) != 30 {
-		t.Fatalf("%d entries, want 30", len(Provenance))
+	if len(Provenance) != 31 {
+		t.Fatalf("%d entries, want 31", len(Provenance))
 	}
 	byID := map[string]devfakes.Fact{}
 	for _, fact := range Provenance {

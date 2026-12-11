@@ -32,6 +32,9 @@ func route(method, path string) string {
 	case "POST /v1/billing/meter_events":
 		return "meter_event"
 	}
+	if method == http.MethodDelete && strings.HasPrefix(path, "/v1/customers/") && !strings.Contains(strings.TrimPrefix(path, "/v1/customers/"), "/") && strings.TrimPrefix(path, "/v1/customers/") != "" {
+		return "delete_customer"
+	}
 	if method == http.MethodGet && strings.HasPrefix(path, "/v1/checkout/sessions/") {
 		return "session"
 	}
@@ -99,6 +102,18 @@ func (f *Fake) dispatch(endpoint, path string, form url.Values) (any, *apiError)
 	switch endpoint {
 	case "balance":
 		return map[string]any{"object": "balance", "available": []any{}, "pending": []any{}, "livemode": false}, nil
+	case "delete_customer":
+		id := strings.TrimPrefix(path, "/v1/customers/")
+		if _, ok := f.customers[id]; !ok {
+			return nil, &apiError{status: http.StatusNotFound, code: "resource_missing", message: "Customer does not exist"}
+		}
+		delete(f.customers, id)
+		for i := range f.subscriptions {
+			if f.subscriptions[i].Customer == id {
+				f.subscriptions[i].Status = "canceled"
+			}
+		}
+		return map[string]any{"id": id, "object": "customer", "deleted": true}, nil
 	case "customer":
 		customer := stripe.Customer{ID: f.id("cus_"), Email: form.Get("email"), Metadata: metadataValues(form)}
 		f.customers[customer.ID] = customer
