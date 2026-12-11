@@ -714,7 +714,7 @@ The rule is section 16.4: the highest score wins, and the lower connection count
 | Phoenix | 1 | `p20` | `POOL_SIZE=20` | 2,143 | Session 3, one run. See C.6, item 3. |
 | Phoenix | 2 | `p20` | `POOL_SIZE=20` | 4,040 | Session 3, one run. |
 
-The score column is the sweep score of session 3. The winner check of section 16.5 compares with this score (see C.5, item 2).
+The score column is the sweep score of session 3. The winner check uses the W2 saturation of the winner point in the same sweep (C.6, item 2). At 1 core and 2 cores, these are: spinup 7,149 and 13,078, Django 709 and 1,402, Rails 536 and 1,180, Laravel 241 and 471, Phoenix 2,679 and 5,051 req/s.
 
 ### C.5 Sweep tables (session 3)
 
@@ -768,12 +768,18 @@ Laravel `w4` at 2 cores has no score because its 40 percent step failed.
    - Proposal: before night 1, run a calibration trial of about 1 hour with the full profile in a quiet window. If more than 1 window in 10 fails the calibration, the owner chooses a change of 6.7 before night 1.
 2. **The level moves between sessions.** On the repeat night, every score was 8 to 14 percent above session 3. The order of the settings did not change.
    - The winner check of 16.5 accepts a score within 5 percent of the sweep score. With this shift, the check fails for every framework. No rule decides what happens then.
-   - Decision (the owner, 2026-12-11): the winner check compares two ratios at 5 percent. The first is the winner score over the spinup W2 saturation of the main session. The second is the same ratio in the sweep session.
+   - Decision (the owner, 2026-12-11): the winner check compares two ratios at 5 percent. Each ratio is the W2 saturation of the framework over the W2 saturation of spinup.
+   - The first ratio comes from the rate repeats of the main session. The second ratio comes from the sweep: the winner point over the spinup winner point (7,149 req/s at 1 core, 13,078 req/s at 2 cores).
+   - The check uses the saturation, not the score. In all 10 sweeps of C.4, the score is 80 percent of the saturation of the point, because the sweeps used the steps 40, 80, and 120 percent. The full profile uses steps of 10 percent. One step more moves the score by 12.5 percent with no real change.
+   - The sustainable rate stays the headline score. Spinup is the reference, so its ratio is always 1 and its row has no check.
+   - If the check fails, the row gets the label `winner check failed`. The owner decides about a new sweep before the result is published.
 3. **Three winners are inside the spread of one run.** The pilot repeats had a CV of about 1 percent in one session. A difference of less than 3 percent between two single runs is not clear.
    - Django 1 core: `t16_p8` 566, `t16_p16` 555 (2.0 percent lower), `t4_p4` 546 (3.5 percent lower).
    - Django 2 cores: `t4_p4` 1,121, `t8_p8` 1,117 (0.4 percent lower). The winner already has the lower connection count.
    - Phoenix 1 core: `p20` 2,143, `p40` 2,133 (0.5 percent lower). The winner already has the lower connection count.
    - Decision (the owner, 2026-12-11): keep the winners of C.4. A different pick in this spread moves a headline score by 3.5 percent or less.
+4. **The controls have no sweep.** Session 3 swept no point of the Go control or Corten. Their session 3 rows had the label `limited by load generator or PostgreSQL`.
+   - Decision (the owner, 2026-12-11): the controls run with the settings of their descriptor and the label `no sweep (control)`. They get no winner check.
 
 ### C.7 Work before the full run
 
@@ -781,7 +787,7 @@ These items are runner work. They change no rule of this ADR.
 
 1. The `run` command measures the settings of the descriptor. It does not yet apply the winner point of each core count.
 2. The `run` command does not yet run the winner check of 16.5. It writes the note `winner check: not run in this runner version (pilot #99)`.
-3. The descriptors in the public repository `stopyellingatme/spinup-framework-bench` have `"winner": null`. They need the winners of C.4 after the owner accepts this amendment.
+3. The descriptors in the public repository `stopyellingatme/spinup-framework-bench` have `"winner": null`. They need the winners of C.4, with the score and the saturation of the winner point.
 4. The pilot had no ceilings file (issue #83). The label `limited by load generator or PostgreSQL` used only the 70 percent CPU rule of section 7.
 
 ### C.8 What this amendment does not change
