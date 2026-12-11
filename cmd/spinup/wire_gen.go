@@ -98,5 +98,6 @@ import (
 	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantfilter"
 	_ "github.com/stopyellingatme/spinup/internal/doctor/tenantschema"
 	_ "github.com/stopyellingatme/spinup/internal/doctor/webhookswired"
+	_ "github.com/stopyellingatme/spinup/internal/doctor/deployenv"
 	_ "github.com/stopyellingatme/spinup/internal/gen/tenancy"
 )
