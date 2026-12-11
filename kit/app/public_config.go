@@ -65,9 +65,13 @@ func (a *App) initPublicLimits() error {
 		return publicConfigError("WithPublicMaxInFlight", "use an integer from 1 to 4096")
 	}
 	off := false
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("PUBLIC_RATE_LIMIT"))) {
-	case "", "on", "true", "1":
-	case "off", "false", "0":
+	rawLimit, setLimit := os.LookupEnv("PUBLIC_RATE_LIMIT")
+	if !setLimit {
+		rawLimit = "on"
+	}
+	switch rawLimit {
+	case "on":
+	case "off":
 		off = true
 	default:
 		return publicConfigError("PUBLIC_RATE_LIMIT", "use on or off")

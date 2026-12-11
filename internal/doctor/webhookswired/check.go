@@ -87,15 +87,19 @@ func checkProject(root string) doctor.Result {
 	}
 	if path, ok := findMount(files); ok {
 		return fail(path+" mounts the path "+publicPath+" with WithRoutes or mux.Handle. That mount is inside the session and API key middleware, so a vendor request meets the session and the key check.",
-			"remove that mount, and mount the module with app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()))")
+			"remove that mount, and mount the module with app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit(\"webhook\"))")
 	}
 	if !anyFile(files, apiDirs, publicRoute) {
 		return fail("no Go file under api/cmd/api/ or api/internal/ calls app.WithPublicRoute with the Pattern of kit/x/webhooks.",
-			"add app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())), to app.New in "+apiPath)
+			"add app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit(\"webhook\")), to app.New in "+apiPath)
 	}
 	if !anyFile(files, workerDirs, workCall) {
 		return fail("no Go file under api/cmd/worker/ or api/internal/ calls the method Work of the webhooks module, so no event runs.",
 			"add hooks.Work(w) before newWorker returns w in "+workerPath)
+	}
+	if !anyFile(files, apiDirs, publicWebhookRoute) {
+		return doctor.Result{Status: doctor.Warn, Message: "valid vendor events can get a 429 under the public class.",
+			Try: "mount the module with app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit(\"webhook\"))" + docsHint}
 	}
 	if emptyList(fn) {
 		return doctor.Result{Status: doctor.Warn, Message: okMessage + ", but Bindings in " + bindingsPath + " returns no binding, so the app has no webhook source yet.",
@@ -193,6 +197,36 @@ func publicRoute(file *ast.File) bool {
 	ast.Inspect(file, func(n ast.Node) bool {
 		if c, ok := n.(*ast.CallExpr); ok && selector(c.Fun, app, "WithPublicRoute") && len(c.Args) > 0 && selector(c.Args[0], hooks, "Pattern") {
 			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// publicWebhookRoute reports whether the vendor mount selects the webhook class.
+func publicWebhookRoute(file *ast.File) bool {
+	app, hooks := importName(file, appPkg, "app"), importName(file, webhooksPkg, "webhooks")
+	if app == "" || hooks == "" {
+		return false
+	}
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || !selector(c.Fun, app, "WithPublicRoute") || len(c.Args) < 3 || !selector(c.Args[0], hooks, "Pattern") {
+			return !found
+		}
+		for _, arg := range c.Args[2:] {
+			option, ok := arg.(*ast.CallExpr)
+			if !ok || !selector(option.Fun, app, "PublicRateLimit") || len(option.Args) != 1 {
+				continue
+			}
+			value, ok := option.Args[0].(*ast.BasicLit)
+			if ok && value.Kind == token.STRING {
+				text, err := strconv.Unquote(value.Value)
+				if err == nil && text == "webhook" {
+					found = true
+				}
+			}
 		}
 		return !found
 	})

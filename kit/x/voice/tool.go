@@ -168,7 +168,7 @@ type toolHandler struct {
 // outside the pattern, for a nil tool, and for a nil caller, pool, or resolver.
 //
 // Mount it with app.WithPublicRoute(voice.ToolPattern, handler,
-// app.PublicMaxBody(voice.ToolMaxBody)). The handler uses no session guard. It
+// app.PublicMaxBody(voice.ToolMaxBody), app.PublicRateLimit("webhook")). The handler uses no session guard. It
 // verifies the signature before any database call, finds the tenant from the
 // agent ID of the signed body, and runs the tool with that tenant under the
 // time limit (ADR 0049 section T2.2). It stores no request and gives no

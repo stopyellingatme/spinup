@@ -28,7 +28,7 @@ func run() error {
 	}
 	a := app.New(
 		app.WithRoutes(func(mux *http.ServeMux) { routes.Register(mux) }),
-		app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),
+		app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit("webhook")),
 		app.WithRoutes(hooks.Routes(authn)),
 		app.WithCommand("webhooks", hooks.Command()),
 	)
@@ -106,7 +106,7 @@ import (
 
 // Options mounts the vendor route.
 func Options(m *hookspkg.Module) []srv.Option {
-	return []srv.Option{srv.WithPublicRoute(hookspkg.Pattern, m, srv.PublicMaxBody(m.MaxBody()))}
+	return []srv.Option{srv.WithPublicRoute(hookspkg.Pattern, m, srv.PublicMaxBody(m.MaxBody()), srv.PublicRateLimit("webhook"))}
 }
 
 type deps struct{ Hooks *hookspkg.Module }
@@ -173,6 +173,7 @@ func TestCheck(t *testing.T) {
 		message string
 		try     string
 	}{
+		{name: "missing webhook class", files: baseTree().with(apiPath, strings.Replace(apiMain, `, app.PublicRateLimit("webhook")`, "", 1)), status: doctor.Warn, message: "429", try: `app.PublicRateLimit("webhook")`},
 		{name: "generated wiring", files: baseTree(), status: doctor.OK, message: okMessage},
 		{name: "empty bindings", files: baseTree().with(bindingsPath, emptyBindings), status: doctor.Warn, message: "Bindings", try: "docs/build/webhooks.md"},
 		{name: "nil bindings", files: baseTree().with(bindingsPath, strings.Replace(emptyBindings, "[]kitwebhooks.Binding{}\n}", "nil\n}", 1)), status: doctor.Warn, message: "Bindings"},
@@ -184,11 +185,11 @@ func TestCheck(t *testing.T) {
 		{
 			name:   "test file is not wiring",
 			files:  baseTree().with(apiPath, helperAPIMain).with("api/internal/wiring/wiring_test.go", helper),
-			status: doctor.Fail, message: "app.WithPublicRoute", try: "app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()))",
+			status: doctor.Fail, message: "app.WithPublicRoute", try: `app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit("webhook"))`,
 		},
 		{
 			name:   "no public route",
-			files:  baseTree().with(apiPath, strings.Replace(apiMain, "app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),\n", "", 1)),
+			files:  baseTree().with(apiPath, strings.Replace(apiMain, `app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit("webhook")),`+"\n", "", 1)),
 			status: doctor.Fail, message: "app.WithPublicRoute", try: "docs/build/webhooks.md",
 		},
 		{

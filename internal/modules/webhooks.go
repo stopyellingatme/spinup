@@ -26,7 +26,7 @@ Next: api/cmd/api/main.go builds the module after authn and web.PublicOrigin exi
  hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
  if err != nil { return err }
 Next: app.New in api/cmd/api/main.go has these options. The vendor route mounts only with app.WithPublicRoute:
- app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),
+ app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit("webhook")),
  app.WithRoutes(hooks.Routes(authn)),
  app.WithCommand("webhooks", hooks.Command()),
 Next: api/cmd/worker/main.go imports the same two packages, passes cfg to newWorker, and adds this code before newWorker returns w:

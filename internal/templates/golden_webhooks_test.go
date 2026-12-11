@@ -45,7 +45,7 @@ var webhooksAPILines = []string{
 	"hookBindings := appwebhooks.Bindings()",
 	"kitwebhooks.New(pool, hookBindings,",
 	"kitwebhooks.WithJobs(jobsClient)",
-	"app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),",
+	"app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit(\"webhook\")),",
 	"app.WithRoutes(hooks.Routes(authn)),",
 	`app.WithCommand("webhooks", hooks.Command()),`,
 }
@@ -63,7 +63,9 @@ var webhooksWorkerLines = []string{
 
 func webhooksRender(t *testing.T, packs []string, modules string) fs.FS {
 	t.Helper()
-	return testutil.RenderPack(t, packs, webAppAnswers(modules))
+	answers := webAppAnswers(modules)
+	answers["monitoring_profile"] = "none"
+	return testutil.RenderPack(t, packs, answers)
 }
 
 func webhooksRead(t *testing.T, fsys fs.FS, name string) string {

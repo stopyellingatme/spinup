@@ -197,7 +197,7 @@ func TestPublicMaxInFlight(t *testing.T) {
 
 func TestPublicInvalidEnvironment(t *testing.T) {
 	for name, values := range map[string][]string{
-		"PUBLIC_RATE_LIMIT": {"bad"}, "PUBLIC_RATE_LIMIT_PUBLIC": {"bad", "burst=0", "burst=10001", "every=0s", "every=25h", "burst=2,burst=3"},
+		"PUBLIC_RATE_LIMIT": {"bad", "0", "-1", "true", "false", "1", "", "ON", " off "}, "PUBLIC_RATE_LIMIT_PUBLIC": {"bad", "burst=0", "burst=10001", "every=0s", "every=25h", "burst=2,burst=3"},
 		"PUBLIC_RATE_LIMIT_CLIENTS": {"bad", "0", "1023", "4194305"}, "PUBLIC_MAX_IN_FLIGHT": {"bad", "0", "4097", "-1"},
 		"SPINUP_API_REPLICAS": {"bad", "0", "65"}, "AUTH_TRUSTED_PROXIES": {"bad"},
 	} {
