@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/stopyellingatme/spinup/kit/app"
 	"github.com/stopyellingatme/spinup/kit/httpx"
 	"github.com/stopyellingatme/spinup/kit/x/webhooks"
 )
@@ -238,6 +239,10 @@ func (h *toolHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := h.caller.VerifyTool(webhooks.Request{Header: r.Header.Clone(), Body: body, Now: h.now()}); err != nil {
 		h.logger.WarnContext(ctx, "voice: refused a tool request with a signature that is not valid",
 			"request_id", httpx.RequestIDFrom(ctx))
+		if app.CountPublicFailure(r) {
+			app.WritePublicRateLimited(w, r)
+			return
+		}
 		toolProblem(w, r, http.StatusBadRequest, "The signature of the request is not valid.\nTry: check the API key of the voice adapter.")
 		return
 	}

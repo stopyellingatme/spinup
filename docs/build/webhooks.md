@@ -51,7 +51,7 @@ The vendor calls `POST /api/webhooks/<source>`.
 The module mounts this route with `app.WithPublicRoute` in `api/cmd/api/main.go`:
 
 ```go
-app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),
+app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit("webhook")),
 app.WithRoutes(hooks.Routes(authn)),
 app.WithCommand("webhooks", hooks.Command()),
 ```
@@ -74,6 +74,25 @@ The route does these steps in this order:
 A copy of an event has the same key, so the insert makes no row and no job. The copy also gets 204.
 A body with a valid signature and no readable type or key is stored as `failed` with the code `meta_error`.
 The event is real, so the module keeps it for an operator.
+
+## Public limit
+
+Mount the handler with `app.PublicRateLimit("webhook")`.
+The class permits 20 failures at once and then one more failure each 3 seconds for each client.
+The handler counts an unknown source, an oversized body, a read error, and a failed signature.
+The first failures keep their usual status: 404, 413, or 400.
+When the bucket is empty, another failure gets 429 with `Retry-After` and `Cache-Control: no-store`.
+The answer has no address, key, or class name.
+
+The check before the handler never refuses a request of this class.
+A valid signature never consumes its budget.
+A duplicate stays 204.
+Unreadable metadata stays 204 with a stored `meta_error` row.
+A valid event still passes when previous failures exhausted the bucket.
+
+A semaphore also bounds public requests in each process.
+When all slots are occupied, a request gets 503 with `Retry-After: 1` before a body read.
+See [Public routes](public-routes.md) for the settings, proxies, and division by replicas.
 
 ## Write a source
 
@@ -506,7 +525,7 @@ See [Upgrading](../upgrading.md#add-a-new-module-to-an-existing-app).
 
 - The module makes no call to a vendor.
 - It does not read a form body, and it does not check a signature over a URL.
-- It has no rate limit on the public route.
+- The public route limits failed checks through the class `webhook`. Valid signatures use no token.
 - A handler that calls an outside service can repeat that call after a failure.
 - An event with no payload cannot run again.
 - `/admin/webhooks` and the admin routes never show a payload.

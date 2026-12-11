@@ -50,6 +50,14 @@ type App struct {
 	requestTimeout  time.Duration
 	timeoutExempt   []func(*http.Request) bool
 	public          []*publicRoute
+
+	publicLimits      map[string]PublicLimit
+	publicProxies     []string
+	publicProxiesSet  bool
+	publicMaxInFlight int
+	publicMaxSet      bool
+	publicNow         func() time.Time
+	publicLimiter     *publicLimiter
 }
 
 // New constructs an API with the default middleware and built-in routes.
@@ -106,6 +114,9 @@ func New(opts ...Option) *App {
 		mux.Handle(route.pattern, route.handler)
 		a.addRoute(route.pattern)
 	}
+	if err := a.initPublicLimits(); err != nil {
+		panic(err)
+	}
 	// Apply deadlines before devtools wraps the writer without deadline control.
 	middleware := []httpx.Middleware{httpx.RequestID(), httpx.Recover(a.logger), httpx.AccessLog(a.logger), httpx.SecurityHeaders(), httpx.DefaultCacheControl, a.requestDeadline()}
 	docsMounted := a.apiDocs && (a.config.Env == "dev" || a.config.APIDocs)
@@ -139,22 +150,19 @@ func New(opts ...Option) *App {
 // publicStep sends a request of a public route to the mux with a body limit.
 // The request skips the middleware of WithMiddleware. Each other request goes to next.
 func (a *App) publicStep(mux *http.ServeMux) httpx.Middleware {
-	limits := make(map[string]int64, len(a.public))
+	handlers := make(map[string]http.Handler, len(a.public))
 	for _, route := range a.public {
-		limits[route.pattern] = route.maxBody
+		handlers[route.pattern] = a.publicLimiter.wrap(route, mux)
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, pattern := mux.Handler(r)
-			limit, ok := limits[pattern]
+			handler, ok := handlers[pattern]
 			if !ok {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if r.Body != nil {
-				r.Body = http.MaxBytesReader(w, r.Body, limit)
-			}
-			mux.ServeHTTP(w, r)
+			handler.ServeHTTP(w, r)
 		})
 	}
 }
@@ -280,6 +288,8 @@ func (a *App) serve(ctx context.Context) error {
 }
 
 func (a *App) serveListener(ctx context.Context, listener net.Listener) error {
+	stopPublic := a.maintainPublicLimits(ctx)
+	defer stopPublic()
 	server := &http.Server{
 		Handler:           a.handler,
 		ReadHeaderTimeout: 5 * time.Second,
