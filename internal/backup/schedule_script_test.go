@@ -18,7 +18,12 @@ func TestScheduledScript(t *testing.T) {
 	for _, backend := range []string{"pgbackrest", "pgdump"} {
 		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
-			dir := t.TempDir()
+			// Use a physical path: the prune refuses a dump directory behind a symlink,
+			// and macOS temporary paths go through one.
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			for _, sub := range []string{"bin", "current", "backups/metrics", "backups/pgdump"} {
 				if err := os.MkdirAll(filepath.Join(dir, sub), 0755); err != nil {
 					t.Fatal(err)
