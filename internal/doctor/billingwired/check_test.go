@@ -51,7 +51,7 @@ func TestAPIMissingLines(t *testing.T) {
 		{"kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret),", "kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret)"},
 		{"kitbilling.WithPublicOrigin(web.PublicOrigin),", "kitbilling.WithPublicOrigin(web.PublicOrigin)"},
 		{"kitbilling.WithAPIKeys(keyStore),", "kitbilling.WithAPIKeys(keyStore)"},
-		{", apikeys.WithSessionOnly(kitbilling.SessionPrefix)", "apikeys.WithSessionOnly(kitbilling.SessionPrefix)"},
+		{", kitbilling.SessionPrefix", "apikeys.WithSessionOnly(kitbilling.SessionPrefix)"},
 		{"app.WithRoutes(billingSvc.Routes(authn)),", "app.WithRoutes(billingSvc.Routes(authn)),"},
 		{`app.WithCommand("billing", billingSvc.Command()),`, `app.WithCommand("billing", billingSvc.Command()),`},
 	} {
