@@ -52,7 +52,7 @@ cd $WORK
 exec spinup new full --modules auth,apikeys,audit,connect --module example.com/full --no-git --non-interactive
 cd full
 grep 'kitconnect.WithAudit\(\),' api/cmd/api/main.go
-grep 'apikeys.WithSessionOnly\(kitconnect.SessionPrefix\)' api/cmd/api/main.go
+grep 'apikeys.WithSessionOnly\([^)]*kitconnect.SessionPrefix\)' api/cmd/api/main.go
 cd $WORK
 
 # An app without the module has no connect file and no wiring, and the check skips.

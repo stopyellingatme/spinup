@@ -203,7 +203,7 @@ func TestConditionalAttachAcrossSpaces(t *testing.T) {
 	t.Parallel()
 	root := fixture(t)
 	write(t, root, "api/db/migrations/00002_create_widgets.sql", "-- +goose Up\nCREATE TABLE widgets(id bigint);")
-	write(t, root, "api/db/kit/00009_conditional.sql", `-- +goose Up
+	write(t, root, "api/db/kit/00100_conditional.sql", `-- +goose Up
 DO $$ BEGIN
 IF to_regclass('public.widgets') IS NOT NULL THEN
 CREATE TRIGGER widgets_audit AFTER INSERT ON widgets FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'id');
@@ -213,8 +213,8 @@ END $$;`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The real auth pack holds kit migrations up to 00018_invitations.sql.
-	if file.Path != "api/db/migrations/00019_audit_widgets.sql" || !strings.Contains(string(file.Data), "DROP TRIGGER IF EXISTS widgets_audit") {
+	// The app migration follows the highest kit number, including conditional migrations.
+	if file.Path != "api/db/migrations/00101_audit_widgets.sql" || !strings.Contains(string(file.Data), "DROP TRIGGER IF EXISTS widgets_audit") {
 		t.Fatalf("migration = %+v", file)
 	}
 }

@@ -342,7 +342,8 @@ import (
 )
 
 // main runs the Up part or the Down part (os.Args[1]) of goose migration files with psql,
-// each file in one transaction. An argument kit:<low>-<high> or app:<low>-<high> names the
+// each file in one transaction unless it declares NO TRANSACTION.
+// An argument kit:<low>-<high> or app:<low>-<high> names the
 // files of api/db/kit or api/db/migrations with a number in that range, in number order.
 // Another argument is a file.
 func main() {
@@ -378,7 +379,12 @@ func main() {
 		if os.Args[1] == "down" {
 			body = down
 		}
-		cmd := exec.Command("psql", os.Getenv("DATABASE_URL"), "-X", "-q", "-o", os.DevNull, "-v", "ON_ERROR_STOP=1", "-1", "-f", "-")
+		args := []string{os.Getenv("DATABASE_URL"), "-X", "-q", "-o", os.DevNull, "-v", "ON_ERROR_STOP=1"}
+		if !strings.Contains(up, "-- +goose NO TRANSACTION") {
+			args = append(args, "-1")
+		}
+		args = append(args, "-f", "-")
+		cmd := exec.Command("psql", args...)
 		cmd.Stdin = strings.NewReader(body)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {

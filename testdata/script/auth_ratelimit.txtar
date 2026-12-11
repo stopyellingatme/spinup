@@ -22,7 +22,7 @@ stderr 'Try: set AUTH_RATE_LIMIT_LOGIN=burst=20,every=3s'
 env AUTH_RATE_LIMIT_LOGIN=burst=2,every=1h
 env AUTH_TRUSTED_PROXIES=bad-proxy
 ! exec bin/api
-stderr 'AUTH_TRUSTED_PROXIES item "bad-proxy"'
+stderr 'cannot parse AUTH_TRUSTED_PROXIES: item "bad-proxy" is not'
 stderr 'Try: use items such as private'
 
 env AUTH_TRUSTED_PROXIES=

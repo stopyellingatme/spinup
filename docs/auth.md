@@ -38,6 +38,9 @@ $ ls api/db/kit
 00007_users_auth_version.sql
 00012_tenants.sql
 00018_invitations.sql
+00025_operator_entries.sql
+00027_tenant_lifecycle.sql
+00031_tenants_delete_after_index.sql
 embed.go
 ```
 
@@ -311,6 +314,7 @@ $ grep authn api/cmd/api/main.go
 		app.WithMiddleware(authn.Middleware()),
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
+			tenantAdmin.AdminRoutes(tenantMux, authn)
 		app.WithShutdown(authn.Close),
 ```
 

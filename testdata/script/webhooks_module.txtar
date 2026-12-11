@@ -20,7 +20,7 @@ grep 'appwebhooks "example.com/demo/api/internal/webhooks"' api/cmd/api/main.go
 grep 'kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"' api/cmd/api/main.go
 grep 'hookBindings := appwebhooks.Bindings\(\)' api/cmd/api/main.go
 grep 'hooks, err := kitwebhooks.New\(pool, hookBindings, append\(hooksOptions, kitwebhooks.WithJobs\(jobsClient\)\)\.\.\.\)' api/cmd/api/main.go
-grep 'app.WithPublicRoute\(kitwebhooks.Pattern, hooks, app.PublicMaxBody\(hooks.MaxBody\(\)\)\),' api/cmd/api/main.go
+grep 'app.WithPublicRoute\(kitwebhooks.Pattern, hooks, app.PublicMaxBody\(hooks.MaxBody\(\)\), app.PublicRateLimit\("webhook"\)\),' api/cmd/api/main.go
 grep 'app.WithRoutes\(hooks.Routes\(authn\)\),' api/cmd/api/main.go
 grep 'app.WithCommand\("webhooks", hooks.Command\(\)\),' api/cmd/api/main.go
 grep 'appwebhooks "example.com/demo/api/internal/webhooks"' api/cmd/worker/main.go
