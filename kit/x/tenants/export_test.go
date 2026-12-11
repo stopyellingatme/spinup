@@ -164,7 +164,7 @@ func TestExportTablePolicy(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"sessions", "api_keys", "api_key_usage", "connect_states", "webhook_events", "billing_checkout_sessions", "billing_hook_events", "live_outbox", "live_feeds", "llm_reservations", "tenant_exports", "tenant_export_parts", "tenant_removal_skips", "tenant_removals", "invitations"} {
+	for _, name := range []string{"sessions", "api_keys", "api_key_usage", "connect_states", "webhook_events", "billing_checkout_sessions", "billing_hook_events", "live_outbox", "live_feeds", "llm_reservations", "tenant_exports", "tenant_export_parts", "tenant_removal_skips", "tenant_removals", "invitations", "mail_submissions"} {
 		if !excludedExportTable(name) {
 			t.Errorf("included %s", name)
 		}

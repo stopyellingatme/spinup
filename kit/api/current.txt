@@ -592,6 +592,10 @@ kit/mail type Config struct
 kit/mail type Log struct
 kit/mail type Mailer interface
 kit/mail type Message struct
+kit/mail/queue func New(*pgxpool.Pool) (*Queue, error)
+kit/mail/queue ptrmethod Queue.Enqueue(context.Context, int64, string, mail.Message) error
+kit/mail/queue ptrmethod Queue.Register(*jobs.Worker, mail.Mailer)
+kit/mail/queue type Queue struct
 kit/pdf const MaxBytes = 20 << 20
 kit/pdf func Serve(http.ResponseWriter, *http.Response, error, string) error
 kit/secrets func Load(string) (string, error)

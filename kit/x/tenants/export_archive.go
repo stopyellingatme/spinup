@@ -120,7 +120,7 @@ func excludedExportTable(name string) bool {
 		return true
 	}
 	switch name {
-	case "sessions", "api_keys", "connect_states", "webhook_events", "billing_checkout_sessions", "billing_hook_events", "live_outbox", "live_feeds", "llm_reservations", "tenant_exports", "tenant_export_parts", "tenant_removal_skips", "tenant_removals", "invitations":
+	case "sessions", "api_keys", "connect_states", "webhook_events", "billing_checkout_sessions", "billing_hook_events", "live_outbox", "live_feeds", "llm_reservations", "tenant_exports", "tenant_export_parts", "tenant_removal_skips", "tenant_removals", "invitations", "mail_submissions":
 		return true
 	}
 	return false
