@@ -148,6 +148,9 @@ func New(cfg config.Base, env Env, opts ...Option) (*Provider, error) {
 	default:
 		return nil, fmt.Errorf("retell: %w: RETELL_API_KEY is empty\nTry: set RETELL_API_KEY, or in dev start the fakes and set SPINUP_DEV_FAKES", voice.ErrNotConfigured)
 	}
+	if cfg.Env == "production" && key == DevKey {
+		return nil, fmt.Errorf("retell: configuration failed because RETELL_API_KEY contains the public dev key in production.\nTry: set RETELL_API_KEY to the key of the account")
+	}
 	client, err := httpc.New(httpc.Options{
 		Name:      Name,
 		BaseURL:   base,

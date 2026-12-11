@@ -72,15 +72,31 @@ func TestRetry(t *testing.T) {
 			t.Fatalf("calls = %d, error = %v", calls, err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	calls := 0
-	err := httpc.Retry(ctx, 3, httpc.Backoff{Base: time.Hour, Max: time.Hour, Rand: func() float64 { return 0.5 }}, func(context.Context, int) (bool, error) { calls++; return true, last })
-	if calls != 1 || !errors.Is(err, context.DeadlineExceeded) {
+	err := httpc.Retry(ctx, 3, httpc.Backoff{Base: time.Hour, Max: time.Hour, Rand: func() float64 { return 0.5 }}, func(context.Context, int) (bool, error) {
+		calls++
+		cancel()
+		return true, last
+	})
+	if calls != 1 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("calls = %d, error = %v", calls, err)
 	}
 	calls = 0
 	if err := httpc.Retry(context.Background(), 3, httpc.Backoff{}, func(context.Context, int) (bool, error) { calls++; return false, nil }); err != nil || calls != 1 {
 		t.Fatal(calls, err)
+	}
+}
+
+func TestRetryDeadline(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Time{})
+	defer cancel()
+	err := httpc.Retry(ctx, 3, httpc.Backoff{}, func(context.Context, int) (bool, error) {
+		t.Fatal("Retry called the callback after the deadline")
+		return false, nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
 	}
 }

@@ -89,3 +89,36 @@ func TestNames(t *testing.T) {
 		t.Fatalf("the time limit of a send is %s, want 30s", twilio.SendTimeout)
 	}
 }
+
+func TestNewDevCredential(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, environment, credential string
+		wantError                     bool
+	}{
+		{"production rejects the dev value", "production", twilio.DevAuthToken, true},
+		{"production accepts another value", "production", "test-credential", false},
+		{"dev accepts the dev value", "dev", twilio.DevAuthToken, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := twilio.New(config.Base{Env: tc.environment}, twilio.Env{AccountSID: testSID, AuthToken: tc.credential})
+			if !tc.wantError {
+				if err != nil || p == nil {
+					t.Fatalf("New = %v, %v", p, err)
+				}
+				return
+			}
+			if err == nil || p != nil {
+				t.Fatal("New accepted the published dev credential in production")
+			}
+			lines := strings.Split(err.Error(), "\n")
+			if !strings.Contains(err.Error(), "TWILIO_AUTH_TOKEN") || !strings.Contains(err.Error(), "production") || !strings.HasPrefix(lines[len(lines)-1], "Try: ") {
+				t.Fatalf("New returned an incomplete error: %v", err)
+			}
+			if strings.Contains(err.Error(), tc.credential) {
+				t.Fatal("the error contains the credential")
+			}
+		})
+	}
+}

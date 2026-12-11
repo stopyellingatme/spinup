@@ -87,6 +87,9 @@ func New(cfg config.Base, env Env, opts ...Option) (*Provider, error) {
 			return nil, llm.ErrNotConfigured
 		}
 	}
+	if cfg.Env == "production" && key == DevKey {
+		return nil, errors.New("anthropic: configuration failed because LLM_API_KEY contains the public dev key in production.\nTry: set LLM_API_KEY to the key of the account")
+	}
 	var o options
 	for _, opt := range opts {
 		opt(&o)

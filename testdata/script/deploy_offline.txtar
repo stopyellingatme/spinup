@@ -1,5 +1,6 @@
 # The main loop runs this script with the real Compose CLI. It starts no daemon.
 [windows] skip 'the command guards require a POSIX shell'
+[!exec:docker] skip 'the offline preview requires the Docker CLI'
 exec sh prepare.sh
 exec cat evidence/compose.version
 exec cat evidence/daemon.endpoint

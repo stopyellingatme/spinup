@@ -429,3 +429,36 @@ func TestMarkers(t *testing.T) {
 		}
 	}
 }
+
+func TestNewDevCredential(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, environment, credential string
+		wantError                     bool
+	}{
+		{"production rejects the dev value", "production", anthropic.DevKey, true},
+		{"production accepts another value", "production", "test-credential", false},
+		{"dev accepts the dev value", "dev", anthropic.DevKey, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := anthropic.New(config.Base{Env: tc.environment}, anthropic.Env{Model: "test-model", Timeout: time.Minute, APIKey: tc.credential})
+			if !tc.wantError {
+				if err != nil || p == nil {
+					t.Fatalf("New = %v, %v", p, err)
+				}
+				return
+			}
+			if err == nil || p != nil {
+				t.Fatal("New accepted the published dev credential in production")
+			}
+			lines := strings.Split(err.Error(), "\n")
+			if !strings.Contains(err.Error(), "LLM_API_KEY") || !strings.Contains(err.Error(), "production") || !strings.HasPrefix(lines[len(lines)-1], "Try: ") {
+				t.Fatalf("New returned an incomplete error: %v", err)
+			}
+			if strings.Contains(err.Error(), tc.credential) {
+				t.Fatal("the error contains the credential")
+			}
+		})
+	}
+}
