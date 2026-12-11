@@ -2,8 +2,11 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -89,6 +92,12 @@ func preflight(ctx context.Context, o Options, d Deps, out io.Writer, confirm bo
 	}
 	if env.Host == "" {
 		return nil, preflightError(fmt.Sprintf("environment %q has no host", env.Name), "set host in [env."+env.Name+"] of spinup.toml")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "deploy", "app.env")); err == nil {
+		return nil, preflightError("deploy/app.env exists. spinup writes this file from [env] of deploy/environments/"+env.Name+".toml, so its values would be lost",
+			"move each value into [env] (or into spinup secrets for a secret), then delete deploy/app.env")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, preflightError("cannot check deploy/app.env: "+err.Error(), "check the permissions of deploy/app.env and its directory")
 	}
 	l := &local{root: root, app: config.App.Name, env: env, behavior: config.EffectiveBehaviorVersion(), sidecars: config.Services}
 	l.jobs = slices.Contains(config.Modules, "jobs")

@@ -169,6 +169,12 @@ The file contains no secret and is separate from the Compose interpolation file 
 `spinup deploy status` prints `app.env changed` when this hash differs from the previous release.
 A rollback uses the old release's `app.env`.
 
+If the project has `deploy/app.env`, preflight stops the deploy before any connection or upload.
+spinup writes this file from `[env]` of `deploy/environments/<env>.toml`, so its values would be lost.
+Move each value into `[env]` or into `spinup secrets` for a secret.
+Then delete `deploy/app.env`.
+The error never shows the values of the file.
+
 If an old Compose file cannot read `app.env`, a non-empty `[env]` stops the deploy before any upload.
 Run `spinup upgrade` to apply the managed Compose change.
 The upgrade keeps your environment files because they belong to the app.

@@ -76,6 +76,8 @@ A test reads each plain variable of the table of 6.1 and passes it through each 
 4.2 When `[env]` holds a name and `deploy/compose.yml` has no `env_file` entry `app.env` on the service `api`, the deploy stops: "deploy/compose.yml does not read app.env, so the values of [env] would be lost\nTry: run spinup upgrade to get the current deploy pack".
 Reason: an old Compose file would drop each value with no message.
 
+Amendment (build, REV-M9c13): a project file `deploy/app.env` stops the deploy in preflight, because the deploy writes this file and would discard its values.
+
 4.3 The deploy writes `app.env` into the release directory, next to `.env`. The first line is `# Written by spinup deploy from deploy/environments/<env>.toml. It holds no secret.` Then one line `NAME=value` for each name, in the byte order of the name. The mode is 0644. With no table, the file holds the first line only.
 
 4.4 `release.json` gets the field `app_env_sha256` with the SHA-256 of `app.env`. `spinup deploy status` prints `app.env changed` when the value differs from the release before.

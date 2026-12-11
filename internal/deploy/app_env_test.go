@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stopyellingatme/spinup/internal/project"
+	"github.com/stopyellingatme/spinup/internal/ui"
 )
 
 func envFixture(t *testing.T, env, text string) string {
@@ -147,6 +149,48 @@ func TestFlowPlainEnvPreflight(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Try:") || x.dialed != 0 || len(x.vm.Uploads()) != 0 {
 				t.Fatalf("preflight = %v", err)
+			}
+		})
+	}
+}
+
+func TestFlowRefusesProjectAppEnv(t *testing.T) {
+	for _, plain := range []bool{false, true} {
+		t.Run(fmt.Sprint(plain), func(t *testing.T) {
+			x := newFx(t, "")
+			const content = "EXAMPLE=synthetic-private-value\n"
+			writeTree(t, x.root, map[string]string{
+				"deploy/app.env":     content,
+				"deploy/compose.yml": "services:\n  api:\n    env_file: [app.env]\n",
+			})
+			if plain {
+				appendFile(t, x.root, "deploy/environments/staging.toml", "\n[env]\nEXAMPLE = \"synthetic\"\n")
+			}
+			x.expectLocalGit()
+			err := x.run()
+			if err == nil {
+				t.Fatal("accepted a project app.env")
+			}
+			ui.New(nil, &x.out, &x.errOut, ui.Options{NoColor: true}).RenderError(err)
+			message := x.errOut.String()
+			for _, want := range []string{
+				"Deploy preflight failed", "deploy/app.env exists", "writes this file",
+				"[env]", "deploy/environments/staging.toml", "values would be lost",
+				"Try:", "move each value", "spinup secrets", "delete deploy/app.env",
+			} {
+				if !strings.Contains(message, want) {
+					t.Errorf("error misses %q: %s", want, message)
+				}
+			}
+			if x.dialed != 0 || len(x.vm.Calls()) != 0 || len(x.vm.Uploads()) != 0 || len(x.built) != 0 {
+				t.Fatal("the rejected deploy reached the VM or the build")
+			}
+			if strings.Contains(err.Error()+x.out.String()+x.errOut.String(), "synthetic-private-value") {
+				t.Fatal("the error disclosed a file value")
+			}
+			data, err := os.ReadFile(filepath.Join(x.root, "deploy", "app.env"))
+			if err != nil || string(data) != content {
+				t.Fatalf("the project file changed: %v", err)
 			}
 		})
 	}
