@@ -32,7 +32,9 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    env_file: [app.env]
     environment:
+      SPINUP_API_REPLICAS: ${API_REPLICAS:-1}
       SPINUP_ENV: production
       SPINUP_BEHAVIOR_VERSION: ${SPINUP_BEHAVIOR_VERSION:-1}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?spinup deploy sets PUBLIC_ORIGIN}
@@ -73,15 +75,18 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    env_file: [app.env]
     environment:
       SPINUP_ENV: production
       SPINUP_BEHAVIOR_VERSION: ${SPINUP_BEHAVIOR_VERSION:-1}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?spinup deploy sets PUBLIC_ORIGIN}
       DATABASE_URL_FILE: /run/secrets/DATABASE_URL
+      TENANT_DELETE_LIST: /run/deletions/tenants.jsonl
       STRIPE_SECRET_KEY_FILE: /run/secrets/STRIPE_SECRET_KEY
       STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/STRIPE_WEBHOOK_SECRET
     volumes:
       - /opt/todo/secrets:/run/secrets:ro
+      - /opt/todo/deletions:/run/deletions
     networks:
       app: {}
       db: {}
@@ -103,15 +108,18 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    env_file: [app.env]
     environment:
       SPINUP_ENV: production
       SPINUP_BEHAVIOR_VERSION: ${SPINUP_BEHAVIOR_VERSION:-1}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?spinup deploy sets PUBLIC_ORIGIN}
       DATABASE_URL_FILE: /run/secrets/DATABASE_URL
+      TENANT_DELETE_LIST: /run/deletions/tenants.jsonl
       STRIPE_SECRET_KEY_FILE: /run/secrets/STRIPE_SECRET_KEY
       STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/STRIPE_WEBHOOK_SECRET
     volumes:
       - /opt/todo/secrets:/run/secrets:ro
+      - /opt/todo/deletions:/run/deletions
     networks:
       db: {}
     restart: "no"
