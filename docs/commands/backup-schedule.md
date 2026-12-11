@@ -127,8 +127,14 @@ With `max_age` enabled, `remote-backup-retention` reports expired dumps and sche
 
 ## Remove the schedule
 
-`--remove` disables the timers and deletes the services and units.
-It keeps your backups, the metrics, and the script. You can run it again with no harm.
+`--remove` stops and disables each timer before it deletes any unit file.
+It checks each timer with unprivileged `systemctl show --property=ActiveState --value`.
+If a disable command fails, removal stops and keeps every unit file.
+It also keeps every unit file if a timer still runs or its state cannot be confirmed.
+The error names the timer and ends with a `Try:` line.
+
+It keeps your backups, the metrics, and the script.
+If a timer is absent, its disable command can fail. Removal then keeps every remaining unit file.
 `--remove --plan` shows the steps first.
 
 ```console
