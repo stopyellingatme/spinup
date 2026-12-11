@@ -50,3 +50,9 @@ class = "seed"
 path = "api/db/kit/00027_tenant_lifecycle.sql"
 source = "files/api/db/kit/00027_tenant_lifecycle.sql"
 class = "seed"
+
+# The index for tenant removal permits writes during its scan.
+[[files]]
+path = "api/db/kit/00031_tenants_delete_after_index.sql"
+source = "files/api/db/kit/00031_tenants_delete_after_index.sql"
+class = "seed"

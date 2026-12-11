@@ -131,6 +131,10 @@ ALTER TABLE tenants
 CREATE INDEX tenants_delete_after_idx ON tenants (delete_after) WHERE state <> 'active';
 ```
 
+Amendment (build, GATE-1): migration `00031_tenants_delete_after_index.sql` creates `tenants_delete_after_idx` with `CREATE INDEX CONCURRENTLY IF NOT EXISTS`.
+It declares `-- +goose NO TRANSACTION`, so the scan permits reads and writes.
+Migration 00025 adds the columns and commits before the scan.
+
 - The state columns of the tenant belong to ADR 0056 section 2. They are in this migration because the list (2.2) and the enter route (3.6) read the state, and this migration comes first. ADR 0056 adds no column to `tenants`.
 
 - The table is a kit table. The schema assertion of ADR 0043 section 8.6 skips it with `SkipTablesOf`. It gets no audit trigger. Reason: the events of section 6 record each change of a row.
