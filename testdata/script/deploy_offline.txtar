@@ -1,0 +1,259 @@
+# The main loop runs this script with the real Compose CLI. It starts no daemon.
+[windows] skip 'the command guards require a POSIX shell'
+exec sh prepare.sh
+exec cat evidence/compose.version
+exec cat evidence/daemon.endpoint
+env PATH=$WORK/tools:$PATH
+env COMPOSE_FILE=/forbidden
+env COMPOSE_ENV_FILES=/forbidden
+env API_IMAGE=inherited-value
+cd sample
+
+# The project has no host or secrets. Ordinary previews still require a host.
+! exists secrets
+! exec spinup deploy --plan --env production
+stderr 'has no host'
+! exec spinup deploy --dry-run --env production
+stderr 'has no host'
+
+# No required names can come from files or the process environment.
+! exec spinup deploy --dry-run --offline --env production
+stderr 'required secret names are missing: ACCESS_TOKEN, DATABASE_URL, POSTGRES_PASSWORD, WALG_LIBSODIUM_KEY, WALG_S3_PREFIX'
+stderr 'Try:'
+! exists $WORK/evidence/compose.calls
+
+# The wrapper permits only real Compose configuration validation.
+exec spinup deploy --dry-run --offline --env production --secret-name DATABASE_URL --secret-name POSTGRES_PASSWORD --secret-name ACCESS_TOKEN --secret-name WALG_LIBSODIUM_KEY --secret-name WALG_S3_PREFIX --secret-name DATABASE_URL --json --non-interactive
+stdout '"mode":"offline","valid":true,"deploy_ready":false'
+cp stdout $WORK/evidence/result.json
+exec python3 $WORK/verify.py $WORK
+stdout 'Validated blue, green, and active edge overlays with real Compose.'
+stdout 'Forbidden calls: 0. Temporary release directories: removed.'
+! exists $WORK/evidence/forbidden.calls
+! exists secrets
+! exists deploy/app.env
+! exists .spinup
+exec git diff --exit-code
+exec git ls-files --others --exclude-standard
+! stdout '.'
+
+-- prepare.sh --
+#!/bin/sh
+set -eu
+umask 077
+mkdir -p evidence tools
+command -v docker > evidence/docker.path
+printf 'unix://%s/evidence/absent.sock\n' "$PWD" > evidence/daemon.endpoint
+# Preserve plugin discovery while the explicit endpoint prevents a daemon connection.
+printf '%s\n' "${DOCKER_CONFIG-}" > evidence/docker.config
+real=$(cat evidence/docker.path)
+endpoint=$(cat evidence/daemon.endpoint)
+"$real" --host "$endpoint" compose version > evidence/compose.version
+chmod 700 tools/docker tools/forbidden
+for tool in ssh scp sftp sops age tofu terraform curl wget go bun; do
+  cp tools/forbidden "tools/$tool"
+done
+cd sample
+git init -q
+git add .
+git commit -qm 'Create the preview fixture'
+
+-- tools/forbidden --
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -- "${0%/*}/.." && pwd)
+printf '%s %s\n' "${0##*/}" "$*" >> "$base/evidence/forbidden.calls"
+exit 97
+
+-- tools/docker --
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -- "${0%/*}/.." && pwd)
+reject() {
+  printf 'docker %s\n' "$*" >> "$base/evidence/forbidden.calls"
+  exit 98
+}
+validate() {
+  test "$1" = compose || reject "$@"
+  shift
+  project=
+  directory=
+  environment=
+  profiles=
+  while test "$#" -gt 0; do
+    case "$1" in
+      --project-directory) directory=$2; shift 2 ;;
+      --env-file) environment=$2; shift 2 ;;
+      -p) project=$2; shift 2 ;;
+      --profile) profiles=$2; shift 2 ;;
+      -f) case "$2" in "$PWD/"*) ;; *) reject "$@" ;; esac; shift 2 ;;
+      config) break ;;
+      *) reject "$@" ;;
+    esac
+  done
+  test "$*" = 'config --format json' || reject "$@"
+  test "$directory" = "$PWD" || reject directory
+  test "$environment" = "$PWD/.env" || reject environment
+  test "$profiles" = '*' || reject profiles
+  case "$project" in sample-blue|sample-green|sample) ;; *) reject project ;; esac
+  test -z "${COMPOSE_FILE-}${COMPOSE_ENV_FILES-}${API_IMAGE-}" || reject inherited
+  case "$(ls -ld "$PWD")" in drwx------*) ;; *) reject permissions ;; esac
+}
+validate "$@"
+printf '%s\n' "$PWD" >> "$base/evidence/temporary.dirs"
+printf '%s\n' "$*" >> "$base/evidence/compose.calls"
+real=$(cat "$base/evidence/docker.path")
+endpoint=$(cat "$base/evidence/daemon.endpoint")
+DOCKER_CONFIG=$(cat "$base/evidence/docker.config")
+export DOCKER_CONFIG
+if "$real" --host "$endpoint" "$@" > "$base/evidence/$project.json" 2> "$base/evidence/$project.stderr"; then
+  cat "$base/evidence/$project.json"
+else
+  cat "$base/evidence/$project.stderr" >&2
+  exit 99
+fi
+
+-- verify.py --
+import json
+from pathlib import Path
+import sys
+
+base = Path(sys.argv[1])
+evidence = base / "evidence"
+result = json.loads((evidence / "result.json").read_text())
+assert result["mode"] == "offline"
+assert result["valid"] is True
+assert result["deploy_ready"] is False
+assert result["secret_names"] == [
+    "ACCESS_TOKEN", "DATABASE_URL", "POSTGRES_PASSWORD",
+    "WALG_LIBSODIUM_KEY", "WALG_S3_PREFIX",
+]
+assert result["unverified"] == ["images", "remote_state", "secret_values"]
+assert result["unresolved"] == sorted(result["unresolved"])
+for name in ["API_IMAGE", "DEPLOY_GID", "DEPLOY_UID", "PUBLIC_ORIGIN", "SPINUP_COLOR"]:
+    assert name in result["unresolved"]
+paths = [f["path"] for f in result["files"]]
+assert paths == sorted(paths)
+for file in result["files"]:
+    assert not Path(file["path"]).is_absolute()
+    assert len(file["sha256"]) == 64
+assert "compose.services.yml" in paths
+assert "Caddyfile.d/spinup-services.caddy" in paths
+assert "compose.backups-walg.yml" in paths
+assert "compose.backups.yml" not in paths
+calls = (evidence / "compose.calls").read_text().splitlines()
+assert len(calls) == 3
+for color, call in zip(["blue", "green"], calls[:2]):
+    assert f"-p sample-{color} " in call
+    assert "compose.services.yml" in call
+    config = json.loads((evidence / f"sample-{color}.json").read_text())
+    assert config["name"] == f"sample-{color}"
+    services = config["services"]
+    assert set(services) == {"api", "worker", "migrate", "helper"}
+    assert services["api"]["environment"]["LIMIT"] == "2"
+    assert services["api"]["environment"]["SPINUP_COLOR"] == color
+    assert "inherited-value" not in services["api"]["image"]
+    assert ":preview-" in services["api"]["image"]
+    assert "migrate" in services["migrate"]["profiles"]
+edge = json.loads((evidence / "sample.json").read_text())
+assert set(edge["services"]) == {"edge", "archive", "metrics"}
+assert "compose.backups-walg.yml" in calls[2]
+assert "compose.metrics.yml" in calls[2]
+assert "compose.backups.yml" not in calls[2]
+for call in calls:
+    assert call.endswith("config --format json")
+    assert "--profile *" in call
+    assert "--no-" not in call
+directories = (evidence / "temporary.dirs").read_text().splitlines()
+assert len(directories) == 3
+assert len(set(directories)) == 1
+for directory in directories:
+    assert directory not in (evidence / "result.json").read_text()
+    assert not Path(directory).exists()
+assert not (evidence / "forbidden.calls").exists()
+assert not (evidence / "absent.sock").exists()
+assert (evidence / "compose.version").read_text().strip()
+print("Validated blue, green, and active edge overlays with real Compose.")
+print("Forbidden calls: 0. Temporary release directories: removed.")
+
+-- sample/spinup.toml --
+modules = ['jobs', 'backups']
+[app]
+name = 'sample'
+module = 'example.com/sample'
+[env.production]
+protected = true
+[backups]
+backend = 'walg'
+[[services]]
+name = 'helper'
+port = 9000
+dev_port = 8101
+health = '/readyz'
+secrets = ['ACCESS_TOKEN']
+public = '/helper'
+auth = 'none'
+
+-- sample/spinup.lock --
+{"schema":2,"files":{}}
+
+-- sample/deploy/environments/production.toml --
+[env]
+LIMIT = 2
+
+-- sample/deploy/compose.yml --
+name: sample-${SPINUP_COLOR:?required}
+include: [compose.override.yml]
+services:
+  api:
+    image: ${API_IMAGE:?required}
+    env_file: [app.env]
+    environment:
+      SPINUP_COLOR: ${SPINUP_COLOR:?required}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?required}
+    networks: [app, db]
+  worker:
+    image: ${API_IMAGE:?required}
+    env_file: [app.env]
+    networks: [app, db]
+  migrate:
+    image: ${API_IMAGE:?required}
+    profiles: [migrate]
+    env_file: [app.env]
+    networks: [db]
+networks:
+  app:
+    external: true
+    name: sample-app
+  db:
+    external: true
+    name: sample-db
+
+-- sample/deploy/compose.override.yml --
+services: {}
+
+-- sample/deploy/compose.edge.yml --
+services:
+  edge:
+    image: example:fixed
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?required}
+
+-- sample/deploy/compose.backups.yml --
+services:
+  inactive:
+    image: example:fixed
+
+-- sample/deploy/compose.backups-walg.yml --
+services:
+  archive:
+    image: example:fixed
+    profiles: [backups]
+
+-- sample/deploy/compose.metrics.yml --
+services:
+  metrics:
+    image: example:fixed
+
+-- sample/deploy/Caddyfile --
+import Caddyfile.d/*

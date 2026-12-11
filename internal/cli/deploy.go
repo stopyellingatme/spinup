@@ -51,6 +51,9 @@ func newDeploy(app *App) *cobra.Command {
 		Use: "deploy", Example: `  # See what a deploy would change
   spinup deploy --plan --env production
 
+  # Validate the release structure without a VM
+  spinup deploy --dry-run --offline --env production --secret-name DATABASE_URL --secret-name POSTGRES_PASSWORD
+
   # Deploy the current commit to production
   spinup deploy --env production
 
@@ -58,14 +61,18 @@ func newDeploy(app *App) *cobra.Command {
   spinup deploy --env production --resume`,
 		Short: "Ship the current commit to an environment with zero downtime",
 		Long: "Build the images, ship them to the VM of the environment over SSH, run the migrations,\n" +
-			"and switch Caddy to the new blue/green color. Each step is journaled on the VM.",
+			"and switch Caddy to the new blue/green color. Each step is journaled on the VM.\n" +
+			"With --dry-run --offline, validate the local release structure with Compose.\n" +
+			"Supply required names with --secret-name. Deployment readiness remains unverified.",
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if o.Resume && (o.Plan || app.Flags.DryRun) {
+			if !app.Flags.Offline && o.Resume && (o.Plan || app.Flags.DryRun) {
 				return &ui.Error{What: "Invalid flags", Why: "--plan and --resume cannot be used together", Code: ui.ExitUsage, Try: "run spinup deploy --plan, or spinup deploy --resume"}
 			}
 			opts := deployOptions(app, c)
 			opts.Plan = o.Plan || app.Flags.DryRun
+			opts.DryRun, opts.Offline = app.Flags.DryRun, app.Flags.Offline
+			opts.SecretNames = o.SecretNames
 			opts.Redeploy = o.Redeploy
 			opts.Resume, opts.AllowDirty, opts.AllowDestructive = o.Resume, o.AllowDirty, o.AllowDestructive
 			opts.SkipBuild, opts.SkipBackup, opts.NoAutoRollback = o.SkipBuild, o.SkipBackup, o.NoAutoRollback
@@ -80,6 +87,7 @@ func newDeploy(app *App) *cobra.Command {
 	f.BoolVar(&o.Resume, "resume", false, "continue the last deploy from its first step that is not done")
 	f.BoolVar(&o.Redeploy, "redeploy", false, "reuse a release ID in a new directory with a -r<N> suffix")
 	f.BoolVar(&o.SkipBackup, "skip-backup", false, "skip the pre-deploy backup")
+	f.StringArrayVar(&o.SecretNames, "secret-name", nil, "declare a required secret name for --dry-run --offline (repeatable)")
 	addDeployFlags(f, &o)
 	c.PersistentFlags().BoolVar(&acceptNewHostKey, "accept-new-host-key", false, "accept the SSH host key of a new VM")
 
