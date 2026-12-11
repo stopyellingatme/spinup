@@ -6,19 +6,21 @@ grand_parent: CLI reference
 
 # spinup db dump
 
-Dump the development database (default .spinup/dumps/app.dump)
+Dump the development or explicit database (default .spinup/dumps/app.dump)
 
 ## Use
 
 ```text
-spinup db dump [file]
+spinup db dump [file] [flags]
 ```
 
 ## Flags
 
 | Flag | Default | Description |
 | --- | --- | --- |
+| `--allow-production` | `false` | allow a protected or non-local explicit database target |
 | `--confirm-env` | `` | type the protected environment name without a terminal |
+| `--database-url` | `` | select an explicit PostgreSQL URL with local client tools |
 | `-C, --dir` | `` | run in this project directory |
 | `--dry-run` | `false` | show changes without writing |
 | `--env` | `` | target environment |
@@ -37,4 +39,7 @@ spinup db dump
 
 # Dump to a named file
 spinup db dump backup.sql
+
+# Dump an explicit database with local PostgreSQL tools
+spinup db dump copy.dump --database-url "$SOURCE_DATABASE_URL" --non-interactive
 ```
