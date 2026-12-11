@@ -193,6 +193,8 @@ Reason: River 0.49 has no count function. A list of each row through `JobListTx`
 5.1 The file new: `internal/templates/packs/jobs/files/monitoring/prometheus/rules/jobs.yml` in the `jobs` pack, class `managed`, with `when = "monitoring_profile != 'none'"`. Prometheus reads each file of `rules/*.yml` (`monitoring/prometheus/prometheus.yml`), so the file needs no other change.
 Reason for the `jobs` pack: an app with no jobs module has no queue, and an alert for it would only be absent.
 
+Amendment (build): the file lives in the monitoring pack, because `monitoring_profile` exists only with that pack.
+
 5.2 The rule:
 
 ```yaml

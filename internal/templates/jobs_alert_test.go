@@ -39,6 +39,34 @@ func TestJobsAlertRender(t *testing.T) {
 	}
 }
 
+func TestJobsAlertWithoutMonitoring(t *testing.T) {
+	t.Parallel()
+	tree := testutil.RenderPack(t, []string{"base", "api", "jobs"}, map[string]any{
+		"app_name": "sample", "module": "example.com/sample", "modules": "jobs",
+	})
+	if _, err := fs.Stat(tree, "api/cmd/worker/main.go"); err != nil {
+		t.Fatalf("worker file is missing: %v", err)
+	}
+	if _, err := fs.Stat(tree, jobsAlertPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("without monitoring: %v, want no alert file", err)
+	}
+}
+
+func TestJobsAlertWithoutJobs(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []string{"lite", "full", "none"} {
+		t.Run(profile, func(t *testing.T) {
+			t.Parallel()
+			tree := testutil.RenderPack(t, []string{"base", "api", "deploy", "monitoring"}, map[string]any{
+				"app_name": "sample", "module": "example.com/sample", "modules": "deploy,monitoring", "monitoring_profile": profile,
+			})
+			if _, err := fs.Stat(tree, jobsAlertPath); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("without jobs: %v, want no alert file", err)
+			}
+		})
+	}
+}
+
 func TestJobsAlertRules(t *testing.T) {
 	t.Parallel()
 	for _, profile := range []string{"lite", "full"} {

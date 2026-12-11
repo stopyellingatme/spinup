@@ -252,7 +252,7 @@ Fix the problem, then run `spinup deploy --resume --env production`.
 
 The alerts cover the API. The API serves the web files, so they cover those requests too.
 
-The `jobs` pack adds the queue alerts in `monitoring/prometheus/rules/jobs.yml`.
+The `monitoring` pack adds the queue alerts in `monitoring/prometheus/rules/jobs.yml` when the `jobs` module is enabled.
 An empty queue sends zero values and does not trigger these alerts.
 If a queue alert fires, check that the worker runs.
 Read its log for job failures or queue read errors.
