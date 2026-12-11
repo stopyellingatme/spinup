@@ -24,6 +24,7 @@ var backupsFiles = []string{
 	"deploy/systemd/spinup-todo-backup-full.service", "deploy/systemd/spinup-todo-backup-full.timer",
 	"deploy/systemd/spinup-todo-backup-diff.service", "deploy/systemd/spinup-todo-backup-diff.timer",
 	"deploy/systemd/spinup-todo-backup-verify.service", "deploy/systemd/spinup-todo-backup-verify.timer",
+	"deploy/systemd/spinup-todo-backup-prune.service", "deploy/systemd/spinup-todo-backup-prune.timer",
 }
 
 func renderBackups(t *testing.T, answers map[string]any) (fs.FS, fs.FS) {
