@@ -763,3 +763,55 @@ These facts are not verified, so the fake does not hold them:
 - the list of voice names
 - which version of an agent takes an inbound call
 - if an event of an agent with `basic_attributes_only` holds the transcript and the summary
+
+## Remove the agents of a tenant
+
+The app owns the table of agents, so the templates cannot register this hook.
+With auth and jobs, register `voice.agent` in both the API and worker.
+Use order 300, after connected accounts and before number release.
+The recipe uses `voice_agents` from this page.
+
+```go
+func RemoveAgents(ctx context.Context, pool *pgxpool.Pool, provider voice.Provider, tenantID int64) error {
+    rows, err := pool.Query(ctx, "SELECT agent_ref FROM voice_agents WHERE tenant_id=$1 ORDER BY id", tenantID)
+    if err != nil { return err }
+    refs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (voice.AgentRef, error) {
+        var ref voice.AgentRef
+        err := row.Scan(&ref)
+        return ref, err
+    })
+    if err != nil { return err }
+    for _, ref := range refs {
+        if err := provider.DeleteAgent(ctx, ref); err != nil { return err }
+    }
+    return nil
+}
+```
+
+```go
+tenantAdmin.AddHook(tenants.Hook{Name: "voice.agent", Order: 300, Run: func(ctx context.Context, tenantID int64) error {
+    return RemoveAgents(ctx, pool, provider, tenantID)
+}})
+```
+
+Keep the refs until every delete succeeds.
+The cascade removes the rows after the hooks finish.
+`DeleteAgent` permits another call and treats an absent agent or model object as success.
+Retell removes the agent, then its model object.
+Deleting an agent does not establish a promise about stored calls.
+The configured `Storage.Days` still controls vendor retention.
+
+Use admission checks in app paths that create vendor objects.
+Call `db.TenantActive` inside the transaction that admits the operation.
+Cleanup hooks must not require an active tenant.
+See [Tenant lifecycle](tenant-lifecycle.md) for draining and retries.
+
+Mount each voice tool route with the public class for vendor requests:
+
+```go
+app.WithPublicRoute(voice.ToolPattern, tools, app.PublicMaxBody(voice.ToolMaxBody), app.PublicRateLimit("webhook"))
+```
+
+Use the actual route pattern and handler of the app.
+The `webhook` class counts signature failures and permits valid signed requests.
+The public request limit still bounds concurrent requests.

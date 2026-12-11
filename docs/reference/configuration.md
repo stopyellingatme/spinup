@@ -517,3 +517,69 @@ Error: Deploy preflight failed
 - [Sidecar services](../services.md): the `[[services]]` tables in use
 - [Behavior versions](../policy/behavior-version.md): when to raise `behavior_version`
 - [Global flags](global-flags.md): `--env` and `--dir`
+
+## Tenant lifecycle and retention
+
+These plain variables configure the API and worker when both auth and jobs are enabled.
+Set them in `[env]` of `deploy/environments/<env>.toml` for production.
+
+| Variable | Default | Range and meaning |
+| --- | --- | --- |
+| `TENANT_DELETE_WAIT_DAYS` | `14` | 1 to 90 days between the mark and removal. |
+| `TENANT_EXPORT_MAX_BYTES` | `268435456` | 1048576 to 4294967296 bytes for the compressed archive. |
+| `TENANT_EXPORT_DAYS` | `7` | 1 to 30 days from export creation. |
+| `TENANT_AUDIT_FILE_DAYS` | `365` | 0 to 3650 days. Zero keeps every audit file. |
+| `TENANT_DELETE_LIST` | empty locally | Compose sets `/run/deletions/tenants.jsonl` in production. |
+
+An invalid range stops service creation.
+An empty delete-list path blocks removal outside dev.
+The audit files contain personal data and live beside the delete list.
+See [Tenant lifecycle](../build/tenant-lifecycle.md) and [Retention](../build/retention.md).
+
+## Public route limits
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PUBLIC_RATE_LIMIT` | `on` | `off` disables each public class. |
+| `PUBLIC_RATE_LIMIT_<CLASS>` | The class default | `off` or `burst=<n>,every=<duration>`. Use the class name in upper case. |
+| `PUBLIC_RATE_LIMIT_CLIENTS` | `65536` | At most 1024 to 4194304 entries across the classes. |
+| `PUBLIC_MAX_IN_FLIGHT` | `64` | At most 1 to 4096 concurrent public requests per process. |
+| `SPINUP_API_REPLICAS` | `1` | Compose supplies the count of API processes. |
+
+The `public` class permits a burst of 60 and refills one token each second.
+The `webhook` class permits 20 failures and refills one token every three seconds.
+Valid signatures consume no tokens in the `webhook` class.
+The webhook and voice tool routes use this class.
+Billing webhooks remain inside the app middleware and have no public class.
+
+The public limit trusts `AUTH_TRUSTED_PROXIES` by default.
+An app can use `app.WithPublicTrustedProxies` for a separate proxy list.
+The public store stays in each process.
+Replica division gives an approximate total limit, not a shared counter.
+A full public semaphore returns 503 and `Retry-After: 1`.
+An empty client bucket returns 429 with `Retry-After`.
+See [Public routes](../build/public-routes.md).
+
+## Production values for modules
+
+A secret uses `spinup secrets set --env <env> <NAME>`.
+A plain value uses `[env]` in `deploy/environments/<env>.toml`.
+The deploy supplies those plain values to the API, worker, and migration service.
+Do not put secrets in that table.
+
+| Class | Variables |
+| --- | --- |
+| Secret | `RETELL_API_KEY`, `DATA_KEYS`, `CONNECT_<NAME>_CLIENT_SECRET`, `TWILIO_AUTH_TOKEN`, `RETELL_SIP_PASSWORD`, `LLM_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` |
+| Plain webhook settings | `WEBHOOK_ORIGIN`, `WEBHOOKS_MAX_BODY`, `WEBHOOKS_RETENTION_DAYS` |
+| Plain voice settings | `RETELL_VOICE_ID`, `RETELL_SIP_TERMINATION_URI`, `RETELL_SIP_USERNAME` |
+| Plain connection settings | `CONNECT_<NAME>_CLIENT_ID` |
+| Plain text settings | `TWILIO_ACCOUNT_SID`, `SMS_VENDOR_STORAGE`, `SMS_MAX_PER_DAY`, `SMS_RETENTION_DAYS`, `SMS_MAX_NUMBERS`, `TWILIO_TRUNK_SID` |
+| Plain model settings | `LLM_MODEL`, `LLM_TIMEOUT`, `LLM_MAX_TOKENS_PER_DAY`, `LLM_USAGE_RETENTION_DAYS` |
+| Plain lifecycle settings | `TENANT_DELETE_WAIT_DAYS`, `TENANT_EXPORT_MAX_BYTES`, `TENANT_EXPORT_DAYS`, `TENANT_AUDIT_FILE_DAYS` |
+| Plain public limits | `PUBLIC_RATE_LIMIT`, `PUBLIC_RATE_LIMIT_<CLASS>`, `PUBLIC_RATE_LIMIT_CLIENTS`, `PUBLIC_MAX_IN_FLIGHT` |
+| Plain auth settings | `AUTH_TRUSTED_PROXIES`, `AUTH_RATE_LIMIT*` |
+| Compose values | `TENANT_DELETE_LIST`, `SPINUP_API_REPLICAS` |
+
+Compose owns its two values. Do not override them through `[env]`.
+The module checks its credentials when its own operations need them.
+The deploy does not require a value for every optional module setting.

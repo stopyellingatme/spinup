@@ -580,3 +580,15 @@ These statements are for an app that has the migration `00017_billing_tenant.sql
 | Problem | Action |
 |---|---|
 | Checkout reports a Managed Payments tax code error. | Turn off the Managed Payments default in the Stripe Dashboard, or set an eligible tax code on each product. |
+
+## Tenant removal
+
+With both auth and jobs, `/settings/data` lets an admin request removal.
+A renewing subscription blocks an admin mark.
+Cancel the subscription in the portal before marking the tenant.
+An operator mark bypasses this check.
+The hook `billing.customer` deletes the vendor customer before the other cleanup hooks run.
+The vendor cancels its subscriptions. Vendor invoices remain under vendor rules.
+
+See [Tenant lifecycle](tenant-lifecycle.md) for the routes and hook wiring.
+See [Retention](retention.md#mark-after-a-subscription-ends) for an optional rule that marks tenants after their subscriptions end.

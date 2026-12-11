@@ -21,6 +21,16 @@ import (
  "github.com/stopyellingatme/spinup/kit/x/apikeys"
 [[- end ]]
 [[- end ]]
+[[- if has "auth" .modules ]]
+ "github.com/stopyellingatme/spinup/kit/x/tenants"
+ "github.com/stopyellingatme/spinup/kit/x/retention"
+[[- end ]]
+[[- if has "connect" .modules ]]
+ appconnect "[[ .module ]]/api/internal/connect"
+ "[[ .module ]]/api/internal/roles"
+ "github.com/stopyellingatme/spinup/kit/crypt"
+ kitconnect "github.com/stopyellingatme/spinup/kit/x/connect"
+[[- end ]]
 	jobsapp "[[ .module ]]/api/internal/jobs"
 [[- if has "mail" .modules ]]
 	mailapp "[[ .module ]]/api/internal/mail"
@@ -85,7 +95,7 @@ func run() (err error) {
 	}
 	defer pool.Close()
 
-	w, err := newWorker(pool, logger[[ if or (has "webhooks" .modules) (has "llm" .modules) ]], cfg[[ end ]])
+	w, err := newWorker(pool, logger[[ if or (has "webhooks" .modules) (has "llm" .modules) (has "connect" .modules) ]], cfg[[ end ]])
 	if err != nil {
 		return err
 	}
@@ -100,7 +110,7 @@ func run() (err error) {
 	return w.Stop(stopCtx)
 }
 
-func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if or (has "webhooks" .modules) (has "llm" .modules) ]], cfg config.Base[[ end ]]) (*jobs.Worker, error) {
+func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if or (has "webhooks" .modules) (has "llm" .modules) (has "connect" .modules) ]], cfg config.Base[[ end ]]) (*jobs.Worker, error) {
 	w, err := jobs.NewWorker(pool, jobs.WithLogger(logger)[[ if has "mail" .modules ]],
 		jobs.WithQueue(jobs.DefaultQueue, jobs.DefaultQueueWorkers),
 		jobs.WithQueue("mail", 10),
@@ -244,6 +254,59 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if or (has "webhooks" .
 	}
 [[- end ]]
 	hooks.Work(w)
+[[- end ]]
+[[- if has "connect" .modules ]]
+ var cryptEnv crypt.Env
+ if err := config.Load(&cryptEnv); err != nil { return nil, err }
+ keys, err := crypt.Load(cfg, cryptEnv)
+ if errors.Is(err, crypt.ErrNoKeys) {
+  logger.Warn("crypt: DATA_KEYS is absent, so the worker cannot open connection tokens.\nTry: set DATA_KEYS and restart the worker.")
+ } else if err != nil { return nil, err }
+ connectProviders, err := appconnect.Providers(cfg)
+ if err != nil { return nil, err }
+ connectSvc, err := kitconnect.New(pool, keys, connectProviders,
+  kitconnect.WithRoles(roles.Set), kitconnect.WithLogger(logger),
+[[- if has "audit" .modules ]]
+  kitconnect.WithAudit(),
+[[- end ]]
+ )
+ if err != nil { return nil, err }
+[[- end ]]
+[[- if has "auth" .modules ]]
+ tenantAdmin, err := tenants.New(pool, tenants.WithLogger(logger),
+[[- if has "audit" .modules ]]
+  tenants.WithAudit(),
+[[- end ]]
+ )
+ if err != nil { return nil, err }
+[[- if has "billing" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "billing.customer", Order: 100, Run: billingSvc.RemoveTenant})
+[[- end ]]
+[[- if has "connect" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "connect.accounts", Order: 200, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := connectSvc.RemoveTenantStrict(ctx, tenantID)
+  return err
+ }})
+[[- end ]]
+[[- if has "sms" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "sms.numbers", Order: 400, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := smsSvc.ReleaseTenantNumbers(ctx, tenantID)
+  return err
+ }})
+ tenantAdmin.AddHook(tenants.Hook{Name: "sms.vendor", Order: 410, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := smsSvc.PurgeTenant(ctx, tenantID)
+  return err
+ }})
+[[- end ]]
+ reg := retention.New(pool, retention.WithMarker(func(ctx context.Context, tenantID int64, reason string) error {
+  _, err := tenantAdmin.Mark(ctx, tenantID, reason, reason)
+  if errors.Is(err, tenants.ErrNotActive) { return nil }
+  return err
+ }))
+ tenantAdmin.Retention(reg)
+ if err := reg.Check(context.Background()); err != nil { return nil, err }
+ reg.Schedule(w, jobs.Daily(3, 30))
+ tenantAdmin.Work(w)
 [[- end ]]
 	return w, nil
 }

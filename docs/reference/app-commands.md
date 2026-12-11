@@ -38,6 +38,8 @@ The commands depend on the modules that are on.
 | [`crypt`](#crypt) | `connect` | Shows the key IDs of the sealed values, and seals each value again with the primary key. |
 | [`webhooks`](#webhooks) | `webhooks` | Lists, shows, replays, and prunes the stored vendor events, and prints the address of each source. |
 | [`sms`](#sms) | `sms` | Lists the texts, shows the consent of a number, prunes old texts, and lists and closes the number orders. |
+| [`tenants`](#tenants) | `auth` and `jobs` | Marks, cancels, exports, and replays tenant removals. |
+| [`retention`](#retention) | `auth` and `jobs` | Lists and runs the retention rules. |
 | [`mail-worker`](#mail-worker) | `mail` and `jobs` | Runs a worker that only sends mail. |
 
 If you give an unknown command, the program lists the commands that your app has:
@@ -446,3 +448,35 @@ The ones you meet most:
 - [Background jobs](../build/jobs.md): the worker and its queue
 - [The db command guide](../commands/db.md): `spinup db migrate` and related commands
 - [The kit library](kit.md): the packages behind these commands
+
+## tenants
+
+The command is present only with both auth and jobs.
+The command actor is `command:<login>`.
+A reason has 10 to 500 characters after trimming spaces.
+
+| Command | Effect |
+| --- | --- |
+| `tenants status --tenant ID` | Shows the state, removal date, and last job error. |
+| `tenants mark --tenant ID --reason TEXT` | Starts the configured wait. |
+| `tenants mark --tenant ID --reason TEXT --now --i-know` | Marks with no wait. The worker still drains running work. |
+| `tenants cancel --tenant ID --reason TEXT` | Cancels a marked tenant. |
+| `tenants skip-hook --tenant ID --hook NAME --reason TEXT --i-know` | Records manual cleanup for one hook of a removing tenant. |
+| `tenants export --tenant ID --out FILE --reason TEXT` | Creates an archive with mode 0600 and no size limit. |
+| `tenants replay-deletions --file FILE` | Removes restored data for the tenant IDs in the delete list. |
+
+The command mark skips the billing check of the browser route.
+A skipped hook does not remove rows from a table without cascade.
+See [Tenant lifecycle](../build/tenant-lifecycle.md) before using either operation.
+
+## retention
+
+```sh
+./api retention list
+./api retention run
+```
+
+The list prints the registered rules and tenant tables without a table rule.
+The run command applies each rule once within its batch and time limits.
+The worker also schedules the registry daily at 03:30 UTC.
+See [Retention](../build/retention.md) for the rules and wiring for existing apps.

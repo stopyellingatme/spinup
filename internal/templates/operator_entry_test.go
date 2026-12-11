@@ -23,7 +23,7 @@ func TestOperatorEntryWiring(t *testing.T) {
 					t.Errorf("%s: presence of %q must equal audit=%v", modules, want, audit)
 				}
 			}
-			if !strings.Contains(main, "tenantAdmin.AdminRoutes(mux, authn)") {
+			if !strings.Contains(main, "tenantAdmin.AdminRoutes(") {
 				t.Error("the tenant list is not mounted")
 			}
 			if strings.Contains(modules, "apikeys") {

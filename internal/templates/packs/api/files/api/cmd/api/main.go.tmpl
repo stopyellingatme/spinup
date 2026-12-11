@@ -73,6 +73,9 @@ import (
  "[[ .module ]]/api/internal/roles"
  "github.com/stopyellingatme/spinup/kit/auth"
  "github.com/stopyellingatme/spinup/kit/x/tenants"
+[[- if has "jobs" .modules ]]
+ "github.com/stopyellingatme/spinup/kit/x/retention"
+[[- end ]]
 [[- end ]]
  "github.com/stopyellingatme/spinup/kit/config"
  "github.com/stopyellingatme/spinup/kit/db"
@@ -130,7 +133,7 @@ func run() (err error) {
   return err
  }
  keyStore, err := apikeys.NewStore(pool, appapikeys.Config,
-  apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/"[[ if has "billing" .modules ]], kitbilling.SessionPrefix[[ end ]][[ if has "connect" .modules ]], kitconnect.SessionPrefix[[ end ]]),
+  apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/"[[ if has "jobs" .modules ]], "/api/tenant/delete", "/api/tenant/exports"[[ end ]][[ if has "billing" .modules ]], kitbilling.SessionPrefix[[ end ]][[ if has "connect" .modules ]], kitconnect.SessionPrefix[[ end ]]),
 [[- if has "mcp" .modules ]]
   apikeys.WithRPCPath(kitmcp.Path),
 [[- end ]]
@@ -343,12 +346,44 @@ func run() (err error) {
   tenants.WithAudit(),
 [[- end ]]
 [[- if has "billing" .modules ]]
+[[- if has "jobs" .modules ]]
+  tenants.WithMarkCheck(func(ctx context.Context, q tenants.Querier, tenantID int64) error {
+   return billingSvc.DeleteCheck(ctx, q, tenantID)
+  }),
+[[- end ]]
   tenants.WithPlans(func(ctx context.Context, q tenants.Querier, ids []int64) (map[int64]string, error) {
    return billingSvc.TenantPlans(ctx, q, ids)
   }),
 [[- end ]]
  )
  if err != nil { return err }
+[[- if has "jobs" .modules ]]
+[[- if has "billing" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "billing.customer", Order: 100, Run: billingSvc.RemoveTenant})
+[[- end ]]
+[[- if has "connect" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "connect.accounts", Order: 200, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := connectSvc.RemoveTenantStrict(ctx, tenantID)
+  return err
+ }})
+[[- end ]]
+[[- if has "sms" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "sms.numbers", Order: 400, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := smsSvc.ReleaseTenantNumbers(ctx, tenantID)
+  return err
+ }})
+ tenantAdmin.AddHook(tenants.Hook{Name: "sms.vendor", Order: 410, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := smsSvc.PurgeTenant(ctx, tenantID)
+  return err
+ }})
+[[- end ]]
+ reg := retention.New(pool, retention.WithMarker(func(ctx context.Context, tenantID int64, reason string) error {
+  _, err := tenantAdmin.Mark(ctx, tenantID, reason, reason)
+  if errors.Is(err, tenants.ErrNotActive) { return nil }
+  return err
+ }))
+ tenantAdmin.Retention(reg)
+[[- end ]]
 [[- end ]]
  a := app.New(
   app.WithName([[ quote .app_name ]]),
@@ -373,7 +408,19 @@ func run() (err error) {
   app.WithRoutes(resetRoutes),
 [[- end ]]
   app.WithRoutes(tenantRoutes),
+[[- if has "jobs" .modules ]]
+  app.WithRoutes(tenantAdmin.Routes(authn)),
   app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
+  app.WithCommand("tenants", tenantAdmin.Command()),
+  app.WithCommand("retention", reg.Command()),
+[[- else ]]
+  app.WithRoutes(func(mux *http.ServeMux) {
+   // With no worker, expose only the operator list.
+   tenantMux := http.NewServeMux()
+   tenantAdmin.AdminRoutes(tenantMux, authn)
+   mux.Handle("GET /api/admin/tenants", tenantMux)
+  }),
+[[- end ]]
 [[- end ]]
 [[- if has "flags" .modules ]]
   app.WithRoutes(flagStore.Routes(authn)),

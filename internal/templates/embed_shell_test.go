@@ -78,12 +78,13 @@ func TestEmbedShell(t *testing.T) {
 			"if (data.user?.operator) links.push({ href: '/admin/webhooks', label: 'Webhooks' });",
 			"if (canManageConnections(data.user)) links.push({ href: '/settings/connections', label: 'Connections' });",
 			"links={menuLinks}",
+			"if (data.user?.role === lifecycleAdminRole && !session.data.entry) links.push({ href: '/settings/data', label: 'Tenant data' });",
 		} {
 			if !strings.Contains(layout, want) {
 				t.Errorf("+layout.svelte has no %q", want)
 			}
 		}
-		for _, unwanted := range []string{"adminRole", "flags.gen.js", "apikeys.gen.js", "data.user?.role"} {
+		for _, unwanted := range []string{"adminRole", "flags.gen.js", "apikeys.gen.js"} {
 			if strings.Contains(layout, unwanted) {
 				t.Errorf("+layout.svelte has %q", unwanted)
 			}
