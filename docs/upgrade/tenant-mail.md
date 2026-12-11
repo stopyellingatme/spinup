@@ -1,4 +1,12 @@
-# Adopt tenant mail in an existing worker
+---
+title: Tenant mail upgrade
+parent: Upgrade
+nav_order: 3
+---
+
+# Tenant mail upgrade
+
+Register the worker for tenant mail while preserving existing mail calls.
 
 Tenant mail needs the `auth`, `mail`, and `jobs` modules.
 The managed file `api/internal/mail/tenant.go` provides `Mailers.RegisterTenant`.

@@ -83,6 +83,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 
 - [Remove Node](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/upgrade/remove-node.md): spinup no longer uses Node.js or pnpm.
 - [Move to tenants](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/upgrade/tenancy.md): spinup apps keep the data of each customer in a tenant.
+- [Tenant mail upgrade](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/upgrade/tenant-mail.md): Register the worker for tenant mail while preserving existing mail calls.
 
 ## Command guides
 
