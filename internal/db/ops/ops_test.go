@@ -384,6 +384,23 @@ func TestDumpFailureKeepsOldFile(t *testing.T) {
 	}
 }
 
+func TestDatabaseURLAloneKeepsCompose(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://other.invalid/other")
+	root := newProject(t, "", map[string]string{"in.dump": "PGDMP"})
+	var out bytes.Buffer
+	fake := &run.Fake{}
+	fake.Expect("docker", "compose", "-f", ComposeFile, "exec", "-T", "postgres", "pg_dump").Return("PGDMP", "", 0)
+	fake.Expect("docker", "compose", "-f", ComposeFile, "exec", "-T", "postgres", "pg_restore").Return("", "", 0)
+	o := Options{Dir: root, Yes: true, Out: &out}
+	if err := Dump(context.Background(), o, fake, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(context.Background(), o, fake, filepath.Join(root, "in.dump")); err != nil {
+		t.Fatal(err)
+	}
+	fake.AssertDone(t)
+}
+
 func TestCheckServerVersion(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

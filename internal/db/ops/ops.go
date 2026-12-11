@@ -3,8 +3,9 @@
 // Migration commands (status, redo, to) run the app binary, like
 // `spinup db migrate` (ADR 0005 §1). The development database commands
 // (psql, dump, restore, seed, reset, doctor) reach the postgres service of
-// deploy/compose.dev.yml through `docker compose exec`. Every subprocess goes
-// through internal/exec, and DryRun prints the commands instead.
+// deploy/compose.dev.yml through `docker compose exec` by default.
+// Dump and restore can also use an explicit PostgreSQL URL.
+// Every subprocess uses internal/exec. DryRun only prints the commands.
 package ops
 
 import (
@@ -38,6 +39,10 @@ type Options struct {
 	Dir string
 	// Env is the value of --env. Empty means the local development database.
 	Env string
+	// DatabaseURL selects a direct target for dump and restore.
+	DatabaseURL string
+	// AllowProduction permits a protected or non-local direct target.
+	AllowProduction bool
 	// IKnow acknowledges a command that can lose data (redo, to).
 	IKnow bool
 	// Interactive allows prompts.
