@@ -93,6 +93,9 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
 		return nil, err
 	}
 	mailers.Register(w)
+	if err := mailers.RegisterTenant(w, pool); err != nil {
+		return nil, err
+	}
 	tenantAdmin, err := tenants.New(pool, tenants.WithLogger(logger))
 	if err != nil {
 		return nil, err
