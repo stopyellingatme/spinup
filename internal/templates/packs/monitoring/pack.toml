@@ -50,6 +50,12 @@ class = "managed"
 when = "monitoring_profile != 'none'"
 
 [[files]]
+path = "monitoring/prometheus/rules/jobs.yml"
+source = "files/monitoring/prometheus/rules/jobs.yml"
+class = "managed"
+when = "monitoring_profile != 'none' && modules contains 'jobs'"
+
+[[files]]
 path = "monitoring/prometheus/rules/stack.yml"
 source = "files/monitoring/prometheus/rules/stack.yml"
 class = "managed"

@@ -419,7 +419,7 @@ It increments `jobs.queue.read_errors` (`jobs_queue_read_errors_total` in Promet
 The worker logs the error class at most once every 10 minutes.
 The log contains no SQL values.
 
-The `jobs` pack adds `monitoring/prometheus/rules/jobs.yml` for the `lite` and `full` profiles.
+The `monitoring` pack adds `monitoring/prometheus/rules/jobs.yml` when the `jobs` module is enabled with the `lite` or `full` profile.
 The `none` profile omits this file.
 `JobsQueueStalled` fires when the oldest due job stays above 600 seconds for 10 minutes.
 It combines worker samples into one alert for each queue.
