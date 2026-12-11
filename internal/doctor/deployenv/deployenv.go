@@ -24,6 +24,19 @@ func runCheck(_ context.Context, c *doctor.Context) doctor.Result {
 	if c.Root == "" {
 		return doctor.Result{Status: doctor.Skip, Message: "requires a project"}
 	}
+	if _, err := os.Lstat(filepath.Join(c.Root, "deploy", "app.env")); err == nil {
+		return doctor.Result{
+			Status:  doctor.Fail,
+			Message: "deploy/app.env exists. spinup writes this file from [env] of deploy/environments/<env>.toml, so its values would be lost",
+			Try:     "move each value into [env] (or into spinup secrets for a secret), then delete deploy/app.env",
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return doctor.Result{
+			Status:  doctor.Fail,
+			Message: "cannot check deploy/app.env: " + err.Error(),
+			Try:     "check the permissions of deploy/app.env and its directory",
+		}
+	}
 	files, err := filepath.Glob(filepath.Join(c.Root, "deploy", "environments", "*.toml"))
 	if err != nil {
 		return doctor.Result{Status: doctor.Fail, Message: "cannot list the deploy environments", Try: "check deploy/environments"}

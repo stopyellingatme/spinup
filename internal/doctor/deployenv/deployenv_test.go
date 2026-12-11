@@ -89,3 +89,37 @@ func TestDeployEnvAllFiles(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+
+func TestDeployEnvRefusesProjectAppEnv(t *testing.T) {
+	for _, text := range []string{"[env]\nVALUE = 1\n", ""} {
+		root := t.TempDir()
+		files := map[string]string{
+			"deploy/app.env":     "SYNTHETIC_PRIVATE=synthetic-value-7\n",
+			"deploy/compose.yml": "services:\n  api:\n    env_file: [app.env]\n",
+		}
+		if text != "" {
+			files["deploy/environments/production.toml"] = text
+		}
+		for name, data := range files {
+			file := filepath.Join(root, name)
+			if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(data), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var result doctor.Result
+		for _, check := range doctor.Checks(doctor.Local, false) {
+			if check.ID == "deploy-env" {
+				result = check.Run(context.Background(), &doctor.Context{Root: root})
+			}
+		}
+		if result.Status != doctor.Fail || !strings.Contains(result.Message, "deploy/app.env") || result.Try == "" {
+			t.Fatalf("with env %q: got %+v, want a failure that names deploy/app.env", text, result)
+		}
+		if strings.Contains(result.Message+result.Try, "synthetic-value-7") || strings.Contains(result.Message+result.Try, "SYNTHETIC_PRIVATE") {
+			t.Fatalf("result discloses the file content: %+v", result)
+		}
+	}
+}
