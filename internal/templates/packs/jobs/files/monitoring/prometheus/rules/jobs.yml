@@ -1,0 +1,25 @@
+# Managed by spinup: `spinup upgrade` keeps this file current. Put your own rules in
+# monitoring/alerts/custom.yml.
+#
+# The worker sends these queue gauges over OTLP.
+# Its service name becomes the job label (<app>-worker).
+groups:
+  - name: jobs
+    rules:
+      - alert: JobsQueueStalled
+        expr: max by (queue) (jobs_queue_oldest_age_seconds) > 600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Jobs: queue {{ $labels.queue }} has a job that waits for more than 10 minutes"
+          description: "The oldest job of queue {{ $labels.queue }} waits for {{ $value | humanizeDuration }}. Check that the worker runs, and read its log for errors."
+
+      # Each worker stopped, or the queue read fails.
+      - alert: JobsQueueMetricsMissing
+        expr: absent_over_time(jobs_queue_oldest_age_seconds[10m])
+        labels:
+          severity: warning
+        annotations:
+          summary: "Jobs: no queue metrics for 10 minutes"
+          description: "No worker sent the queue gauges for 10 minutes. Check that the worker runs, and read its log for the queue read errors."
