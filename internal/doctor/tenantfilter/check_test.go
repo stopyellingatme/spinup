@@ -39,6 +39,31 @@ func app(t *testing.T, scope, migration string) string {
 	return root
 }
 
+func TestConstraintChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		status       doctor.Status
+	}{
+		{"replace check", "DROP CONSTRAINT notes_title_check, ADD CONSTRAINT notes_title_check CHECK (title IN ('a', 'b'))", doctor.OK},
+		{"drop if exists", "DROP CONSTRAINT IF EXISTS notes_old_fkey", doctor.OK},
+		{"check not valid", "ADD CONSTRAINT notes_title_check CHECK (title <> '') NOT VALID", doctor.OK},
+		{"validate", "VALIDATE CONSTRAINT notes_title_check", doctor.OK},
+		{"unreadable", "ALTER CONSTRAINT notes_title_check DEFERRABLE", doctor.Warn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := app(t, "tenant", "CREATE TABLE notes (id bigint, tenant_id bigint, title text);\nALTER TABLE notes "+tc.change+";")
+			put(t, root, "api/db/queries/notes.sql", "-- name: ListNotes :many\nSELECT * FROM notes WHERE tenant_id = $1;")
+			got := runCheck(context.Background(), &doctor.Context{Root: root})
+			if got.Status != tc.status {
+				t.Fatalf("result = %+v", got)
+			}
+			if tc.status == doctor.Warn && !strings.Contains(got.Message, "api/db/migrations/00013_notes.sql:2: cannot read the constraint change") {
+				t.Fatalf("result = %+v", got)
+			}
+		})
+	}
+}
+
 func TestStatements(t *testing.T) {
 	for _, tc := range []struct {
 		name, sql string

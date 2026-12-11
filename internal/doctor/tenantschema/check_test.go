@@ -2,6 +2,7 @@ package tenantschema
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +72,12 @@ func TestSchema(t *testing.T) {
 		{"alter unique", strings.Split(valid, "CREATE UNIQUE INDEX")[0] + "ALTER TABLE notes ADD CONSTRAINT notes_key UNIQUE (tenant_id, id);", "tenant", doctor.OK, ""},
 		{"drop index", valid + "DROP INDEX notes_tenant_id_id_idx;", "tenant", doctor.Fail, "unique"},
 		{"drop constraint", strings.Split(valid, "CREATE UNIQUE INDEX")[0] + "ALTER TABLE notes ADD CONSTRAINT notes_key UNIQUE (tenant_id, id); ALTER TABLE notes DROP CONSTRAINT notes_key;", "tenant", doctor.Fail, "unique"},
+		{"replace check", valid + "ALTER TABLE notes DROP CONSTRAINT notes_title_check, ADD CONSTRAINT notes_title_check CHECK (title IN ('a', 'b'));", "tenant", doctor.OK, ""},
+		{"drop if exists", valid + "ALTER TABLE notes DROP CONSTRAINT IF EXISTS notes_old_fkey;", "tenant", doctor.OK, ""},
+		{"check not valid", valid + "ALTER TABLE notes ADD CONSTRAINT notes_title_check CHECK (title <> '') NOT VALID;", "tenant", doctor.OK, ""},
+		{"validate check", valid + "ALTER TABLE notes VALIDATE CONSTRAINT notes_title_check;", "tenant", doctor.OK, ""},
+		{"foreign key not valid", valid + "ALTER TABLE notes ADD CONSTRAINT notes_parent_fkey FOREIGN KEY (id) REFERENCES notes(id) NOT VALID;", "tenant", doctor.Fail, "without the composite tenant key"},
+		{"drop composite foreign key", valid + "ALTER TABLE notes ADD CONSTRAINT notes_parent_fkey FOREIGN KEY (id, tenant_id) REFERENCES notes(id, tenant_id); ALTER TABLE notes DROP CONSTRAINT notes_parent_fkey, ADD CONSTRAINT notes_parent_fkey FOREIGN KEY (id) REFERENCES notes(id);", "tenant", doctor.Fail, "without the composite tenant key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := app(t, tc.sql, tc.scope)
@@ -81,7 +88,31 @@ func TestSchema(t *testing.T) {
 			if got.Status == doctor.Fail && got.Try == "" {
 				t.Fatal("no Try line")
 			}
+			if tc.status == doctor.Fail && tc.name != "unknown constraint" && strings.Contains(got.Message, "cannot read the constraint change") {
+				t.Fatalf("unexpected warning: %+v", got)
+			}
 			if tc.name == "no entry" && !strings.Contains(got.Try, "spinup g tenancy") {
+				t.Fatalf("result = %+v", got)
+			}
+		})
+	}
+}
+
+func TestSchemaDroppedTenantKey(t *testing.T) {
+	for _, restore := range []bool{false, true} {
+		t.Run(fmt.Sprint(restore), func(t *testing.T) {
+			root := app(t, strings.Split(valid, "CREATE UNIQUE INDEX")[0]+"ALTER TABLE notes ADD CONSTRAINT notes_key UNIQUE (tenant_id, id);", "tenant")
+			put(t, root, "api/db/migrations/00020_drop.sql", "ALTER TABLE notes DROP CONSTRAINT IF EXISTS notes_key;")
+			want := doctor.Fail
+			if restore {
+				put(t, root, "api/db/migrations/00021_restore.sql", "ALTER TABLE notes ADD CONSTRAINT notes_key UNIQUE (tenant_id, id);")
+				want = doctor.OK
+			}
+			got := runCheck(context.Background(), &doctor.Context{Root: root})
+			if got.Status != want || strings.Contains(got.Message, "cannot read the constraint change") {
+				t.Fatalf("result = %+v", got)
+			}
+			if !restore && !strings.Contains(got.Message, "needs a unique key on exactly (tenant_id, id)") {
 				t.Fatalf("result = %+v", got)
 			}
 		})
