@@ -53,7 +53,8 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 		}
 		seen[name] = true
 	}
-	if err := checkDeclarations(in.Root, name); err != nil {
+	tenantQueue := slices.Contains(in.Lock.Packs, "auth") && slices.Contains(in.Lock.Packs, "jobs")
+	if err := checkDeclarations(in.Root, name, tenantQueue); err != nil {
 		return nil, err
 	}
 	var source strings.Builder
@@ -69,6 +70,9 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	if needUUID {
 		source.WriteString("\"github.com/google/uuid\"\n")
 	}
+	if tenantQueue {
+		source.WriteString("kitmail \"github.com/stopyellingatme/spinup/kit/mail\"\n\"github.com/stopyellingatme/spinup/kit/mail/queue\"\n")
+	}
 	source.WriteString(")\n\n// " + name.Pascal + "Data contains the template fields for " + name.Snake + ".\ntype " + name.Pascal + "Data struct {\n")
 	for _, f := range fs {
 		typ := f.Type.GoStore
@@ -78,6 +82,9 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 		source.WriteString("// " + f.Name.Pascal() + " is the " + f.Name.Snake() + " template value.\n" + f.Name.Pascal() + " " + typ + "\n")
 	}
 	source.WriteString("}\n\n// Send" + name.Pascal + " sends the " + name.Snake + " email.\nfunc (m *Mailers) Send" + name.Pascal + "(ctx context.Context,to string,data " + name.Pascal + "Data) error {\nreturn m.SendTemplate(ctx,to,\"" + name.Snake + "\",data)\n}\n")
+	if tenantQueue {
+		source.WriteString("\n// Queue" + name.Pascal + " queues the " + name.Snake + " email for the explicit tenant and submission key.\nfunc (m *Mailers) Queue" + name.Pascal + "(ctx context.Context,q *queue.Queue,tenantID int64,key string,to string,data " + name.Pascal + "Data) error {\nmsg,err := kitmail.Render(Templates,\"" + name.Snake + "\",m.From,to,data)\nif err != nil { return err }\nreturn q.Enqueue(ctx,tenantID,key,msg)\n}\n")
+	}
 	code, err := format.Source([]byte(source.String()))
 	if err != nil {
 		return nil, fmt.Errorf("cannot format mailer: %w\nTry: report this as a spinup bug", err)
@@ -100,7 +107,7 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	return &gen.Output{Plan: p, PostSteps: []gen.PostStep{gen.PostGofmt}, Next: []string{"cd api && go test ./internal/mail/..."}}, nil
 }
 
-func checkDeclarations(root string, name job.Name) error {
+func checkDeclarations(root string, name job.Name, tenantQueue bool) error {
 	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("cannot read mailer package: %w\nTry: check the directory permissions", err)
@@ -117,7 +124,7 @@ func checkDeclarations(root string, name job.Name) error {
 			collision := false
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
-				collision = d.Name.Name == "Send"+name.Pascal
+				collision = d.Name.Name == "Send"+name.Pascal || (tenantQueue && d.Name.Name == "Queue"+name.Pascal)
 			case *ast.GenDecl:
 				for _, spec := range d.Specs {
 					switch spec := spec.(type) {
