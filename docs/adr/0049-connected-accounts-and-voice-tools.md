@@ -661,6 +661,8 @@ The secret goes through `spinup secrets` on a VM and through `.env` in dev. Unti
 
 A client ID with no client secret, and a secret with no ID, is an error with a `Try:` line. Outside dev the provider does not read `SPINUP_DEV_FAKES`. Reason: a fake must never serve a real tenant.
 
+12.2.1 `LoadEnv` reads each `CONNECT_<NAME>_` value through `kit/config`, so `NAME_FILE` and `SECRETS_DIR/NAME` also work. Reason: the production deploy mounts secrets as files (ADR 0009), and an app found that a mounted client secret was not read (2026-12-11).
+
 12.3 A provider that is not configured is left out. The scaffold function logs one warning with a `Try:` line for `ErrNotConfigured` and does not add the provider. The app starts. Reason: the rule of ADR 0046 section 3.3.
 
 12.4 With a base URL, the browser of the developer opens `<base>/authorize` on the loopback address. The fake answers with its consent page (13.3). The redirect URL in dev is the address of the web dev server, which passes `/api/` on to the API.

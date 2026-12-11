@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -668,5 +670,38 @@ func TestGenericErrors(t *testing.T) {
 				t.Errorf("the call sent %d requests, want 1", n)
 			}
 		})
+	}
+}
+
+// TestLoadEnvSecretFiles proves that a mounted client secret works (SECRETS_DIR and NAME_FILE).
+func TestLoadEnvSecretFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "CONNECT_CALENDAR_CLIENT_SECRET"), []byte("dir-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SECRETS_DIR", dir)
+	t.Setenv("CONNECT_CALENDAR_CLIENT_ID", "id")
+	for _, name := range []string{"CONNECT_CALENDAR_CLIENT_SECRET", "CONNECT_CALENDAR_CLIENT_SECRET_FILE", "CONNECT_CALENDAR_API_BASE"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env, err := connect.LoadEnv("calendar")
+	if err != nil || env.ClientID != "id" || env.ClientSecret != "dir-secret" {
+		t.Fatalf("SECRETS_DIR: env=%+v err=%v", env, err)
+	}
+	file := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(file, []byte("file-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONNECT_CALENDAR_CLIENT_SECRET_FILE", file)
+	env, err = connect.LoadEnv("calendar")
+	if err != nil || env.ClientSecret != "file-secret" {
+		t.Fatalf("NAME_FILE: env=%+v err=%v", env, err)
+	}
+	t.Setenv("CONNECT_CALENDAR_CLIENT_SECRET", "env-secret")
+	if _, err := connect.LoadEnv("calendar"); err == nil || !hasTry(err) {
+		t.Fatalf("both NAME and NAME_FILE: err=%v", err)
 	}
 }
