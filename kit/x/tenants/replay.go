@@ -126,6 +126,9 @@ func (s *Service) replayOne(ctx context.Context, d deletion, path string) (strin
 		if result == "skipped" {
 			return nil
 		}
+		if err := s.finalizeStaleJobs(ctx, d.TenantID); err != nil {
+			return s.failure(ctx, d.TenantID, "jobs", err)
+		}
 		if err := s.deleteJobs(ctx, d.TenantID, 0); err != nil {
 			return s.failure(ctx, d.TenantID, "jobs", err)
 		}
@@ -140,4 +143,14 @@ func (s *Service) replayOne(ctx context.Context, d deletion, path string) (strin
 		return s.finishAt(ctx, d.TenantID, path)
 	})
 	return result, err
+}
+
+// finalizeStaleJobs cancels each running River row of a listed tenant. The replay runs on a
+// restored database before a worker serves it (ADR 0056 section 8.5), so such a row is a copy
+// of a job that ran when the backup was taken. River does not delete a running row, and the
+// normal removal keeps that guard for live workers.
+func (s *Service) finalizeStaleJobs(ctx context.Context, tenantID int64) error {
+	fragment := fmt.Sprintf(`{"tenant_id":%d}`, tenantID)
+	_, err := s.pool.Exec(ctx, `UPDATE river_job SET state='cancelled',finalized_at=now() WHERE state='running' AND (metadata @> $1::jsonb OR args @> $1::jsonb)`, fragment)
+	return err
 }

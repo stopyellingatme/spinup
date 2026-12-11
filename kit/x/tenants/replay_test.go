@@ -156,6 +156,11 @@ func TestReplayRestoredActiveTenantAndSequence(t *testing.T) {
 	if got := read(); got != 200 {
 		t.Fatalf("before replay=%d", got)
 	}
+	// The backup holds running jobs: one of A, which the replay must remove, and one of B,
+	// which it must keep.
+	stale := `INSERT INTO river_job(kind,args,metadata,state,attempt,max_attempts,queue,priority,attempted_at) VALUES('test.stale','{}',jsonb_build_object('tenant_id',$1::bigint),'running',1,5,'default',1,now())`
+	sqlExec(t, p, stale, f.TenantA)
+	sqlExec(t, p, stale, f.TenantB)
 	kept := testkit.SnapshotTenant(t, p, f.TenantB)
 	s.AddHook(Hook{Name: "app.must_not_run", Run: func(context.Context, int64) error { t.Error("replay called a hook"); return nil }})
 	maxID := f.TenantB + 1000
@@ -171,6 +176,9 @@ func TestReplayRestoredActiveTenantAndSequence(t *testing.T) {
 		t.Fatalf("old cookie=%d", got)
 	}
 	testkit.AssertTenantRemoved(t, p, f.TenantA, kept)
+	if got := number(t, p, `SELECT count(*) FROM river_job WHERE state='running' AND metadata @> jsonb_build_object('tenant_id',$1::bigint)`, f.TenantB); got != 1 {
+		t.Fatalf("running jobs of B=%d", got)
+	}
 	events, _ := auditFile(t, s, f.TenantA)
 	if len(events) == 0 {
 		t.Fatal("missing restored audit data")

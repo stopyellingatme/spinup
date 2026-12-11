@@ -362,6 +362,8 @@ Reason: the backup can be from before the mark, so the row can be `active`. The 
 It prints `replayed <n> removals, <m> already gone, <k> skipped`.
 Reason for no hook: the vendor objects were removed at the first removal. A second vendor call can only fail.
 
+8.4.1 A running River row of a listed tenant is stale in a restored database: no worker serves the database during the replay (8.5). The replay sets each such row to `cancelled` before the job deletion of section 6, because River does not delete a running row. The normal removal keeps its guard: a running row there stops the removal. The first app restore test found this (2026-12-11).
+
 8.5 `spinup backup restore --into in-place` (ADR 0011 section 3) runs the replay after the step `migrate` and before the start of the live color, with the binary of the live release in the service `migrate`. A failed replay stops the restore with the error, and the live color does not start.
 `spinup backup restore --into new` prints the replay command for the new container. It does not run it.
 
