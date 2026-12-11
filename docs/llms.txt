@@ -88,7 +88,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 ## Command guides
 
 - [backup restore — recover data](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/backup-restore.md): Three commands protect you after a backup exists.
-- [backup schedule — back up on a timer](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/backup-schedule.md): `spinup backup schedule` installs three systemd timers on the VM: a full backup, a differential backup, and a verification.
+- [backup schedule — back up on a timer](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/backup-schedule.md): `spinup backup schedule` installs four systemd timers on the VM.
 - [backup — back up the database](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/backup.md): `spinup backup` takes, lists, checks, and removes backups of the production database.
 - [build — build the API and images](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/build.md): `spinup build` compiles the Go API into one binary.
 - [cache — manage template versions](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/cache.md): `spinup cache` manages the template versions that `upgrade`, `diff`, and `module add` need.
