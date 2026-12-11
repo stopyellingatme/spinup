@@ -275,6 +275,10 @@ ALTER TABLE live_feeds ADD COLUMN tenant_id bigint REFERENCES tenants(id) ON DEL
 CREATE INDEX live_feeds_tenant_idx ON live_feeds (tenant_id) WHERE tenant_id IS NOT NULL;
 ```
 
+Amendment (build, REV-M9c16): the index moves to `00029_live_feed_tenant_index.sql` with `-- +goose NO TRANSACTION` and `CREATE INDEX CONCURRENTLY`, so the migration holds no long lock on `live_feeds`. Migration 00028 adds the column and a foreign key `NOT VALID`, then validates it in a separate statement.
+
+Known limit: a tenant feed that existed before migration 00028 keeps a NULL `tenant_id` until its next publish, because the key alone does not tell the tenant. If the tenant is removed before that, its old feed row and its patches stay until the patch retention of ADR 0033 prunes them (one hour by default). Patches hold the published data of the feed, so an app that publishes personal data on a tenant feed should publish once to each tenant feed after the upgrade.
+
 - `live.TenantKey` adds the feed name to a set of tenant feed names in the process. `Publish` sets `tenant_id` to the number of the key when the name of the key is in that set, in the insert and in the update of the feed row. A shared key and a key of `OwnedKey` get `NULL`.
 Reason: each generated publish of a tenant feed builds its key with `TenantKey` in the same call, and ADR 0043 section 11.1 gives one scope to each feed name. The type `Key` and the wire form do not change.
 - A feed row from before 00028 has `NULL` until its next publish. Its patches are older than one hour, so the prune of ADR 0033 already deleted them. The feed row holds no data apart from the key, and the prune of idle feeds deletes it after 30 days.
