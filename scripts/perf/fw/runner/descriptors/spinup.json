@@ -151,7 +151,18 @@
       }
     ]
   },
-  "winner": null,
+  "winner": {
+    "1": {
+      "point": "c10g",
+      "score": 5719,
+      "saturation": 7149
+    },
+    "2": {
+      "point": "c40g",
+      "score": 10462,
+      "saturation": 13078
+    }
+  },
   "prewarm": [
     "notes",
     "sessions",
