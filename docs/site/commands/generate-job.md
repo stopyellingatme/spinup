@@ -11,7 +11,7 @@ Add a background job (River) to api/internal/jobs
 ## Use
 
 ```text
-spinup generate job <name>
+spinup generate job <name> [flags]
 ```
 
 ## Flags
@@ -28,6 +28,7 @@ spinup generate job <name>
 | `--no-color` | `false` | turn off color |
 | `--non-interactive` | `false` | never prompt |
 | `--offline` | `false` | never download template versions |
+| `--tenant` | `false` | generate a tenant handler with tenant arguments |
 | `--verbose` | `false` | write extra detail |
 | `-y, --yes` | `false` | answer yes to prompts |
 
