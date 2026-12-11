@@ -51,8 +51,22 @@ func TestTenantLifecycleWiring(t *testing.T) {
 					if strings.Contains(src, `Name: "`+hook.name+`"`) != present {
 						t.Errorf("hook %s presence differs", hook.name)
 					}
-					if present && (!strings.Contains(src, hook.method) || !strings.Contains(src, "Order: "+hook.order)) {
-						t.Errorf("hook %s lacks adapter or order", hook.name)
+					if !present {
+						continue
+					}
+					// The name, the order, and the adapter must sit in one AddHook statement.
+					head := `tenantAdmin.AddHook(tenants.Hook{Name: "` + hook.name + `", Order: ` + hook.order + `, Run: `
+					at := strings.Index(src, head)
+					if at < 0 {
+						t.Errorf("hook %s lacks order %s in its own statement", hook.name, hook.order)
+						continue
+					}
+					stmt := src[at+len(head):]
+					if end := strings.Index(stmt, "tenantAdmin.AddHook("); end >= 0 {
+						stmt = stmt[:end]
+					}
+					if !strings.Contains(stmt, hook.method) {
+						t.Errorf("hook %s does not call %s", hook.name, hook.method)
 					}
 				}
 				if strings.Contains(modules, hook.module) {
@@ -103,6 +117,18 @@ func TestTenantLifecycleWithoutJobs(t *testing.T) {
 	for _, path := range []string{"web/src/routes/settings/data/+page.ts", "web/src/routes/settings/data/+page.svelte", "web/src/lib/tenant-lifecycle.ts", "web/src/lib/tenant-lifecycle.test.ts"} {
 		if _, err := fs.Stat(tree, path); !os.IsNotExist(err) {
 			t.Errorf("unexpected lifecycle file %s: %v", path, err)
+		}
+	}
+	api := embedFile(t, tree, "api/cmd/api/main.go")
+	// Without a worker, only the operator list reaches the app mux.
+	for _, want := range []string{"tenantAdmin.AdminRoutes(tenantMux, authn)", `mux.Handle("GET /api/admin/tenants", tenantMux)`} {
+		if !strings.Contains(api, want) {
+			t.Errorf("API lacks %s without jobs", want)
+		}
+	}
+	for _, unwanted := range []string{"tenantAdmin.AdminRoutes(mux,", "/api/admin/tenants/{id}/delete", `mux.Handle("/api/admin/tenants`, `mux.Handle("POST /api/admin/tenants`, `mux.Handle("DELETE /api/admin/tenants`} {
+		if strings.Contains(api, unwanted) {
+			t.Errorf("API exposes %s without jobs", unwanted)
 		}
 	}
 	for _, path := range []string{"api/cmd/api/main.go", "web/src/routes/+layout.svelte", "web/src/routes/admin/tenants/+page.svelte"} {
