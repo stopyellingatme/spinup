@@ -35,6 +35,10 @@ type Options struct {
 	Dir, Env string
 	// Plan prints what would change and changes nothing on the VM.
 	Plan bool
+	// DryRun previews the deploy. Offline validates a local release without the VM.
+	DryRun, Offline bool
+	// SecretNames supplies the names for an offline preview, without secret values.
+	SecretNames []string
 	// Resume continues the deploy in the journal from its first step that is not done.
 	Resume bool
 	// Redeploy permits a repeated release ID in a new directory with a -r<N> suffix.

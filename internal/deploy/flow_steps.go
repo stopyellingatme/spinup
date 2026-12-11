@@ -32,6 +32,10 @@ import (
 func Deploy(ctx context.Context, o Options, d Deps) error {
 	o.fill()
 	d.fill()
+	if o.Offline {
+		return offlinePreview(ctx, o, d)
+	}
+	o.Plan = o.Plan || o.DryRun
 	out := &redactor{w: o.Out}
 	errOut := &redactor{w: o.ErrOut}
 	l, err := preflight(ctx, o, d, out, !o.Plan)
