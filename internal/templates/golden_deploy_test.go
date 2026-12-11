@@ -279,6 +279,12 @@ func writeDeployTree(t *testing.T, fsys fs.FS) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// spinup deploy writes app.env into the release directory (ADR 0058 section 4.3), and
+	// compose.yml reads it with env_file. An empty [env] gives only the header line.
+	appEnv := "# Written by spinup deploy from deploy/environments/production.toml. It holds no secret.\n"
+	if err := os.WriteFile(filepath.Join(root, "deploy", "app.env"), []byte(appEnv), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return filepath.Join(root, "deploy")
 }
 
