@@ -2,6 +2,7 @@ package live
 
 import (
 	"io"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -9,6 +10,29 @@ import (
 	"github.com/stopyellingatme/spinup/kit/internal/packsql"
 	"github.com/stopyellingatme/spinup/kit/testkit"
 )
+
+func TestFeedTenantIndexMigration(t *testing.T) {
+	kit := packsql.Kit(t, "live")
+	var found bool
+	for name, file := range kit {
+		if name < "00028" {
+			continue
+		}
+		up, down, ok := strings.Cut(string(file.Data), "-- +goose Down")
+		if !strings.Contains(up, "live_feeds_tenant_idx") {
+			continue
+		}
+		found = true
+		if !ok || !strings.Contains(up, "-- +goose NO TRANSACTION") ||
+			!strings.Contains(up, "CREATE INDEX CONCURRENTLY IF NOT EXISTS live_feeds_tenant_idx") ||
+			!strings.Contains(down, "DROP INDEX CONCURRENTLY IF EXISTS live_feeds_tenant_idx") {
+			t.Errorf("%s must create and drop the tenant index concurrently outside a transaction", name)
+		}
+	}
+	if !found {
+		t.Fatal("missing tenant index migration")
+	}
+}
 
 func TestFeedTenantMigration(t *testing.T) {
 	kit := packsql.Kit(t, "auth", "live")
