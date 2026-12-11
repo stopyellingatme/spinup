@@ -29,6 +29,16 @@ source = "files/deploy/systemd/backup-verify.timer.tmpl"
 class = "managed"
 
 [[files]]
+path = "deploy/systemd/spinup-[[ .app_name ]]-backup-prune.service"
+source = "files/deploy/systemd/backup-prune.service.tmpl"
+class = "managed"
+
+[[files]]
+path = "deploy/systemd/spinup-[[ .app_name ]]-backup-prune.timer"
+source = "files/deploy/systemd/backup-prune.timer.tmpl"
+class = "managed"
+
+[[files]]
 path = "deploy/backups/run.sh"
 source = "files/deploy/backups/run.sh.tmpl"
 class = "managed"

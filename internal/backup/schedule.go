@@ -80,7 +80,7 @@ func Schedule(ctx context.Context, o ScheduleOptions) error {
 	timers := scheduleTimers(config.App.Name)
 	if o.Plan {
 		if o.Remove {
-			_, err = fmt.Fprintf(out, "sudo -n systemctl disable --now %s\nremove /etc/systemd/system/spinup-%s-backup-{full,diff,verify}.{service,timer}\nsudo -n systemctl daemon-reload\n", strings.Join(timers, " "), config.App.Name)
+			_, err = fmt.Fprintf(out, "sudo -n systemctl disable --now %s\nremove /etc/systemd/system/spinup-%s-backup-{full,diff,verify,prune}.{service,timer}\nsudo -n systemctl daemon-reload\n", strings.Join(timers, " "), config.App.Name)
 			return err
 		}
 		for _, f := range files {
@@ -131,7 +131,7 @@ func Schedule(ctx context.Context, o ScheduleOptions) error {
 		if err != nil {
 			hint := "re-run spinup server bootstrap for this environment"
 			if o.Remove && argv[0] == "rm" {
-				hint = "re-run spinup server bootstrap for this environment, which permits rm -f of these six unit files"
+				hint = "re-run spinup server bootstrap for this environment, which permits rm -f of these eight unit files"
 			}
 			return fmt.Errorf("check backup schedule sudo access (%s): %w\nTry: %s", strings.Join(argv, " "), err, hint)
 		}
@@ -206,13 +206,17 @@ func Schedule(ctx context.Context, o ScheduleOptions) error {
 
 func scheduleTimers(app string) []string {
 	timers := []string{}
-	for _, kind := range []string{"full", "diff", "verify"} {
+	for _, kind := range []string{"full", "diff", "verify", "prune"} {
 		timers = append(timers, "spinup-"+app+"-backup-"+kind+".timer")
 	}
 	return timers
 }
 
 func scheduleFiles(c *project.Config, env project.Env) ([]vfs.File, error) {
+	maxAge, err := c.BackupMaxAge()
+	if err != nil {
+		return nil, err
+	}
 	user := env.User
 	if user == "" {
 		user = "deploy"
@@ -249,7 +253,7 @@ func scheduleFiles(c *project.Config, env project.Env) ([]vfs.File, error) {
 		}
 	}
 	pack.Files = selected
-	plan, err := render.Render(render.Input{Packs: []*templates.Pack{pack}, Answers: map[string]any{"backup_retention": fmt.Sprint(retention), "app_name": c.App.Name, "deploy_user": user, "schedule_full": c.Backups.ScheduleFull, "schedule_diff": c.Backups.ScheduleDiff, "schedule_verify": c.Backups.ScheduleVerify}})
+	plan, err := render.Render(render.Input{Packs: []*templates.Pack{pack}, Answers: map[string]any{"backup_retention": fmt.Sprint(retention), "backup_max_age_seconds": fmt.Sprint(int64(maxAge.Seconds())), "app_name": c.App.Name, "deploy_user": user, "schedule_full": c.Backups.ScheduleFull, "schedule_diff": c.Backups.ScheduleDiff, "schedule_verify": c.Backups.ScheduleVerify}})
 	if err != nil {
 		return nil, err
 	}
