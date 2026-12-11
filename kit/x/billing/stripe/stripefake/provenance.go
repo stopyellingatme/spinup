@@ -89,4 +89,7 @@ var Provenance = []devfakes.Fact{
 	{ID: "S30", Behavior: "Each period change sends `customer.subscription.updated` with the new `current_period_start` and `current_period_end` of each item, after the invoice event.",
 		URL: docs + "billing/subscriptions/webhooks", Date: read, Status: "partly",
 		Reason: "The page states that a renewal sends `customer.subscription.updated`. The order of the events is a guess, and the kit must not depend on it (ADR 0052 section 13.6)."},
+	{ID: "S31", Behavior: "`DELETE /v1/customers/{id}` deletes a customer and cancels its subscriptions.",
+		URL: docs + "api/customers/delete", Date: read, Status: "verified",
+		Reason: "The page states: Also immediately cancels any active subscriptions on the customer."},
 }

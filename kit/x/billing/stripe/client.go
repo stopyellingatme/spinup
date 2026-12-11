@@ -115,6 +115,8 @@ func (c *Client) request(ctx context.Context, method, path string, form url.Valu
 		req.Header.Set("User-Agent", "spinup-kit-billing")
 		if method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		if key != "" {
 			req.Header.Set("Idempotency-Key", key)
 		}
 		res, sendErr := c.o.http.Do(req)

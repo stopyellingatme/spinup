@@ -3,6 +3,7 @@ package stripe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -187,4 +188,14 @@ func (c *Client) CreateMeterEvent(ctx context.Context, e MeterEvent) error {
 // CheckKey checks the key with the balance endpoint.
 func (c *Client) CheckKey(ctx context.Context) error {
 	return c.request(ctx, http.MethodGet, "/v1/balance", nil, "", nil)
+}
+
+// DeleteCustomer deletes a customer. A missing customer is already deleted.
+func (c *Client) DeleteCustomer(ctx context.Context, id, idempotencyKey string) error {
+	err := c.request(ctx, http.MethodDelete, "/v1/customers/"+url.PathEscape(id), nil, idempotencyKey, nil)
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && apiErr.Code == "resource_missing" {
+		return nil
+	}
+	return err
 }
