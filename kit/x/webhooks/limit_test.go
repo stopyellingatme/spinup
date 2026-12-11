@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stopyellingatme/spinup/kit/app"
 	"github.com/stopyellingatme/spinup/kit/x/webhooks"
@@ -17,7 +18,7 @@ import (
 func TestPublicFailureLimitStoresValidEvents(t *testing.T) {
 	pool := hooksDB(t)
 	f := newFixture(t, pool, webhooks.Binding{Handlers: map[string]webhooks.Handler{"item_created": handled(&calls{})}})
-	a := app.New(app.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))), app.WithPublicTrustedProxies("none"),
+	a := app.New(app.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))), app.WithPublicTrustedProxies("none"), app.WithPublicLimit("webhook", app.PublicLimit{Burst: 20, Every: time.Hour, FailuresOnly: true}),
 		app.WithPublicRoute(webhooks.Pattern, f.m, app.PublicMaxBody(f.m.MaxBody()), app.PublicRateLimit("webhook")))
 	send := func(b []byte, signature string, want int) {
 		t.Helper()
@@ -45,9 +46,15 @@ func TestPublicFailureLimitStoresValidEvents(t *testing.T) {
 	if n := jobCount(t, pool); n != 500 {
 		t.Fatalf("jobs=%d", n)
 	}
+	a = app.New(app.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))), app.WithPublicTrustedProxies("none"),
+		app.WithPublicLimit("webhook", app.PublicLimit{Burst: 20, Every: time.Hour, FailuresOnly: true}),
+		app.WithPublicRoute(webhooks.Pattern, f.m, app.PublicMaxBody(f.m.MaxBody()), app.PublicRateLimit("webhook")))
 	b := []byte(`{"unreadable":true}`)
 	send(b, webhookstest.Sign(testSecret, b), 204)
-	send(b, webhookstest.Sign(testSecret, b), 204)
+	for range 20 {
+		send(invalid, "bad", 400)
+	}
+	send(invalid, "bad", 429)
 	if n := count(t, pool, `SELECT count(*) FROM webhook_events WHERE last_error_code = 'meta_error' AND status = 'failed'`); n != 1 {
 		t.Fatalf("meta errors=%d", n)
 	}

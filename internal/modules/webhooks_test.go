@@ -45,7 +45,7 @@ func TestWebhooksNextSteps(t *testing.T) {
 		"hooksEnv.Options(cfg, web.PublicOrigin)",
 		"hookBindings := appwebhooks.Bindings()",
 		"kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)",
-		"app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),",
+		"app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit(\"webhook\")),",
 		"app.WithRoutes(hooks.Routes(authn)),",
 		`app.WithCommand("webhooks", hooks.Command()),`,
 		"hooksEnv.Options(cfg, hooksWeb.PublicOrigin)",
