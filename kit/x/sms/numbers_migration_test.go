@@ -57,7 +57,7 @@ func TestOrdersMigrationFile(t *testing.T) {
 func TestOrdersMigration(t *testing.T) {
 	t.Parallel()
 	needDB(t)
-	kit := packsql.Kit(t, "auth", "jobs", "webhooks", "sms")
+	kit := packsql.Before(packsql.Kit(t, "auth", "jobs", "webhooks", "sms"), "00023")
 	pool := testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(packsql.Before(kit, "00022")))
 	ctx := t.Context()
 	m, err := db.NewMigrator(testkit.URL(t, pool), fstest.MapFS{}, db.WithKitMigrations(kit), db.WithOutput(io.Discard))

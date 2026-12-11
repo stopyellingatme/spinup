@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/httpc"
 )
 
@@ -168,10 +169,11 @@ func reserveOf(req Request) int64 {
 // arrive can still be billed by the vendor. Its reserve stays in the record as
 // uncertain tokens and counts against the limit (section 5.5).
 //
-// Complete returns ErrNotConfigured with no provider, ErrDailyLimit for a
-// tenant at its limit, ErrTenantNotFound for a tenant with no row, and an
-// *Error for a failed call of the vendor. The record and the log hold no text
-// of the request and no text of the answer.
+// Complete returns ErrNotConfigured when no provider exists.
+// It returns ErrDailyLimit when the tenant reaches its limit.
+// It wraps db.ErrTenantNotActive when the tenant is inactive or gone.
+// A failed vendor call returns an *Error.
+// The record and the log hold no text of the request or the answer.
 func (s *Service) Complete(ctx context.Context, tenantID int64, purpose string, req Request) (Response, error) {
 	// Step 1: the checks, the reserve, and the limit.
 	if s.p == nil {
@@ -226,10 +228,17 @@ func (c *call) run(ctx context.Context, req Request) (Response, error) {
 				if last == nil {
 					return Response{}, err
 				}
-				// Step 5: a refused new admission returns the error of the last try.
+				if errors.Is(err, db.ErrTenantNotActive) {
+					_, _ = c.fail(ctx, nil, last)
+					return Response{}, err
+				}
+				// Step 5: other admission failures return the error of the last try.
 				return c.fail(ctx, nil, last)
 			}
 			res, c.day = r, r.day
+		} else if err := c.s.readmit(ctx, c.tenant); err != nil {
+			_, _ = c.fail(ctx, res, last)
+			return Response{}, err
 		}
 		// Step 3: one try. No lock and no transaction is open here.
 		resp, err := c.try(ctx, res, req)

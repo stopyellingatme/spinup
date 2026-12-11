@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/stopyellingatme/spinup/kit/db"
 )
 
 // The statuses of a text (8.1).
@@ -89,6 +91,9 @@ func (s *Service) claim(ctx context.Context, tenantID int64, m Message) (int64, 
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	if err := lockTenant(ctx, tx, tenantID); err != nil {
 		return 0, Result{}, dbError("lock the texts of the tenant", err)
+	}
+	if err := db.TenantActive(ctx, tx, tenantID); err != nil {
+		return 0, Result{}, err
 	}
 	now := s.now()
 	var (

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 )
 
@@ -92,6 +93,9 @@ func (s *Service) admit(ctx context.Context, c *call) (*reservation, error) {
 	if _, err := tx.Exec(ctx, sqlLock, c.tenant); err != nil {
 		return nil, admitError(err)
 	}
+	if err := db.TenantActive(ctx, tx, c.tenant); err != nil {
+		return nil, err
+	}
 	// The clock is read after the lock. An admission that waits for the lock
 	// across midnight then counts against the new day.
 	now := s.now().UTC()
@@ -124,6 +128,18 @@ func (s *Service) admit(ctx context.Context, c *call) (*reservation, error) {
 		return nil, admitError(err)
 	}
 	return r, nil
+}
+
+// readmit checks a retry that keeps its reservation after a certain failure.
+// The check commits before the next vendor call.
+func (s *Service) readmit(ctx context.Context, tenantID int64) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return db.TenantActive(ctx, tx, tenantID)
+	})
+	if err == nil || errors.Is(err, db.ErrTenantNotActive) {
+		return err
+	}
+	return admitError(err)
 }
 
 // release deletes the reservation of an admission whose commit returned an

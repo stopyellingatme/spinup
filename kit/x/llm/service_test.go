@@ -23,6 +23,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/auth/authtest"
 	"github.com/stopyellingatme/spinup/kit/config"
+	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/internal/packsql"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/testkit"
@@ -724,13 +725,13 @@ func (f *fixture) noRowsFor(tenantID int64) {
 func TestTenantNotFound(t *testing.T) {
 	f := newFixture(t, fixtureOptions{})
 	missing := f.ten.TenantB + 1000
-	if _, err := f.complete(missing, simpleRequest()); !errors.Is(err, llm.ErrTenantNotFound) {
-		t.Fatalf("error = %v, want ErrTenantNotFound", err)
+	if _, err := f.complete(missing, simpleRequest()); !errors.Is(err, db.ErrTenantNotActive) {
+		t.Fatalf("error = %v, want ErrTenantNotActive", err)
 	}
 	f.noRowsFor(missing)
 	f.exec(`DELETE FROM tenants WHERE id = $1`, f.ten.TenantB)
-	if _, err := f.complete(f.ten.TenantB, simpleRequest()); !errors.Is(err, llm.ErrTenantNotFound) || !hasTry(err) {
-		t.Fatalf("error = %v, want ErrTenantNotFound", err)
+	if _, err := f.complete(f.ten.TenantB, simpleRequest()); !errors.Is(err, db.ErrTenantNotActive) || !hasTry(err) {
+		t.Fatalf("error = %v, want ErrTenantNotActive", err)
 	}
 	f.noRowsFor(f.ten.TenantB)
 	if n := f.requests(); n != 0 {

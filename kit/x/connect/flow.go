@@ -17,6 +17,7 @@ import (
 
 	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/crypt"
+	"github.com/stopyellingatme/spinup/kit/db"
 )
 
 // stateLife is the life of an open flow (ADR 0049 section 6.8).
@@ -188,6 +189,12 @@ func (s *Service) store(ctx context.Context, u auth.User, p Provider, acc Accoun
 		return fail(codeStore, dbError("start the store", err))
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := db.TenantActive(ctx, tx, u.TenantID); err != nil {
+		if errors.Is(err, db.ErrTenantNotActive) {
+			return fail(codeSession, err)
+		}
+		return fail(codeStore, err)
+	}
 	if err := s.lockAccount(ctx, tx, p.Name(), acc.ID); err != nil {
 		return fail(codeStore, err)
 	}
