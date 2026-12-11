@@ -250,6 +250,9 @@ It syncs a temporary file before it renames that file over the local copy.
 `spinup backup deletions push` appends local IDs that the VM list does not contain.
 The VM list is `/opt/<app>/deletions/tenants.jsonl`.
 The command syncs the append. It never replaces the VM file.
+Both commands take the deploy lock before they read either file.
+They hold the lock until the sync ends and release it after success or failure.
+A competing pull, push, deploy, or in-place restore exits with code 5 while the lock remains held.
 Both commands validate both files before any write.
 An invalid record stops the command with its file and line number.
 
@@ -258,7 +261,7 @@ An invalid record stops the command with its file and line number.
 | `--env` | Select the VM environment. Required. | `--env production` |
 | `--file` | Select another local copy for pull or push. | `--file ./deletions.jsonl` |
 
-A successful deploy runs `pull` after the release.
+A successful deploy runs `pull` after the release under its existing deploy lock.
 If the pull fails, the deploy prints a warning and succeeds.
 Run `spinup backup deletions pull --env production` to retry the copy.
 

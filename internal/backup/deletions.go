@@ -49,7 +49,7 @@ func PushDeletions(ctx context.Context, o DeletionsOptions) error {
 	return deletionsCommand(ctx, o, true)
 }
 
-func deletionsCommand(ctx context.Context, o DeletionsOptions, push bool) error {
+func deletionsCommand(ctx context.Context, o DeletionsOptions, push bool) (err error) {
 	if o.Env == "" {
 		return errors.New("select delete list environment: --env is missing\nTry: pass --env <environment>")
 	}
@@ -82,6 +82,20 @@ func deletionsCommand(ctx context.Context, o DeletionsOptions, push bool) error 
 		vm = remote.New(host, runner, remote.Options{})
 		defer func() { _ = vm.Close(context.WithoutCancel(ctx)) }()
 	}
+	_, errOut := writers(o.Options)
+	lock, err := deploy.AcquireLock(ctx, vm, config.App.Name, deploy.LockOptions{Release: "backup-deletions", Warn: errOut})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		err = errors.Join(err, lock.Release(cleanup))
+	}()
+	ctx, cancel := context.WithCancelCause(ctx)
+	stopHeartbeat := restoreHeartbeat(ctx, cancel, lock)
+	defer stopHeartbeat()
+	defer cancel(nil)
 	return syncDeletions(ctx, vm, config.App.Name, env.Name, o.File, push)
 }
 

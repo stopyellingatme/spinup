@@ -130,11 +130,19 @@ What the command does, in order:
 4. It takes a full safety backup, so you can undo the restore. For pgBackRest, this backup keeps the target backup from expiring.
 5. It stops the app services of both colors, restores the database, and starts PostgreSQL.
 6. It runs the migrations of the live release.
-7. It replays the tenant delete list with that release, before any app service starts.
+7. If the app has lifecycle support, it replays the tenant delete list before any app service starts.
 8. It starts the live color and runs the deploy smoke checks.
 9. It releases the lock, also after a failure.
 
-The replay runs `tenants replay-deletions --file /run/deletions/tenants.jsonl` in the service `migrate`.
+Before it stops any service, the restore reads `spinup.lock` to determine lifecycle support.
+Lifecycle support requires both `auth` and `jobs` in the `packs` list, as specified in ADR 0056 section 13.5.
+The restore uses the locked packs, regardless of pending changes to `spinup.toml`.
+If either pack is absent, the restore skips replay, prints the reason once, and starts the live color.
+If the lock is missing or invalid, the restore stops before any service changes.
+
+With lifecycle support, the replay runs `tenants replay-deletions --file /run/deletions/tenants.jsonl` in the service `migrate`.
+If the VM has no delete list, the restore creates an empty list with mode 0600 before replay.
+An existing list keeps its contents.
 A failed replay stops the restore and keeps the live color stopped.
 The replay uses no vendor hooks.
 
