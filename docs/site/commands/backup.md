@@ -30,6 +30,7 @@ spinup backup
 
 ## Subcommands
 
+- [`spinup backup deletions`](backup-deletions.md) — Copy the tenant delete list between this machine and the VM
 - [`spinup backup list`](backup-list.md) — List the backups in the repository
 - [`spinup backup now`](backup-now.md) — Take a backup now and print its label, size, and duration
 - [`spinup backup prune`](backup-prune.md) — Apply backup retention and list the remaining backups

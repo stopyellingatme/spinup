@@ -10,6 +10,9 @@ has_toc: false
 Each page lists the flags of one command. For examples and how-to guides, see the [command guides](../../commands/index.md).
 
 - [`spinup backup`](backup.md) — Back up the production database (pgBackRest, pg_dump, or WAL-G)
+- [`spinup backup deletions`](backup-deletions.md) — Copy the tenant delete list between this machine and the VM
+- [`spinup backup deletions pull`](backup-deletions-pull.md) — Merge the VM delete list into the local copy
+- [`spinup backup deletions push`](backup-deletions-push.md) — Append missing tenant IDs to the VM delete list
 - [`spinup backup list`](backup-list.md) — List the backups in the repository
 - [`spinup backup now`](backup-now.md) — Take a backup now and print its label, size, and duration
 - [`spinup backup prune`](backup-prune.md) — Apply backup retention and list the remaining backups
