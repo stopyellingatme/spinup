@@ -48,7 +48,7 @@ spinup backup list --env production -C ~/code/todo
 ## Choose a backend
 
 The `backend` key in `spinup.toml` selects how spinup stores the backups.
-The default is `pgbackrest`. The commands on this page work the same way for every backend.
+The default is `pgbackrest`. The commands on this page support every backend. The age policy supports `pgdump` only.
 
 | Backend | Good for | Point-in-time restore | Guide |
 | --- | --- | --- | --- |
@@ -199,6 +199,43 @@ retention = "8"
 
 To apply a new retention now, run `spinup backup prune`. See [backup restore](backup-restore.md#remove-old-backups).
 
+## Limit the age of dumps
+
+For `pgdump`, combine a count with a maximum age:
+
+```toml
+[backups]
+backend = "pgdump"
+retention = "7"
+max_age = "672h"
+```
+
+`retention` counts dumps. `max_age` accepts a Go duration from `1h` through `87600h`.
+An omitted or empty `max_age` disables age expiry.
+Pruning removes dumps outside the newest count or at or before the age cutoff.
+The UTC label supplies the creation time. Copying a file or changing its modification time does not renew its age.
+The age rule can remove the final dump and leave an empty directory.
+
+The default backend remains `pgbackrest`. Both `pgbackrest` and `walg` reject a non-empty `max_age`.
+Select `pgdump` for this policy. It has no point-in-time restore.
+
+The `672h` example means 28 days.
+A healthy daily prune leaves a scheduling margin below a 30-day requirement.
+A stopped VM or scheduler can exceed that interval.
+The policy covers only `/opt/<app>/backups/pgdump/`.
+Separate copies, exports, snapshots, and storage versions need their own expiry policy.
+
+After an upgrade, repeat bootstrap before installing the schedule:
+
+```sh
+spinup server bootstrap --env production
+spinup backup schedule --env production
+```
+
+An existing VM receives the new sudo rule for the prune timer only when bootstrap runs again.
+The independent prune runs without a new backup. See [backup schedule](backup-schedule.md).
+Preview removals with `spinup backup prune --env production --plan`.
+
 ## Back up before each deploy
 
 `spinup deploy` takes a `diff` backup in `hooks`, before `upload` pushes the secrets and before migrations run.
@@ -269,7 +306,8 @@ After you replace a lost VM, run `push` before an in-place restore.
 A lost VM disk can lose removals made after the last pull.
 The list does not remove data from vendors, logs, or app files.
 Keep backups for less time than your promise for tenant removal.
-`spinup doctor` does not check that retention limit.
+`remote-backup-retention` checks the configured age policy for `pgdump`.
+It does not compare that policy with your promise for tenant removal.
 
 ## Check that backups run
 
@@ -282,6 +320,10 @@ If Docker created the metrics directory as root, `backup now` repairs its owners
 The repair uses the local Postgres image and needs no `sudo` permission.
 
 To see the age of the newest backup now, read the `last backup` line of `backup status`.
+The `remote-backup-age` check keeps its existing metric and freshness thresholds.
+The `remote-backup-retention` check inspects every retained dump when `max_age` is enabled.
+It fails on expired dumps or unreadable inventory. It warns about an absent, disabled, or failed prune schedule.
+The check performs no deletion. See [Doctor checks](../reference/doctor-checks.md#remote-checks).
 
 ## Troubleshooting
 

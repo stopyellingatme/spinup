@@ -494,6 +494,7 @@ ok	remote-unattended-upgrades	Unattended upgrades are enabled.
 | ID | Warns when | Fails when | Fix |
 | --- | --- | --- | --- |
 | `remote-backup-age` | The newest backup is older than 26 hours, or the VM has no readable backup metric. | The newest backup is older than 48 hours. | Run `spinup backup now --env <env>`. |
+| `remote-backup-retention` | The prune timer is absent, disabled, inactive, or failed. The prune service failed or cannot be inspected. | An expired dump remains, the inventory is unreadable or invalid, or the age policy is invalid. | Inspect `spinup backup prune --env <env> --plan`. Repeat bootstrap and schedule installation. |
 | `remote-certs` | The certificate expires in less than 30 days. | The certificate expires in less than 7 days, or the chain or host name is wrong. | Check the public URL. Caddy renews certificates on its own. |
 | `remote-clock` | The VM clock is not synchronized. | | Turn on NTP, for example `timedatectl set-ntp true`. |
 | `remote-deploy-lock` | A lock has expired or is damaged. | | Run `spinup deploy unlock --force --env <env>` after you check that no deploy runs. |
@@ -504,6 +505,39 @@ ok	remote-unattended-upgrades	Unattended upgrades are enabled.
 | `remote-unattended-upgrades` | Automatic security updates are off. | | Enable the `unattended-upgrades` service. |
 
 `remote-backup-age` shows `ok` when the app has no backups module. `remote-certs` skips an environment with no `public_url`. `remote-monitoring` skips an app without monitoring.
+
+### remote-backup-retention
+
+The check runs only when the backups module and a non-empty `max_age` enable the age policy.
+Otherwise, it reports `ok` without reading remote inventory or timer state.
+It uses the shared age parser. Only `pgdump` supports this policy. The default backend remains `pgbackrest`.
+
+The check reads the actual directory at `/opt/<app>/backups/pgdump/`.
+It uses UTC creation times from dump labels, rather than file modification times or the newest-backup metric.
+A dump at or before the cutoff causes failure, even when a recent dump also exists.
+An unreadable, missing, or invalid inventory causes failure.
+An empty readable inventory has no expired dumps and can pass this check.
+The separate `remote-backup-age` check keeps its freshness thresholds of 26 and 48 hours.
+
+The check inspects the prune timer and its service.
+An absent, disabled, inactive, failed, or unreadable schedule causes a warning.
+An inventory failure takes precedence over a schedule warning. The result includes both findings.
+The check performs no deletion.
+
+After an upgrade, run these commands:
+
+```sh
+spinup server bootstrap --env production
+spinup backup schedule --env production
+```
+
+An existing VM needs bootstrap again to receive the sudo rule for the prune timer.
+
+The count and age rules can expire the final dump.
+The `max_age = "672h"` example means 28 days, with margin below 30 days for a healthy daily prune.
+A stopped VM or scheduler can exceed that interval. The doctor reports the breach when it runs.
+Separate copies, exports, snapshots, and storage versions require separate expiry policies.
+See [Limit the age of dumps](../commands/backup.md#limit-the-age-of-dumps).
 
 ## Troubleshooting
 

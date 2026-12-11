@@ -13,6 +13,7 @@ Use it for a small app, a staging environment, or a first deploy. Move to [WAL-G
 [backups]
 backend = "pgdump"
 retention = "7"
+max_age = "672h"
 ```
 
 ```console
@@ -55,7 +56,38 @@ If you set no `backend`, spinup uses `pgbackrest`. `pgdump` is opt-in.
 The deploy turns off WAL archiving for pgdump, because a dump has no archive repository.
 Deploy again after you change the backend, so PostgreSQL picks up the new configuration.
 
-`retention` is a string in `spinup.toml` and counts dumps. The default is `"7"`. Pruning always keeps the newest dump.
+`retention` is a string in `spinup.toml` and counts dumps. The default is `"7"`.
+`max_age` is optional. It accepts a Go duration from `1h` through `87600h`.
+An omitted or empty value disables age expiry.
+
+Pruning removes the union of dumps outside the newest count and dumps at or before the age cutoff.
+It reads creation times from validated UTC labels. Copying a dump or changing its modification time does not renew its age.
+With `max_age`, pruning can remove the final dump and leave an empty directory.
+Without `max_age`, the count rule keeps the newest dump.
+
+Only `pgdump` supports `max_age`. Both `pgbackrest` and `walg` reject a non-empty value.
+The default backend remains `pgbackrest`. The `pgdump` backend has no point-in-time restore.
+
+The `672h` example means 28 days. A healthy daily prune leaves a scheduling margin below a 30-day requirement.
+A stopped VM or scheduler can exceed this interval.
+The policy covers only the configured dump directory.
+Separate copies, exports, snapshots, and storage versions need their own expiry policies.
+
+After an upgrade, repeat bootstrap and install the schedule:
+
+```sh
+spinup server bootstrap --env production
+spinup backup schedule --env production
+```
+
+An existing VM receives the new sudo rule for the prune timer only when bootstrap runs again.
+The managed files merge during the upgrade. No codemod is required.
+The prune timer runs daily at 00:00 UTC and five minutes after startup, without creating a new backup.
+See [backup schedule](commands/backup-schedule.md).
+
+With `max_age` enabled, `remote-backup-retention` fails on expired dumps or unreadable inventory.
+It warns when the prune schedule is absent, disabled, or failed. It performs no deletion.
+The `remote-backup-age` check continues to report freshness from the backup metrics.
 
 ## Take, list, and prune dumps
 
@@ -172,6 +204,7 @@ Run this from cron or CI to get an off-site copy.
 | --- | --- |
 | Backend key | `backend = "pgdump"` in `[backups]` |
 | Retention key | `retention = "7"` (a string, counts dumps) |
+| Maximum age | `max_age = "672h"` (optional, `pgdump` only) |
 | Dump format | `pg_dump -Fc` (custom format) |
 | Label | UTC time, such as `20261015T120000ZF` (`F` means full) |
 | Directory | `/opt/<app>/backups/pgdump/`, mode `0700` |
