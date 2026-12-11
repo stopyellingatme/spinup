@@ -42,6 +42,9 @@ func (m *Mailers) WorkerCommand(pool *pgxpool.Pool) func(context.Context,[]strin
   w,err := jobs.NewWorker(pool,jobs.WithQueue("mail",10))
   if err != nil { return err }
   m.Register(w)
+[[- if has "auth" .modules ]]
+  if err := m.RegisterTenant(w, pool); err != nil { return err }
+[[- end ]]
   if err := w.Start(ctx); err != nil { return err }
   <-ctx.Done()
   stop,cancel := context.WithTimeout(context.Background(),20*time.Second)
