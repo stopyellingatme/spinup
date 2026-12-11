@@ -73,6 +73,7 @@ $ spinup new team --module example.com/team --modules auth --no-git --non-intera
 ...
 $ ls team/api/db/kit | grep tenants
 00012_tenants.sql
+00031_tenants_delete_after_index.sql
 ```
 
 - Each new account gets a personal tenant. The name of the tenant is the email of the account. The account is a member with the admin role of `[auth]`.

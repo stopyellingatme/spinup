@@ -96,9 +96,25 @@ func TestMailSubmissionsDatabase(t *testing.T) {
 	if _, err := fs.Stat(tree, mailSubmissionsPath); err != nil {
 		t.Fatal(err)
 	}
-	kitFS, err := fs.Sub(tree, "api/db/kit")
+	allKit, err := fs.Sub(tree, "api/db/kit")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// KitDown reverts the newest kit migration. Keep the migrations up to 00030, so that it reverts the ledger.
+	kitFS := fstest.MapFS{}
+	entries, err := fs.ReadDir(allKit, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".sql") || e.Name() > "00030_~" {
+			continue
+		}
+		data, err := fs.ReadFile(allKit, e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		kitFS[e.Name()] = &fstest.MapFile{Data: data}
 	}
 	pool := testkit.DB(t)
 	m, err := db.NewMigrator(testkit.URL(t, pool), fstest.MapFS{}, db.WithKitMigrations(kitFS), db.WithOutput(io.Discard))

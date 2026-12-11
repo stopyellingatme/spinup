@@ -16,6 +16,7 @@ spinup backup now --env production
 $ spinup backup --help
 ...
 Available Commands:
+  deletions   Copy the tenant delete list between this machine and the VM
   list        List the backups in the repository
   now         Take a backup now and print its label, size, and duration
   prune       Apply backup retention and list the remaining backups
