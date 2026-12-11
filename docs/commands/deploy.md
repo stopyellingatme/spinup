@@ -117,6 +117,54 @@ Nothing changed on the VM (--plan).
 
 The plan lists the names of changed secrets and never a value.
 
+### Validate the release offline
+
+Use `--dry-run --offline` to validate the release structure without a VM host or secret files.
+The command requires the local Compose CLI.
+It requires no running Docker daemon.
+
+<!-- doctest: skip -->
+```sh
+spinup deploy --dry-run --offline --env production \
+  --secret-name DATABASE_URL \
+  --secret-name POSTGRES_PASSWORD \
+  --json --non-interactive
+```
+
+Repeat `--secret-name` for every required name from the selected packs and sidecar declarations.
+Supply names only, without values.
+The command sorts the names and removes duplicates.
+It rejects missing names, invalid names, and names that also occur in `[env]`.
+
+The command checks `spinup.toml`, the selected environment TOML, and the managed deployment files.
+It renders the release in a private temporary directory.
+It validates both colors and the active Compose overlays with `config --format json`.
+It removes the temporary directory after success or failure.
+It reads no repository `.env` or secret file.
+It invokes no SSH, provisioning, build, image pull, or daemon operation.
+
+A successful JSON result has `mode="offline"`, `valid=true`, and `deploy_ready=false`.
+The `files` collection lists relative paths and SHA-256 hashes.
+The `secret_names` collection lists the supplied names.
+The `unresolved` collection identifies deterministic placeholders for runtime inputs, including images, color, UID, GID, and any absent public origin.
+The `unverified` collection lists images, remote state, and secret values.
+
+Structural validity does not establish deployment readiness.
+The preview cannot verify secret values, existing images, or the state of the VM.
+It cannot verify secret overrides of backup settings.
+Neither success nor failure establishes whether production can serve traffic.
+
+`--offline` requires `--dry-run`, even with `--plan`.
+It cannot combine with `--resume`, `--redeploy`, or provisioning.
+Ordinary `--plan` and `--dry-run` still read the VM.
+
+```console
+$ spinup deploy --offline --plan
+Error: Cannot preview the deploy because --offline requires --dry-run
+  Try: run spinup deploy --dry-run --offline --env <environment>.
+[exit 1]
+```
+
 ## If a deploy stops
 
 Each step is safe to repeat.
