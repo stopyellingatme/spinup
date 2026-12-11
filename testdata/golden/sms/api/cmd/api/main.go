@@ -27,6 +27,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/retention"
 	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
@@ -156,6 +157,22 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantAdmin.AddHook(tenants.Hook{Name: "sms.numbers", Order: 400, Run: func(ctx context.Context, tenantID int64) error {
+		_, err := smsSvc.ReleaseTenantNumbers(ctx, tenantID)
+		return err
+	}})
+	tenantAdmin.AddHook(tenants.Hook{Name: "sms.vendor", Order: 410, Run: func(ctx context.Context, tenantID int64) error {
+		_, err := smsSvc.PurgeTenant(ctx, tenantID)
+		return err
+	}})
+	reg := retention.New(pool, retention.WithMarker(func(ctx context.Context, tenantID int64, reason string) error {
+		_, err := tenantAdmin.Mark(ctx, tenantID, reason, reason)
+		if errors.Is(err, tenants.ErrNotActive) {
+			return nil
+		}
+		return err
+	}))
+	tenantAdmin.Retention(reg)
 	a := app.New(
 		app.WithName("todo"),
 		app.WithVersion(version),
@@ -167,7 +184,10 @@ func run() (err error) {
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(tenantRoutes),
+		app.WithRoutes(tenantAdmin.Routes(authn)),
 		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
+		app.WithCommand("tenants", tenantAdmin.Command()),
+		app.WithCommand("retention", reg.Command()),
 		// A vendor route has no session and no API key check. The module checks the signature.
 		app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit("webhook")),
 		app.WithRoutes(hooks.Routes(authn)),

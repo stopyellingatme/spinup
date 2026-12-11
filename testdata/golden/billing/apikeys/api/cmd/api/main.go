@@ -29,6 +29,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/retention"
 	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
@@ -75,7 +76,7 @@ func run() (err error) {
 		return err
 	}
 	keyStore, err := apikeys.NewStore(pool, appapikeys.Config,
-		apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/", kitbilling.SessionPrefix),
+		apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/", "/api/tenant/delete", "/api/tenant/exports", kitbilling.SessionPrefix),
 	)
 	if err != nil {
 		return err
@@ -137,6 +138,9 @@ func run() (err error) {
 	// The handlers of the app for billing events (ADR 0052 part 4). The worker calls it too.
 	appbilling.Hooks(billingSvc)
 	tenantAdmin, err := tenants.New(pool,
+		tenants.WithMarkCheck(func(ctx context.Context, q tenants.Querier, tenantID int64) error {
+			return billingSvc.DeleteCheck(ctx, q, tenantID)
+		}),
 		tenants.WithPlans(func(ctx context.Context, q tenants.Querier, ids []int64) (map[int64]string, error) {
 			return billingSvc.TenantPlans(ctx, q, ids)
 		}),
@@ -144,6 +148,15 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantAdmin.AddHook(tenants.Hook{Name: "billing.customer", Order: 100, Run: billingSvc.RemoveTenant})
+	reg := retention.New(pool, retention.WithMarker(func(ctx context.Context, tenantID int64, reason string) error {
+		_, err := tenantAdmin.Mark(ctx, tenantID, reason, reason)
+		if errors.Is(err, tenants.ErrNotActive) {
+			return nil
+		}
+		return err
+	}))
+	tenantAdmin.Retention(reg)
 	a := app.New(
 		app.WithName("todo"),
 		app.WithVersion(version),
@@ -156,7 +169,10 @@ func run() (err error) {
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(tenantRoutes),
+		app.WithRoutes(tenantAdmin.Routes(authn)),
 		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
+		app.WithCommand("tenants", tenantAdmin.Command()),
+		app.WithCommand("retention", reg.Command()),
 		app.WithRoutes(keyStore.Routes(authn)),
 		app.WithCommand("apikeys", keyStore.Command()),
 		app.WithReadiness("apikeys", keyStore.Ready),

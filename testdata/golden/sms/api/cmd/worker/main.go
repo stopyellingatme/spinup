@@ -20,8 +20,10 @@ import (
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/logx"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/retention"
 	kitsms "github.com/stopyellingatme/spinup/kit/x/sms"
 	"github.com/stopyellingatme/spinup/kit/x/sms/twilio"
+	"github.com/stopyellingatme/spinup/kit/x/tenants"
 	kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"
 )
 
@@ -161,5 +163,30 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger, cfg config.Base) (*jobs.
 		}
 	}
 	hooks.Work(w)
+	tenantAdmin, err := tenants.New(pool, tenants.WithLogger(logger))
+	if err != nil {
+		return nil, err
+	}
+	tenantAdmin.AddHook(tenants.Hook{Name: "sms.numbers", Order: 400, Run: func(ctx context.Context, tenantID int64) error {
+		_, err := smsSvc.ReleaseTenantNumbers(ctx, tenantID)
+		return err
+	}})
+	tenantAdmin.AddHook(tenants.Hook{Name: "sms.vendor", Order: 410, Run: func(ctx context.Context, tenantID int64) error {
+		_, err := smsSvc.PurgeTenant(ctx, tenantID)
+		return err
+	}})
+	reg := retention.New(pool, retention.WithMarker(func(ctx context.Context, tenantID int64, reason string) error {
+		_, err := tenantAdmin.Mark(ctx, tenantID, reason, reason)
+		if errors.Is(err, tenants.ErrNotActive) {
+			return nil
+		}
+		return err
+	}))
+	tenantAdmin.Retention(reg)
+	if err := reg.Check(context.Background()); err != nil {
+		return nil, err
+	}
+	reg.Schedule(w, jobs.Daily(3, 30))
+	tenantAdmin.Work(w)
 	return w, nil
 }

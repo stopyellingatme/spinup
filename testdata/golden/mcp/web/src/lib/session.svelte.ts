@@ -9,9 +9,9 @@ import { home } from '#lib/nav.gen.js';
 import type { OperatorEntry } from '#lib/operator-entry.js';
 
 /**
- * The data of the root load: the verified user, the active tenant, the memberships of the user,
- * and the public flags. A visitor has no tenant and an empty list.
- */
+	* The data of the root load: the verified user, the active tenant, the memberships of the user,
+	* and the public flags. A visitor has no tenant and an empty list.
+	*/
 export type SessionData = {
 	user: App.User | null;
 	tenant: App.Tenant | null;
@@ -58,10 +58,10 @@ export const session = {
 };
 
 /**
- * requireVerified throws a 503 error with the message of the last failed session read. A page
- * guard calls it first: it must not redirect or return on data that the API did not verify. The
- * root layout hides the error page and offers a retry, and the address bar keeps the deep link.
- */
+	* requireVerified throws a 503 error with the message of the last failed session read. A page
+	* guard calls it first: it must not redirect or return on data that the API did not verify. The
+	* root layout hides the error page and offers a retry, and the address bar keeps the deep link.
+	*/
 export function requireVerified(): void {
 	if (unverified !== null) error(503, unverified);
 }
@@ -78,11 +78,11 @@ let latest: Promise<SessionData> = departed;
 let pauseEnd: { promise: Promise<void>; resolve: () => void } | undefined;
 
 /**
- * readSession reads the session and the public flags at the same time. Only a 401 of the session
- * read means signed out. Any other failure rejects and keeps the last accepted identity. When a
- * newer read starts, this read returns the result of the newer read. During a sign-out it waits
- * for the outcome. During a departure it never settles, so no guard gets old data.
- */
+	* readSession reads the session and the public flags at the same time. Only a 401 of the session
+	* read means signed out. Any other failure rejects and keeps the last accepted identity. When a
+	* newer read starts, this read returns the result of the newer read. During a sign-out it waits
+	* for the outcome. During a departure it never settles, so no guard gets old data.
+	*/
 export function readSession(fetch: typeof globalThis.fetch): Promise<SessionData> {
 	if (!accepted && unverified === null) unverified = notVerified;
 	const read = settle(fetch, ++reads);
@@ -122,16 +122,17 @@ async function settle(fetch: typeof globalThis.fetch, n: number): Promise<Sessio
 type EntrySession = SessionBody & { entry: OperatorEntry | null };
 
 // Preserve the entry from the same response that loadSession verifies. The auth helper returns
-// only its known fields. The clone retains the entry without a second request or another store.
+// only its known fields. The clone retains the extra fields without a second request.
 async function readSessionBody(fetch: typeof globalThis.fetch): Promise<EntrySession | null> {
 	let raw: Promise<unknown> = Promise.resolve(null);
 	const body = await loadSession(async (input, init) => {
 		const response = await fetch(input, init);
-		if (response.ok) raw = response.clone().json().then((value) => value?.entry).catch(() => undefined);
+		if (response.ok) raw = response.clone().json().catch(() => undefined);
 		return response;
 	});
 	if (!body) return null;
-	const entry = await raw;
+	const extra = await raw as { entry?: unknown; tenant_state?: unknown; delete_after?: unknown } | null;
+	const entry = extra?.entry;
 	if (entry == null) return { ...body, entry: null };
 	if (!validEntry(entry)) error(503, 'The session entry could not be verified because its data is invalid.\nTry: sign in again.');
 	return { ...body, entry };
@@ -189,9 +190,9 @@ function sameUser(a: App.User | null, b: App.User | null, first: OperatorEntry |
 }
 
 /**
- * startSignOut pauses the session: it advances the generation and calls every stop callback
- * before it returns. Session reads wait until cancelSignOut or leaveSession.
- */
+	* startSignOut pauses the session: it advances the generation and calls every stop callback
+	* before it returns. Session reads wait until cancelSignOut or leaveSession.
+	*/
 export function startSignOut(): void {
 	if (signingOut || leaving) return;
 	signingOut = true;
@@ -217,9 +218,9 @@ export function cancelSignOut(): void {
 }
 
 /**
- * leaveSession clears the session state, stops each paused callback for good, and replaces the
- * document with target. A full document load drops every page, draft, and pending callback.
- */
+	* leaveSession clears the session state, stops each paused callback for good, and replaces the
+	* document with target. A full document load drops every page, draft, and pending callback.
+	*/
 export function leaveSession(target: string): void {
 	if (leaving) return;
 	leaving = true;
@@ -231,10 +232,10 @@ export function leaveSession(target: string): void {
 }
 
 /**
- * onSessionPause registers the stop and resume callbacks of a live subscription. A sign-out calls
- * stop. A failed sign-out calls resume. During a pause, registration calls stop at once. Call the
- * returned function to remove the callbacks.
- */
+	* onSessionPause registers the stop and resume callbacks of a live subscription. A sign-out calls
+	* stop. A failed sign-out calls resume. During a pause, registration calls stop at once. Call the
+	* returned function to remove the callbacks.
+	*/
 export function onSessionPause(stop: () => void, resume: () => void): () => void {
 	const pause: Pause = { stop, resume, stopped: false };
 	pauses.add(pause);

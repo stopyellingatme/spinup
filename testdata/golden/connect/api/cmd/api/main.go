@@ -117,7 +117,12 @@ func run() (err error) {
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(tenantRoutes),
-		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
+		app.WithRoutes(func(mux *http.ServeMux) {
+			// With no worker, expose only the operator list.
+			tenantMux := http.NewServeMux()
+			tenantAdmin.AdminRoutes(tenantMux, authn)
+			mux.Handle("GET /api/admin/tenants", tenantMux)
+		}),
 		// The connect routes need a session. Never mount them with app.WithPublicRoute.
 		app.WithRoutes(connectSvc.Routes(authn)),
 		app.WithCommand("crypt", crypt.Command(keys, connectSvc.Rotator())),

@@ -95,7 +95,12 @@ func run() (err error) {
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(tenantRoutes),
-		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
+		app.WithRoutes(func(mux *http.ServeMux) {
+			// With no worker, expose only the operator list.
+			tenantMux := http.NewServeMux()
+			tenantAdmin.AdminRoutes(tenantMux, authn)
+			mux.Handle("GET /api/admin/tenants", tenantMux)
+		}),
 		app.WithCommand("audit", audit.Command(pool)),
 		app.WithRoutes(func(mux *http.ServeMux) {
 			mux.Handle("GET /api/admin/audit", authn.RequireOperator(audit.AdminHandler(pool)))

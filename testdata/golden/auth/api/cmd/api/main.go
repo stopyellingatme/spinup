@@ -87,7 +87,12 @@ func run() (err error) {
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(tenantRoutes),
-		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
+		app.WithRoutes(func(mux *http.ServeMux) {
+			// With no worker, expose only the operator list.
+			tenantMux := http.NewServeMux()
+			tenantAdmin.AdminRoutes(tenantMux, authn)
+			mux.Handle("GET /api/admin/tenants", tenantMux)
+		}),
 		app.WithReadiness("db", pool.Ping),
 		app.WithCommand("migrate", db.MigrateCommand(migrations.FS, db.WithDatabaseURL(cfg.DatabaseURL), db.WithKitMigrations(kitmigrations.FS))),
 		app.WithShutdown(func(context.Context) error { pool.Close(); return nil }),

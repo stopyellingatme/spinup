@@ -23,6 +23,8 @@ import (
 	"github.com/stopyellingatme/spinup/kit/x/apikeys"
 	kitbilling "github.com/stopyellingatme/spinup/kit/x/billing"
 	"github.com/stopyellingatme/spinup/kit/x/billing/stripe"
+	"github.com/stopyellingatme/spinup/kit/x/retention"
+	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
 var version = "dev"
@@ -132,5 +134,23 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
 	// The handlers of the app for billing events (ADR 0052 part 4). The API calls it too.
 	appbilling.Hooks(billingSvc)
 	billingSvc.Register(w)
+	tenantAdmin, err := tenants.New(pool, tenants.WithLogger(logger))
+	if err != nil {
+		return nil, err
+	}
+	tenantAdmin.AddHook(tenants.Hook{Name: "billing.customer", Order: 100, Run: billingSvc.RemoveTenant})
+	reg := retention.New(pool, retention.WithMarker(func(ctx context.Context, tenantID int64, reason string) error {
+		_, err := tenantAdmin.Mark(ctx, tenantID, reason, reason)
+		if errors.Is(err, tenants.ErrNotActive) {
+			return nil
+		}
+		return err
+	}))
+	tenantAdmin.Retention(reg)
+	if err := reg.Check(context.Background()); err != nil {
+		return nil, err
+	}
+	reg.Schedule(w, jobs.Daily(3, 30))
+	tenantAdmin.Work(w)
 	return w, nil
 }
