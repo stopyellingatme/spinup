@@ -7,11 +7,18 @@ kit/apidocs func Mount(*http.ServeMux, Options)
 kit/apidocs type Options struct
 kit/app const DefaultPublicMaxBody = 1 << 20
 kit/app const DrainTimeout = 5 * time.Second
+kit/app field PublicLimit.Burst int
+kit/app field PublicLimit.Every time.Duration
+kit/app field PublicLimit.FailuresOnly bool
+kit/app field PublicLimit.Off bool
 kit/app field SPAOptions.AssetDir string
 kit/app field SPAOptions.ImmutablePrefix string
+kit/app func CountPublicFailure(*http.Request) bool
 kit/app func Main(*App)
 kit/app func New(...Option) *App
+kit/app func NoPublicRateLimit() PublicOption
 kit/app func PublicMaxBody(int64) PublicOption
+kit/app func PublicRateLimit(string) PublicOption
 kit/app func WithAPIDocs(fs.FS) Option
 kit/app func WithAddr(string) Option
 kit/app func WithCommand(string, func(ctx context.Context, args []string) error) Option
@@ -22,7 +29,10 @@ kit/app func WithLogger(*slog.Logger) Option
 kit/app func WithMiddleware(...httpx.Middleware) Option
 kit/app func WithMigrationStatus(func(context.Context) ([]devtools.Migration, error)) Option
 kit/app func WithName(string) Option
+kit/app func WithPublicLimit(string, PublicLimit) Option
+kit/app func WithPublicMaxInFlight(int) Option
 kit/app func WithPublicRoute(string, http.Handler, ...PublicOption) Option
+kit/app func WithPublicTrustedProxies(...string) Option
 kit/app func WithReadiness(string, func(ctx context.Context) error) Option
 kit/app func WithRequestTimeout(time.Duration) Option
 kit/app func WithRequestTimeoutExempt(func(*http.Request) bool) Option
@@ -31,10 +41,12 @@ kit/app func WithSPA(fs.FS) Option
 kit/app func WithSPAOptions(fs.FS, SPAOptions) Option
 kit/app func WithShutdown(func(ctx context.Context) error) Option
 kit/app func WithVersion(string) Option
+kit/app func WritePublicRateLimited(http.ResponseWriter, *http.Request)
 kit/app ptrmethod App.Handler() http.Handler
 kit/app ptrmethod App.Run(context.Context, []string) error
 kit/app type App struct
 kit/app type Option func(*App)
+kit/app type PublicLimit struct
 kit/app type PublicOption func(*publicRoute)
 kit/app type SPAOptions struct
 kit/audit const DefaultLimit = 50

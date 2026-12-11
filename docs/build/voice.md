@@ -478,7 +478,7 @@ Add the result of `ToolSpecs` to `AgentSpec.Tools` in `PutAgent`.
 Mount the handler in `api/cmd/api/main.go` as a public route:
 
 ```go
-app.WithPublicRoute(voice.ToolPattern, tools, app.PublicMaxBody(voice.ToolMaxBody)),
+app.WithPublicRoute(voice.ToolPattern, tools, app.PublicMaxBody(voice.ToolMaxBody), app.PublicRateLimit("webhook")),
 ```
 
 `tools` is the handler of `calls.ToolHandler`.
