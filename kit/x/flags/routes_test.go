@@ -85,25 +85,27 @@ func TestRoutesPublicAndGuards(t *testing.T) {
 	}
 }
 
-type fakeBearer struct{}
+type fakeBearer struct{ user auth.User }
 
-func (fakeBearer) AuthenticateBearer(ctx context.Context, _ string) (context.Context, auth.User, error) {
-	return ctx, auth.User{ID: 1, Role: "manager", TenantID: 2, Operator: true}, nil
+func (b fakeBearer) AuthenticateBearer(ctx context.Context, _ string) (context.Context, auth.User, error) {
+	return ctx, b.user, nil
 }
 
 // A request with an API key never passes an admin route, also when the key
 // reports an operator.
 func TestRoutesRefuseKeys(t *testing.T) {
 	t.Setenv("AUTH_RATE_LIMIT", "off")
-	// A closed pool: a route that passes the guard fails and cannot write.
-	pool := lazyStorePool(t)
-	pool.Close()
+	// The lifecycle middleware reads the tenant state before the route guard.
+	pool := flagDB(t, false)
+	fx := authtest.TwoTenants(t, pool, auth.DefaultRoles())
+	user := fx.AdminA
+	user.Operator = true
 	declared := Declared{"private": {}}
 	f, err := New(WithDeclared(declared))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := auth.New(pool, auth.WithBearer(fakeBearer{}))
+	a, err := auth.New(pool, auth.WithBearer(fakeBearer{user: user}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +128,9 @@ func TestRoutesRefuseKeys(t *testing.T) {
 		h.ServeHTTP(w, r)
 		if w.Code != 403 {
 			t.Errorf("%s %s with a key: %d %s", tc.method, tc.path, w.Code, w.Body)
+		}
+		if !strings.Contains(w.Body.String(), "An API key cannot use an operator route.") {
+			t.Errorf("%s %s: missing key refusal: %s", tc.method, tc.path, w.Body)
 		}
 	}
 }
