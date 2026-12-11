@@ -37,7 +37,7 @@ A `?` after the type makes the field optional, as in `'plan:string?'`.
 | `api/internal/mail/templates/<name>.subject.tmpl` | seed | The subject line. |
 | `api/internal/mail/templates/<name>.txt.tmpl` | seed | The plain text body. Every email has a text part. |
 | `api/internal/mail/templates/<name>.html.tmpl` | seed | The HTML body. Go escapes the data for you. |
-| `api/internal/mail/<name>_gen.go` | managed | The `<Name>Data` type and the `Send<Name>` method. Do not edit it. |
+| `api/internal/mail/<name>_gen.go` | managed | The `<Name>Data` type, `Send<Name>`, and conditional `Queue<Name>`. Do not edit it. |
 
 ## Send the email
 
@@ -54,6 +54,45 @@ An optional field is a pointer, so `plan:string?` becomes `Plan *string`.
 In development, mail goes to Mailpit at `http://localhost:8025`.
 In other environments, set `SMTP_URL`.
 See [Mail](../mail.md) for the settings and for testing with the capture mailer.
+
+## Queue tenant mail
+
+With both `auth` and `jobs`, the generator also adds this method:
+
+```go
+func (m *Mailers) QueueWelcome(
+    ctx context.Context,
+    q *queue.Queue,
+    tenantID int64,
+    key string,
+    to string,
+    data WelcomeData,
+) error
+```
+
+The `queue` package is `github.com/stopyellingatme/spinup/kit/mail/queue`.
+Create the queue with `queue.New(pool)`.
+The method renders the existing templates and calls `q.Enqueue` with the explicit tenant ID and key.
+The app must authorize the tenant before it calls this method.
+The queue cannot infer ownership from an address or the context.
+
+If either `auth` or `jobs` is absent, the generator omits `Queue<Name>`.
+Every existing `Send<Name>` signature stays unchanged.
+The generator still returns the same four files and their classes.
+It rejects a declaration that conflicts with a generated `Queue<Name>` method.
+
+Use a stable key for each tenant submission, such as `tenant/42/weekly-report/2026-W50`.
+Keep recipient addresses, tokens, and personal data outside the key.
+Repeating a tenant and key with the same rendered message succeeds without another job.
+A different rendered message causes an error.
+The key remains until tenant deletion, even after River removes the job.
+
+If a job becomes discarded, an operator must retry that job.
+Repeating `Enqueue` does not create a replacement job.
+A recorded success prevents another send during a later job retry.
+Delivery can repeat if the server answer is lost or the database receipt cannot commit.
+The queue does not guarantee exactly-once SMTP delivery.
+See [Queue tenant mail](../mail.md#queue-tenant-mail) for a complete example and the worker registration.
 
 ## Edit the templates
 

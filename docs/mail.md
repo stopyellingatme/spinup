@@ -133,6 +133,56 @@ go run ./cmd/api mail-worker
 {: .note }
 Protect the River tables. A queued message can hold a password reset link.
 
+## Queue tenant mail
+
+With both `auth` and `jobs`, `spinup g mailer` also generates a `Queue<Name>` method.
+The generator keeps the same four files and their classes.
+Every `Send<Name>` signature stays unchanged.
+Password resets and other account mail retain their existing path.
+
+Pass the tenant ID explicitly.
+The queue cannot infer ownership from the recipient address or the context.
+Select the tenant through the authorization rules of your app.
+The queue refuses a tenant that is missing or removing.
+
+Create the queue with `queue.New(pool)` from `github.com/stopyellingatme/spinup/kit/mail/queue`.
+Generate the example mailer with `spinup g mailer weekly_report title:string`.
+This synthetic example identifies tenant 42 and week 50:
+
+```go
+q, err := queue.New(pool)
+if err != nil {
+    return err
+}
+return mailers.QueueWeeklyReport(
+    ctx, q, 42, "tenant/42/weekly-report/2026-W50",
+    "reader@example.com", mailapp.WeeklyReportData{Title: "Weekly report"},
+)
+```
+
+The method renders the existing subject, text, and HTML templates before it calls `q.Enqueue`.
+The standard worker registers tenant delivery through `mailers.RegisterTenant(w, pool)` before the worker starts.
+The `mail-worker` command also registers tenant delivery.
+
+Use one stable key for each submission within a tenant.
+Keep recipient addresses, tokens, and personal data outside the key.
+A key contains 1 to 200 ASCII letters, digits, dots, underscores, colons, slashes, or hyphens.
+The first character must be a letter or digit.
+
+The queue stores the key and delivery job in one transaction.
+Repeating a tenant and key with the same rendered message succeeds without another job.
+A different rendered message causes an error, including changes to the sender, recipient, subject, or body.
+Keep the original template data and templates stable when you retry a submission.
+
+Submission keys remain until tenant deletion, even after River removes the original job.
+If a job becomes discarded, an operator must retry that job.
+Repeating `Enqueue` does not create a replacement job.
+
+A recorded success prevents another send during a later job retry.
+Delivery can repeat if the server accepts the message but its answer is lost.
+A database failure before the receipt commits can also permit another send.
+The queue does not guarantee exactly-once SMTP delivery.
+
 ## Password reset
 
 With `auth` and `mail`, the app has a reset flow:
