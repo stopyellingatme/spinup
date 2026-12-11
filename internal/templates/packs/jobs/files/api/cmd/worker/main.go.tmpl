@@ -135,6 +135,11 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if or (has "webhooks" .
 		return nil, err
 	}
 	mailers.Register(w)
+[[- if has "auth" .modules ]]
+	if err := mailers.RegisterTenant(w, pool); err != nil {
+		return nil, err
+	}
+[[- end ]]
 [[- end ]]
 [[- if has "billing" .modules ]]
  // Without STRIPE_SECRET_KEY the worker still starts. Then the billing sync
