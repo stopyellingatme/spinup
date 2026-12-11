@@ -58,6 +58,7 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Texts](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/texts.md): The `sms` module lets your app send a text to a person and read the replies of that person.
 - [A flow with steps](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/multi-step-flows.md): A flow with steps is a task that a person finishes in order, such as the setup of a new workspace.
 - [Language models](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/llm.md): The `llm` module lets your app get one short text from a language model, for one tenant.
+- [Public routes](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/public-routes.md): Use `app.WithPublicRoute` for an endpoint that needs no session.
 
 ## Deploy
 

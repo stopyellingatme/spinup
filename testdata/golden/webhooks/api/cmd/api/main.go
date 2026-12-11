@@ -114,7 +114,7 @@ func run() (err error) {
 		app.WithRoutes(tenantRoutes),
 		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
 		// A vendor route has no session and no API key check. The module checks the signature.
-		app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody())),
+		app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit("webhook")),
 		app.WithRoutes(hooks.Routes(authn)),
 		app.WithCommand("webhooks", hooks.Command()),
 		app.WithReadiness("db", pool.Ping),
