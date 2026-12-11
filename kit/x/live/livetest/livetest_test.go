@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/stopyellingatme/spinup/kit/auth"
+	"github.com/stopyellingatme/spinup/kit/internal/packsql"
 	"github.com/stopyellingatme/spinup/kit/testkit"
 	"github.com/stopyellingatme/spinup/kit/x/live"
 	"github.com/stopyellingatme/spinup/kit/x/live/livetest"
@@ -142,12 +143,7 @@ func liveDB(t *testing.T) *pgxpool.Pool {
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Skip("DATABASE_URL is empty")
 	}
-	data, err := os.ReadFile("../../../../internal/templates/packs/live/files/api/db/kit/00011_live.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	kit := fstest.MapFS{"00011_live.sql": &fstest.MapFile{Data: data, Mode: 0o644}}
-	return testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(kit))
+	return testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(packsql.Kit(t, "auth", "live")))
 }
 
 func TestHub(t *testing.T) {

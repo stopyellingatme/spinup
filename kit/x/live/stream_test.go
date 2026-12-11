@@ -48,7 +48,7 @@ func streamDB(t *testing.T) *pgxpool.Pool {
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Skip("DATABASE_URL is empty")
 	}
-	kit := packsql.Kit(t, "live")
+	kit := packsql.Kit(t, "auth", "live")
 	return testkit.DBWithMigrations(t, fstest.MapFS{}, testkit.WithKitMigrations(kit))
 }
 
