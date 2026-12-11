@@ -44,6 +44,26 @@ cp ../want/edited.go api/internal/jobs/send_digest.go
 stderr 'api/internal/jobs/send_digest.go'
 stderr 'Try: pass --force'
 
+# Tenant jobs use tenant arguments and registration.
+exec spinup g job --help
+stdout '--tenant'
+exec spinup g job tenant_digest --tenant
+stdout 'Created 2, updated 1 files'
+grep 'TenantID int64 `json:"tenant_id"`' api/internal/jobs/tenant_digest.go
+grep 'func \(a TenantDigestArgs\) Tenant\(\) int64' api/internal/jobs/tenant_digest.go
+grep 'jobs.RegisterTenant\(w, TenantDigest\(d\)\)' api/internal/jobs/register_gen.go
+grep 'work\(context.Background\(\), job.Args.TenantID, job\)' api/internal/jobs/tenant_digest_test.go
+
+# Force cannot change the kind of an existing handler.
+! exec spinup g job tenant_digest --force
+stderr 'has a tenant handler'
+stderr 'Try: spinup g job tenant_digest --tenant --force'
+! exec spinup g job send_digest --tenant --force
+stderr 'has a global handler'
+stderr 'Try: spinup g job send_digest --force'
+exec spinup g job send_digest --force
+exec spinup g job tenant_digest --tenant --force
+
 # The app builds and vets offline.
 cd api
 exec go build ./...

@@ -321,9 +321,27 @@ River starts a job only when its time is in the past by the clock of the databas
 
 ## Jobs for a tenant
 
+Generate a job for one tenant with `--tenant`:
+
+```console
+$ spinup new tenant-jobs --api-only --module example.com/tenant-jobs --modules ci,jobs --no-git --non-interactive
+...
+$ cd tenant-jobs
+$ spinup g job send_digest --tenant
+Created 3, updated 0 files
+Next: cd api && go test ./internal/jobs/...
+Next: cd api && go run ./cmd/worker
+```
+
+The scaffold includes `TenantID`, the `Tenant()` method, and a handler with a tenant parameter.
+The generator uses `jobs.RegisterTenant` and writes a test that passes the tenant ID.
+To replace this scaffold, use `spinup g job send_digest --tenant --force`.
+The generator refuses a replacement when the requested kind differs from the existing handler.
+The refusal changes no files.
+
 A job has no active tenant, as a request has.
 A job that works for one tenant states the tenant in its arguments.
-Add a field `TenantID` and a method `Tenant` that returns it:
+For example, add a period to the generated arguments:
 
 ```go
 type SendDigestArgs struct {

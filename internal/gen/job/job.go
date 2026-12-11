@@ -17,6 +17,8 @@ import (
 	"text/template"
 	"unicode"
 
+	"github.com/spf13/pflag"
+
 	"github.com/stopyellingatme/spinup/internal/gen"
 	"github.com/stopyellingatme/spinup/internal/gen/registry"
 	"github.com/stopyellingatme/spinup/internal/manifest"
@@ -65,7 +67,10 @@ func init() {
 		Example: `  # Add a background job
   spinup g job send_digest`,
 		Usage: "<name>",
-		Run:   plan,
+		Flags: func(fs *pflag.FlagSet) {
+			fs.Bool("tenant", false, "generate a tenant handler with tenant arguments")
+		},
+		Run: plan,
 	})
 }
 
@@ -157,7 +162,11 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	if module == "" {
 		return nil, fmt.Errorf("cannot generate a job: spinup.lock has no module answer\nTry: spinup doctor")
 	}
-	data := map[string]any{"Snake": name.Snake, "Pascal": name.Pascal, "Module": module, "Auth": modules.Enabled(&project.Config{Modules: in.Lock.Packs}, "auth")}
+	var tenant bool
+	if in.Flags != nil {
+		tenant, _ = in.Flags.GetBool("tenant")
+	}
+	data := map[string]any{"Snake": name.Snake, "Pascal": name.Pascal, "Module": module, "Auth": modules.Enabled(&project.Config{Modules: in.Lock.Packs}, "auth"), "Tenant": tenant}
 	jobFile, err := render(jobTemplate(), data)
 	if err != nil {
 		return nil, err
@@ -174,6 +183,13 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	}
 	if existing.hasDeclarationOutside(name.Pascal, name.Snake+".go") {
 		return nil, fmt.Errorf("cannot generate job %q: %s is already declared in %s\nTry: use a different job name", name.Snake, name.Pascal, Dir)
+	}
+	if existing.funcs[name.Pascal] && existing.tenant[name.Pascal] != tenant {
+		kind, flag := "global", ""
+		if existing.tenant[name.Pascal] {
+			kind, flag = "tenant", " --tenant"
+		}
+		return nil, fmt.Errorf("cannot generate job %q: %s has a %s handler, but the requested scaffold has a different kind\nTry: spinup g job %s%s --force", name.Snake, jobPath, kind, name.Snake, flag)
 	}
 	found, err := scan(dir, map[string][]byte{name.Snake + ".go": jobFile})
 	if err != nil {
@@ -428,19 +444,25 @@ import (
 
 // {{ .Pascal }}Args are the arguments of a {{ .Snake }} job. River stores them as
 // JSON, so add exported fields with json tags.
-type {{ .Pascal }}Args struct{}
+type {{ .Pascal }}Args struct{{ if .Tenant }} {
+	TenantID int64 ` + "`json:\"tenant_id\"`" + `
+}{{ else }}{}{{ end }}
 
 // Kind names the job kind in River. Do not change it after jobs exist.
 func ({{ .Pascal }}Args) Kind() string { return "{{ .Snake }}" }
+{{ if .Tenant }}
+// Tenant returns the tenant that owns the job.
+func (a {{ .Pascal }}Args) Tenant() int64 { return a.TenantID }
+{{ end }}
 
 // {{ .Pascal }} returns the function that works {{ .Snake }} jobs. Return an
 // error to retry the job later.
 //
 // Insert a job from the API with a jobs.Client:
 //
-//	client.Insert(ctx, jobsapp.{{ .Pascal }}Args{})
-func {{ .Pascal }}(d Deps) func(ctx context.Context, job jobs.Job[{{ .Pascal }}Args]) error {
-	return func(ctx context.Context, job jobs.Job[{{ .Pascal }}Args]) error {
+//	client.Insert(ctx, jobsapp.{{ .Pascal }}Args{ {{- if .Tenant }}TenantID: tenantID{{ end -}} })
+func {{ .Pascal }}(d Deps) func(ctx context.Context, {{ if .Tenant }}tenantID int64, {{ end }}job jobs.Job[{{ .Pascal }}Args]) error {
+	return func(ctx context.Context, {{ if .Tenant }}tenantID int64, {{ end }}job jobs.Job[{{ .Pascal }}Args]) error {
 		slog.InfoContext(ctx, "job {{ .Snake }}", "job_id", job.ID, "attempt", job.Attempt)
 		return nil
 	}
@@ -467,8 +489,8 @@ func Test{{ .Pascal }}(t *testing.T) {
 	}
 	pool := testkit.DBWithMigrations(t, migrations.FS{{ if .Auth }}, testkit.WithKitMigrations(kitmigrations.FS){{ end }})
 	work := {{ .Pascal }}(Deps{DB: pool})
-	job := jobs.Job[{{ .Pascal }}Args]{ID: 1, Args: {{ .Pascal }}Args{}, Attempt: 1}
-	if err := work(context.Background(), job); err != nil {
+	job := jobs.Job[{{ .Pascal }}Args]{ID: 1, Args: {{ .Pascal }}Args{ {{- if .Tenant }}TenantID: 1{{ end -}} }, Attempt: 1}
+	if err := work(context.Background(), {{ if .Tenant }}job.Args.TenantID, {{ end }}job); err != nil {
 		t.Fatal(err)
 	}
 }
