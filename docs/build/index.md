@@ -49,6 +49,8 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | Sign in with Google, Okta, or another provider | [Sign in with an identity provider](oidc.md) |
 | Record who changed what | [Audit trail](../audit.md) |
 | Inspect a tenant as an operator | [Operator entry](operator-entry.md) |
+| Delete or export the data of a tenant | [Tenant lifecycle](tenant-lifecycle.md) |
+| Remove old rows with a schedule | [Retention](retention.md) |
 
 ## More features
 

@@ -211,7 +211,10 @@ func TestWebhooksAbsent(t *testing.T) {
 		{"jobs", jobs, "api/cmd/worker/main.go"},
 	} {
 		got := webhooksRead(t, tc.fsys, tc.name)
-		if tc.tree == "jobs" || tc.name == "api/cmd/worker/main.go" {
+		if tc.tree != "jobs" && tc.name == "api/cmd/worker/main.go" && !strings.Contains(got, "tenantAdmin.Work(w)") {
+			t.Error("the worker lacks lifecycle jobs")
+		}
+		if tc.tree == "jobs" {
 			if got != golden(tc.tree, tc.name) {
 				t.Errorf("%s differs from the golden tree %s", tc.name, tc.tree)
 			}

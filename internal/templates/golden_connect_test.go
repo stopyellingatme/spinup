@@ -182,7 +182,7 @@ func TestConnectWiringModules(t *testing.T) {
 		}
 	}
 	billing := connectRead(t, testutil.RenderPack(t, []string{"base", "api", "web", "auth", "jobs", "apikeys", "billing", "connect"}, webAppAnswers("auth,jobs,apikeys,billing,connect")), "api/cmd/api/main.go")
-	if !strings.Contains(billing, `apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/", kitbilling.SessionPrefix, kitconnect.SessionPrefix)`) {
+	if !strings.Contains(billing, `apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/", "/api/tenant/delete", "/api/tenant/exports", kitbilling.SessionPrefix, kitconnect.SessionPrefix)`) {
 		t.Error("api/cmd/api/main.go with billing and connect does not pass both prefixes to apikeys.WithSessionOnly")
 	}
 	if strings.Count(billing, `"log/slog"`) != 1 {
@@ -191,25 +191,15 @@ func TestConnectWiringModules(t *testing.T) {
 }
 
 // TestConnectAbsent checks that an app without the module gets no line of the module, and that
-// main.go and the layout keep the bytes of the golden trees (ADR 0049 section 11.6). The worker
-// main.go has the same bytes with and without the module.
+// the worker wires strict cleanup only with the module (ADR 0056 section 4.5).
 func TestConnectAbsent(t *testing.T) {
 	t.Parallel()
-	root := testutil.RepoRoot(t)
-	golden := func(tree, name string) string {
-		t.Helper()
-		data, err := os.ReadFile(filepath.Join(root, "testdata/golden", tree, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
-	}
 	billing := testutil.RenderPack(t, []string{"base", "api", "web", "deploy", "auth", "jobs", "billing"},
 		map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "auth,jobs,billing"})
 	for _, name := range []string{"api/cmd/api/main.go", "api/cmd/worker/main.go", "web/src/routes/+layout.svelte"} {
 		got := connectRead(t, billing, name)
-		if name == "api/cmd/worker/main.go" && got != golden("billing", name) {
-			t.Errorf("%s differs from the golden tree billing", name)
+		if name == "api/cmd/worker/main.go" && !strings.Contains(got, "tenantAdmin.Work(w)") {
+			t.Error("the worker lacks the lifecycle jobs")
 		}
 		for _, unwanted := range connectAbsent {
 			if strings.Contains(got, unwanted) {
@@ -225,8 +215,16 @@ func TestConnectAbsent(t *testing.T) {
 	}
 	without := testutil.RenderPack(t, []string{"base", "api", "web", "auth", "jobs"}, answers("auth,jobs"))
 	with := testutil.RenderPack(t, []string{"base", "api", "web", "auth", "jobs", "connect"}, answers("auth,jobs,connect"))
-	if connectRead(t, with, "api/cmd/worker/main.go") != connectRead(t, without, "api/cmd/worker/main.go") {
-		t.Error("the worker main.go changes with the connect module")
+	for _, tc := range []struct {
+		tree    fs.FS
+		enabled bool
+	}{{with, true}, {without, false}} {
+		worker := connectRead(t, tc.tree, "api/cmd/worker/main.go")
+		for _, want := range []string{"appconnect.Providers(cfg)", "connectSvc.RemoveTenantStrict(ctx, tenantID)"} {
+			if strings.Contains(worker, want) != tc.enabled {
+				t.Errorf("worker presence of %q differs from connect=%v", want, tc.enabled)
+			}
+		}
 	}
 }
 
