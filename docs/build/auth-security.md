@@ -261,7 +261,11 @@ Step 2 edits `deploy/compose.yml`. [Deploy to your own server](../deploy.md) sho
 
 ### Limits of the rate limit
 
-- Each API process has its own counters. With 2 replicas, a client can pass about twice the numbers. Use a firewall or a CDN for an exact global limit.
+- Each API process has its own counters. Set `SPINUP_API_REPLICAS` to the process count N, from 1 to 64. The default is 1.
+- Each process uses `ceil(Burst / N)` and `Every * N`. The infrastructure bucket uses the same division.
+- With round robin routing, a client receives about the full limit. If one process receives every request, the client receives 1/N of the rate.
+- A deploy starts empty buckets and permits a new burst at each color change. Rounding can add a burst for each process.
+- Use a firewall or a CDN when you need an exact global limit. See [Public routes](public-routes.md#division-by-replicas) for the shared division rules.
 - The limit stops costly work, not a flood of cheap requests. Use a firewall or a CDN to stop that flood.
 - The counters are empty after a restart.
 - A proxy with a public address that is not in `AUTH_TRUSTED_PROXIES` makes all users share one bucket. Add the proxy to the list.

@@ -118,7 +118,7 @@ func PublicMaxBody(n int64) PublicOption {
 // RequireOperator. A read past the body limit returns *http.MaxBytesError.
 func WithPublicRoute(pattern string, handler http.Handler, opts ...PublicOption) Option {
 	return func(a *App) {
-		route := &publicRoute{pattern: pattern, handler: handler, maxBody: DefaultPublicMaxBody}
+		route := &publicRoute{pattern: pattern, handler: handler, maxBody: DefaultPublicMaxBody, class: "public"}
 		for _, opt := range opts {
 			opt(route)
 		}
@@ -128,13 +128,18 @@ func WithPublicRoute(pattern string, handler http.Handler, opts ...PublicOption)
 
 // publicRoute is one route of WithPublicRoute.
 type publicRoute struct {
-	pattern string
-	handler http.Handler
-	maxBody int64
+	pattern   string
+	handler   http.Handler
+	maxBody   int64
+	class     string
+	unlimited bool
 }
 
 // check panics when the route is not valid. A wrong route is a programming error.
 func (p *publicRoute) check() {
+	if !publicClassName.MatchString(p.class) {
+		panic(publicConfigError("PublicRateLimit", "the class must match ^[a-z][a-z0-9_]{0,31}$"))
+	}
 	method, path, found := strings.Cut(strings.TrimSpace(p.pattern), " ")
 	path = strings.TrimLeft(path, " \t")
 	if !found || method == "" || strings.Contains(method, "/") {

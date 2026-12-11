@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/stopyellingatme/spinup/kit/app"
 	"github.com/stopyellingatme/spinup/kit/httpx"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 )
@@ -53,6 +54,15 @@ func problem(w http.ResponseWriter, r *http.Request, status int, detail string) 
 	httpx.WriteProblem(w, r, httpx.Problem{Status: status, Detail: detail})
 }
 
+// publicFailure counts a failed request before it writes the original problem.
+func publicFailure(w http.ResponseWriter, r *http.Request, status int, detail string) {
+	if app.CountPublicFailure(r) {
+		app.WritePublicRateLimited(w, r)
+		return
+	}
+	problem(w, r, status, detail)
+}
+
 // causeAttr describes an error for the log with its Go type and, for a
 // PostgreSQL error, its SQLSTATE. It never holds the text of the error.
 func causeAttr(err error) slog.Attr {
@@ -76,7 +86,7 @@ func (m *Module) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("source")
 	b := m.bindings[name]
 	if b == nil {
-		problem(w, r, http.StatusNotFound, "No webhook source has this name. Try: check the address that the vendor calls with the command webhooks urls.")
+		publicFailure(w, r, http.StatusNotFound, "No webhook source has this name. Try: check the address that the vendor calls with the command webhooks urls.")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, m.limit(b))
@@ -84,17 +94,17 @@ func (m *Module) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			problem(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("The body is over the limit of %d bytes of this source. Try: raise WEBHOOKS_MAX_BODY or the limit of the binding.", m.limit(b)))
+			publicFailure(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("The body is over the limit of %d bytes of this source. Try: raise WEBHOOKS_MAX_BODY or the limit of the binding.", m.limit(b)))
 			return
 		}
-		problem(w, r, http.StatusBadRequest, "The body could not be read. Try: send the request again.")
+		publicFailure(w, r, http.StatusBadRequest, "The body could not be read. Try: send the request again.")
 		return
 	}
 	// The check runs before any database call (ADR 0044 section 3.4).
 	if err := b.Source.Verify(Request{Header: r.Header.Clone(), Body: body, Now: m.now(), URL: PublicURL(m.origin, r)}); err != nil {
 		m.logger.WarnContext(ctx, "webhooks: refused a request with a signature that is not valid",
 			"source", name, "request_id", httpx.RequestIDFrom(ctx))
-		problem(w, r, http.StatusBadRequest, "The signature of the request is not valid. Try: check the signing secret of the source.")
+		publicFailure(w, r, http.StatusBadRequest, "The signature of the request is not valid. Try: check the signing secret of the source.")
 		return
 	}
 	ins := insert{source: name, payload: body, status: statusPending}

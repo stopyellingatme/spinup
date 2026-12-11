@@ -69,7 +69,7 @@ func TestMigrationWebhookEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	if err := m.KitUp(ctx); err != nil {
+	if err := m.KitUpTo(ctx, 19); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 

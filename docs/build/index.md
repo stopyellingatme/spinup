@@ -71,6 +71,7 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | Help AI coding agents work in the app | [Agent guidance](agents.md) |
 | Call an outside HTTP service | [Outbound HTTP clients](http-clients.md) |
 | Receive signed events from a vendor | [Signed webhooks](webhooks.md) |
+| Limit routes that need no session | [Public routes](public-routes.md) |
 | Send a text to a person with consent | [Texts](texts.md) |
 | Get a short text from a language model for a tenant, with a daily token limit | [Language models](llm.md) |
 | Connect an outside account of a team with OAuth | [Connected accounts](connected-accounts.md) |
