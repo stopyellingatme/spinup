@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/stopyellingatme/spinup/internal/deploy"
 	"github.com/stopyellingatme/spinup/internal/maintain"
+	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/project"
 	"github.com/stopyellingatme/spinup/internal/remote"
 )
@@ -56,6 +58,15 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 	if err != nil {
 		return err
 	}
+	lifecycle := false
+	if o.Into == "in-place" {
+		lock, loadErr := manifest.Load(filepath.Join(s.Root, "spinup.lock"))
+		if loadErr != nil {
+			s.Close()
+			return loadErr
+		}
+		lifecycle = slices.Contains(lock.Packs, "auth") && slices.Contains(lock.Packs, "jobs")
+	}
 	out, errOut := writers(o.Options)
 	if o.Plan {
 		if o.Into == "new" {
@@ -76,7 +87,13 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 		} else {
 			steps = append(steps, "Stop postgres", "Restore the live database", "Start postgres")
 		}
-		steps = append(steps, "Run migrate with the live release", "Replay tenant deletions", "Start the live color", "Run the deploy smoke checks", "Release the deploy lock")
+		steps = append(steps, "Run migrate with the live release")
+		if lifecycle {
+			steps = append(steps, "Replay tenant deletions")
+		} else {
+			steps = append(steps, skipReplayText)
+		}
+		steps = append(steps, "Start the live color", "Run the deploy smoke checks", "Release the deploy lock")
 		for _, step := range steps {
 			fmt.Fprintln(out, "Plan: "+step)
 		}
@@ -216,10 +233,17 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 	if _, err = s.Remote.Run(ctx, remote.Cmd{Argv: args, Stdout: errOut, Stderr: errOut}); err != nil {
 		return restoreFailure("migrate the restored database", err)
 	}
-	fmt.Fprintln(out, "Replaying tenant deletions")
-	args = deploy.ComposeArgv(s.App+"-migrate", dir, releaseFiles(dir, rel), "--profile", "migrate", "run", "--rm", "-T", "migrate", "tenants", "replay-deletions", "--file", "/run/deletions/tenants.jsonl")
-	if _, err = s.Remote.Run(ctx, remote.Cmd{Argv: args, Stdout: errOut, Stderr: errOut}); err != nil {
-		return restoreFailure("replay tenant deletions", err)
+	if lifecycle {
+		fmt.Fprintln(out, "Replaying tenant deletions")
+		if _, err = s.Remote.Run(ctx, remote.Cmd{Argv: []string{"sh", "-c", prepareReplayListScript, "spinup-deletions-prepare", "/opt/" + s.App + "/deletions/tenants.jsonl"}}); err != nil {
+			return restoreFailure("prepare the tenant delete list", err)
+		}
+		args = deploy.ComposeArgv(s.App+"-migrate", dir, releaseFiles(dir, rel), "--profile", "migrate", "run", "--rm", "-T", "migrate", "tenants", "replay-deletions", "--file", "/run/deletions/tenants.jsonl")
+		if _, err = s.Remote.Run(ctx, remote.Cmd{Argv: args, Stdout: errOut, Stderr: errOut}); err != nil {
+			return restoreFailure("replay tenant deletions", err)
+		}
+	} else {
+		fmt.Fprintln(out, skipReplayText)
 	}
 	fmt.Fprintln(out, "Starting the live color")
 	args = liveCompose(s, rel, "up", "-d", "--no-deps", "--wait")
@@ -358,3 +382,11 @@ func printNewReplay(out io.Writer, app string) error {
 	}
 	return nil
 }
+
+const skipReplayText = "Skipping tenant deletions: spinup.lock does not include both auth and jobs"
+
+const prepareReplayListScript = `umask 077
+mkdir -p -- "${1%/*}" || exit 1
+if [ ! -e "$1" ]; then
+ : >> "$1" || exit 1
+fi`
