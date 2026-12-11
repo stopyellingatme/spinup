@@ -157,7 +157,7 @@ In Grafana, a log line links to its trace, and a span links to its log lines.
 | Service | Sends |
 | --- | --- |
 | `<app>-api` | HTTP and database traces, HTTP and Go runtime metrics, and application logs. |
-| `<app>-worker` (jobs module) | Go runtime metrics, worker and job logs, and database traces. |
+| `<app>-worker` (jobs module) | Go runtime metrics, queue metrics, worker and job logs, and database traces. |
 
 The API and worker also write JSON logs to stderr.
 
@@ -241,6 +241,8 @@ Fix the problem, then run `spinup deploy --resume --env production`.
 | `MonitoringTargetDown` | all | A scrape fails for 5 minutes. |
 | `AlloyMissing` | all | No Alloy data arrives for 5 minutes. |
 | `APIRequestMetricsMissing` | all | No API request metrics arrive for 10 minutes. It can fire before the first request. |
+| `JobsQueueStalled` | lite, full with jobs | The oldest due job stays above 600 seconds for 10 minutes. One alert fires for each queue. |
+| `JobsQueueMetricsMissing` | lite, full with jobs | No worker sends a queue age sample for 10 minutes. It also fires before the first sample. |
 | `Heartbeat` | all | Always. This is the dead-man's switch. |
 | `DiskSpaceLow`, `DiskWillFillIn24Hours` | full | A disk has less than 10% free, or it fills within 24 hours. |
 | `ContainerRestartLoop` | full | A container restarts 3 times in 15 minutes. |
@@ -249,6 +251,12 @@ Fix the problem, then run `spinup deploy --resume --env production`.
 | `PublicURLDown`, `CertificateExpiresSoon` | full | The public URL fails, or its certificate expires in under 14 days. |
 
 The alerts cover the API. The API serves the web files, so they cover those requests too.
+
+The `jobs` pack adds the queue alerts in `monitoring/prometheus/rules/jobs.yml`.
+An empty queue sends zero values and does not trigger these alerts.
+If a queue alert fires, check that the worker runs.
+Read its log for job failures or queue read errors.
+See [Queue metrics](build/jobs.md#queue-metrics) for the counts, the age, and the read error counter.
 
 ### Add your own alert
 

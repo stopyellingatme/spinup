@@ -391,6 +391,45 @@ River keeps a completed job for 24 hours, and the option counts it.
 With fixed arguments the option stops each fan-out inside those 24 hours.
 To get at most one job for each tenant and each period, put the period into the arguments, as `Period` above, and pass `jobs.UniqueByArgs()`.
 
+## Queue metrics
+
+The worker exports queue metrics when `telemetry.Enabled()` is true.
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` before the worker starts to enable telemetry.
+The API client does not read the queue for metrics.
+
+| OpenTelemetry name | Unit | Attributes | Prometheus name | Value |
+| --- | --- | --- | --- | --- |
+| `jobs.queue.jobs` | `{job}` | `queue`, `state` | `jobs_queue_jobs` | The count in each state: `available`, `scheduled`, `retryable`, `running`, and `pending`. |
+| `jobs.queue.oldest_age` | `s` | `queue` | `jobs_queue_oldest_age_seconds` | The age of the oldest `available` job whose `scheduled_at` is past. |
+| `jobs.queue.failed` | `{job}` | `queue` | `jobs_queue_failed` | The count of `discarded` jobs finalized in the last 24 hours. |
+
+Each queue from `jobs.WithQueue` and the `default` queue has samples, including zero values.
+Each listed state has a count, including zero.
+The age is zero when no available job is due.
+The age and the 24-hour window use the worker clock from `jobs.WithClock`.
+
+The gauges share a cache for 30 seconds.
+A refresh reads only `river_job` in one read-only transaction, with three queries.
+Each statement has a five-second timeout.
+The worker also limits the whole read to five seconds.
+The kit does not write River tables through its own SQL.
+
+A failed read suppresses all queue gauges for that collection.
+It increments `jobs.queue.read_errors` (`jobs_queue_read_errors_total` in Prometheus).
+The worker logs the error class at most once every 10 minutes.
+The log contains no SQL values.
+
+The `jobs` pack adds `monitoring/prometheus/rules/jobs.yml` for the `lite` and `full` profiles.
+The `none` profile omits this file.
+`JobsQueueStalled` fires when the oldest due job stays above 600 seconds for 10 minutes.
+It combines worker samples into one alert for each queue.
+`JobsQueueMetricsMissing` fires when no worker sends an age sample for 10 minutes.
+It also fires when no sample has ever arrived.
+
+If either alert fires, check that the worker runs.
+Read the worker log for job failures or queue read errors.
+For more alerts and custom rules, see [Monitoring](../monitoring.md#alert-rules).
+
 ## Retries
 
 A job that returns an error is tried again, with a longer wait after each failure.

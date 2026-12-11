@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/stopyellingatme/spinup/kit/audit"
 )
@@ -28,10 +29,11 @@ type Worker struct {
 	workers *river.Workers
 	kinds   []string
 
-	mu       sync.Mutex
-	periodic []*river.PeriodicJob
-	client   *river.Client[pgx.Tx]
-	started  bool
+	mu           sync.Mutex
+	periodic     []*river.PeriodicJob
+	client       *river.Client[pgx.Tx]
+	started      bool
+	queueMetrics metric.Registration
 
 	// tenantSchedules holds the fan-out of each tenant schedule, by the kind
 	// of its tenant jobs (see PeriodicTenants).
@@ -52,7 +54,7 @@ type Worker struct {
 	inserter *river.Client[pgx.Tx]
 }
 
-// WithClock sets the clock that the calendar schedules of a worker read. The default is time.Now.
+// WithClock sets the clock for calendar schedules and queue metrics. The default is time.Now.
 // It is for tests.
 //
 // The clock changes what the constructors of the schedules and the fan-out of
@@ -255,17 +257,28 @@ func (w *Worker) addPeriodic(name string, every time.Duration, args Args, onStar
 }
 
 // Start starts working jobs in the background and returns. A worker with no
-// registered job logs a warning and does nothing. Cancelling ctx does not
+// registered job logs a warning and processes no jobs. Cancelling ctx does not
 // stop the worker: call [Worker.Stop].
-func (w *Worker) Start(ctx context.Context) error {
+func (w *Worker) Start(ctx context.Context) (startErr error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.started {
 		return &userError{what: "jobs: start the worker", why: "the worker has already started", try: "call Start once"}
 	}
 	w.started = true
+	reg, err := w.observeQueues()
+	if err != nil {
+		return &userError{what: "jobs: register queue metrics", why: err.Error(), try: "check the OpenTelemetry meter provider", err: err}
+	}
+	w.queueMetrics = reg
+	defer func() {
+		if startErr != nil && reg != nil {
+			_ = reg.Unregister()
+			w.queueMetrics = nil
+		}
+	}()
 	if len(w.kinds) == 0 {
-		w.cfg.logger.WarnContext(ctx, "jobs: no job is registered, the worker does nothing", "try", "spinup g job <name>")
+		w.cfg.logger.WarnContext(ctx, "jobs: no job is registered, the worker processes no jobs", "try", "spinup g job <name>")
 		return nil
 	}
 	rc := w.cfg.river()
@@ -307,6 +320,7 @@ func (w *Worker) Stop(ctx context.Context) error {
 	w.mu.Lock()
 	client := w.client
 	w.mu.Unlock()
+	defer w.stopQueueMetrics()
 	if client == nil {
 		return nil
 	}
@@ -326,6 +340,16 @@ func (w *Worker) Stop(ctx context.Context) error {
 		why:  "running jobs did not finish in time and were cancelled",
 		try:  "give Stop a longer timeout, or make long jobs check ctx.Done()",
 		err:  err,
+	}
+}
+
+func (w *Worker) stopQueueMetrics() {
+	w.mu.Lock()
+	reg := w.queueMetrics
+	w.queueMetrics = nil
+	w.mu.Unlock()
+	if reg != nil {
+		_ = reg.Unregister()
 	}
 }
 
