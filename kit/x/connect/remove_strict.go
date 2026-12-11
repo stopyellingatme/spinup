@@ -5,25 +5,26 @@ import (
 	"errors"
 )
 
-// RemoveTenantStrict removes the connections of a tenant during its removal.
+// RemoveTenantStrict clears the credentials of a tenant during its removal.
 // A failed revoke keeps the row and its sealed tokens for the next attempt.
-// Shared accounts, empty tokens, and ErrNoRevoke allow deletion without a confirmed revoke.
+// Shared accounts, empty tokens, and ErrNoRevoke permit cleanup without a confirmed revoke.
+// It counts newly sanitized connections. The final tenant cascade deletes the retained rows.
 func (s *Service) RemoveTenantStrict(ctx context.Context, tenantID int64) (int, error) {
 	list, err := s.List(ctx, tenantID)
 	if err != nil {
 		return 0, strictRemovalError("the database could not list the connections")
 	}
-	deleted := 0
+	sanitized := 0
 	for _, c := range list {
 		ok, err := s.removeStrict(ctx, tenantID, c.ID)
 		if err != nil {
-			return deleted, err
+			return sanitized, err
 		}
 		if ok {
-			deleted++
+			sanitized++
 		}
 	}
-	return deleted, nil
+	return sanitized, nil
 }
 
 // strictRemovalError excludes vendor text, tokens, and account IDs, including through Unwrap.
@@ -67,11 +68,21 @@ func (s *Service) removeStrict(ctx context.Context, tenantID, id int64) (bool, e
 			}
 		}
 	}
+	// Retain app references until the tenant cascade. A sanitized row needs no further event or update.
+	updated, err := tx.Exec(ctx, `UPDATE connect_connections SET status='revoked',
+ access_token=NULL, refresh_token=NULL, expires_at=NULL, retry_at=NULL, refreshed_at=NULL,
+ reason='', generation=generation+1, updated_at=$3
+ WHERE tenant_id=$1 AND id=$2 AND (status<>'revoked' OR access_token IS NOT NULL
+ OR refresh_token IS NOT NULL OR expires_at IS NOT NULL OR retry_at IS NOT NULL
+ OR refreshed_at IS NOT NULL OR reason<>'')`, tenantID, id, s.now())
+	if err != nil {
+		return false, strictRemovalError("the database could not clear the connection credentials")
+	}
+	if updated.RowsAffected() == 0 {
+		return false, nil
+	}
 	if err := s.event(ctx, tx, actionRemoved, tenantID, id, r.provider, statusRevoked, ""); err != nil {
 		return false, strictRemovalError("the database could not record the removal")
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM connect_connections WHERE tenant_id=$1 AND id=$2`, tenantID, id); err != nil {
-		return false, strictRemovalError("the database could not delete the connection")
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, strictRemovalError("the database could not commit the removal")

@@ -202,7 +202,7 @@ Leave the action out for rows that must stay. A removal then keeps the connectio
 | --- | --- | --- |
 | `active` | The grant works, as far as the kit knows. | Sealed in the row |
 | `needs_reconnect` | The service refused the grant, or the grant cannot be refreshed. The reason holds a code. | Removed |
-| `revoked` | An admin removed the connection, and a row of the app still references it. | Removed |
+| `revoked` | An admin removed the connection, or the tenant cleanup cleared its credentials before the final cascade. | Removed |
 
 The reason `invalid_grant` means that the service ended the grant.
 The reason `no_refresh_token` means that the token ended, and the service gave no refresh token.
@@ -210,7 +210,7 @@ A `needs_reconnect` row stays until an admin connects the account again or remov
 
 ## The removal
 
-A removal first removes the tokens from the row. Then it asks the service to end the grant, and it deletes the row.
+An admin removal first removes the tokens from the row. Then it asks the service to end the grant, and it deletes the row.
 The answer has two fields:
 
 | Field | Values | Meaning |
@@ -221,6 +221,25 @@ The answer has two fields:
 `not_confirmed` covers each other case. The call failed, the service has no revoke call, or another connection shares the grant.
 The page then tells the admin that the app holds no token, and that the account settings of the service can end the access.
 A server log line holds the case as a code with the connection ID. It holds no account ID.
+
+### Tenant removal
+
+The tenant lifecycle calls `RemoveTenantStrict` after the drain.
+The hook keeps the account lock and row lock during the revoke.
+If the revoke fails, the row and its sealed tokens stay unchanged for the next attempt.
+A shared account, absent tokens, or `ErrNoRevoke` permits cleanup without a confirmed revoke.
+
+After cleanup, the hook retains the row with the status `revoked`.
+It clears both tokens, the expiry, the retry time, the refresh time, and the reason.
+It advances `generation` and records `connect.removed` once.
+It sets `updated_at` from the service clock.
+The result counts newly sanitized connections.
+A repeated call returns zero for sanitized connections and changes neither their rows nor their events.
+
+App tables can retain their composite references to the connection with the default `NO ACTION` rule.
+Each app table must also reference `tenants(id)` with `ON DELETE CASCADE`.
+The final tenant deletion removes the tenant, its app rows, and its retained connections in one statement.
+A direct reference to `tenants(id)` without a cascade still blocks deletion until its cleanup completes.
 
 ### The revocation scope
 
@@ -301,7 +320,7 @@ See [Rotate a key](encryption.md#rotate-a-key).
 
 - A service that rotates the refresh token gives a new one with each refresh. If the store of a new refresh token fails after the service answered, the token is lost. The next refresh gets `invalid_grant`, and the admin must connect again.
 - The refresh is lazy. No job refreshes a token ahead of time. Some services end a refresh token that is not used for a long time. If your app needs a keep-alive, add a tenant job that calls `Token`.
-- A removal that cannot reach the service still removes the tokens from the app. The grant can stay open at the service.
+- An admin removal that cannot reach the service still removes the tokens from the app. The grant can stay open at the service.
 - A grant that fails a check in the callback is not stored, and the kit does not revoke it at the service.
 - The kit does not show a scope list on the page. It checks that each scope of the provider is in the grant.
 
