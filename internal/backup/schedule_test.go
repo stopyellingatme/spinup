@@ -63,7 +63,16 @@ func TestSchedule(t *testing.T) {
 					f.Expect(append([]string{"systemctl", "list-timers", "--all", "--no-pager"}, expectedScheduleTimers...)...).Return("timers installed\n", "", 0)
 				}
 				if mode == "remove" {
-					f.Expect("sh", "-ec", scheduleRemoveScript)
+					for _, timer := range expectedScheduleTimers {
+						f.Expect("sudo", "-n", "systemctl", "disable", "--now", timer)
+						f.Expect("systemctl", "show", "--property=ActiveState", "--value", timer).Return("inactive\n", "", 0)
+					}
+					remove := []string{"sudo", "-n", "rm", "-f"}
+					for _, timer := range expectedScheduleTimers {
+						remove = append(remove, "/etc/systemd/system/"+timer, "/etc/systemd/system/"+strings.TrimSuffix(timer, ".timer")+".service")
+					}
+					f.Expect(remove...)
+					f.Expect("sudo", "-n", "systemctl", "daemon-reload")
 				}
 			}
 			o := ScheduleOptions{Options: Options{Dir: dir, Env: "staging", Remote: f, Out: &out}, Plan: plan, Remove: remove}
@@ -104,7 +113,7 @@ func TestSchedule(t *testing.T) {
 			}
 			if mode == "remove" {
 				calls := f.Calls()
-				want := append([]string{"sh", "-ec", scheduleRemoveScript, "spinup-remove", "/etc/systemd/system"}, expectedScheduleTimers...)
+				want := []string{"sudo", "-n", "systemctl", "daemon-reload"}
 				if !slices.Equal(calls[len(calls)-1].Argv, want) {
 					t.Fatalf("remove command = %q, want %q", calls[len(calls)-1].Argv, want)
 				}

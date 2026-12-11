@@ -11,6 +11,7 @@ import (
 
 	runexec "github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/project"
+	"github.com/stopyellingatme/spinup/internal/remote"
 )
 
 func TestScheduledScript(t *testing.T) {
@@ -175,59 +176,63 @@ else:
 	}
 }
 
-func TestScheduleRemoveScript(t *testing.T) {
+func TestScheduleRemoveTimers(t *testing.T) {
 	t.Parallel()
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprint(fail), func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			bin := filepath.Join(dir, "bin")
-			if err := os.Mkdir(bin, 0755); err != nil {
-				t.Fatal(err)
-			}
-			for name, script := range map[string]string{
-				"sudo": "#!/bin/sh\nshift\nexec \"$@\"\n",
-				"systemctl": `#!/bin/sh
-set -eu
-printf '%s\n' "$*" >> "$TRACE"
-case "$1" in
- disable)
-   if [ "$FAIL_DISABLE" = true ] && [ "$3" = spinup-todo-backup-full.timer ]; then exit 1; fi
-   [ -e "$UNITS/$3" ] || exit 1 ;;
- show)
-   if [ "$FAIL_DISABLE" = true ] && [ "$4" = spinup-todo-backup-full.timer ]; then echo loaded; else echo not-found; exit 1; fi ;;
-esac
-`,
-			} {
-				if err := runexec.WriteExecutable(filepath.Join(bin, name), []byte(script), 0755); err != nil {
-					t.Fatal(err)
+	for _, mode := range []string{"disable-fails", "active", "activating", "deactivating", "query-fails", "empty-state", "inactive", "failed"} {
+		for _, target := range expectedScheduleTimers {
+			t.Run(mode+"/"+target, func(t *testing.T) {
+				t.Parallel()
+				f := &remote.Fake{}
+				f.Expect("sh", "-ec", systemdProbe)
+				for _, argv := range schedulePrivileges("todo", true) {
+					f.Expect(append([]string{"sudo", "-n", "-ll", "--"}, argv...)...).Return("Options: !authenticate\n", "", 0)
 				}
-			}
-			// Only the first kind was installed when the earlier schedule failed.
-			for _, ext := range []string{"service", "timer"} {
-				if err := os.WriteFile(filepath.Join(dir, "spinup-todo-backup-full."+ext), nil, 0644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cmd := runexec.Cmd{Name: "sh", Args: append([]string{"-ec", scheduleRemoveScript, "spinup-remove", dir}, scheduleTimers("todo")...), Env: []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "UNITS=" + dir, "TRACE=" + filepath.Join(dir, "trace"), "FAIL_DISABLE=" + fmt.Sprint(fail)}}
-			for range 2 {
-				_, err := (runexec.OSRunner{}).Run(context.Background(), cmd)
-				if (err != nil) != fail {
-					t.Fatalf("remove error = %v", err)
-				}
-				for _, timer := range scheduleTimers("todo") {
-					for _, name := range []string{timer, strings.TrimSuffix(timer, ".timer") + ".service"} {
-						if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
-							t.Fatalf("unit remains: %s, %v", name, err)
+				failed := mode != "inactive" && mode != "failed"
+				remove := []string{"sudo", "-n", "rm", "-f"}
+				for _, timer := range expectedScheduleTimers {
+					remove = append(remove, "/etc/systemd/system/"+timer, "/etc/systemd/system/"+strings.TrimSuffix(timer, ".timer")+".service")
+					disable := f.Expect("sudo", "-n", "systemctl", "disable", "--now", timer)
+					if timer == target && mode == "disable-fails" {
+						disable.Return("", "stop failed", 1)
+						break
+					}
+					state := "inactive"
+					exit := 0
+					if timer == target {
+						switch mode {
+						case "query-fails":
+							exit = 1
+						case "empty-state":
+							state = ""
+						default:
+							state = mode
 						}
 					}
+					f.Expect("systemctl", "show", "--property=ActiveState", "--value", timer).Return(state+"\n", "", exit)
+					if timer == target && failed {
+						break
+					}
 				}
-			}
-			trace, err := os.ReadFile(filepath.Join(dir, "trace"))
-			if err != nil || strings.Count(string(trace), "daemon-reload") != 2 {
-				t.Fatalf("cleanup did not reload: %s, %v", trace, err)
-			}
-		})
+				if !failed {
+					f.Expect(remove...)
+					f.Expect("sudo", "-n", "systemctl", "daemon-reload")
+				}
+				err := Schedule(t.Context(), ScheduleOptions{Options: Options{Dir: newProject(t, true, "", nil), Env: "staging", Remote: f}, Remove: true})
+				if failed {
+					if err == nil || !strings.Contains(err.Error(), target) || !strings.HasPrefix(err.Error()[strings.LastIndex(err.Error(), "\n")+1:], "Try:") {
+						t.Errorf("remove error = %v, want the timer and a final Try: line", err)
+					}
+					for _, call := range f.Calls() {
+						if len(call.Argv) > 2 && call.Argv[0] == "sudo" && call.Argv[2] == "rm" {
+							t.Errorf("removed unit files after failure: %v", call.Argv)
+						}
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				f.AssertDone(t)
+			})
+		}
 	}
 }
 
