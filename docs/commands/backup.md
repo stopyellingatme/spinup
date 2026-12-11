@@ -232,6 +232,8 @@ spinup server bootstrap --env production
 spinup backup schedule --env production
 ```
 
+Bootstrap connects as a user with passwordless sudo. The `deploy` user does not have general sudo. So for the bootstrap run, set `user` of the environment to an administrator account with passwordless sudo. Then set `user` back to `deploy` and install the schedule.
+
 An existing VM receives the new sudo rule for the prune timer only when bootstrap runs again.
 The independent prune runs without a new backup. See [backup schedule](backup-schedule.md).
 Preview removals with `spinup backup prune --env production --plan`.

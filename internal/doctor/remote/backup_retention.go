@@ -17,8 +17,8 @@ func init() {
 
 // Read labels and file types. File modification times must not renew dump age.
 const retentionInventoryScript = `dir=$1
-[ "$(cd -P -- "$dir" && pwd)" = "$dir" ]
-[ -r "$dir" ] && [ -x "$dir" ]
+[ "$(cd -P -- "$dir" && pwd)" = "$dir" ] || exit 1
+[ -r "$dir" ] && [ -x "$dir" ] || exit 1
 for file in "$dir"/*.dump; do
  [ -e "$file" ] || [ -L "$file" ] || continue
  [ -f "$file" ] && [ ! -L "$file" ] || exit 1

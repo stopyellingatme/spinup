@@ -204,8 +204,15 @@ func TestCloudInitBackupSudoers(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(data), "[[ .app_name ]]", "todo")
-	if !strings.Contains(text, strings.TrimSpace(backupSudoers("todo"))) {
-		t.Fatal("cloud-init policy differs from bootstrap")
+	// Compare the whole rule, so an extra command in cloud-init fails the test.
+	var rules []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "deploy ALL=(root)") {
+			rules = append(rules, line)
+		}
+	}
+	if len(rules) != 1 || rules[0] != strings.TrimSpace(backupSudoers("todo")) {
+		t.Fatalf("cloud-init policy differs from bootstrap: %q", rules)
 	}
 	for _, want := range []string{"permissions: \"0440\"", "visudo -cf /run/spinup-todo-sudoers && mv -f /run/spinup-todo-sudoers /etc/sudoers.d/spinup-todo"} {
 		if !strings.Contains(text, want) {

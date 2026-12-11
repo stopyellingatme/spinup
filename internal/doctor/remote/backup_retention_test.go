@@ -194,4 +194,20 @@ func TestRetentionInventoryScript(t *testing.T) {
 			t.Fatalf("unsafe or missing directory accepted: %s", path)
 		}
 	}
+	// A searchable directory with no read permission hides its dumps from the
+	// glob. The script must fail, not report an empty inventory.
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, files[0]), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if out, err := run(context.Background(), r, "sh", "-eu", "-c", retentionInventoryScript, "inventory", locked); err == nil {
+		t.Fatalf("unreadable directory accepted with inventory %q", out)
+	}
 }
