@@ -52,10 +52,8 @@ func TestMigrationFlagsTenant(t *testing.T) {
 	for _, withAudit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "flags", true: "flags and audit"}[withAudit], func(t *testing.T) {
 			t.Parallel()
-			kit := flagMigrations(t, withAudit)
-			// Each KitDown below runs the Down part of 00015, so the kit stops before
-			// kit migration 00018 of the auth pack.
-			delete(kit, "00018_invitations.sql")
+			// KitDown reverts the newest migration. Keep only migrations through 00015.
+			kit := packsql.Before(flagMigrations(t, withAudit), "00016")
 			source, ok := kit["00015_flags_tenant.sql"]
 			if !ok {
 				t.Fatal("the flags pack has no kit migration 00015_flags_tenant.sql")
