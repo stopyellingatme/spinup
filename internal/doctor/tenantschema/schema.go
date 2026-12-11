@@ -360,8 +360,14 @@ func (s *Schema) apply(words []string, indexes map[string]string) bool {
 			switch at(action, 1) {
 			case "constraint":
 				keyName := at(action, start)
-				if _, found := table.Constraints[keyName]; !found {
+				guard := at(action, 2) != "if" || at(action, 3) == "exists"
+				end := start + 1
+				if at(action, end) == "cascade" || at(action, end) == "restrict" {
+					end++
+				}
+				if !guard || keyName == "" || end != len(action) {
 					known = false
+					continue
 				}
 				delete(table.Constraints, keyName)
 			case "column":
@@ -373,6 +379,10 @@ func (s *Schema) apply(words []string, indexes map[string]string) bool {
 					}
 				}
 			default:
+				known = false
+			}
+		case "validate":
+			if len(action) != 3 || at(action, 1) != "constraint" {
 				known = false
 			}
 		case "alter":

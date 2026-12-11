@@ -2,8 +2,75 @@ package tenantschema
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestReadConstraintChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		warning      bool
+	}{
+		{"replace check", "DROP CONSTRAINT notes_title_check, ADD CONSTRAINT notes_title_check CHECK (title IN ('a', 'b'))", false},
+		{"drop if exists", "DROP CONSTRAINT IF EXISTS notes_old_fkey", false},
+		{"drop foreign key", "DROP CONSTRAINT notes_parent_fkey", false},
+		{"check not valid", "ADD CONSTRAINT notes_title_check CHECK (title IS NULL OR title <> '') NOT VALID", false},
+		{"validate", "VALIDATE CONSTRAINT notes_title_check", false},
+		{"unreadable", "ALTER CONSTRAINT notes_parent_fkey DEFERRABLE", true},
+		{"missing drop name", "DROP CONSTRAINT", true},
+		{"invalid drop guard", "DROP CONSTRAINT IF notes_parent_fkey", true},
+		{"missing validate name", "VALIDATE CONSTRAINT", true},
+		{"invalid validate", "VALIDATE CONSTRAINT notes_title_check EXTRA", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			put(t, root, "api/db/migrations/1_notes.sql", `CREATE TABLE notes (
+ id bigint, tenant_id bigint, parent_id bigint, title text,
+ CONSTRAINT notes_key UNIQUE (tenant_id, id),
+ CONSTRAINT notes_parent_fkey FOREIGN KEY (parent_id, tenant_id) REFERENCES notes (id, tenant_id),
+ CONSTRAINT notes_title_check CHECK (title <> '')
+);`)
+			put(t, root, "api/db/migrations/2_change.sql", "ALTER TABLE notes "+tc.change+";")
+			schema, err := Read(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.warning {
+				if len(schema.Warnings) != 1 || schema.Warnings[0] != "api/db/migrations/2_change.sql:1: cannot read the constraint change" {
+					t.Fatalf("warnings = %v", schema.Warnings)
+				}
+			} else if len(schema.Warnings) != 0 {
+				t.Fatalf("warnings = %v", schema.Warnings)
+			}
+			notes := schema.Tables["notes"]
+			_, hasParent := notes.Constraints["notes_parent_fkey"]
+			if !notes.tenantKey() || hasParent == (tc.name == "drop foreign key") || len(notes.Columns) != 4 {
+				t.Fatalf("table = %+v", notes)
+			}
+		})
+	}
+}
+
+func TestReadForeignKeyNotValid(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "api/db/migrations/1_notes.sql", "CREATE TABLE notes (id bigint, tenant_id bigint, parent_id bigint);")
+	put(t, root, "api/db/migrations/2_change.sql", "ALTER TABLE notes ADD CONSTRAINT notes_parent_fkey FOREIGN KEY (parent_id, tenant_id) REFERENCES notes (id, tenant_id) NOT VALID;")
+	before, err := Read(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "api/db/migrations/3_validate.sql", "ALTER TABLE notes VALIDATE CONSTRAINT notes_parent_fkey;")
+	after, err := Read(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, schema := range []Schema{before, after} {
+		key := schema.Tables["notes"].Constraints["notes_parent_fkey"]
+		if len(schema.Warnings) != 0 || key.Target != "notes" || strings.Join(key.Columns, ",") != "parent_id,tenant_id" || strings.Join(key.References, ",") != "id,tenant_id" {
+			t.Fatalf("schema = %+v, key = %+v", schema, key)
+		}
+	}
+}
 
 func TestReadMigrationOrder(t *testing.T) {
 	for _, numbered := range []bool{true, false} {

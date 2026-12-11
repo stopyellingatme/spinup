@@ -246,6 +246,7 @@ An unsupported table declaration gives a warning with the file and line.
 These declarations include `AS SELECT`, `LIKE`, inherited tables, and partitions.
 
 A manual table gives a warning.
+Both tenant checks read constraint drops, additions with `NOT VALID`, and `VALIDATE CONSTRAINT`, including actions separated by commas.
 An unsupported constraint change gives a warning with the file and line.
 This text check cannot verify an arbitrary SQL form.
 Use `testkit.AssertTenantSchema` to check the schema in a database.
