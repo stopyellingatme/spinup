@@ -16,6 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/stopyellingatme/spinup/kit/db"
 )
 
 // SetNumber gives a number to a tenant: it starts one allocation (7.4). A call
@@ -591,6 +593,9 @@ func (s *Service) claimOrder(ctx context.Context, tenantID int64, number, key, i
 		if err := lockOrders(ctx, tx, tenantID); err != nil {
 			return err
 		}
+		if err := db.TenantActive(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		var err error
 		o, err = scanOrder(tx.QueryRow(ctx, `SELECT `+orderColumns+` FROM sms_number_orders WHERE tenant_id = $1 AND key = $2`, tenantID, key))
 		if err == nil || !errors.Is(err, pgx.ErrNoRows) {
@@ -627,7 +632,7 @@ VALUES ($1, $2, $3, 'started', $4, $5, $6, $6) ON CONFLICT (tenant_id, key) DO N
 		return o, created, nil
 	case uniqueViolation(err, "sms_number_orders_live_number_idx"):
 		return orderRow{}, false, invalid("sms: another live number order holds the number, of another key or of another tenant.\nTry: pick another number with SearchNumbers, or wait until the other order ends")
-	case ownError(err):
+	case ownError(err), errors.Is(err, db.ErrTenantNotActive):
 		return orderRow{}, false, err
 	default:
 		return orderRow{}, false, dbError("start the number order", err)
