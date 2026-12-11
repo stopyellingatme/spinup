@@ -47,6 +47,7 @@ type local struct {
 	secrets    map[string]string
 	sidecars   []services.Service // the [[services]] of spinup.toml (ADR 0022 §2)
 	backups    bool               // the backups module uses pgBackRest
+	auth       bool               // the auth module needs the delete list
 	jobs       bool               // the jobs module is on: compose.services.yml also feeds the worker
 	otel       bool               // the monitoring module is on with a profile other than none
 	files      []releaseFile
@@ -91,6 +92,7 @@ func preflight(ctx context.Context, o Options, d Deps, out io.Writer, confirm bo
 	}
 	l := &local{root: root, app: config.App.Name, env: env, behavior: config.EffectiveBehaviorVersion(), sidecars: config.Services}
 	l.jobs = slices.Contains(config.Modules, "jobs")
+	l.auth = slices.Contains(config.Modules, "auth")
 	l.backups = usesPGBackRest(config)
 	// The same rule as the OTel block of the api service in deploy/compose.yml.
 	l.otel = slices.Contains(config.Modules, "monitoring") && config.Monitoring.Profile != "none"
@@ -148,10 +150,17 @@ func preflight(ctx context.Context, o Options, d Deps, out io.Writer, confirm bo
 	}
 
 	if l.envFile, err = LoadEnvFile(root, env.Name); err != nil {
-		return nil, preflightError(stripTry(err.Error()), "create deploy/environments/"+env.Name+".toml")
+		return nil, err
 	}
 	if l.files, err = deployFiles(root); err != nil {
 		return nil, preflightError(stripTry(err.Error()), "restore the deploy pack files with spinup restore")
+	}
+	for _, file := range l.files {
+		if file.Path == "compose.yml" {
+			if err := CheckAppEnvCompose(file.Data, l.envFile.Env); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if slices.ContainsFunc(l.sidecars, func(s services.Service) bool { return s.IsPublic() }) &&
 		slices.ContainsFunc(l.files, func(file releaseFile) bool { return file.Path == PublicRoutesFile }) {
@@ -163,6 +172,9 @@ func preflight(ctx context.Context, o Options, d Deps, out io.Writer, confirm bo
 
 	if l.secrets, err = d.Decrypt(ctx, root, env.Name); err != nil {
 		return nil, preflightError("the secrets of "+env.Name+" cannot be decrypted: "+stripTry(err.Error()), "run spinup secrets init --env "+env.Name+", or check the key in ~/.config/spinup/keys")
+	}
+	if err := ValidateEnv(env.Name, l.envFile.Env, l.secrets); err != nil {
+		return nil, err
 	}
 	for _, name := range requiredFor(l.monitoring) {
 		if _, ok := l.secrets[name]; !ok {

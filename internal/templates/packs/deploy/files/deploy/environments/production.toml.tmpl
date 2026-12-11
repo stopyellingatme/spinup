@@ -20,3 +20,10 @@ memory = "512m"
 [resources.postgres]
 cpus = "2.0"
 memory = "1g"
+
+# Plain variables for api, worker, and migrate. Keep credentials in spinup secrets.
+# [env]
+# WEBHOOK_ORIGIN = "https://app.example.com"
+# LLM_MODEL = "model-name"
+# SMS_MAX_PER_DAY = 500
+# AUTH_TRUSTED_PROXIES = "private,203.0.113.0/24"

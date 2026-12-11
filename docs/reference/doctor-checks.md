@@ -83,6 +83,7 @@ If your app uses an [executable plugin](../plugins-exec.md), the plugin can add 
 | [`sqlc-drift`](#sqlc-drift) | no | The generated store matches the SQL sources. | A generated file is stale. |
 | [`client-drift`](#client-drift) | no | The TypeScript client matches the API. | The client is stale or its tool fails. |
 | [`web-bundle`](#web-bundle) | no | The built web app meets its size limits. | The JavaScript and CSS exceed a limit. |
+| [`deploy-env`](#deploy-env) | yes | Each deploy environment has valid plain variables. | A key, value, secret overlap, or Compose entry is invalid. An unreadable secrets file gives a warning. |
 | [`plaintext-secrets`](#plaintext-secrets) | no | No secret is in Git as plain text. | A key file or a plain secrets file is tracked. |
 | [`services`](#services) | no | The `[[services]]` tables and files are complete. | A service file or secret is missing. |
 
@@ -437,6 +438,20 @@ It skips an app without a web app, and an app where `web/node_modules` does not 
 This local check is not quick. It sums the client JavaScript and CSS in `web/build`, with raw and brotli sizes.
 The default limits are 1,500,000 bytes raw and 400,000 bytes brotli. The file `web/bundle-budget.json` can override these limits.
 It warns above either limit. It skips without a build. See [Web bundle](../web-bundle.md).
+
+### deploy-env
+
+The check reads each `deploy/environments/*.toml` file.
+It fails for an unknown key or invalid TOML.
+It also fails for an invalid name, type, or value in `[env]`.
+It refuses reserved names, secret names, and `_API_BASE` names in production.
+A non-empty `[env]` requires `env_file: [app.env]` on `api` in `deploy/compose.yml`.
+
+The check reads names in `secrets/<env>.enc.yaml` without decryption.
+It fails when a name also appears in `[env]`.
+If it cannot parse the secrets file, it warns. The deploy checks the overlap after decryption.
+
+**Fix:** follow each `Try:` line. See [Plain variables](../deploy/environments.md#plain-variables).
 
 ### plaintext-secrets
 

@@ -40,19 +40,16 @@ In development, `spinup dev --lgtm` sets it to `http://localhost:4318`. Without 
 To turn it off, remove the variable from the API and restart. With no endpoint, the app installs no exporter and no background worker.
 Local logs and the default redaction stay active. A signal-specific endpoint alone does not turn kit telemetry on.
 
-Use a Compose override to remove it in production. Edit `deploy/compose.override.yml`, which is a seed file and stays yours. Repeat the setting for `worker` if you want it silent too:
-
-```yaml
-services:
-  api:
-    environment:
-      OTEL_EXPORTER_OTLP_ENDPOINT: ""
-```
+Compose owns every `OTEL_` name in production. You cannot put these names in `[env]`.
+To stop export in production, set the monitoring profile to `none` in `spinup.toml`.
+Then run `spinup upgrade` to update the managed Compose file.
+Deploy the change to remove the endpoint from the API and the worker.
+See [Plain variables](deploy/environments.md#plain-variables) for the rules.
 
 Without the `monitoring` module, or with the profile `none`, production Compose sets no endpoint. Remove any endpoint that you added yourself.
 Turning export off does not delete data the collector already has. Retention removes it.
 
-To send telemetry to another collector, set the endpoint to its address:
+For local development, set the endpoint to another collector:
 
 ```sh
 OTEL_EXPORTER_OTLP_ENDPOINT=https://otel.example.com:4318

@@ -250,18 +250,16 @@ A CDN has public addresses. Without these three steps, all users share the addre
 
    `Caddyfile.d/*.caddy` cannot hold global options.
    `spinup upgrade` shows a conflict in this managed file when the template changes. Keep this block when you resolve it.
-2. In `deploy/compose.yml`, trust the CDN. Add one line to the `environment` of the `api` service:
+2. Add `AUTH_TRUSTED_PROXIES` to `[env]` in `deploy/environments/<env>.toml`:
 
-   ```yaml
-   services:
-     api:
-       environment:
-         AUTH_TRUSTED_PROXIES: private,<CDN ranges>
+   ```toml
+   [env]
+   AUTH_TRUSTED_PROXIES = "private,203.0.113.0/24"
    ```
 
-   Do not put these lines in `compose.override.yml`. `compose.yml` includes that file, and Compose rejects a service that both files define.
-   These settings are not secrets, so they still need the Compose file.
-   After the edit, run `spinup eject deploy/compose.yml` before deployment. You then maintain that file yourself.
+   Replace the example range with the CDN ranges.
+   The deploy applies this value to `api`, `worker`, and `migrate`.
+   See [Plain variables](deploy/environments.md#plain-variables) for the rules.
 3. Check it. Send a request with a forged `X-Forwarded-For` header. The API must use the address that the CDN wrote.
 
 See [Sign-in security](build/auth-security.md) for the rate limits.
