@@ -19,6 +19,7 @@ func TestRollbackConfigurationScript(t *testing.T) {
 			root := t.TempDir()
 			writeTree(t, root, map[string]string{
 				"release/.env":                     "SPINUP_COLOR=blue\nAPI_IMAGE=app-api:stored\n",
+				"release/app.env":                  "EXAMPLE=old-release\n",
 				"release/Caddyfile":                "stored config\n",
 				"release/Caddyfile.d/stored.caddy": "stored fragment\n",
 				"caddy/Caddyfile":                  "current config\n",
@@ -61,6 +62,9 @@ func TestRollbackConfigurationScript(t *testing.T) {
 				t.Fatal(got)
 			}
 			if got := read("release/.env"); got != "SPINUP_COLOR=green\nAPI_IMAGE=app-api:stored\n" {
+				t.Fatal(got)
+			}
+			if got := read("release/app.env"); got != "EXAMPLE=old-release\n" {
 				t.Fatal(got)
 			}
 			if got := read("caddy/upstream.caddy"); got != "live upstream\n" {

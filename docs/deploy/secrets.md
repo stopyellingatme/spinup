@@ -18,6 +18,11 @@ $ printf '%s' 'postgres://app:pw@postgres:5432/app?sslmode=disable' | spinup sec
 
 This needs `sops` and `age-keygen` on your machine. Run `spinup tools install` if you miss them.
 
+Keep credentials in `spinup secrets`, including `RETELL_API_KEY`, `DATA_KEYS`, and `LLM_API_KEY`.
+Set plain variables such as `WEBHOOK_ORIGIN`, `SMS_MAX_PER_DAY`, and `LLM_MODEL` in the environment file.
+See [Plain variables](environments.md#plain-variables) for the `[env]` table and its rules.
+A name cannot appear in both sources.
+
 ## How it works
 
 - The file `secrets/<env>.enc.yaml` holds the secrets of one environment. It is encrypted with [sops](https://github.com/getsops/sops) and [age](https://github.com/FiloSottile/age). You commit it.

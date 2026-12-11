@@ -321,7 +321,7 @@ func TestFlowResumeFromFailedStep(t *testing.T) {
 	journal := journalUpTo(t, "switch")
 	failed, _ := json.Marshal(Entry{Release: testRelease, Step: "smoke", Status: "failed", At: testNow, Detail: "GET answered 502"})
 	journal += string(failed) + "\n"
-	rel, _ := json.Marshal(Release{Release: testRelease, Color: Green, Images: []Image{{Service: "api", Tag: "todo-api:" + testRelease, Ref: "todo-api:" + testRelease}}})
+	rel, _ := json.Marshal(Release{Release: testRelease, Color: Green, AppEnvSHA256: strings.Repeat("a", 64), Images: []Image{{Service: "api", Tag: "todo-api:" + testRelease, Ref: "todo-api:" + testRelease}}})
 	x.expectLocalGit()
 	x.expectConnect()
 	x.expectLock()
@@ -338,6 +338,11 @@ func TestFlowResumeFromFailedStep(t *testing.T) {
 
 	if err := x.run(); err != nil {
 		t.Fatalf("resume: %v\n%s", err, x.out.String())
+	}
+	for _, upload := range x.vm.Uploads() {
+		if upload.Path == testRelDir+"/app.env" || upload.Path == testRelDir+"/release.json" {
+			t.Fatal("resume replaced the stored environment")
+		}
 	}
 	x.vm.AssertDone(t)
 	x.exec.AssertDone(t)
