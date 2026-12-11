@@ -28,7 +28,6 @@ ALTER TABLE tenants
     ADD COLUMN removing_at timestamptz,
     ADD CONSTRAINT tenants_delete_check CHECK ((state = 'active') = (delete_after IS NULL)),
     ADD CONSTRAINT tenants_removing_check CHECK ((state = 'removing') = (removing_at IS NOT NULL));
-CREATE INDEX tenants_delete_after_idx ON tenants (delete_after) WHERE state <> 'active';
 
 -- +goose Down
 ALTER TABLE sessions DROP COLUMN entry_id;
