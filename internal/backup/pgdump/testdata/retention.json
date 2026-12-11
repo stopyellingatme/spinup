@@ -1,0 +1,182 @@
+{
+  "now": "2026-10-15T12:00:00Z",
+  "cases": [
+    {
+      "name": "count only",
+      "retention": 2,
+      "max_age": "",
+      "dumps": [
+        {
+          "label": "20261013T120000ZF",
+          "mtime": 1
+        },
+        {
+          "label": "20261014T120000ZF",
+          "mtime": 2
+        },
+        {
+          "label": "20261015T120000ZF",
+          "mtime": 3
+        }
+      ],
+      "expire": [
+        "20261013T120000ZF"
+      ]
+    },
+    {
+      "name": "disabled age preserves mtime order",
+      "retention": 1,
+      "max_age": "",
+      "dumps": [
+        {
+          "label": "20261013T120000ZF",
+          "mtime": 3
+        },
+        {
+          "label": "20261014T120000ZF",
+          "mtime": 2
+        },
+        {
+          "label": "20261015T120000ZF",
+          "mtime": 1
+        }
+      ],
+      "expire": [
+        "20261015T120000ZF",
+        "20261014T120000ZF"
+      ]
+    },
+    {
+      "name": "age and count union",
+      "retention": 1,
+      "max_age": "24h",
+      "dumps": [
+        {
+          "label": "20261013T120000ZF",
+          "mtime": 3
+        },
+        {
+          "label": "20261014T120000ZF",
+          "mtime": 2
+        },
+        {
+          "label": "20261015T120000ZF",
+          "mtime": 1
+        }
+      ],
+      "expire": [
+        "20261013T120000ZF",
+        "20261014T120000ZF"
+      ]
+    },
+    {
+      "name": "count beyond age",
+      "retention": 1,
+      "max_age": "72h",
+      "dumps": [
+        {
+          "label": "20261014T120000ZF",
+          "mtime": 1
+        },
+        {
+          "label": "20261015T120000ZF",
+          "mtime": 2
+        }
+      ],
+      "expire": [
+        "20261014T120000ZF"
+      ]
+    },
+    {
+      "name": "cutoff inclusive",
+      "retention": 7,
+      "max_age": "24h",
+      "dumps": [
+        {
+          "label": "20261014T115959ZF",
+          "mtime": 9
+        },
+        {
+          "label": "20261014T120000ZF",
+          "mtime": 9
+        },
+        {
+          "label": "20261014T120001ZF",
+          "mtime": 9
+        }
+      ],
+      "expire": [
+        "20261014T115959ZF",
+        "20261014T120000ZF"
+      ]
+    },
+    {
+      "name": "final old dump",
+      "retention": 7,
+      "max_age": "24h",
+      "dumps": [
+        {
+          "label": "20261013T120000ZF",
+          "mtime": 9999999999
+        }
+      ],
+      "expire": [
+        "20261013T120000ZF"
+      ]
+    },
+    {
+      "name": "all old",
+      "retention": 1,
+      "max_age": "1h",
+      "dumps": [
+        {
+          "label": "20261013T120000ZF",
+          "mtime": 1
+        },
+        {
+          "label": "20261014T120000ZF",
+          "mtime": 2
+        }
+      ],
+      "expire": [
+        "20261013T120000ZF",
+        "20261014T120000ZF"
+      ]
+    },
+    {
+      "name": "future and recent",
+      "retention": 7,
+      "max_age": "24h",
+      "dumps": [
+        {
+          "label": "20261015T120000ZF",
+          "mtime": 1
+        },
+        {
+          "label": "20261016T120000ZF",
+          "mtime": 1
+        }
+      ],
+      "expire": []
+    },
+    {
+      "name": "disabled final old dump",
+      "retention": 1,
+      "max_age": "",
+      "dumps": [
+        {
+          "label": "20261013T120000ZF",
+          "mtime": 1
+        }
+      ],
+      "expire": []
+    },
+    {
+      "name": "empty",
+      "retention": 7,
+      "max_age": "24h",
+      "dumps": [],
+      "expire": []
+    }
+  ]
+}
