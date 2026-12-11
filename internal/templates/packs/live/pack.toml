@@ -19,6 +19,11 @@ source = "files/api/db/kit/00028_live_feed_tenant.sql"
 class = "seed"
 
 [[files]]
+path = "api/db/kit/00029_live_feed_tenant_index.sql"
+source = "files/api/db/kit/00029_live_feed_tenant_index.sql"
+class = "seed"
+
+[[files]]
 path = "api/internal/live/live.go"
 source = "files/api/internal/live/live.go.tmpl"
 class = "scaffold"
