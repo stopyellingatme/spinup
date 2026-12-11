@@ -43,7 +43,9 @@ set -eu
 umask 077
 mkdir -p evidence tools
 command -v docker > evidence/docker.path
-printf 'unix://%s/evidence/absent.sock\n' "$PWD" > evidence/daemon.endpoint
+# A Unix socket path has a short length limit on macOS, so use a short path in a
+# directory that does not exist. No daemon can listen there.
+printf 'unix:///tmp/spinup-offline-absent-%s/absent.sock\n' "$$" > evidence/daemon.endpoint
 # Preserve plugin discovery while the explicit endpoint prevents a daemon connection.
 printf '%s\n' "${DOCKER_CONFIG-}" > evidence/docker.config
 real=$(cat evidence/docker.path)

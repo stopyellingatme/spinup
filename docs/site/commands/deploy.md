@@ -9,6 +9,8 @@ Ship the current commit to an environment with zero downtime
 
 Build the images, ship them to the VM of the environment over SSH, run the migrations,
 and switch Caddy to the new blue/green color. Each step is journaled on the VM.
+With --dry-run --offline, validate the local release structure with Compose.
+Supply required names with --secret-name. Deployment readiness remains unverified.
 
 ## Use
 
@@ -37,6 +39,7 @@ spinup deploy [flags]
 | `--platform` | `` | image platform (default linux/amd64) |
 | `--redeploy` | `false` | reuse a release ID in a new directory with a -r<N> suffix |
 | `--resume` | `false` | continue the last deploy from its first step that is not done |
+| `--secret-name` | `[]` | declare a required secret name for --dry-run --offline (repeatable) |
 | `--skip-backup` | `false` | skip the pre-deploy backup |
 | `--skip-build` | `false` | use the images of the release that exist already |
 | `--tag` | `` | release ID of images that exist already (<YYYYMMDDTHHMMSSZ>-<12-char SHA>) |
@@ -54,6 +57,9 @@ spinup deploy [flags]
 ```sh
 # See what a deploy would change
 spinup deploy --plan --env production
+
+# Validate the release structure without a VM
+spinup deploy --dry-run --offline --env production --secret-name DATABASE_URL --secret-name POSTGRES_PASSWORD
 
 # Deploy the current commit to production
 spinup deploy --env production
