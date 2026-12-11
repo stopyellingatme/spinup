@@ -92,11 +92,14 @@ func expectRestoreLock(vm *remote.Fake) {
 
 func TestRestoreInPlace(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ fail, extras bool }{{}, {fail: true}, {extras: true}, {fail: true, extras: true}} {
+	for _, tc := range []struct{ fail, extras, replayFail bool }{{}, {fail: true}, {extras: true}, {fail: true, extras: true}, {replayFail: true}} {
 		fail := tc.fail
 		name := "success"
 		if fail {
 			name = "failure prints recovery command"
+		}
+		if tc.replayFail {
+			name = "replay failure keeps the live color stopped"
 		}
 		if tc.extras {
 			name += " with worker and sidecar"
@@ -149,7 +152,13 @@ func TestRestoreInPlace(t *testing.T) {
 				vm.Expect(baseCompose("todo", "start", "--wait", "postgres")...).Return("", "", 0)
 				dir := "/opt/todo/releases/" + liveRelease
 				vm.Expect(deploy.ComposeArgv("todo-migrate", dir, files, "--profile", "migrate", "run", "--rm", "-T", "migrate")...).Return("", "", 0)
-				vm.Expect(deploy.ComposeArgv("todo-blue", dir, files, "up", "-d", "--no-deps", "--wait")...).Return("", "", 0)
+				replay := vm.Expect(deploy.ComposeArgv("todo-migrate", dir, files, "--profile", "migrate", "run", "--rm", "-T", "migrate", "tenants", "replay-deletions", "--file", "/run/deletions/tenants.jsonl")...)
+				if tc.replayFail {
+					replay.Return("", "fake replay failed", 1)
+				} else {
+					replay.Return("", "", 0)
+					vm.Expect(deploy.ComposeArgv("todo-blue", dir, files, "up", "-d", "--no-deps", "--wait")...).Return("", "", 0)
+				}
 			}
 			vm.Expect("sh", "-c").Return("", "", 0) // Release the lock, also after failure.
 			var out, errOut strings.Builder
@@ -158,16 +167,29 @@ func TestRestoreInPlace(t *testing.T) {
 				paths = append(paths, url)
 				return 200, []byte(`{"version":"abcdef123456"}`), nil
 			}})
-			if fail {
+			switch {
+			case tc.replayFail:
+				if err == nil || !strings.Contains(err.Error(), "replay tenant deletions") || len(paths) != 0 {
+					t.Fatalf("replay failure = %v, smoke = %v", err, paths)
+				}
+				if !strings.Contains(err.Error(), "STOPPED") {
+					t.Fatalf("recovery = %v", err)
+				}
+				for _, call := range vm.Calls() {
+					if slices.Contains(call.Argv, "up") {
+						t.Fatalf("replay failure started services: %v", call.Argv)
+					}
+				}
+			case fail:
 				want := "spinup backup restore --env staging --into in-place --label 20261015-082351F_20261015-082353D --i-know --no-safety-backup --now"
 				if err == nil || !strings.Contains(errOut.String(), want) {
 					t.Fatalf("recovery: %s %v", errOut.String(), err)
 				}
-			} else if err != nil || len(paths) != 3 {
+			case err != nil || len(paths) != 3:
 				t.Fatalf("restore: %v, smoke: %v", err, paths)
 			}
 			vm.AssertDone(t)
-			if !fail {
+			if !fail && !tc.replayFail {
 				dir := "/opt/todo/releases/" + liveRelease
 				for _, want := range [][]string{
 					deploy.ComposeArgv("todo-blue", dir, files, "up", "-d", "--no-deps", "--wait"),
@@ -202,7 +224,7 @@ func TestRestoreNewNeedsNoConfirmation(t *testing.T) {
 	expectRestoreContainer(t, vm, false, false)
 	var out strings.Builder
 	err := Restore(context.Background(), RestoreOptions{Options: Options{Dir: newProject(t, true, "", nil), Env: "staging", Remote: vm, Out: &out}, Target: Target{Label: restoreLabel}, Into: "new"})
-	if err != nil || !strings.Contains(out.String(), "OpenSSH tunnel: ssh -N -L 5433:127.0.0.1:5433") {
+	if err != nil || !strings.Contains(out.String(), "OpenSSH tunnel: ssh -N -L 5433:127.0.0.1:5433") || !strings.Contains(out.String(), "tenants replay-deletions --file /run/deletions/tenants.jsonl") || !strings.Contains(out.String(), "DATABASE_URL") || !strings.Contains(out.String(), "docker run --rm --network host") || !strings.Contains(out.String(), "/opt/todo/deletions") {
 		t.Fatalf("new: %s %v", out.String(), err)
 	}
 	vm.AssertDone(t)
@@ -253,5 +275,37 @@ func TestRestorePlanNamesWebReleaseGuard(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Plan: Resolve and check the restore target\nPlan: Read the live release and stop if it has a web container (Try: run spinup deploy first)\n") || len(vm.Calls()) != 0 {
 		t.Fatalf("plan:\n%s", out.String())
+	}
+}
+
+func TestRestoreReplayPlanOrder(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	vm := &remote.Fake{}
+	err := Restore(t.Context(), RestoreOptions{Options: Options{Dir: newProject(t, true, "", nil), Env: "staging", Remote: vm, Out: &out}, Into: "in-place", Plan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := out.String()
+	migrate := strings.Index(steps, "Plan: Run migrate with the live release")
+	replay := strings.Index(steps, "Plan: Replay tenant deletions")
+	start := strings.Index(steps, "Plan: Start the live color")
+	if migrate < 0 || replay <= migrate || start <= replay {
+		t.Fatalf("plan order: %s", steps)
+	}
+	if len(vm.Calls()) != 0 {
+		t.Fatal("plan ran a command")
+	}
+}
+
+type replayOutputFailure struct{}
+
+func (replayOutputFailure) Write([]byte) (int, error) { return 0, errors.New("fake output failed") }
+
+func TestPrintNewReplayOutputFailure(t *testing.T) {
+	t.Parallel()
+	err := printNewReplay(replayOutputFailure{}, "sample")
+	if err == nil || !strings.Contains(err.Error(), "print the replay command") || !strings.Contains(err.Error(), "\nTry:") {
+		t.Fatalf("output error = %v", err)
 	}
 }

@@ -230,6 +230,44 @@ ALTER TABLE todos ADD COLUMN note text;
 If a pending migration has no marker, the deploy fails with a `Try:` line.
 Deploy without `--skip-backup`, or add the marker to a migration that keeps all data.
 
+## Keep a copy of the delete list
+
+`spinup backup deletions` copies the tenant delete list between your machine and the VM.
+These commands need `--env`. They do not need the `backups` module.
+They never prompt, including without a terminal.
+
+<!-- doctest: skip -->
+```sh
+spinup backup deletions pull --env production
+spinup backup deletions push --env production
+```
+
+`spinup backup deletions pull` merges both lists into `~/.config/spinup/deletions/<app>-<env>.jsonl`, with mode 0600.
+It keeps one record for each tenant ID, with the earliest removal time.
+It sorts the records by removal time, then tenant ID.
+It syncs a temporary file before it renames that file over the local copy.
+
+`spinup backup deletions push` appends local IDs that the VM list does not contain.
+The VM list is `/opt/<app>/deletions/tenants.jsonl`.
+The command syncs the append. It never replaces the VM file.
+Both commands validate both files before any write.
+An invalid record stops the command with its file and line number.
+
+| Flag | Meaning | Example |
+| --- | --- | --- |
+| `--env` | Select the VM environment. Required. | `--env production` |
+| `--file` | Select another local copy for pull or push. | `--file ./deletions.jsonl` |
+
+A successful deploy runs `pull` after the release.
+If the pull fails, the deploy prints a warning and succeeds.
+Run `spinup backup deletions pull --env production` to retry the copy.
+
+After you replace a lost VM, run `push` before an in-place restore.
+A lost VM disk can lose removals made after the last pull.
+The list does not remove data from vendors, logs, or app files.
+Keep backups for less time than your promise for tenant removal.
+`spinup doctor` does not check that retention limit.
+
 ## Check that backups run
 
 The backup alerts do not call your app. They read a metrics file that `backup now`, the scheduled timers, and `backup verify` write on the VM.

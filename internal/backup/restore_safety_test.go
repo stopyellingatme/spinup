@@ -170,6 +170,7 @@ func TestRestoreFailureRecovery(t *testing.T) {
 							e.Return("", "migrate failed", 1)
 						} else {
 							e.Return("", "", 0)
+							vm.Expect(deploy.ComposeArgv("todo-migrate", dir, []string{dir + "/compose.yml"}, "--profile", "migrate", "run", "--rm", "-T", "migrate", "tenants", "replay-deletions", "--file", "/run/deletions/tenants.jsonl")...).Return("", "", 0)
 							e = vm.Expect(deploy.ComposeArgv("todo-blue", dir, []string{dir + "/compose.yml"}, "up", "-d", "--no-deps", "--wait")...)
 							if stage == "start" {
 								e.Return("", "start failed", 1)

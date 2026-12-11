@@ -1,0 +1,19 @@
+# The delete list commands never prompt without a terminal.
+exec spinup backup deletions --help
+stdout 'pull'
+stdout 'push'
+exec spinup backup deletions pull --help
+stdout '--file'
+exec spinup backup deletions push --help
+stdout '--file'
+! exec spinup backup deletions pull --non-interactive
+stderr '--env is missing'
+stderr 'Try:'
+! exec spinup backup deletions push --non-interactive
+stderr '--env is missing'
+stderr 'Try:'
+! exec spinup backup deletions --non-interactive
+stderr 'select delete list action'
+stderr 'Try:'
+! exec spinup backup deletions pull --env staging --dir absent --non-interactive
+stderr 'Try:'
