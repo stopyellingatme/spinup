@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +159,9 @@ func TestBackupRetentionPolicy(t *testing.T) {
 }
 
 func TestRetentionInventoryScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the inventory script requires a POSIX shell and Unix directory permissions")
+	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

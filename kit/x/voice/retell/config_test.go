@@ -121,3 +121,36 @@ func TestEnvLoads(t *testing.T) {
 		t.Fatalf("Env = %+v", env)
 	}
 }
+
+func TestNewDevCredential(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, environment, credential string
+		wantError                     bool
+	}{
+		{"production rejects the dev value", "production", retell.DevKey, true},
+		{"production accepts another value", "production", "test-credential", false},
+		{"dev accepts the dev value", "dev", retell.DevKey, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := retell.New(config.Base{Env: tc.environment}, retell.Env{APIKey: tc.credential})
+			if !tc.wantError {
+				if err != nil || p == nil {
+					t.Fatalf("New = %v, %v", p, err)
+				}
+				return
+			}
+			if err == nil || p != nil {
+				t.Fatal("New accepted the published dev credential in production")
+			}
+			lines := strings.Split(err.Error(), "\n")
+			if !strings.Contains(err.Error(), "RETELL_API_KEY") || !strings.Contains(err.Error(), "production") || !strings.HasPrefix(lines[len(lines)-1], "Try: ") {
+				t.Fatalf("New returned an incomplete error: %v", err)
+			}
+			if strings.Contains(err.Error(), tc.credential) {
+				t.Fatal("the error contains the credential")
+			}
+		})
+	}
+}

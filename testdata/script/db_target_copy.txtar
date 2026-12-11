@@ -1,4 +1,5 @@
-# Require an injected PostgreSQL server. This script must never skip the copy.
+# CI root jobs have no PostgreSQL. The milestone gate runs this script with DATABASE_URL.
+[!env:DATABASE_URL] skip 'the database copy requires PostgreSQL through DATABASE_URL'
 exec bash copy.sh
 stdout '^copy: restored rows match the source$'
 stdout '^copy: a failed restore preserves destination rows and schema$'

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -155,7 +156,7 @@ func testMailWorker(t *testing.T, before, after string, manual bool) {
 		}
 		if after != "" {
 			info, err := os.Stat(filepath.Join(root, mailWorkerPath))
-			if err != nil || info.Mode().Perm() != 0o640 {
+			if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o640) {
 				t.Fatalf("permissions: %v, %v", info, err)
 			}
 		}

@@ -179,6 +179,9 @@ func New(cfg config.Base, env Env, opts ...Option) (*Provider, error) {
 	default:
 		return nil, fmt.Errorf("twilio: %w: TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are empty\nTry: set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN, or in dev start the fakes and set SPINUP_DEV_FAKES", sms.ErrNotConfigured)
 	}
+	if cfg.Env == "production" && token == DevAuthToken {
+		return nil, errors.New("twilio: configuration failed because TWILIO_AUTH_TOKEN contains the public dev token in production.\nTry: set TWILIO_AUTH_TOKEN to the token of the account")
+	}
 	// The check of the trunk ID is loose, because ADR 0054 section 11.4 did not verify its exact form.
 	if env.TrunkSID != "" && !sidPattern.MatchString(env.TrunkSID) {
 		return nil, errors.New("twilio: TWILIO_TRUNK_SID is not a trunk ID: it has more than 64 characters, or a character that is not a letter or a digit\nTry: copy the ID of the phone trunk from the console of the vendor, or remove TWILIO_TRUNK_SID when the app has no voice trunk")

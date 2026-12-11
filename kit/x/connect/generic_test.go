@@ -705,3 +705,40 @@ func TestLoadEnvSecretFiles(t *testing.T) {
 		t.Fatalf("both NAME and NAME_FILE: err=%v", err)
 	}
 }
+
+func TestNewGenericDevCredential(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, environment, id, secret string
+		wantError                     bool
+	}{
+		{"production rejects the dev pair", "production", connect.DevClientID, connect.DevClientSecret, true},
+		{"production rejects the dev secret", "production", "client-test", connect.DevClientSecret, true},
+		{"production rejects the dev ID", "production", connect.DevClientID, "test-credential", true},
+		{"production accepts another pair", "production", "client-test", "test-credential", false},
+		{"dev accepts the dev pair", "dev", connect.DevClientID, connect.DevClientSecret, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			o := genericOptions("calendar", oauthfake.New(oauthfake.Options{}))
+			o.Env = connect.ProviderEnv{ClientID: tc.id, ClientSecret: tc.secret}
+			p, err := connect.NewGeneric(config.Base{Env: tc.environment}, o)
+			if !tc.wantError {
+				if err != nil || p == nil {
+					t.Fatalf("NewGeneric = %v, %v", p, err)
+				}
+				return
+			}
+			if err == nil || p != nil {
+				t.Fatal("NewGeneric accepted a published dev credential in production")
+			}
+			lines := strings.Split(err.Error(), "\n")
+			if !strings.Contains(err.Error(), "CONNECT_CALENDAR_CLIENT_") || !strings.Contains(err.Error(), "production") || !strings.HasPrefix(lines[len(lines)-1], "Try: ") {
+				t.Fatalf("NewGeneric returned an incomplete error: %v", err)
+			}
+			if strings.Contains(err.Error(), tc.secret) {
+				t.Fatal("the error contains the secret")
+			}
+		})
+	}
+}

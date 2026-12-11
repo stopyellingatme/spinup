@@ -194,6 +194,9 @@ func NewGeneric(cfg config.Base, o GenericOptions) (*Generic, error) {
 		return nil, fmt.Errorf("connect: the provider %s: %w: %s is empty\nTry: set %s and %s, or in dev start the fakes and set SPINUP_DEV_FAKES",
 			name, ErrNotConfigured, envName(name, "CLIENT_ID"), envName(name, "CLIENT_ID"), envName(name, "CLIENT_SECRET"))
 	}
+	if cfg.Env == "production" && (g.clientID == DevClientID || g.clientSecret == DevClientSecret) {
+		return nil, optionError(name, "a public dev credential cannot authenticate the app in production", "set "+envName(name, "CLIENT_ID")+" and "+envName(name, "CLIENT_SECRET")+" to the credentials of the app")
+	}
 	if base != "" {
 		// A base URL means that the fake of ADR 0049 section 13 answers (section 12.5). The mode of the
 		// options stays: one identity call or none, a revoke call or none.

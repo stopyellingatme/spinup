@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -248,7 +249,7 @@ func TestExplicitTargetCommands(t *testing.T) {
 		t.Fatalf("archive changed: %q, %v", data, err)
 	}
 	info, err := os.Stat(file)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("archive permissions: %v, %v", info, err)
 	}
 	if calls[1].Stdin == nil {
@@ -325,7 +326,7 @@ func TestExplicitTargetSSLPassword(t *testing.T) {
 					t.Fatalf("private SSL service is invalid: %v", err)
 				}
 				info, err := os.Stat(serviceFile)
-				if err != nil || info.Mode().Perm() != 0o600 {
+				if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 					t.Fatal("SSL service file is not private")
 				}
 				if strings.Contains(c.String(), "key-secret") || strings.Contains(c.String(), serviceFile) {
