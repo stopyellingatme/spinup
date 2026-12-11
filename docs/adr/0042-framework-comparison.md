@@ -768,12 +768,12 @@ Laravel `w4` at 2 cores has no score because its 40 percent step failed.
    - Proposal: before night 1, run a calibration trial of about 1 hour with the full profile in a quiet window. If more than 1 window in 10 fails the calibration, the owner chooses a change of 6.7 before night 1.
 2. **The level moves between sessions.** On the repeat night, every score was 8 to 14 percent above session 3. The order of the settings did not change.
    - The winner check of 16.5 accepts a score within 5 percent of the sweep score. With this shift, the check fails for every framework. No rule decides what happens then.
-   - Proposal: the winner check compares two ratios at 5 percent. The first is the winner score over the spinup W2 saturation of the main session. The second is the same ratio in the sweep session.
+   - Decision (the owner, 2026-12-11): the winner check compares two ratios at 5 percent. The first is the winner score over the spinup W2 saturation of the main session. The second is the same ratio in the sweep session.
 3. **Three winners are inside the spread of one run.** The pilot repeats had a CV of about 1 percent in one session. A difference of less than 3 percent between two single runs is not clear.
    - Django 1 core: `t16_p8` 566, `t16_p16` 555 (2.0 percent lower), `t4_p4` 546 (3.5 percent lower).
    - Django 2 cores: `t4_p4` 1,121, `t8_p8` 1,117 (0.4 percent lower). The winner already has the lower connection count.
    - Phoenix 1 core: `p20` 2,143, `p40` 2,133 (0.5 percent lower). The winner already has the lower connection count.
-   - Proposal: keep the winners of C.4. A different pick in this spread moves a headline score by 3.5 percent or less.
+   - Decision (the owner, 2026-12-11): keep the winners of C.4. A different pick in this spread moves a headline score by 3.5 percent or less.
 
 ### C.7 Work before the full run
 
@@ -789,3 +789,4 @@ These items are runner work. They change no rule of this ADR.
 - The workloads, the fairness rules, and the metrics stay the same.
 - The 5 percent calibration tolerance stays until the owner decides C.6, item 1.
 - Amendment A stays as it is (Proposed). Amendment B stays as it is (Accepted).
+- The framework list of the full run is spinup, the Tier 1 frameworks (Django, Rails, Laravel, Phoenix), and the controls (Go control, Corten). The owner chose it on 2026-12-11.
