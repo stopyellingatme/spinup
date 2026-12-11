@@ -1023,8 +1023,16 @@ func (f *flow) post(ctx context.Context) (string, error) {
 	if len(hooks) == 0 {
 		return "no hooks", nil
 	}
-	if err := RunHooks(ctx, hooks, &HookContext{Env: f.l.env, App: f.l.app, Release: f.release, Remote: f.vm, Out: f.out}); err != nil {
-		fmt.Fprintf(f.errOut, "Warning: a post-release hook failed: %s\n", stripTry(err.Error()))
+	hooks = slices.Clone(hooks)
+	slices.SortStableFunc(hooks, func(a, b Hook) int { return strings.Compare(a.Name, b.Name) })
+	var failures []error
+	for _, h := range hooks {
+		if err := RunHooks(ctx, []Hook{h}, &HookContext{Env: f.l.env, App: f.l.app, Release: f.release, Remote: f.vm, Out: f.out}); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := errors.Join(failures...); err != nil {
+		fmt.Fprintf(f.errOut, "Warning: a post-release hook failed: %s\n", err.Error())
 		return "warning: " + stripTry(err.Error()), nil
 	}
 	return "ok", nil
