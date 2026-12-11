@@ -31,6 +31,8 @@ func SnapshotTenant(t testing.TB, pool *pgxpool.Pool, tenantID int64) TenantRows
 }
 
 // AssertTenantRemoved checks the removed tenant and the snapshot of the kept tenant.
+// It skips River rows of the kind tenants.remove: the removal job keeps its own row,
+// and River deletes the finished row after 24 hours.
 func AssertTenantRemoved(t testing.TB, pool *pgxpool.Pool, removed int64, kept TenantRows) {
 	t.Helper()
 	ctx := context.Background()
@@ -84,7 +86,9 @@ func tenantDigests(ctx context.Context, pool *pgxpool.Pool, tenantID int64) (map
 		where := "tenant_id = $1"
 		var arg any = tenantID
 		if table == "river_job" {
-			where = "metadata @> $1::jsonb OR args @> $1::jsonb"
+			// The row of the removal job stays until River deletes the finished
+			// row (DeleteTenantJobs keeps it, ADR 0056 section 6), so the assertion skips it.
+			where = "(metadata @> $1::jsonb OR args @> $1::jsonb) AND kind <> 'tenants.remove'"
 			arg = fmt.Sprintf(`{"tenant_id":%d}`, tenantID)
 		}
 		sql := `SELECT count(*), md5(coalesce(string_agg(t::text, E'\n' ORDER BY t::text), '')) FROM public.` + pgx.Identifier{table}.Sanitize() + ` AS t WHERE ` + where

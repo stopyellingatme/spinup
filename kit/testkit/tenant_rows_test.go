@@ -16,8 +16,9 @@ func TestTenantRows(t *testing.T) {
 		{"removed", "", ""},
 		{"tenant row", `INSERT INTO alpha VALUES (1, 1, 'left')`, "alpha"},
 		{"kept row", `UPDATE beta SET value = 'changed' WHERE tenant_id = 2`, "beta"},
-		{"river metadata", `INSERT INTO river_job VALUES (3, '{"tenant_id":1}', '{}')`, "river_job"},
-		{"river argument", `INSERT INTO river_job VALUES (3, '{}', '{"tenant_id":1}')`, "river_job"},
+		{"river metadata", `INSERT INTO river_job VALUES (3, 'work', '{"tenant_id":1}', '{}')`, "river_job"},
+		{"river argument", `INSERT INTO river_job VALUES (3, 'work', '{}', '{"tenant_id":1}')`, "river_job"},
+		{"removal job", `INSERT INTO river_job VALUES (3, 'tenants.remove', '{"tenant_id":1}', '{"tenant_id":1}')`, ""},
 		{"new table", `CREATE TABLE later (tenant_id bigint, value text); INSERT INTO later VALUES (1, 'left')`, "later"},
 		{"tenant exists", `INSERT INTO tenants VALUES (1)`, "tenants"},
 		{"kept river", `UPDATE river_job SET args = '{"tenant_id":2,"value":"changed"}' WHERE id = 2`, "river_job"},
@@ -28,12 +29,12 @@ func TestTenantRows(t *testing.T) {
 CREATE TABLE alpha (id bigint, tenant_id bigint, value text);
 CREATE TABLE beta (id bigint, tenant_id bigint, value text);
 CREATE TABLE gamma (id bigint, tenant_id bigint, value text);
-CREATE TABLE river_job (id bigint, metadata jsonb, args jsonb);
+CREATE TABLE river_job (id bigint, kind text, metadata jsonb, args jsonb);
 INSERT INTO tenants VALUES (1), (2);
 INSERT INTO alpha VALUES (1,1,'a'), (2,2,'b');
 INSERT INTO beta VALUES (1,1,'a'), (2,2,'b');
 INSERT INTO gamma VALUES (1,1,'a'), (2,2,'b');
-INSERT INTO river_job VALUES (1,'{"tenant_id":1}','{}'), (2,'{}','{"tenant_id":2}');`
+INSERT INTO river_job VALUES (1,'work','{"tenant_id":1}','{}'), (2,'work','{}','{"tenant_id":2}');`
 			if _, err := pool.Exec(t.Context(), sql); err != nil {
 				t.Fatal(err)
 			}
