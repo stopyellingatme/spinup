@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,8 +21,8 @@ import (
 // the span. The update of the feed row locks it until the transaction ends,
 // so the sequence has no gap and follows the commit order.
 const publishSQL = `WITH f AS (
-    INSERT INTO live_feeds AS f (key, seq) VALUES ($1, 1)
-    ON CONFLICT (key) DO UPDATE SET seq = f.seq + 1, updated_at = now()
+    INSERT INTO live_feeds AS f (key, seq, tenant_id) VALUES ($1, 1, $3)
+    ON CONFLICT (key) DO UPDATE SET seq = f.seq + 1, updated_at = now(), tenant_id = EXCLUDED.tenant_id
     RETURNING seq
 )
 INSERT INTO live_outbox (feed, seq, changes) SELECT $1, seq, $2::jsonb FROM f
@@ -63,8 +65,15 @@ func Publish(ctx context.Context, tx pgx.Tx, key Key, changes ...Change) error {
 	ctx, span := otel.GetTracerProvider().Tracer(instrumentationName).Start(ctx, "live.publish",
 		trace.WithSpanKind(trace.SpanKindInternal), trace.WithAttributes(attribute.String("live.feed", key.Feed())))
 	defer span.End()
+	var tenantID any
+	if _, ok := tenantFeeds.Load(key.Feed()); ok {
+		_, scope, scoped := strings.Cut(string(key), ":")
+		if scoped {
+			tenantID, _ = strconv.ParseInt(scope, 10, 64)
+		}
+	}
 	var seq int64
-	if err := tx.QueryRow(ctx, publishSQL, string(key), string(patch)).Scan(&seq); err != nil {
+	if err := tx.QueryRow(ctx, publishSQL, string(key), string(patch), tenantID).Scan(&seq); err != nil {
 		err = dbError("publish", err)
 		failSpan(span, err)
 		return err

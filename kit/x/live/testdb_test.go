@@ -22,11 +22,10 @@ import (
 )
 
 // kitFS returns the kit migration space with the kit migrations of the live
-// pack only. The live tables have no foreign key to users or tenants, so no
-// auth migration is needed.
+// pack and its required auth pack.
 func kitFS(t *testing.T) fstest.MapFS {
 	t.Helper()
-	return packsql.Kit(t, "live")
+	return packsql.Kit(t, "auth", "live")
 }
 
 // skipNoDB skips the test when DATABASE_URL is empty.

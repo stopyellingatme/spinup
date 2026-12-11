@@ -45,7 +45,7 @@ func beforeTenantDB(t *testing.T) (*pgxpool.Pool, *db.Migrator) {
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Skip("DATABASE_URL is empty")
 	}
-	kit := packsql.Kit(t, "live")
+	kit := packsql.Kit(t, "auth", "live")
 	if _, ok := kit[tenantMigration]; !ok {
 		t.Fatalf("the live pack has no kit migration %s", tenantMigration)
 	}
@@ -113,9 +113,10 @@ func TestMigrationLiveTenantText(t *testing.T) {
 func TestMigrationLiveTenant(t *testing.T) {
 	t.Parallel()
 	pool, m := beforeTenantDB(t)
-	publishTx(t, pool, live.SharedKey("notes"), live.Touch("1"))
-	publishTx(t, pool, live.OwnedKey("notes", 5), live.Touch("2"))
-	publishTx(t, pool, live.OwnedKey("tasks", 12), live.Touch("3"), live.Touch("4"))
+	if _, err := pool.Exec(t.Context(), `INSERT INTO live_feeds (key, seq) VALUES ('notes', 1), ('notes:5', 1), ('tasks:12', 1);
+INSERT INTO live_outbox (feed, seq, changes) VALUES ('notes', 1, '[]'), ('notes:5', 1, '[]'), ('tasks:12', 1, '[]')`); err != nil {
+		t.Fatal(err)
+	}
 	if got := liveCount(t, pool, `SELECT count(*) FROM live_outbox`); got != 3 {
 		t.Fatalf("before the migration: %d outbox rows, want 3", got)
 	}
@@ -161,15 +162,19 @@ func TestMigrationLiveTenant(t *testing.T) {
 func TestMigrationLiveTenantReset(t *testing.T) {
 	t.Parallel()
 	pool, m := beforeTenantDB(t)
-	key := live.TenantKey("notes", 5)
-	publishTx(t, pool, key, live.Touch("1"))
-	publishTx(t, pool, key, live.Touch("2"))
+	key := live.TenantKey("tenant_scope", 5)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO live_feeds (key, seq) VALUES ($1, 2)`, string(key)); err != nil {
+		t.Fatal(err)
+	}
 	var old live.Cursor
 	if err := pool.QueryRow(t.Context(), `SELECT epoch, seq FROM live_feeds WHERE key = $1`, string(key)).Scan(&old.Epoch, &old.Seq); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.KitUp(t.Context()); err != nil {
 		t.Fatalf("up: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO tenants (id, name) OVERRIDING SYSTEM VALUE VALUES (5, 'first')`); err != nil {
+		t.Fatal(err)
 	}
 	// The epoch has a resolution of one millisecond.
 	time.Sleep(5 * time.Millisecond)
@@ -184,14 +189,14 @@ func TestMigrationLiveTenantReset(t *testing.T) {
 
 	h := livetest.Hub(t, pool, live.WithHeartbeat(time.Hour))
 	user := livetest.WithUser(auth.User{ID: 9, TenantID: 5})
-	s := livetest.Open(t, h.Stream(tenant("notes")), fmt.Sprintf("/api/live/notes/live?since=%d-%d", old.Epoch, old.Seq), user)
+	s := livetest.Open(t, h.Stream(tenant("tenant_scope")), fmt.Sprintf("/api/live/tenant_scope/live?since=%d-%d", old.Epoch, old.Seq), user)
 	if _, p := next(t, s, "sync"); p.Reason != "epoch" || p.Epoch != epoch || p.Seq != 1 {
 		t.Fatalf("sync %+v, want the reason epoch and the cursor %d-1", p, epoch)
 	}
 	end(t, s)
 
-	snapshot := live.Snapshot(h, tenant("notes"), func(context.Context, live.Key, int) ([]int, error) { return []int{}, nil })
-	rec := get(snapshot, "/api/live/notes", user)
+	snapshot := live.Snapshot(h, tenant("tenant_scope"), func(context.Context, live.Key, int) ([]int, error) { return []int{}, nil })
+	rec := get(snapshot, "/api/live/tenant_scope", user)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("snapshot status %d: %s", rec.Code, rec.Body)
 	}
@@ -212,16 +217,19 @@ func TestMigrationLiveTenantReset(t *testing.T) {
 func TestStreamTenantScope(t *testing.T) {
 	t.Parallel()
 	pool := streamDB(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO tenants (id, name) OVERRIDING SYSTEM VALUE VALUES (1, 'first'), (2, 'second')`); err != nil {
+		t.Fatal(err)
+	}
 	h := livetest.Hub(t, pool, live.WithHeartbeat(time.Hour))
-	stream := h.Stream(tenant("notes"))
+	stream := h.Stream(tenant("tenant_scope"))
 	// Two users of tenant 1 and one user of tenant 2.
-	a1 := livetest.Open(t, stream, "/api/live/notes/live", livetest.WithUser(auth.User{ID: 1, TenantID: 1}))
-	a2 := livetest.Open(t, stream, "/api/live/notes/live", livetest.WithUser(auth.User{ID: 2, TenantID: 1}))
-	b := livetest.Open(t, stream, "/api/live/notes/live", livetest.WithUser(auth.User{ID: 3, TenantID: 2}))
+	a1 := livetest.Open(t, stream, "/api/live/tenant_scope/live", livetest.WithUser(auth.User{ID: 1, TenantID: 1}))
+	a2 := livetest.Open(t, stream, "/api/live/tenant_scope/live", livetest.WithUser(auth.User{ID: 2, TenantID: 1}))
+	b := livetest.Open(t, stream, "/api/live/tenant_scope/live", livetest.WithUser(auth.User{ID: 3, TenantID: 2}))
 	for _, s := range []*livetest.Stream{a1, a2, b} {
 		next(t, s, "ready")
 	}
-	put(t, pool, live.TenantKey("notes", 1), 10)
+	put(t, pool, live.TenantKey("tenant_scope", 1), 10)
 	for _, s := range []*livetest.Stream{a1, a2} {
 		if _, p := next(t, s, "patch"); p.Changes[0].ID != "10" {
 			t.Fatalf("a member of tenant 1 got %+v", p)
@@ -236,10 +244,10 @@ func TestStreamTenantScope(t *testing.T) {
 			t.Fatalf("tenant 2 got %+v %v", ev, err)
 		}
 	}
-	put(t, pool, live.TenantKey("notes", 2), 20)
+	put(t, pool, live.TenantKey("tenant_scope", 2), 20)
 	if _, p := next(t, b, "patch"); p.Seq != 1 || p.Changes[0].ID != "20" {
 		t.Fatalf("tenant 2 got %+v", p)
 	}
 	// A user with no active tenant has no feed.
-	problem(t, get(stream, "/api/live/notes/live", livetest.WithUser(auth.User{ID: 4})), http.StatusUnauthorized, "A signed-in user is required.", "")
+	problem(t, get(stream, "/api/live/tenant_scope/live", livetest.WithUser(auth.User{ID: 4})), http.StatusUnauthorized, "A signed-in user is required.", "")
 }
