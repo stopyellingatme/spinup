@@ -23,7 +23,7 @@ type TenantRows struct {
 // SnapshotTenant records the count and digest of each tenant table and River jobs.
 func SnapshotTenant(t testing.TB, pool *pgxpool.Pool, tenantID int64) TenantRows {
 	t.Helper()
-	rows, err := tenantDigests(context.Background(), pool, tenantID)
+	rows, err := tenantDigests(context.Background(), pool, tenantID, false)
 	if err != nil {
 		t.Fatalf("testkit: SnapshotTenant: cannot read tenant rows: %v\nTry: pass the pool of a test database with the tenant schema", err)
 	}
@@ -31,12 +31,14 @@ func SnapshotTenant(t testing.TB, pool *pgxpool.Pool, tenantID int64) TenantRows
 }
 
 // AssertTenantRemoved checks the removed tenant and the snapshot of the kept tenant.
-// It skips River rows of the kind tenants.remove: the removal job keeps its own row,
-// and River deletes the finished row after 24 hours.
+// For the removed tenant it skips one River row of the kind tenants.remove in the state
+// running or completed: the removal job keeps its own row, and River deletes the finished
+// row after 24 hours. A second such row, or one in another state, fails the assertion.
+// The kept tenant gets no exception.
 func AssertTenantRemoved(t testing.TB, pool *pgxpool.Pool, removed int64, kept TenantRows) {
 	t.Helper()
 	ctx := context.Background()
-	gone, err := tenantDigests(ctx, pool, removed)
+	gone, err := tenantDigests(ctx, pool, removed, true)
 	if err != nil {
 		t.Fatalf("testkit: AssertTenantRemoved: cannot read removed tenant rows: %v\nTry: pass the pool of a test database with the tenant schema", err)
 		return
@@ -54,7 +56,7 @@ func AssertTenantRemoved(t testing.TB, pool *pgxpool.Pool, removed int64, kept T
 			t.Errorf("testkit: AssertTenantRemoved: table %s has %d rows for the removed tenant.\nTry: remove the tenant rows", table, row.count)
 		}
 	}
-	current, err := tenantDigests(ctx, pool, kept.tenantID)
+	current, err := tenantDigests(ctx, pool, kept.tenantID, false)
 	if err != nil {
 		t.Fatalf("testkit: AssertTenantRemoved: cannot read kept tenant rows: %v\nTry: pass the pool of a test database with the tenant schema", err)
 		return
@@ -72,7 +74,7 @@ func AssertTenantRemoved(t testing.TB, pool *pgxpool.Pool, removed int64, kept T
 	}
 }
 
-func tenantDigests(ctx context.Context, pool *pgxpool.Pool, tenantID int64) (map[string]tenantRowDigest, error) {
+func tenantDigests(ctx context.Context, pool *pgxpool.Pool, tenantID int64, removed bool) (map[string]tenantRowDigest, error) {
 	cat, err := readCatalog(ctx, pool)
 	if err != nil {
 		return nil, err
@@ -86,9 +88,12 @@ func tenantDigests(ctx context.Context, pool *pgxpool.Pool, tenantID int64) (map
 		where := "tenant_id = $1"
 		var arg any = tenantID
 		if table == "river_job" {
-			// The row of the removal job stays until River deletes the finished
-			// row (DeleteTenantJobs keeps it, ADR 0056 section 6), so the assertion skips it.
-			where = "(metadata @> $1::jsonb OR args @> $1::jsonb) AND kind <> 'tenants.remove'"
+			where = "(metadata @> $1::jsonb OR args @> $1::jsonb)"
+			if removed {
+				// The row of the removal job stays until River deletes the finished
+				// row (DeleteTenantJobs keeps it, ADR 0056 section 6), so skip at most one.
+				where += " AND id IS DISTINCT FROM (SELECT min(j.id) FROM public.river_job j WHERE j.kind = 'tenants.remove' AND j.state::text IN ('running', 'completed') AND (j.metadata @> $1::jsonb OR j.args @> $1::jsonb))"
+			}
 			arg = fmt.Sprintf(`{"tenant_id":%d}`, tenantID)
 		}
 		sql := `SELECT count(*), md5(coalesce(string_agg(t::text, E'\n' ORDER BY t::text), '')) FROM public.` + pgx.Identifier{table}.Sanitize() + ` AS t WHERE ` + where

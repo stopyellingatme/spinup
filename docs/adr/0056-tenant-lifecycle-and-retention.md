@@ -632,7 +632,7 @@ func SnapshotTenant(t testing.TB, pool *pgxpool.Pool, tenantID int64) TenantRows
 // AssertTenantRemoved fails t when the row of removed in tenants exists, when a table of the
 // schema public with a column tenant_id holds a row of removed, when river_job holds a row of
 // removed (metadata or argument), or when a table differs from the snapshot kept.
-// It skips the River rows of the kind tenants.remove (see 12.4).
+// It skips the one finished or running removal job row of removed (see 12.4).
 func AssertTenantRemoved(t testing.TB, pool *pgxpool.Pool, removed int64, kept TenantRows)
 ```
 
@@ -640,7 +640,7 @@ func AssertTenantRemoved(t testing.TB, pool *pgxpool.Pool, removed int64, kept T
 
 12.3 The docs page shows the test of an app: make tenants A and B with `authtest.TwoTenants`, fill rows, take the snapshot of B, mark A with `MarkNow`, run the due scan with `InsertDue` (ADR 0051 section 7) and the removal job, and call `AssertTenantRemoved`.
 
-12.4 The removal job keeps its own River row (section 6), and River deletes the finished row after 24 hours. So `AssertTenantRemoved` skips the rows of the kind `tenants.remove`, for both tenants. Without this rule, the test of 12.3 always fails after the removal job. The first app test that ran the job found this (2026-12-11).
+12.4 The removal job keeps its own River row (section 6), and River deletes the finished row after 24 hours. So `AssertTenantRemoved` skips one row of the kind `tenants.remove` of the removed tenant, in the state `running` or `completed`. A second such row, a queued one, and each row of the kept tenant still fail. Without this rule, the test of 12.3 always fails after the removal job. The first app test that ran the job found this (2026-12-11).
 
 ### 13. The web pages
 
