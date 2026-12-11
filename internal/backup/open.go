@@ -47,6 +47,11 @@ func Open(o Options) (Backend, *Session, error) {
 	if !modules.Enabled(config, "backups") {
 		return nil, nil, fmt.Errorf("back up the database: the project does not use the backups module\nTry: add the backups module to the project")
 	}
+	// Each backup command checks [backups] max_age, because project.Load does not
+	// validate it and only the pgdump backend reads it (ADR 0059 §5.2).
+	if _, err := config.BackupMaxAge(); err != nil {
+		return nil, nil, err
+	}
 	_, progress := writers(o)
 	s := &Session{Env: Env{App: config.App.Name, Environment: env, Config: config, Root: root, Remote: o.Remote, Progress: progress}}
 	if s.Remote == nil {

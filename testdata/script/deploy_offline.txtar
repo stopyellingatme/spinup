@@ -173,7 +173,9 @@ for directory in directories:
     assert directory not in (evidence / "result.json").read_text()
     assert not Path(directory).exists()
 assert not (evidence / "forbidden.calls").exists()
-assert not (evidence / "absent.sock").exists()
+endpoint = (evidence / "daemon.endpoint").read_text().strip()
+assert endpoint.startswith("unix:///tmp/spinup-offline-absent-"), endpoint
+assert not Path(endpoint.removeprefix("unix://")).exists()
 assert (evidence / "compose.version").read_text().strip()
 print("Validated blue, green, and active edge overlays with real Compose.")
 print("Forbidden calls: 0. Temporary release directories: removed.")
