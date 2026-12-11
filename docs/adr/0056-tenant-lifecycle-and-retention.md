@@ -275,7 +275,7 @@ ALTER TABLE live_feeds ADD COLUMN tenant_id bigint REFERENCES tenants(id) ON DEL
 CREATE INDEX live_feeds_tenant_idx ON live_feeds (tenant_id) WHERE tenant_id IS NOT NULL;
 ```
 
-Amendment (build, REV-M9c16): the index moves to `00029_live_feed_tenant_index.sql` with `-- +goose NO TRANSACTION` and `CREATE INDEX CONCURRENTLY`, so the migration holds no long lock on `live_feeds`. Migration 00028 adds the column and a foreign key `NOT VALID`, then validates it in a separate statement.
+Amendment (build, REV-M9c16): the index moves to `00029_live_feed_tenant_index.sql` with `-- +goose NO TRANSACTION` and `CREATE INDEX CONCURRENTLY`, so the migration holds no long lock on `live_feeds`. Migration 00028 adds the column and a foreign key `NOT VALID`. Migration 00029 then validates the key, which permits reads and writes during the scan.
 
 Known limit: a tenant feed that existed before migration 00028 keeps a NULL `tenant_id` until its next publish, because the key alone does not tell the tenant. If the tenant is removed before that, its old feed row and its patches stay until the patch retention of ADR 0033 prunes them (one hour by default). Patches hold the published data of the feed, so an app that publishes personal data on a tenant feed should publish once to each tenant feed after the upgrade.
 
