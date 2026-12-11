@@ -277,9 +277,8 @@ PUBLIC_ORIGIN="$origin" run_logged bun-build "${js_run[*]} build" "${js_run[@]}"
 echo "==> build the API with the embedded web app"
 run_logged api-build "go build -tags embedweb of the API" \
   bash -c "cd ../api && go build -tags embedweb -o ../api.bin ./cmd/api"
-# An account with the admin role of the flags module, or of the apikeys module in the module
-# fixture (ADR 0024: the operator user command). Registration gives the default role, so only
-# this command can create the admin.
+# Create the account with its membership role, then set the operator mark (ADR 0043 section 4.13).
+# Both fixtures need the operator mark for the pages under /admin/.
 admin_email="e2e-admin@example.com"
 if [[ "$fixture" == modules ]]; then
   admin_role="$(sed -n "s/^export const adminRole = '\(.*\)';\$/\1/p" src/lib/apikeys.gen.ts)"
@@ -292,6 +291,9 @@ printf '%s' 'correct horse battery staple' |
   (cd .. && SPINUP_ENV=dev DATABASE_URL="$DATABASE_URL" ./api.bin user create --email "$admin_email" \
     --role "$admin_role" --password-stdin) >"$work/logs/admin-user.log" 2>&1 ||
   fail "the creation of the admin account failed." "read $work/logs/admin-user.log"
+(cd .. && SPINUP_ENV=dev DATABASE_URL="$DATABASE_URL" ./api.bin user set-operator --email "$admin_email") \
+  >>"$work/logs/admin-user.log" 2>&1 ||
+  fail "the operator mark could not be set for the admin account." "read $work/logs/admin-user.log"
 
 if [[ -n "${E2E_INSTALL_BROWSER:-}" ]]; then
   browsers=(chromium)

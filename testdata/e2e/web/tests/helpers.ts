@@ -254,7 +254,7 @@ export const messages = {
 	unreachable: 'The server did not answer. Check the connection and try again.',
 	signOutUnavailable: 'Sign-out failed. The server is not available. Try again later.',
 	signOutServerError: 'Sign-out failed. Something went wrong on the server. Try again later.',
-	roleDenied: 'Your role cannot open this page. Try: sign in with an account that has a required role.',
+	operatorDenied: 'Only an operator can open this page. Try: ask an operator of this app.',
 	resetInvalid: 'The reset link is invalid or expired. Request a new link.',
 	resetLinkInvalid: 'The reset link is not valid. Request a new link.'
 };

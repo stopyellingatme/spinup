@@ -139,7 +139,7 @@ test('a live stream that answers 401 after the sign-out leaves the page on /logi
 	expect(requests.filter((r) => r.startsWith('doc '))).toEqual(['doc /login']);
 });
 
-test('an admin saves a flag rule, and the page data of the browser changes without a reload', async ({ page }) => {
+test('an operator saves a flag rule, and the page data of the browser changes without a reload', async ({ page }) => {
 	expect(adminEmail, 'run.sh sets E2E_ADMIN_EMAIL').not.toBe('');
 	await signIn(page, adminEmail);
 	const current = await page.context().request.get(`${apiURL}/api/flags`);
@@ -186,7 +186,7 @@ test('an admin saves a flag rule, and the page data of the browser changes witho
 	expect(requests.filter((r) => r.startsWith('doc '))).toEqual([]);
 });
 
-test('a user without the admin role has no flags link and gets the access error', async ({ page }) => {
+test('a user without the operator mark has no flags link and gets the access error', async ({ page }) => {
 	const email = uniqueEmail('no-admin');
 	await register(page, email);
 	const signOut = await openSignOut(page, email);
@@ -197,7 +197,7 @@ test('a user without the admin role has no flags link and gets the access error'
 	const requests = recordRequests(page);
 	await page.goto('/admin/flags');
 	await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible();
-	await expect(page.getByText(messages.roleDenied)).toBeVisible();
+	await expect(page.getByText(messages.operatorDenied)).toBeVisible();
 	await expect(page.getByText('beta_banner')).toHaveCount(0);
 	// The guard runs before the admin read.
 	expect(requests).not.toContain('GET /api/admin/flags');

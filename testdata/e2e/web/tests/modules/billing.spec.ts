@@ -26,14 +26,15 @@ const plans = {
 	]
 };
 
-/** A billing summary of a subscribed user. */
+/** A billing summary for an admin of a subscribed tenant. */
 const summary = {
 	plan: 'pro',
 	features: ['basic', 'export'],
 	status: 'active',
 	current_period_end: null,
 	cancel_at_period_end: false,
-	has_customer: true
+	has_customer: true,
+	can_manage: true
 };
 
 /** A problem document of a Stripe failure that a retry can fix. */
@@ -191,7 +192,7 @@ test('without a Stripe key the pricing page shows the reason, and the billing pa
 	await expect(page.getByRole('button', { name: 'Manage billing' })).toHaveCount(0);
 });
 
-test('a user with a billing account opens the Customer Portal', async ({ page }) => {
+test('an admin of a subscribed tenant opens the Customer Portal', async ({ page }) => {
 	await register(page, uniqueEmail('billing-portal'));
 	await page.route(
 		(url) => url.pathname === '/api/me/billing',
