@@ -1,6 +1,6 @@
 # ADR 0049: Connected accounts, and the tool call of a voice agent
 
-Status: proposed (lane ARCH3, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Date: 2026-12-10
 Extends: ADR 0043 (tenancy), ADR 0045 (the outbound HTTP client), ADR 0046 (the voice provider), ADR 0048 (encryption at rest)
 Related: ADR 0013 (the OIDC sign-in, which is a different thing), ADR 0044 (the public route and the install path of a pack)
@@ -993,6 +993,13 @@ T5.2 The page new: `docs/build/voice.md` of ADR 0046 gets a section on tools: a 
 - A removal and a reconnect of one account run one after the other. A removal ends only the grant that it marked.
 - The owner of an app must read the OAuth pages of the service to write the declaration. Core does not hide those facts.
 - A voice agent can call the app during a call. The tenant of a tool comes from the signed agent ID. The signature form of a tool call is partly a guess until a real-vendor smoke proves it.
+
+## Notes on acceptance
+
+- The tool signature scheme still needs a live check (section T3.4).
+- Section 12.2.1 adds credential loading from secret files.
+- ADR 0055 section 7 blocks sensitive actions during operator entry.
+- ADR 0056 section 2.5 adds a tenant-state check before storage of a grant.
 
 ## Appendix A: Verification of the claims
 

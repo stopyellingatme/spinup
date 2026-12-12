@@ -1,6 +1,7 @@
 # ADR 0044: Signed webhooks and public vendor routes
 
-Status: proposed (lane ARCH2, 2026-12-10). Revised on 2026-12-10 after the review of the main loop (ten findings, all accepted). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
+It was proposed and revised on 2026-12-10 after the review of the main loop, which accepted all ten findings.
 Date: 2026-12-10
 Extends: ADR 0028 (the kit migration space), ADR 0043 (tenancy)
 Related: ADR 0032 section 8 (the billing webhook, which does not change), ADR 0045 (the outbound HTTP client), ADR 0046 (the voice provider), ADR 0047 (tenant jobs)
@@ -522,6 +523,14 @@ The page new: `docs/build/webhooks.md` covers the public route, a binding with a
 - `kit/app` has a second mount. A route there has no sign-in. The doctor check and the docs page name the rule.
 - The event table holds raw payloads for 30 days by default, in each terminal status. An app with a stricter rule sets a shorter time. The row of an event stays after that, with no payload, and the table grows by one small row for each event.
 - The stored error of an event is a code. The owner of a handler uses `Fail` when an operator needs more.
+
+## Notes on acceptance
+
+- A handler can repeat external calls although its database work commits once (section 7).
+- Event keys remain forever (section 5.8).
+- Payload retention is 30 days by default (sections 5.8 and 12).
+- ADR 0050 section 2 adds the public URL and form decoder.
+- ADR 0057 section 2.6 adds failure counting.
 
 ## Appendix A: Verification of the claims
 

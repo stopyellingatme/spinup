@@ -1,6 +1,6 @@
 # ADR 0054: Phone numbers through the texts adapter, and a docs recipe for a flow with steps
 
-Status: proposed (lane ARCH4, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Date: 2026-12-10
 Extends: ADR 0050 (texts), sections 3, 4, 7, 8, 9, 10, 12, and 13, and ADR 0046 (the voice provider), sections 2, 3, 4, and 6
 Related: ADR 0044 (signed webhooks), ADR 0045 (the outbound HTTP client), ADR 0039 (the embed layout), ADR 0043 (tenancy)
@@ -775,6 +775,11 @@ The entries of `retellfake.Provenance`, with pages under `https://docs.retellai.
 - A tenant with a number order cannot be deleted before its numbers are released. The later ADR of tenant removal must call the hook.
 - The sender registration with the carriers stays manual work of the owner, and a bought number can be blocked until it is done.
 - The docs get one recipe that shows the pattern for server state, resume, and a step that spends money.
+
+## Notes on acceptance
+
+- The live check of one number for calls and texts remains open (section 11.9).
+- ADR 0056 section 2.6 adds active-tenant admission before purchase.
 
 ## Appendix A: Verification of the claims
 

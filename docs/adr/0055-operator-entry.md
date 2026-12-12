@@ -1,6 +1,6 @@
 # ADR 0055: The operator tenant list and the operator entry into a tenant
 
-Status: proposed (lane ARCH5, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Date: 2026-12-10
 Extends: ADR 0043 (tenancy), sections 2.8, 4.1, 4.3, 4.8, 4.10 to 4.12, 4.16, 4.17, 6, 11.3, 11.4, 14.2, and 14.3
 Related: ADR 0025 (audit trail), ADR 0030 (API keys), ADR 0031 (MCP), ADR 0032 (billing), ADR 0033 (live), ADR 0039 (embed layout), ADR 0049 (connected accounts)
@@ -435,6 +435,12 @@ new: `docs/build/operator-entry.md` explains the list, the entry, the banner, th
 - An operator in an entry cannot change shared data. The operator exits first.
 - Each open live stream reads its session every 15 seconds (4.6).
 - The trail grows by one event for each read request in an entry. An entry has few requests, so the growth is small.
+
+## Notes on acceptance
+
+- Application reads must have no side effects (section 4.4).
+- The GATE-1 amendment moves the tenant index into concurrent migration 00031 (section 3.1).
+- ADR 0056 section 2.5 excludes removing tenants from sessions.
 
 ## Appendix A: Verification of the claims
 
