@@ -14,6 +14,7 @@ import json
 import math
 import os
 import shutil
+import statistics
 from pathlib import Path
 
 import lib
@@ -70,6 +71,7 @@ class Args:
     relaxed: bool = False
     allow: list = dataclasses.field(default_factory=list)
     skip: list = dataclasses.field(default_factory=list)
+    default_knobs: bool = False
     jobs: int = 2
     lg_max_rate: int = LG_MAX_RATE
     vm_process: str = fwlib.DEFAULT_VM_PROCESS
@@ -244,7 +246,7 @@ class Session:
                 "layout": None, "calibration": {}, "params": json.loads(json.dumps(dataclasses.asdict(self.p))),
                 "rates": {"A": self.rate_a, "A_source": a.rate_a and Path(a.rate_a).name, "A_suggestion": {}},
                 "ceilings": self.ceilings, "label_notes": notes, "allowed_containers": list(a.allow),
-                "skip": sorted(a.skip), "w3_supported": None,
+                "skip": sorted(a.skip), "knobs": "default" if a.default_knobs else "winner", "w3_supported": None,
                 "anchors": {"ids": list(a.anchors), "windows": ["w1_sat", "w2_sat"]},
                 "step_rates": list(a.step_rates) if a.step_rates else None}
         meta["nights"] = [self.new_night(1, repo)]
@@ -315,6 +317,9 @@ class Session:
                 "only a file from this runner version can resume. Start a new session")
         if not meta.get("layout"):
             bad("night 1 did not finish its calibration", "start a new session")
+        choice = "default" if a.default_knobs else "winner"
+        if choice != meta.get("knobs", "default"):
+            bad("the knobs choice differs from night 1", "use the --default-knobs choice of night 1")
         if problems:
             refuse()
         repo = lib.repo_info(self.repo)
@@ -361,6 +366,7 @@ class Session:
                      "ok": sorted(fid for fid, fw in res["frameworks"].items() if fw.get("status") == "ok"),
                      "status": status, "stop_reason": meta.get("stop_reason")}
         self.rate_a = (meta.get("rates") or {}).get("A")
+        meta.setdefault("knobs", "default")  # older sessions measured the descriptor defaults
         self.ceilings = meta.get("ceilings")
         self.cap = (int(self.ceilings["loadgen_open_max"]) if self.ceilings and self.ceilings.get("loadgen_open_max")
                     else a.lg_max_rate)
@@ -736,6 +742,18 @@ class Session:
                                        vm_re=self.a.vm_process, guard=self.guard, os_name=self.topo.os_name,
                                        step_rates=self.a.step_rates)
         self.proto.stopped |= self.stopped()
+        if self.res["kind"] == "session":
+            for fid, d in self.descs.items():
+                if fid in self.proto.stopped:
+                    continue
+                for cores in self.a.cores:
+                    point = dsc.winner_point(d, cores) if meta["knobs"] == "winner" else None
+                    self.proto.points[(fid, cores)] = point
+                    result.set_applied(self.res, fid, cores, {
+                        "point": point["id"] if point else None,
+                        "knobs": point["knobs"] if point else d["knobs"],
+                        "connections": point["connections"] if point else d["connections"],
+                        "source": "winner" if point else "default"})
         self.proto.pg_started = self.pg.started_at()
         meta["pg_started_at"] = self.proto.pg_started
         lg_help = self.docker("exec", fwlib.LG, f"{fwlib.BIN_MOUNT}/loadgen", "-h", check=False)
@@ -949,7 +967,62 @@ class Session:
         nights = {rep["night"] for fw in self.res["frameworks"].values() for core in fw.get("cores", {}).values()
                   for rep in core.get("rate_repeats", []) if isinstance(rep.get("night"), int)}
         meta["rates"]["frozen"] = {"night": self.night, "rate_nights": sorted(nights)}
+        self.check_winners()
         self.write()
+
+    def check_winners(self):
+        """Checks the W2 saturation ratios once, with the rate windows that freeze() used."""
+        checks, reasons, outcomes = {}, set(), []
+        spinup = self.descs.get("spinup") or {}
+        for fid, d in self.descs.items():
+            checks[fid] = {}
+            for cores in self.a.cores:
+                c = str(cores)
+                winner = (d.get("winner") or {}).get(c) or {}
+                reference = (spinup.get("winner") or {}).get(c) or {}
+                rec = {"point": winner.get("point"), "ref_ratio": None, "main_ratio": None,
+                       "diff": None, "passed": None, "reason": None}
+                reason = None
+                if self.res["meta"]["knobs"] == "default":
+                    reason = "--default-knobs"
+                elif "winner" in self.a.skip:
+                    reason = "--skip winner"
+                elif fid == "spinup":
+                    reason = "reference"
+                elif not winner:
+                    reason = "no sweep winner"
+                elif not winner.get("saturation"):
+                    reason = "winner has no saturation"
+                elif not spinup:
+                    reason = "spinup is not in the session"
+                elif not reference.get("saturation"):
+                    reason = "spinup has no winner saturation"
+                else:
+                    own = self.sat_values(fid, cores).get("W2", [])
+                    base = self.sat_values("spinup", cores).get("W2", [])
+                    if not own:
+                        reason = f"no kept W2 saturation for {fid}"
+                    elif not base:
+                        reason = "no kept W2 saturation for spinup"
+                    else:
+                        ref = winner["saturation"] / reference["saturation"]
+                        now = statistics.median(own) / statistics.median(base)
+                        rec.update(ref_ratio=ref, main_ratio=now, diff=abs(now - ref) / ref,
+                                   passed=rules.ratio_holds(ref, now))
+                        outcomes.append(rec["passed"])
+                rec["reason"] = reason
+                if reason:
+                    reasons.add(reason)
+                checks[fid][c] = rec
+        self.res["winner_check"] = checks
+        if outcomes:
+            note = (f"winner check: {sum(outcomes)} of {len(outcomes)} rows pass "
+                    "(W2 saturation ratio to spinup, 5 percent)")
+            if reasons:
+                note += ". No check: " + ", ".join(sorted(reasons))
+        else:
+            note = "winner check: not run (" + ", ".join(sorted(reasons)) + ")"
+        self.res["meta"]["label_notes"].append(note)
 
     def measured(self):
         rounds = self.rounds("measured")
@@ -1066,6 +1139,7 @@ class Session:
         """
         self.init()
         self.res["kind"] = "sweep"
+        self.res["meta"]["knobs"] = "default"
         self.build()
         self.preflight()
         self.calibrate()
@@ -1158,11 +1232,6 @@ class Session:
         if resume:
             self.check_night_frameworks()
         self.nrec()["setup_s"] = round(self.clock.time() - t0, 1)
-        if not resume:
-            if all(d.get("winner") for d in self.descs.values()) and "winner" not in self.a.skip:
-                self.res["meta"]["label_notes"].append("winner check: not run in this runner version (pilot #99)")
-            else:
-                self.res["meta"]["label_notes"].append("winner check: no sweep score yet (pilot #99)")
         self.write()
         self.anchors()
         self.rate_round()

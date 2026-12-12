@@ -80,6 +80,26 @@ def make_result(quick=False):
 
 
 class ResultTest(unittest.TestCase):
+    def test_winner_fields_are_optional_but_checked_when_present(self):
+        res = make_result(True)
+        self.assertEqual(result.validate(res), [])
+        applied = {"point": "p1", "knobs": {"POOL": "8"}, "connections": 8, "source": "winner"}
+        result.set_applied(res, "spinup", 1, applied)
+        res["meta"]["knobs"] = "winner"
+        res["winner_check"] = {"spinup": {"1": {"point": "p1", "ref_ratio": None, "main_ratio": None,
+                                               "diff": None, "passed": None, "reason": "reference"}}}
+        self.assertEqual(result.validate(res), [])
+        cases = [(lambda r: r["meta"].update(knobs="other"), "$.meta.knobs"),
+                 (lambda r: r["frameworks"]["spinup"]["cores"]["1"]["applied"].update(source="other"), ".applied.source"),
+                 (lambda r: r["frameworks"]["spinup"]["cores"]["1"]["applied"].update(point=1), ".applied.point"),
+                 (lambda r: r["winner_check"]["spinup"]["1"].update(passed="yes"), ".passed"),
+                 (lambda r: r["winner_check"]["spinup"].update({"3": {}}), "winner_check.spinup.3")]
+        for change, path in cases:
+            with self.subTest(path=path):
+                bad = copy.deepcopy(res)
+                change(bad)
+                self.assertIn(path, "\n".join(result.validate(bad)))
+
     def test_aggregate(self):
         res = make_result()
         self.assertEqual(result.validate(res), [])
