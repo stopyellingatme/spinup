@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="372" viewBox="0 0 720 372" role="img" aria-labelledby="title description">
+<title id="title">W2 requests per second (higher is better)</title>
+<desc id="description">Grouped bars compare 1 core and 2 cores. Missing measurements show their status. Commit 105622ff1056. Higher is better.</desc>
+<style>
+.surface { fill: #ffffff; }
+.core1 { fill: #257de0; }
+.core2 { fill: #f47230; }
+.ink { fill: #191919; }
+.secondary { fill: #666666; }
+.grid { stroke: #e7e7e7; stroke-width: 0.5; }
+.baseline { stroke: #c2c2c2; stroke-width: 1; }
+text { font-family: Arial, sans-serif; font-size: 12px; }
+.heading { font-size: 18px; font-weight: bold; }
+.status { font-size: 10px; }
+@media (prefers-color-scheme: dark) {
+.surface { fill: #191919; }
+.core1 { fill: #338ced; }
+.core2 { fill: #e76624; }
+.ink { fill: #efefef; }
+.secondary { fill: #9c9c9c; }
+.grid { stroke: #303030; }
+.baseline { stroke: #474747; }
+}
+</style>
+<rect class="surface" width="720" height="372"/>
+<text x="20" y="30" class="ink heading" >W2 requests per second (higher is better)</text>
+<rect x="190" y="77" width="14" height="12" class="core1"/>
+<text x="211" y="88" class="ink" >1 core</text>
+<rect x="305" y="77" width="14" height="12" class="core2"/>
+<text x="326" y="88" class="ink" >2 cores</text>
+<line x1="190.00" x2="190.00" y1="112" y2="296" class="baseline"/>
+<text x="190.00" y="319" class="secondary" text-anchor="middle">0</text>
+<line x1="326.67" x2="326.67" y1="112" y2="296" class="grid"/>
+<text x="326.67" y="319" class="secondary" text-anchor="middle">5,000</text>
+<line x1="463.33" x2="463.33" y1="112" y2="296" class="grid"/>
+<text x="463.33" y="319" class="secondary" text-anchor="middle">10,000</text>
+<line x1="600.00" x2="600.00" y1="112" y2="296" class="grid"/>
+<text x="600.00" y="319" class="secondary" text-anchor="middle">15,000</text>
+<text x="178" y="135" class="ink" text-anchor="end">spinup</text>
+<g class="bar">
+<title>spinup, 1 core: 6,020 req/s</title>
+<path class="core1" d="M 190 116 H 350.55 Q 354.55 116 354.55 120 V 124 Q 354.55 128 350.55 128 H 190 Z"/>
+<text x="360.55" y="126" class="ink" >6,020</text>
+</g>
+<g class="bar">
+<title>spinup, 2 cores: 12,020 req/s</title>
+<path class="core2" d="M 190 130 H 514.55 Q 518.55 130 518.55 134 V 138 Q 518.55 142 514.55 142 H 190 Z"/>
+<text x="524.55" y="140" class="ink" >12,020</text>
+</g>
+<text x="178" y="181" class="ink" text-anchor="end">django</text>
+<g class="bar">
+<title>django, 1 core: 6,020 req/s</title>
+<path class="core1" d="M 190 162 H 350.55 Q 354.55 162 354.55 166 V 170 Q 354.55 174 350.55 174 H 190 Z"/>
+<text x="360.55" y="172" class="ink" >6,020</text>
+</g>
+<text x="196" y="186" class="secondary status" >not run (core count)</text>
+<text x="178" y="227" class="ink" text-anchor="end">spinup_cacheoff</text>
+<g class="bar">
+<title>spinup_cacheoff, 1 core: 6,020 req/s</title>
+<path class="core1" d="M 190 208 H 350.55 Q 354.55 208 354.55 212 V 216 Q 354.55 220 350.55 220 H 190 Z"/>
+<text x="360.55" y="218" class="ink" >6,020</text>
+</g>
+<g class="bar">
+<title>spinup_cacheoff, 2 cores: 12,020 req/s</title>
+<path class="core2" d="M 190 222 H 514.55 Q 518.55 222 518.55 226 V 230 Q 518.55 234 514.55 234 H 190 Z"/>
+<text x="524.55" y="232" class="ink" >12,020</text>
+</g>
+<text x="178" y="273" class="ink" text-anchor="end">rails</text>
+<text x="196" y="264" class="secondary status" >failed: conformance_failed</text>
+<text x="20" y="356" class="secondary" >Commit 105622ff1056. Preliminary.</text>
+</svg>

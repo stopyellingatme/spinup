@@ -140,6 +140,9 @@ def parser():
     p.add_argument("--sweep")
     b = sub.add_parser("baseline", help="write perf/baseline/frameworks/<cpu>.{json,md}")
     b.add_argument("file")
+    d = sub.add_parser("docs", help="write the benchmark docs page and SVG charts")
+    d.add_argument("file")
+    d.add_argument("--out-dir", default=str(REPO / "docs" / "reference"))
     c = sub.add_parser("check", help="check a result file")
     c.add_argument("file")
     o = sub.add_parser("plan", help="print the order of a session (no Docker)")
@@ -378,6 +381,20 @@ def cmd_tools_image(a):
     return 0
 
 
+def cmd_docs(a):
+    from fw.runner import fwdocs
+
+    res = result.load(a.file)
+    if res.get("meta", {}).get("smoke"):
+        print(f"error: {a.file} is a smoke result. A smoke run is not a headline run, so it cannot become a baseline.\n"
+              "Try: run a full session with strict checks, without --smoke, on a host with at least 8 logical CPUs",
+              file=sys.stderr)
+        return 1
+    for path in fwdocs.write(res, a.out_dir):
+        print(f"docs: {path}")
+    return 0
+
+
 def cmd_build_spinup(a):
     work = Path(a.work or fwlib.default_work())
     b = spinupimg.Builder(REPO, work, fwlib.Docker(), jobs=a.jobs)
@@ -404,7 +421,7 @@ def main(argv=None):
             return cmd_run(a, argv)
         if a.cmd == "sweep":
             return cmd_sweep(a, argv)
-        return {"check": cmd_check, "plan": cmd_plan, "report": cmd_report, "baseline": cmd_baseline,
+        return {"check": cmd_check, "plan": cmd_plan, "report": cmd_report, "baseline": cmd_baseline, "docs": cmd_docs,
                 "tools-image": cmd_tools_image, "build-spinup": cmd_build_spinup, "down": cmd_down}[a.cmd](a)
     except OSError as err:  # F23: a file error ends with a Try line, not a traceback
         print(f"error: a file operation failed: {err}\nTry: check the path and its permissions, then run the command again",
