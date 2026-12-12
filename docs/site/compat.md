@@ -5,7 +5,7 @@
 - Template versions: `0.0.0-dev`
 - Behavior versions: 1
 - PostgreSQL majors: 14, 15, 16, 17, 18
-- Go: go1.27.2 (generated apps require Go 1.27)
+- Go: go1.27.5 (generated apps require Go 1.27)
 - Bun: 1.4.2
 - SvelteKit: 3.1.1
 
@@ -20,7 +20,7 @@
 | `distroless-static` | `gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab` |
 | `distroless-static-debian13` | `gcr.io/distroless/static-debian13:nonroot@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99` |
 | `docker-dind` | `docker:29.9.0-dind@sha256:0b6d18a4a222e71c88be6034926b4f6cde2fc33c2218643d03ccfddc65995470` |
-| `golang` | `golang:1.27-alpine@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d` |
+| `golang` | `golang:1.27-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1` |
 | `grafana` | `grafana/grafana:13.2.4@sha256:dbbc38ea21103cefb50396340cd88afec779c7e070b0a7bf5a75b4ce46651d3f` |
 | `loki` | `grafana/loki:3.7.8@sha256:1107dd5274e0ada47e42472b7a7e71f3b2a2fe878878108f3e2f9e51528f0193` |
 | `mailpit` | `axllent/mailpit:v1.31.5@sha256:94f6b70c1436defae6799d9ac7ff0eeff9540465b842026d5cdb018f1c0234ea` |

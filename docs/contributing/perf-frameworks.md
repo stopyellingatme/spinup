@@ -225,7 +225,7 @@ The runner never calls `sudo`. It prints the `sudo` command in a `Try:` line whe
 Requirements:
 
 - Docker Engine, and your user is in the `docker` group.
-- Go 1.27.2 on `PATH`. The harness builds its programs with `GOARCH` set to the engine architecture.
+- Go 1.27.5 on `PATH`. The harness builds its programs with `GOARCH` set to the engine architecture.
 - python3 3.13 or newer.
 - cgroup v2. The systemd driver and the cgroupfs driver both work.
 - The images, pulled once with network access: PostgreSQL (the image of `stackversions.yaml`), Nginx, and the tools image (`fwbench.py tools-image`). A run never pulls an image.

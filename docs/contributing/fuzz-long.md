@@ -100,7 +100,7 @@ Keep the command free of secrets in the unit file. Put a token in the env file w
 The folder `contrib/systemd/` has an example user service and an example nightly timer.
 A user unit needs no root access, except for the `loginctl` step.
 
-1. Install Go 1.27.2 or later, git, and a C toolchain. The script sets `GOTOOLCHAIN=local`. On Debian, run `sudo apt install -y git build-essential util-linux`.
+1. Install Go 1.27.5 or later, git, and a C toolchain. The script sets `GOTOOLCHAIN=local`. On Debian, run `sudo apt install -y git build-essential util-linux`.
 2. Clone the repository to `~/spinup`.
 3. Copy the units and the env file:
 

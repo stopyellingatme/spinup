@@ -16,7 +16,7 @@ need() { # name, minimum version, command that prints the version
   echo "ok       $name $have"
 }
 
-need go             1.27.2  "go env GOVERSION"
+need go             1.27.5  "go env GOVERSION"
 need git            2.50    "git --version"
 need golangci-lint  2.14.0  "golangci-lint version"
 need goreleaser     2.18.3  "goreleaser --version"

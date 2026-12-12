@@ -111,7 +111,7 @@ Test contracts:
 
 | Tool | Version | Note |
 |---|---|---|
-| Go | 1.27.2 | `/opt/homebrew/bin/go`. `GOTOOLCHAIN=local` always. Modules declare `go 1.27.0` (ADR 0027). |
+| Go | 1.27.5 | `/opt/homebrew/bin/go`. `GOTOOLCHAIN=local` always. Modules declare `go 1.27.0` (ADR 0027). |
 | bun | 1.4.2 | `$HOME/.spinup-ci/bin/bun`, installed by `scripts/ci/install-tools.sh bun`. The Makefile puts it on `PATH`. It is the only JavaScript tool (ADR 0041). Run package scripts with `bun --bun run <script>`. Offline installs: `bun install --frozen-lockfile`. |
 | golangci-lint | 2.14.0 | config: `.golangci.yml` |
 | goreleaser, actionlint, syft, cosign, promtool, sops, age, docker | see `scripts/tools-check.sh` | |
