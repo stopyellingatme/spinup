@@ -544,6 +544,19 @@ Do these steps before each night.
 - [ ] Pause other containers with `--pause-container`.
 - [ ] Keep Docker Desktop running. Do not restart it during a night.
 
+## Docs page
+
+After a session, generate the reference page and its two SVG charts (ADR 0042 section 21.3):
+
+<!-- doctest: skip -->
+```console
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py docs <result.json>
+```
+
+The command writes `docs/reference/framework-benchmark.md` and the charts. Use `--out-dir DIR` for another directory.
+The page names the result commit and links to its baseline report. The command refuses a smoke result.
+Do not edit the generated files by hand. Generate them again from the result file.
+
 ## Tests
 
 The unit tests use a fake docker command. They need no Docker.

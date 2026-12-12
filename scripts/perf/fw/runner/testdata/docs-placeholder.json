@@ -1,0 +1,828 @@
+{
+  "events": [],
+  "frameworks": {
+    "django": {
+      "cores": {
+        "1": {
+          "dropped": [],
+          "frozen": {
+            "W2": {
+              "A": 2000,
+              "A_capped": false,
+              "B": 3000,
+              "B_capped": false,
+              "C": 4800,
+              "C_capped": false,
+              "below_A": false,
+              "own": 6000
+            }
+          },
+          "rate_repeats": [],
+          "repeats": [],
+          "starts": {
+            "samples_ms": [
+              24,
+              25,
+              26
+            ],
+            "summary": {
+              "cv": 0.04,
+              "cv_flag": false,
+              "max": 26,
+              "median": 25,
+              "min": 24,
+              "n": 3
+            },
+            "warmup_ms": 30
+          },
+          "summary": {
+            "W2": {
+              "labels": [
+                "CPU bound",
+                "non-app share"
+              ],
+              "open": {
+                "A": {
+                  "p99": {
+                    "cv": 0.0,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 5
+                  }
+                }
+              },
+              "saturation": {
+                "cv": 0.0026264764619338696,
+                "cv_flag": false,
+                "max": 6040,
+                "median": 6020,
+                "min": 6000,
+                "n": 5
+              }
+            }
+          },
+          "sustainable": {
+            "result": {
+              "note": "one run",
+              "rate": 3000
+            },
+            "status": "complete",
+            "steps": [
+              {
+                "passed": true,
+                "pct": 50,
+                "rate": 3000
+              }
+            ]
+          }
+        }
+      },
+      "descriptor": {
+        "body": {
+          "data_path": "idiomatic",
+          "name": "django",
+          "reference": false,
+          "tier": 1,
+          "variant": "cacheoff",
+          "verified": true,
+          "workloads": [
+            "W1",
+            "W2"
+          ]
+        },
+        "sha256": "abababababababababababababababababababababababababababababababab"
+      },
+      "discarded_windows": 0,
+      "failure": null,
+      "precheck": {},
+      "scaling": {},
+      "seed": {},
+      "status": "ok"
+    },
+    "rails": {
+      "discarded_windows": 0,
+      "failure": {
+        "conformance": null,
+        "detail": "invalid response",
+        "log_tail": [],
+        "step": "conformance"
+      },
+      "precheck": {},
+      "seed": {},
+      "status": "conformance_failed"
+    },
+    "spinup": {
+      "cores": {
+        "1": {
+          "dropped": [],
+          "frozen": {
+            "W2": {
+              "A": 2000,
+              "A_capped": false,
+              "B": 3000,
+              "B_capped": false,
+              "C": 4800,
+              "C_capped": false,
+              "below_A": false,
+              "own": 6000
+            }
+          },
+          "rate_repeats": [],
+          "repeats": [],
+          "starts": {
+            "samples_ms": [
+              24,
+              25,
+              26
+            ],
+            "summary": {
+              "cv": 0.04,
+              "cv_flag": false,
+              "max": 26,
+              "median": 25,
+              "min": 24,
+              "n": 3
+            },
+            "warmup_ms": 30
+          },
+          "summary": {
+            "W2": {
+              "labels": [
+                "CPU bound",
+                "non-app share"
+              ],
+              "open": {
+                "A": {
+                  "p99": {
+                    "cv": 0.0,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 5
+                  }
+                }
+              },
+              "saturation": {
+                "cv": 0.0026264764619338696,
+                "cv_flag": false,
+                "max": 6040,
+                "median": 6020,
+                "min": 6000,
+                "n": 5
+              }
+            }
+          },
+          "sustainable": {
+            "result": {
+              "note": "one run",
+              "rate": 3000
+            },
+            "status": "complete",
+            "steps": [
+              {
+                "passed": true,
+                "pct": 50,
+                "rate": 3000
+              }
+            ]
+          }
+        },
+        "2": {
+          "dropped": [],
+          "frozen": {
+            "W2": {
+              "A": 4000,
+              "A_capped": false,
+              "B": 6000,
+              "B_capped": false,
+              "C": 9600,
+              "C_capped": false,
+              "below_A": false,
+              "own": 12000
+            }
+          },
+          "rate_repeats": [],
+          "repeats": [],
+          "starts": {
+            "samples_ms": [
+              24,
+              25,
+              26
+            ],
+            "summary": {
+              "cv": 0.04,
+              "cv_flag": false,
+              "max": 26,
+              "median": 25,
+              "min": 24,
+              "n": 3
+            },
+            "warmup_ms": 30
+          },
+          "summary": {
+            "W2": {
+              "labels": [
+                "CPU bound",
+                "non-app share"
+              ],
+              "open": {
+                "A": {
+                  "p99": {
+                    "cv": 0.0,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 5
+                  }
+                }
+              },
+              "saturation": {
+                "cv": 0.0013154233195375954,
+                "cv_flag": false,
+                "max": 12040,
+                "median": 12020,
+                "min": 12000,
+                "n": 5
+              }
+            }
+          },
+          "sustainable": {
+            "result": {
+              "note": "one run",
+              "rate": 6000
+            },
+            "status": "complete",
+            "steps": [
+              {
+                "passed": true,
+                "pct": 50,
+                "rate": 6000
+              }
+            ]
+          }
+        }
+      },
+      "descriptor": {
+        "body": {
+          "data_path": "idiomatic",
+          "name": "spinup",
+          "reference": true,
+          "tier": 1,
+          "variant": null,
+          "verified": true,
+          "workloads": [
+            "W1",
+            "W2"
+          ]
+        },
+        "sha256": "abababababababababababababababababababababababababababababababab"
+      },
+      "discarded_windows": 0,
+      "failure": null,
+      "precheck": {},
+      "scaling": {
+        "W1": {
+          "efficiency": 1.9983361064891847,
+          "flag": false,
+          "per_core": [
+            12020,
+            12010.0
+          ]
+        },
+        "W2": {
+          "efficiency": 1.9966777408637875,
+          "flag": false,
+          "per_core": [
+            6020,
+            6010.0
+          ]
+        }
+      },
+      "seed": {},
+      "status": "ok"
+    },
+    "spinup_cacheoff": {
+      "cores": {
+        "1": {
+          "dropped": [],
+          "frozen": {
+            "W2": {
+              "A": 2000,
+              "A_capped": false,
+              "B": 3000,
+              "B_capped": false,
+              "C": 4800,
+              "C_capped": false,
+              "below_A": false,
+              "own": 6000
+            }
+          },
+          "rate_repeats": [],
+          "repeats": [],
+          "starts": {
+            "samples_ms": [
+              24,
+              25,
+              26
+            ],
+            "summary": {
+              "cv": 0.04,
+              "cv_flag": false,
+              "max": 26,
+              "median": 25,
+              "min": 24,
+              "n": 3
+            },
+            "warmup_ms": 30
+          },
+          "summary": {
+            "W2": {
+              "labels": [
+                "CPU bound",
+                "non-app share"
+              ],
+              "open": {
+                "A": {
+                  "p99": {
+                    "cv": 0.0,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 5
+                  }
+                }
+              },
+              "saturation": {
+                "cv": 0.0026264764619338696,
+                "cv_flag": false,
+                "max": 6040,
+                "median": 6020,
+                "min": 6000,
+                "n": 5
+              }
+            }
+          },
+          "sustainable": {
+            "result": {
+              "note": "one run",
+              "rate": 3000
+            },
+            "status": "complete",
+            "steps": [
+              {
+                "passed": true,
+                "pct": 50,
+                "rate": 3000
+              }
+            ]
+          }
+        },
+        "2": {
+          "dropped": [],
+          "frozen": {
+            "W2": {
+              "A": 4000,
+              "A_capped": false,
+              "B": 6000,
+              "B_capped": false,
+              "C": 9600,
+              "C_capped": false,
+              "below_A": false,
+              "own": 12000
+            }
+          },
+          "rate_repeats": [],
+          "repeats": [],
+          "starts": {
+            "samples_ms": [
+              24,
+              25,
+              26
+            ],
+            "summary": {
+              "cv": 0.04,
+              "cv_flag": false,
+              "max": 26,
+              "median": 25,
+              "min": 24,
+              "n": 3
+            },
+            "warmup_ms": 30
+          },
+          "summary": {
+            "W2": {
+              "labels": [
+                "CPU bound",
+                "non-app share"
+              ],
+              "open": {
+                "A": {
+                  "p99": {
+                    "cv": 0.0,
+                    "cv_flag": false,
+                    "max": 1,
+                    "median": 1,
+                    "min": 1,
+                    "n": 5
+                  }
+                }
+              },
+              "saturation": {
+                "cv": 0.0013154233195375954,
+                "cv_flag": false,
+                "max": 12040,
+                "median": 12020,
+                "min": 12000,
+                "n": 5
+              }
+            }
+          },
+          "sustainable": {
+            "result": {
+              "note": "one run",
+              "rate": 6000
+            },
+            "status": "complete",
+            "steps": [
+              {
+                "passed": true,
+                "pct": 50,
+                "rate": 6000
+              }
+            ]
+          }
+        }
+      },
+      "descriptor": {
+        "body": {
+          "data_path": "idiomatic",
+          "name": "spinup_cacheoff",
+          "reference": false,
+          "tier": 1,
+          "variant": "cacheoff",
+          "verified": true,
+          "workloads": [
+            "W1",
+            "W2"
+          ]
+        },
+        "sha256": "abababababababababababababababababababababababababababababababab"
+      },
+      "discarded_windows": 0,
+      "failure": null,
+      "precheck": {},
+      "scaling": {
+        "W1": {
+          "efficiency": 1.9983361064891847,
+          "flag": false,
+          "per_core": [
+            12020,
+            12010.0
+          ]
+        },
+        "W2": {
+          "efficiency": 1.9966777408637875,
+          "flag": false,
+          "per_core": [
+            6020,
+            6010.0
+          ]
+        }
+      },
+      "seed": {},
+      "status": "ok"
+    }
+  },
+  "kind": "session",
+  "meta": {
+    "label_notes": [
+      "Placeholder fixture. These synthetic numbers are not for publication."
+    ],
+    "machine": {
+      "cores": 10,
+      "cpu": "Apple M1 Max",
+      "hostname": "secret-host",
+      "os": "macOS",
+      "ram": "64 GiB"
+    },
+    "params": {
+      "burn_s": 6,
+      "calib_session_runs": 5,
+      "calib_window_runs": 3,
+      "cool_max_s": 600,
+      "cool_min_s": 60,
+      "cool_tol": 0.03,
+      "drift_points": [
+        "middle",
+        "end"
+      ],
+      "gate_quiet_s": 10,
+      "gate_timeout_s": 900,
+      "lg_warmup_s": 0,
+      "max_reruns": 3,
+      "pause_s": 30,
+      "quick": false,
+      "quick_window_s": 5,
+      "rate_repeats": 5,
+      "relaxed": false,
+      "repeats": 5,
+      "roles_retry_tolerance": null,
+      "roles_tolerance": 0.05,
+      "sat_window_s": 30,
+      "start_samples": 20,
+      "start_warmups": 1,
+      "strict": true,
+      "sweep_pcts": [
+        10,
+        20,
+        30,
+        40,
+        50,
+        60,
+        70,
+        80,
+        90,
+        100,
+        110,
+        120
+      ],
+      "sweep_window_s": 30,
+      "warmup_chunk_s": 5,
+      "warmup_compare_s": 10,
+      "warmup_max_s": 180,
+      "warmup_min_s": 60,
+      "warmup_step_s": 30
+    },
+    "rates": {
+      "A": {
+        "1": 2000,
+        "2": 4000
+      },
+      "A_source": "pilot",
+      "A_suggestion": {
+        "1": 3000,
+        "2": 6000
+      }
+    },
+    "repo": {
+      "dirty": false,
+      "path": "/private/repo",
+      "sha": "105622ff105622ff105622ff105622ff105622ff"
+    },
+    "started": "2026-11-28T12:00:00Z",
+    "status": "paused"
+  },
+  "plan": {
+    "phases": [
+      {
+        "name": "rate",
+        "rounds": [
+          [
+            [
+              "spinup",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ]
+          ],
+          [
+            [
+              "spinup",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              1
+            ]
+          ],
+          [
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup",
+              2
+            ]
+          ],
+          [
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              2
+            ]
+          ],
+          [
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              2
+            ]
+          ]
+        ]
+      },
+      {
+        "name": "measured",
+        "rounds": [
+          [
+            [
+              "spinup",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ]
+          ],
+          [
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup",
+              2
+            ],
+            [
+              "spinup",
+              1
+            ]
+          ],
+          [
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ]
+          ],
+          [
+            [
+              "spinup",
+              2
+            ],
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ]
+          ],
+          [
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ]
+          ]
+        ]
+      },
+      {
+        "name": "sustainable",
+        "rounds": [
+          [
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              2
+            ]
+          ]
+        ]
+      },
+      {
+        "name": "starts",
+        "rounds": [
+          [
+            [
+              "spinup",
+              1
+            ],
+            [
+              "spinup_cacheoff",
+              2
+            ],
+            [
+              "spinup_cacheoff",
+              1
+            ],
+            [
+              "spinup",
+              2
+            ]
+          ]
+        ]
+      }
+    ],
+    "seed": "105622ff"
+  },
+  "retry_book": {},
+  "schema": "fwbench-result/1",
+  "sweeps": {},
+  "w3": {
+    "reason": "W3 needs a POST body option in the load generator (follow-up F1)",
+    "status": "not run"
+  }
+}
