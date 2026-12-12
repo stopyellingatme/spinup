@@ -665,9 +665,9 @@ The owner decides these questions later. Until then, the rules of B.2 apply as t
 2. May a pause fall inside a round, or only at the end of a round? A pause at the end of a round costs up to about 3 hours each night.
 3. May the owner change `--allow-container` between nights?
 
-## Amendment C: pilot values (Proposed)
+## Amendment C: pilot values (Accepted)
 
-Status: Proposed. The owner must accept this amendment before the full run (section 2, item 2).
+Status: Accepted on 2026-12-12. The owner accepted this amendment before the full run (section 2, item 2).
 This amendment writes the values of the pilot (issue #99): the vCPU layout, rate A, and the sweep winners. All numbers are preliminary.
 
 ### C.1 Context
@@ -766,6 +766,8 @@ Laravel `w4` at 2 cores has no score because its 40 percent step failed.
    - The quick profile only marks such a window. The full profile drops the repeat, runs it again at most 3 times, and then stops the session (15.4). It also compares every night with night 1 at 5 percent (Amendment B, item 2).
    - The full profile uses 5 start runs and 3 window runs. No pilot data shows if the median of 5 runs removes the offset.
    - Proposal: before night 1, run a calibration trial of about 1 hour with the full profile in a quiet window. If more than 1 window in 10 fails the calibration, the owner chooses a change of 6.7 before night 1.
+   - Result (2026-12-11, 22:30 to 23:33, spinup and Django, full profile): 0 of 12 windows failed the calibration check, and 0 failed the noise check. The median difference before and after a window was 0.7 percent (90th percentile 2.4 percent). The window calibrations were within -0.4 and +2.1 percent of the session start (10th and 90th percentile).
+   - Decision: rule 6.7 stays as it is. The median of 5 start runs removes the offset of the quick profile.
 2. **The level moves between sessions.** On the repeat night, every score was 8 to 14 percent above session 3. The order of the settings did not change.
    - The winner check of 16.5 accepts a score within 5 percent of the sweep score. With this shift, the check fails for every framework. No rule decides what happens then.
    - Decision (the owner, 2026-12-11): the winner check compares two ratios at 5 percent. Each ratio is the W2 saturation of the framework over the W2 saturation of spinup.
@@ -783,7 +785,7 @@ Laravel `w4` at 2 cores has no score because its 40 percent step failed.
 
 ### C.7 Work before the full run
 
-These items are runner work. They change no rule of this ADR.
+These items are runner work. They change no rule of this ADR. Items 1 to 3 are done: spinup pull request #127 and bench pull request #14.
 
 1. The `run` command measures the settings of the descriptor. It does not yet apply the winner point of each core count.
 2. The `run` command does not yet run the winner check of 16.5. It writes the note `winner check: not run in this runner version (pilot #99)`.
@@ -793,6 +795,6 @@ These items are runner work. They change no rule of this ADR.
 ### C.8 What this amendment does not change
 
 - The workloads, the fairness rules, and the metrics stay the same.
-- The 5 percent calibration tolerance stays until the owner decides C.6, item 1.
+- The 5 percent calibration tolerance stays (C.6, item 1).
 - Amendment A stays as it is (Proposed). Amendment B stays as it is (Accepted).
 - The framework list of the full run is spinup, the Tier 1 frameworks (Django, Rails, Laravel, Phoenix), and the controls (Go control, Corten). The owner chose it on 2026-12-11.
