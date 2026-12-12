@@ -1,6 +1,6 @@
 # ADR 0053: A language model client with a use record and a limit for each tenant
 
-Status: proposed (lane ARCH4, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Revised: 2026-12-10, after the review REV-ADR4 (findings 11, 12, and 13: sections 1.4, 5, 6, 7, and 12) and after the ruling on the path (sections 1.1, 1.5, and 1.6).
 Date: 2026-12-10
 Extends: ADR 0043 (tenancy), ADR 0045 (the outbound HTTP client), ADR 0046 section 6.4 and ADR 0049 section 13 (the provenance of a fake)
@@ -640,6 +640,11 @@ Reason: the tools of the vendor read a variable with the name of the vendor from
 - Each call costs two short transactions and one advisory lock of the tenant.
 - The path is under `kit/x/`, so the module has no promise of a stable API.
 - A new module `llm` exists, with one more kit migration, two tables, and six variables.
+
+## Notes on acceptance
+
+- The daily limit uses an estimate (sections 7.6–7.10).
+- The daily limit can overcount uncertain calls (sections 7.9–7.10).
 
 ## Appendix A: Verification of the claims
 

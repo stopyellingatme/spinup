@@ -1,6 +1,6 @@
 # ADR 0048: Encryption at rest for small secrets
 
-Status: proposed (lane ARCH3, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Date: 2026-12-10
 Extends: ADR 0043 (tenancy)
 Related: ADR 0013 (the OIDC sign-in and its cookie key), ADR 0049 (connected accounts, the first user)
@@ -312,6 +312,11 @@ The value goes through `spinup secrets` on a VM and through `.env` in dev. The c
 - The owner has one more secret to keep. A lost key means that each value under it is lost, and each user must connect again.
 - An app with no key in production starts, and each feature that needs the key answers with an error. No plaintext fallback exists.
 - A key change needs four steps and no downtime.
+
+## Notes on acceptance
+
+- Key custody includes keys for all restorable backups (section 7.4).
+- Rotation remains manual (section 7).
 
 ## Appendix A: Verification of the claims
 

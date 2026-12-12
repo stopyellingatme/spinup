@@ -3,7 +3,7 @@
 # docker build -f deploy/Dockerfile.api --build-context kit=<kit dir> api
 FROM scratch AS kit
 
-FROM golang:1.27-alpine@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d AS build
+FROM golang:1.27-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
 WORKDIR /src
 # A bind mount works when the kit stage is empty. COPY --from an empty stage fails with
 # "no source files". The RUN copies the kit to /opt/kit and points the replace at it.

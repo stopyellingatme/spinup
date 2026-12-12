@@ -1,6 +1,6 @@
 # ADR 0051: A schedule by the calendar in the jobs package
 
-Status: proposed (lane ARCH4, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Revised: 2026-12-10, after the review REV-ADR4 (findings 6, 7, and 8: sections 4.2, 4.9, 4.10, 5.3, 5.4, 5.10, 6.3, and 7.5).
 Date: 2026-12-10
 Extends: ADR 0047 (tenant jobs and the fan-out, sections 1 to 3)
@@ -310,6 +310,13 @@ Reason: River compares the scheduled time of a row with the clock of the databas
 - Each schedule of a tenant form costs 96 small rows for each day.
 - The retention times of River are now a part of the contract of `kit/jobs`.
 - A worker that is down for more than 23 hours loses the occurrences of that time, and no log line says so. The kit cannot tell that case from a new schedule.
+
+## Notes on acceptance
+
+- The guarantee is one insertion for each occurrence, with bounded recovery (sections 1.1–1.3).
+- A job can still run more than once (section 1.4).
+- ADR 0056 section 2.4 restricts the default tenant source to active tenants.
+- ADR 0057 section 4.5 permits direct queue reads for metrics.
 
 ## Appendix A: Verification of the claims
 

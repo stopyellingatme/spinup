@@ -1,6 +1,7 @@
 # ADR 0043: Tenancy
 
-Status: proposed (lane ARCH, 2026-12-09). Revised on 2026-12-10 after the independent review and the rulings of the main loop. The owner accepts it before a lane builds from it.
+Status: accepted (owner, 2026-12-12).
+It was proposed on 2026-12-09 and revised on 2026-12-10 after the independent review and the rulings of the main loop.
 Date: 2026-12-09
 Amends: ADR 0015 section 1 (resource ownership), ADR 0024 (roles and registration modes), ADR 0025 (the audit trail), ADR 0029 decision 5 (flag precedence), ADR 0030 (API keys), ADR 0031 (the MCP role filter), ADR 0032 (billing), ADR 0033 sections 4 and 13 (the live key), ADR 0039 section 10.2 (the browser session layer), ADR 0041 (the upgrade step `sqlc`)
 Extends: ADR 0028 (the kit migration space)
@@ -919,6 +920,12 @@ Agent guidance. The fragment `internal/templates/packs/auth/fragments/agents-row
 - The number of the next app migration moves by seven, because the next number is the highest of both spaces plus one (ADR 0028). The scripts and the docs blocks that named such a number match by name from M1a-1 on.
 - Each query of a tenant resource has one more predicate, and each tenant table has one more index.
 - `users.role` and five kit columns stay unused for one release.
+
+## Notes on acceptance
+
+- ADR 0055 sections 3–4 add operator entry and stream rechecks.
+- ADR 0056 sections 2.5–2.6 add restrictions for tenant lifecycle states.
+- Section 15 permits rollback only while the old schema can hold the data. Otherwise, recovery requires the backup from before the upgrade.
 
 ## Appendix A: Verification of the claims
 

@@ -1,6 +1,6 @@
 # ADR 0056: The tenant lifecycle (delete, export, the delete list) and the retention engine
 
-Status: proposed (lane ARCH5, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Date: 2026-12-10
 Extends: ADR 0043 (tenancy), sections 2.9, 5.2, 6, and 8.6, ADR 0025 (audit trail), ADR 0047 (tenant jobs), and ADR 0051 (calendar schedule), sections 3, 4.7, and 5
 Related: ADR 0044 (signed webhooks) section 5, ADR 0046 (voice) section 3.13, ADR 0049 (connected accounts) section 9.6, ADR 0050 (texts) sections 7.5 and 8, ADR 0052 (billing extensions), ADR 0053 (model client) section 7.8, ADR 0054 (phone numbers) section 6.5, ADR 0055 (operator entry), ADR 0011 (backups)
@@ -688,6 +688,14 @@ new: `docs/build/tenant-lifecycle.md` (the states, the mark, the removal with it
 - Each insert of a tenant job carries the tenant in the River metadata.
 - A marked tenant sends no text, buys no number, and calls no model (2.6). Its members see the reason in the error.
 - A removal waits at least 5 minutes after the state change before the first hook (4.3 step 2).
+
+## Notes on acceptance
+
+- The REV-M9c16 amendment splits the column migration and concurrent index into migrations 00028 and 00029 (section 5.1).
+- The build amendment cancels stale running jobs during restore replay (section 8.4.1).
+- The build amendment exempts one removal job from the removal assertion (section 12.4).
+- ADR 0059 sections 1, 2, and 5 amend connection cleanup, tenant mail, and backup age.
+- ADR 0059 section 1 replaces section 4.11 for connection cleanup.
 
 ## Appendix A: Verification of the claims
 

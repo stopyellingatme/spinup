@@ -36,7 +36,7 @@ Install these tools.
 
 | Tool | Version | Note |
 | --- | --- | --- |
-| Go | 1.27.2 or later | The Makefile sets `GOTOOLCHAIN=local`, so Go never downloads another toolchain. |
+| Go | 1.27.5 or later | The Makefile sets `GOTOOLCHAIN=local`, so Go never downloads another toolchain. |
 | git | 2.50 or later | `make tools-check` also needs `git merge-file --diff-algorithm`. |
 | golangci-lint | 2.14.0 or later | `make lint` runs it. |
 | Bun | 1.4.2 or later | The tests of generated apps use it. The repository needs no Node. |

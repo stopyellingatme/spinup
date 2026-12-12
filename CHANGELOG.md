@@ -38,6 +38,7 @@ Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and 
 
 ### Security
 
+- The toolchain is Go 1.27.5, and the kit requires `golang.org/x/net` v0.64.0. They fix the standard library and `x/net` findings of `govulncheck` (GO-2026-7037 to GO-2026-7052). The build image `golang:1.27-alpine` has the Go 1.27.5 digest. New apps get the fixed `x/net` from the api pack lockfiles.
 - Dependency updates close the Dependabot alerts of 2026-11-25. No spinup code changed.
 - The kit and the API of a new app use `github.com/go-jose/go-jose/v4` v4.1.9 (it was v4.1.4). The module comes in through `coreos/go-oidc`. The kit pin of generated apps is `v0.1.0-alpha.988`, which requires this version, so `spinup upgrade` raises go-jose in an existing app. go-jose now rejects an RSA key of more than 4096 bits in a JWK set. An OIDC provider that signs with a larger RSA key no longer works.
 - The web pack pins `@sveltejs/kit` 3.1.1 (it was 3.0.1), `@sveltejs/adapter-node` 6.0.1, `@sveltejs/adapter-static` 4.0.1, and `zod` 4.6.6. The lockfiles hold `joi` 17.13.9. SvelteKit 3.1 sends a new `sveltekit.endpoint` span for each `+server` handler, because the web pack enables server tracing. Tempo shows more spans.

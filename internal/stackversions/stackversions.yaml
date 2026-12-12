@@ -8,7 +8,7 @@ schema: 1
 verified: "2026-10-13"
 
 go:
-  toolchain: go1.27.2
+  toolchain: go1.27.5
   min: "1.27"          # generated apps declare `go 1.27.0` (encoding/json/v2, ADR 0027); CI tests 1.27
   notes:
     - "Go 1.27 enables encoding/json v2 by default (GOEXPERIMENT JSONv2=true). The kit imports encoding/json/v2, so GOEXPERIMENT=nojsonv2 is unsupported (ADR 0027). Keep the kit error-format golden tests."
@@ -108,7 +108,7 @@ images:
   blackbox-exporter: { image: prom/blackbox-exporter, tag: "v0.29.0", digest: "sha256:9613f2884689b6fad9f1939f6a3b0388c93a022cfaededb19545b329b5c83dea" }
   mailpit:           { image: axllent/mailpit, tag: "v1.31.5", digest: "sha256:94f6b70c1436defae6799d9ac7ff0eeff9540465b842026d5cdb018f1c0234ea" }
   seaweedfs:         { image: chrislusf/seaweedfs, tag: "4.48", digest: "sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d" }   # S3 for tests; MinIO is archived
-  golang:            { image: golang, tag: "1.27-alpine", digest: "sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d" }   # recheck: tag moved 2026-10-14
+  golang:            { image: golang, tag: "1.27-alpine", digest: "sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1" }   # Go 1.27.5, verified 2026-12-12
   distroless-static: { image: gcr.io/distroless/static-debian12, tag: "nonroot", digest: "sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab" }
   docker-dind:       { image: docker, tag: "29.9.0-dind", digest: "sha256:0b6d18a4a222e71c88be6034926b4f6cde2fc33c2218643d03ccfddc65995470" }
   trivy:             { image: aquasec/trivy, tag: "0.75.0", digest: "sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa" }

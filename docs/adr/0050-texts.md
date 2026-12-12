@@ -1,6 +1,6 @@
 # ADR 0050: Texts, the consent ledger, and two helpers for public routes
 
-Status: proposed (lane ARCH3, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Date: 2026-12-10
 Extends: ADR 0043 (tenancy), ADR 0044 (signed webhooks), ADR 0045 (the outbound HTTP client), ADR 0046 (the fake rules and fakes in dev), ADR 0047 (tenant jobs)
 Related: ADR 0049 (the shared provenance type of a fake)
@@ -823,6 +823,12 @@ Four tests of the binding guard the consent rules. A `handle` that fails each ti
 - A phone number of a person is in two kit tables and, for the retention time, in the event store. Each place has a stated end, apart from the ledger, which ends with the tenant.
 - A vendor that signs the public URL works behind a proxy and a tunnel, because the address comes from one setting.
 - The first real-vendor smoke has a list: section 10.6.
+
+## Notes on acceptance
+
+- The live check of the webhook answer remains open and must run before the other live checks (section 10.6).
+- ADR 0054 section 1.6 amends purchased numbers, allocation times, and cleanup.
+- ADR 0056 section 2.6 refuses sends for inactive tenants.
 
 ## Appendix A: Verification of the claims
 

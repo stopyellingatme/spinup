@@ -1,6 +1,6 @@
 # ADR 0059: Connection cleanup, tenant mail, database copies, deploy preview, and backup age
 
-Status: proposed (lane PLAN-M9g, 2026-12-10). The recommendations are the owner answers for implementation.
+Status: accepted (owner, 2026-12-12).
 Date: 2026-12-10
 Extends: ADR 0056 (tenant lifecycle), ADR 0049 (connected accounts), ADR 0013 (mail), ADR 0011 (backups), and ADR 0058 (deploy configuration)
 Related: ADR 0004 (backup backends), ADR 0028 (kit migrations), and ADR 0047 (tenant jobs)
@@ -678,3 +678,10 @@ Do not ask an app lane to modify core or bypass its fixed inputs.
 - `max_age` supports `pgdump` only in this change.
 - Backup expiry requires an operating scheduler. It does not erase separate copies or storage snapshots.
 - PostgreSQL and Docker checks remain pending until their required environment is available.
+
+## Notes on acceptance
+
+- The runtime checks marked pending remain open (sections 6.2–6.6 and Known limits).
+- The app gate, the DinD suite, and the browser suites passed on main on 2026-12-12 (section 6).
+- The owner decided that age expiry must always keep the newest backup, which amends section 5.4.
+- Issue #131 tracks the change to section 5.4.

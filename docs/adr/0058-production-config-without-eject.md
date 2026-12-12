@@ -1,6 +1,6 @@
 # ADR 0058: Production configuration without an eject
 
-Status: proposed (lane ARCH5, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Date: 2026-12-10
 Extends: ADR 0009 (M5 contracts: production Compose, environments, secrets), ADR 0016 section 7 (the CDN recipe)
 Related: ADRs 0044 to 0054 (their environment variables), ADR 0056 section 8 (the delete list), ADR 0057 section 1.2 (`SPINUP_API_REPLICAS`)
@@ -172,6 +172,11 @@ Reason: Docker creates a missing source directory of a bind mount as `root`, and
 - A secret that lands in `[env]` by mistake stops the deploy when its name looks like a secret. A secret with a plain name passes. The docs page says to put each credential in `spinup secrets`.
 - Each release directory holds its own `app.env`, so a rollback restores the old values.
 - The strict parse breaks a file with an unknown key. The error names the key.
+
+## Notes on acceptance
+
+- A secret with a plain name still passes the name check (section 3).
+- The REV-M9c13 amendment refuses an existing project file `deploy/app.env` (section 4.2).
 
 ## Appendix A: Verification of the claims
 

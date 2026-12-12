@@ -1,6 +1,6 @@
 # ADR 0057: A limit for public routes, the division by replicas, and the queue metric with its alert
 
-Status: proposed (lane ARCH5, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Date: 2026-12-10
 Extends: ADR 0016 (auth rate limit), sections 1 to 5 and 7, ADR 0044 (signed webhooks), sections 2 and 6.1, ADR 0010 (monitoring), ADR 0047 (tenant jobs), and ADR 0051 (calendar schedule), section 6.2
 Related: ADR 0043 (tenancy) section 9 (the invitation routes), ADR 0049 (connected accounts) section T2.1 (the voice tool route), ADR 0009 (production Compose)
@@ -270,6 +270,11 @@ A missing `promtool` makes the test log a skip, as the helper `promtool()` of `g
 - A queue that stops shows in the alerts after 20 minutes at most. A worker that stops, or a queue read that fails, shows after 10 minutes with no sample.
 - A public route answers 503 when 64 requests on public routes are in flight in one process (2.5).
 - The kit reads one River table with its own SQL. A River upgrade that changes the column names fails the test of section 6.
+
+## Notes on acceptance
+
+- Section 4.5 has one narrow exception: restore replay may cancel stale running job rows of a removed tenant (ADR 0056 section 8.4.1).
+- The build amendment places the alert file in the monitoring pack (section 5.1).
 
 ## Appendix A: Verification of the claims
 
