@@ -1,6 +1,7 @@
 # ADR 0047: Tenant jobs, and navigation for custom pages
 
-Status: proposed (lane ARCH2, 2026-12-10). Revised on 2026-12-10 after the review of the main loop (ten findings, all accepted). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
+It was proposed and revised on 2026-12-10 after the review of the main loop, which accepted all ten findings.
 Date: 2026-12-10
 Extends: ADR 0043 (tenancy), ADR 0007 section 5 (jobs), ADR 0015 section 3 (navigation and home)
 Related: ADR 0044 (signed webhooks)
@@ -215,6 +216,12 @@ Without `--nav` the output of the generator does not change.
 - Scheduled work for each tenant is one call.
 - A custom page can be the first page of the app: a low order puts it first, and `home` follows.
 - The sidebar component stays a scaffold file that the owner can still edit.
+
+## Notes on acceptance
+
+- Calendar schedules moved to ADR 0051 sections 1–5.
+- ADR 0056 section 2.4 restricts the default tenant source to active tenants.
+- ADR 0056 section 2.6 adds tenant-state checks and `AnyTenantState`.
 
 ## Appendix A: Verification of the claims
 

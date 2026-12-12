@@ -1,6 +1,6 @@
 # ADR 0052: Billing extensions: a better fake, a one-time item, usage of the app, and hooks
 
-Status: proposed (lane ARCH4, 2026-12-10). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
 Revised: 2026-12-10, after the review REV-ADR4 (finding 1: sections 1.5, 3.5 to 3.7, and 8. Finding 4: section 10.1. Finding 5: sections 12 and 13. Finding 9: section 11.4. Finding 10: sections 10.2 and 11.6).
 Date: 2026-12-10
 Extends: ADR 0032 (billing), in the tenant form of ADR 0043 section 12
@@ -696,6 +696,14 @@ This ADR adds no variable. The module reads the variables of ADR 0032 section 15
 - The app gets payment events at least one time, in a job, with the tenant.
 - The webhook now stores the object of an event for a short time. Before this ADR it stored no payload.
 - The usage pass has three duties: API key calls, meters of the app, and the sweep of the hook events.
+
+## Notes on acceptance
+
+- The owner accepts billing of usage at send time (sections 11.5–11.6).
+- The owner accepts one-hour sessions (sections 8.7–8.9).
+- The owner accepts manual handling of duplicate payments (section 8.10).
+- The REV-M6c2 rulings amend trials, period changes, and payment events (sections 3.3, 4.2, and 5.2–5.4).
+- ADR 0055 section 7 refuses payment actions during operator entry.
 
 ## Appendix A: Verification of the claims
 

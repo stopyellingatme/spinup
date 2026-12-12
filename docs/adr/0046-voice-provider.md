@@ -1,6 +1,7 @@
 # ADR 0046: The voice provider interface, the first adapter, and fakes in dev
 
-Status: proposed (lane ARCH2, 2026-12-10). Revised on 2026-12-10 after the review of the main loop (ten findings, all accepted). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
+It was proposed and revised on 2026-12-10 after the review of the main loop, which accepted all ten findings.
 Date: 2026-12-10
 Extends: ADR 0044 (signed webhooks), ADR 0045 (the outbound HTTP client)
 Related: ADR 0032 section 5 (the fake `stripefake`, the pattern for each vendor fake)
@@ -468,6 +469,13 @@ var Provenance []Fact
 - `spinup dev` works with no vendor account. One request to the fake makes a call appear.
 - The fake states what it knows and what it guesses. A real-vendor smoke must prove each `partly` and `assumed` entry before a real user depends on it.
 - A new vendor fake joins the dev program with one line.
+
+## Notes on acceptance
+
+- ADR 0049 Part 2 adds tool calls.
+- ADR 0054 section 11.5 adds number import and removal.
+- ADR 0056 section 4.7 adds agent deletion.
+- The live checks of sections 3.9 and 3.13 remain open.
 
 ## Appendix A: Verification of the claims
 

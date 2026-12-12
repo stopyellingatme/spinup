@@ -1,6 +1,7 @@
 # ADR 0045: The outbound HTTP client
 
-Status: proposed (lane ARCH2, 2026-12-10). Revised on 2026-12-10 after the review of the main loop (ten findings, all accepted). The lanes build from it, and the owner reviews it after.
+Status: accepted (owner, 2026-12-12).
+It was proposed and revised on 2026-12-10 after the review of the main loop, which accepted all ten findings.
 Date: 2026-12-10
 Related: ADR 0032 section 4 (the thin Stripe client, which does not change), ADR 0044 (signed webhooks), ADR 0046 (the voice provider, the first user)
 
