@@ -324,6 +324,62 @@ ok: session result, status complete, frameworks: spinup ok, w3: run
 
 A full session measures `spinup` and `spinup_cacheoff` at 1 and 2 cores. Descriptors of other frameworks come from a checkout of `stopyellingatme/spinup-framework-bench`. Pass the checkout with `--apps-dir`.
 
+### Knobs and winners
+
+`run` applies the winner point for each framework and core count.
+The descriptor names the point in `winner[cores].point`.
+The point supplies its knobs and connection count from `sweep[cores]`.
+Precheck, anchors, rate repeats, measured repeats, sustainable steps, starts, and W3 use these knobs.
+Each later night uses the same choice.
+
+Pass `--default-knobs` to measure the descriptor knobs instead.
+This option ignores every winner and reproduces the knob choice of session 3.
+The result records the choice in `meta.knobs` as `winner` or `default`.
+Each core record stores the applied point, knobs, connection count, and source in `applied`.
+The report shows these settings under "Pool and knobs".
+
+If a pair has no winner, `run` uses the descriptor knobs and adds `no sweep winner` to its rows.
+A descriptor can supply a label that starts with `no sweep`, such as `no sweep (control)`.
+The runner keeps that label and adds no second label for the missing winner.
+With `--default-knobs`, the runner adds no label for a missing winner.
+
+### Winner check
+
+The runner checks winners once, immediately after the rates freeze.
+The check uses closed W2 saturation windows from the rate repeats.
+It uses only kept windows and computes their median for each framework and core count.
+It compares each framework with `spinup` at the same core count.
+
+The owner selected this rule on 2026-12-11:
+
+| Value | Formula |
+|---|---|
+| Reference ratio | `F.winner[c].saturation / spinup.winner[c].saturation` from the descriptors |
+| Main ratio | The median W2 saturation of F divided by the median W2 saturation of `spinup` |
+| Difference | `abs(main_ratio - ref_ratio) / ref_ratio` |
+| Pass | The difference is at most `0.05` |
+
+A failed check adds `winner check failed` to the rows for that framework and core count.
+It does not stop the session.
+The result stores the check in `winner_check`.
+The report shows the point, ratios, difference, and outcome.
+A label note gives the outcome on the night when the rates freeze.
+Later nights retain the result and do not repeat the check.
+
+The runner records a reason and adds no failure label in these cases:
+
+- The framework is `spinup`, the reference for the ratio.
+- The framework has no winner for the core count.
+- The winner has no saturation value.
+- The session does not include `spinup`.
+- The `spinup` winner has no saturation value for the core count.
+- The framework or `spinup` has no kept W2 saturation window.
+- The session uses `--default-knobs` or `--skip winner`.
+
+`--skip winner` skips only the check. The run still applies winner knobs.
+
+### Session commands
+
 <!-- doctest: skip -->
 ```console
 $ python3 -I -B scripts/perf/fw/runner/fwbench.py run --apps-dir ../spinup-framework-bench \
@@ -341,6 +397,7 @@ The other commands:
 | `down` | Removes every `fwbench-` container and the network `fwbench-net`. |
 
 `sweep` takes `--reference-expect <file>` as `run` does. Use it for a framework that is not the reference. The score of a sweep point is its sustainable rate (ADR 0042 section 16.4). Each point gets one W2 saturation window, then the sustainable steps with the knobs of the point.
+The sweep ignores descriptor winners and measures each explicit point.
 
 `sweep` also takes `--step-rates R1,R2,...`. With this option, every point uses these fixed rates for its sustainable steps. Without it, the steps are percentages of the own saturation of the point.
 
@@ -408,7 +465,10 @@ $ python3 -I -B scripts/perf/fw/runner/fwbench.py run --resume /tmp/session.json
     --pause-container other-app
 ```
 
-A resume accepts only these flags: `--deadline`, `--work`, `--apps-dir`, `--jobs`, `--vm-process`, `--allow-container`, and `--pause-container`.
+A resume accepts `--deadline`, `--work`, `--apps-dir`, `--jobs`, `--vm-process`, `--allow-container`, and `--pause-container`.
+It also accepts `--default-knobs` when the stored choice is `default`.
+Without that flag, the stored choice still applies.
+A conflicting choice stops the command with a `Try:` line.
 Any other flag stops the command with a `Try:` line. Each night does these steps in order:
 
 1. The runner checks that the machine, the harness commit, the images, and the profile have not changed.

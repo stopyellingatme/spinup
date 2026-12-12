@@ -34,7 +34,7 @@ REPO = fwlib.REPO
 SKIPS = ("sustainable", "starts", "winner", "w3")
 # The options that a resume can set again. Every other option is the option of night 1.
 RESUME_FLAGS = ("--resume", "--deadline", "--work", "--apps-dir", "--jobs", "--vm-process", "--allow-container",
-                "--pause-container")
+                "--pause-container", "--default-knobs")
 
 
 def ids(text):
@@ -103,6 +103,8 @@ def parser():
     r.add_argument("--allow-container", action="append", default=[], metavar="NAME",
                    help="a container name (or a glob such as 'fwdev-*') that may run beside the topology")
     r.add_argument("--skip", type=skips, default=[])
+    r.add_argument("--default-knobs", action="store_true",
+                   help="use the descriptor knobs instead of the sweep winners")
     r.add_argument("--jobs", type=int, default=2)
     r.add_argument("--lg-max-rate", type=int, default=session.LG_MAX_RATE)
     r.add_argument("--vm-process", default=fwlib.DEFAULT_VM_PROCESS,
@@ -113,7 +115,7 @@ def parser():
     r.add_argument("--resume", metavar="FILE",
                    help="continue the session of a partial result file (status paused, interrupted, or running). "
                         "Only --deadline, --work, --apps-dir, --jobs, --vm-process, --allow-container, "
-                        "and --pause-container can go with it")
+                        "and --pause-container can go with it. --default-knobs must match night 1")
     r.add_argument("--anchors", type=ids, default=[],
                    help="frameworks that run one closed-window repeat on every night, to show the night effect "
                         "(for example spinup,django). Set it on night 1")
@@ -216,6 +218,11 @@ def merge_resume(a, argv):
         raise HarnessError("the file has no record of the flags of night 1", f"its kind is {res.get('kind')}",
                            "pass the partial result file of a session from this runner version")
     given = set(run_flags(argv))
+    stored_default = meta.get("knobs", "default") == "default"
+    if "--default-knobs" in given and a.default_knobs != stored_default:
+        raise HarnessError("the knobs choice cannot change on resume", "the session uses the choice of night 1",
+                           "remove --default-knobs")
+    first.default_knobs = stored_default
     for dest, flag in (("work", "--work"), ("apps_dir", "--apps-dir"), ("jobs", "--jobs"), ("vm_process", "--vm-process"),
                        ("allow_container", "--allow-container")):
         if flag in given:
@@ -258,7 +265,8 @@ def cmd_run(a, argv):
                         reference_expect=a.reference_expect, out=str(out.resolve()), work=a.work,
                         relaxed=a.relaxed or a.quick or a.smoke, allow=a.allow_container, skip=a.skip, jobs=a.jobs,
                         lg_max_rate=a.lg_max_rate, vm_process=a.vm_process, smoke=a.smoke, argv=argv,
-                        deadline=deadline, resume=a.resume, anchors=a.anchors, pause_containers=a.pause_container)
+                        deadline=deadline, resume=a.resume, anchors=a.anchors, pause_containers=a.pause_container,
+                        default_knobs=a.default_knobs)
     docker, host = fwlib.Docker(), host_cmd()
     s = session.Session(args, docker, host, RealClock())
     rc = 1

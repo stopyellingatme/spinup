@@ -6,7 +6,8 @@ import statistics
 LABELS = ("CPU bound", "pool or I/O limited", "limited by load generator or PostgreSQL",
           "custom topology", "preliminary", "memory limit", "non-app share",
           "PostgreSQL backend limit", "dial limit", "overload", "writes on each request",
-          "warm-up not settled", "rate capped by load generator", "cross-check failed")
+          "warm-up not settled", "rate capped by load generator", "cross-check failed",
+          "no sweep winner", "no sweep (control)", "winner check failed")
 CHECK_CLASSES = {"calibration": "noise", "gate": "noise", "noise": "noise", "placement": "noise",
                  "memory": "memory", "app_alive": "app", "harness": "harness",
                  "overload": "window", "dial": "window"}
@@ -166,6 +167,13 @@ def winner_holds(sweep_score: float, now_score: float, tol: float = .05):
     return sweep_score > 0 and abs(now_score - sweep_score) / sweep_score <= tol
 
 
+def ratio_holds(ref: float, now: float, tol: float = .05):
+    if ref <= 0:
+        return False
+    diff = abs(now - ref) / ref
+    return diff <= tol or math.isclose(diff, tol, rel_tol=1e-12)
+
+
 def warmup_next(chunks_rps: list[float], p: Params):
     elapsed = len(chunks_rps) * p.warmup_chunk_s
     required = p.warmup_min_s + 2 * p.warmup_compare_s
@@ -239,7 +247,8 @@ def row_labels(windows: list[dict], kept_repeats: int, static: list[str], book_l
                        (capped, "rate capped by load generator"), (conformance_writes, "writes on each request")):
         if yes:
             labels.add(label)
-    return [label for label in LABELS if label in labels]
+    return [label for label in LABELS if label in labels] + sorted(
+        label for label in labels if label.startswith("no sweep") and label not in LABELS)
 
 
 def scaling(sat1: float | None, sat2: float | None) -> dict:

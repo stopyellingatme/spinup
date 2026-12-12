@@ -85,6 +85,26 @@ class DescriptorTest(unittest.TestCase):
         bad = {"id": "p1", "connections": 8, "knobs": {"PORT": "1"}}
         self.assertIn("env sets it too", self.errors(lambda d: d.update(sweep={"1": [bad], "2": []})))
 
+    def test_winner_point_and_validation(self):
+        d = fake()
+        point = {"id": "p1", "connections": 8, "knobs": {"POOL": "8"}}
+        d["sweep"]["1"] = [point]
+        self.assertIsNone(dm.winner_point(d, 1))
+        d["winner"] = {"1": {"point": "p1"}}
+        self.assertIs(dm.winner_point(d, 1), point)
+        self.assertIsNone(dm.winner_point(d, 2))
+        self.assertEqual(dm.validate(d), [])
+        d["winner"]["1"]["point"] = "absent"
+        self.assertIn("sweep['1']", " | ".join(dm.validate(d)))
+        d["winner"]["1"]["point"] = "p1"
+        for key in ("score", "saturation"):
+            for value in (0, -1, True, "100", None, float("nan"), float("inf")):
+                with self.subTest(key=key, value=value):
+                    d["winner"]["1"][key] = value
+                    self.assertIn(key, " | ".join(dm.validate(d)))
+            d["winner"]["1"][key] = 100.5
+            self.assertEqual(dm.validate(d), [])
+
     def test_two_references(self):
         a, b = fake(), fake()
         b["id"] = "other"
