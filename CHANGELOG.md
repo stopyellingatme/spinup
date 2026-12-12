@@ -47,6 +47,7 @@ Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and 
 - The PDF service template pins `pypdf` 7.1.1. Only the template test uses `pypdf`.
 
 ### Changed
+- New apps require the kit tag `v0.1.0-alpha.1763`, in place of `v0.1.0-alpha.1095`. The new tag has the tenancy packages, the vendor building blocks of ADRs 0044 to 0059, and `golang.org/x/net` v0.64.0. Apps from `main` build again without a kit replace.
 
 - Public routes now limit each client by class, with a default burst of 60 and one new request each second (ADR 0057). Signed vendor routes count failed checks only, and each process permits 64 simultaneous public requests ([Public routes](docs/build/public-routes.md)).
 - Auth limits and public limits divide their burst and rate across `SPINUP_API_REPLICAS`. Production Compose supplies the replica count, and the limits remain approximate counters in each process ([Division by replicas](docs/build/public-routes.md#division-by-replicas)).
