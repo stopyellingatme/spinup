@@ -82,6 +82,7 @@ class Protocol:
         self.guard = guard
         self.pg_started = None
         self.descs = {}
+        self.points = {}  # run only: the selected point of each (framework, cores) pair
         self.stopped = set()  # frameworks that stopped (no more rounds)
         self.expect_ref = None  # the reference expect file in /fwdata, or None
         self.last_load_s = None  # the end of the last warm-up, for stats_settle (F14)
@@ -136,6 +137,8 @@ class Protocol:
         return f"http://{APP}:{d['port']}{path}"
 
     def app_env(self, d, cores, db=RUN_DB, point=None, extra=None):
+        if point is None:
+            point = self.points.get((d["id"], cores))
         return dsc.env(d, cores, pgops.url(db), point=point, extra=extra)
 
     # infrastructure (W2)

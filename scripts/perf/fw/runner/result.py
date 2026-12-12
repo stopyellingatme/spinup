@@ -55,6 +55,10 @@ def set_frozen(res, fw_id, cores, frozen):
     _core(res, fw_id, cores)["frozen"] = copy.deepcopy(frozen)
 
 
+def set_applied(res, fw_id, cores, applied):
+    _core(res, fw_id, cores)["applied"] = copy.deepcopy(applied)
+
+
 def set_sustainable(res, fw_id, cores, sweep):
     _core(res, fw_id, cores)["sustainable"] = copy.deepcopy(sweep)
 
@@ -154,7 +158,16 @@ def aggregate(res):
                                and entry_workload(entry.get("key", [])) == workload for label in entry.get("labels", [])]
                 precheck = fw.get("precheck", {})
                 writes = bool(precheck.get("writes_each_request") or precheck.get("flags", {}).get("writes_each_request"))
-                s["labels"] = rules.row_labels(windows, len(matching), desc.get("labels", []), book_labels,
+                session_labels = []
+                applied = core.get("applied")
+                if res.get("kind") == "session" and res.get("meta", {}).get("knobs") == "winner" \
+                        and applied and applied["point"] is None \
+                        and not any(label.startswith("no sweep") for label in desc.get("labels", [])):
+                    session_labels.append("no sweep winner")
+                check = res.get("winner_check", {}).get(fw_id, {}).get(core_id, {})
+                if check.get("passed") is False:
+                    session_labels.append("winner check failed")
+                s["labels"] = rules.row_labels(windows, len(matching), desc.get("labels", []) + session_labels, book_labels,
                     [rep.get("warmup", {}).get("status") for rep in matching], any(w.get("capped") for w in windows), writes)
                 s["cv_flag"] = bool(s["saturation"] and s["saturation"]["cv_flag"])
                 core["summary"][workload] = s
@@ -196,6 +209,8 @@ def validate(res):
         fields(meta, "$.meta", {"status": str, "repo": dict, "machine": dict})
         if meta.get("status") not in ("running", "complete", "stopped", "interrupted", "paused"):
             error("$.meta.status", "unsupported session status")
+        if "knobs" in meta and meta["knobs"] not in ("winner", "default"):
+            error("$.meta.knobs", "expected winner or default")
         rates = meta.get("step_rates")  # null or absent: the default sustainable plan (old results have no key)
         if rates is not None and (not isinstance(rates, list) or not rates or len(rates) > 12
                                   or any(isinstance(x, bool) or not isinstance(x, int) or x <= 0 for x in rates)
@@ -208,6 +223,18 @@ def validate(res):
             for i, phase in enumerate(plan["phases"]):
                 fields(phase, f"$.plan.phases[{i}]", {"name": str, "rounds": list})
     frameworks = res.get("frameworks")
+    if "winner_check" in res and fields(res["winner_check"], "$.winner_check", {}):
+        for fid, cores in res["winner_check"].items():
+            path = "$.winner_check." + fid
+            if not fields(cores, path, {}):
+                continue
+            for c, check in cores.items():
+                cp = path + "." + str(c)
+                if c not in ("1", "2"):
+                    error(cp, "expected a string core count of 1 or 2")
+                fields(check, cp, {"point": (str, type(None)), "ref_ratio": (int, float, type(None)),
+                                   "main_ratio": (int, float, type(None)), "diff": (int, float, type(None)),
+                                   "passed": (bool, type(None)), "reason": (str, type(None))})
     if not isinstance(frameworks, dict):
         return errors
     for fw_id, fw in frameworks.items():
@@ -231,6 +258,10 @@ def validate(res):
                 error(cp, "expected a string core count of 1 or 2")
             if not fields(core, cp, {"frozen": dict, "rate_repeats": list, "repeats": list, "dropped": list, "summary": dict, "sustainable": (dict, type(None)), "starts": (dict, type(None))}):
                 continue
+            if "applied" in core and fields(core["applied"], cp + ".applied", {
+                    "point": (str, type(None)), "knobs": dict, "connections": (int, type(None)), "source": str}):
+                if core["applied"].get("source") not in ("winner", "default"):
+                    error(cp + ".applied.source", "expected winner or default")
             for phase in ("rate_repeats", "repeats", "anchors"):
                 if phase == "anchors" and phase not in core:  # an older result has no anchors
                     continue

@@ -149,7 +149,8 @@ class BoundaryRulesTest(unittest.TestCase):
     def test_exact_label_order(self):
         self.assertEqual(rules.LABELS, ("CPU bound", "pool or I/O limited", "limited by load generator or PostgreSQL",
             "custom topology", "preliminary", "memory limit", "non-app share", "PostgreSQL backend limit",
-            "dial limit", "overload", "writes on each request", "warm-up not settled", "rate capped by load generator", "cross-check failed"))
+            "dial limit", "overload", "writes on each request", "warm-up not settled", "rate capped by load generator", "cross-check failed",
+            "no sweep winner", "no sweep (control)", "winner check failed"))
         for pg, lg in [(.7, .1), (.1, .7)]:
             labels = rules.window_labels({"app_share": .99, "pg_share": pg, "lg_share": lg}, {}, "closed", None)
             self.assertNotIn("CPU bound", labels)

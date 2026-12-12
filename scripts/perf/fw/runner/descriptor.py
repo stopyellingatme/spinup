@@ -12,6 +12,7 @@ fw.dataset.mapping.load. env() gives the environment of one container start.
 import copy
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 
@@ -245,6 +246,21 @@ def validate(d):
     if winner is not None and (not isinstance(winner, dict) or any(
             c in winner and not (isinstance(winner[c], dict) and "point" in winner[c]) for c in CORES)):
         errors.append("winner must be null or {\"1\": {\"point\", \"score\"}, \"2\": ...}")
+    if isinstance(winner, dict):
+        for c, entry in winner.items():
+            if c not in CORES:
+                errors.append(f"winner[{c!r}] must use a core count of 1 or 2")
+                continue
+            if not isinstance(entry, dict) or "point" not in entry:
+                continue
+            points = sweep.get(c, []) if isinstance(sweep, dict) else []
+            if not isinstance(points, list) or not any(isinstance(p, dict) and p.get("id") == entry["point"] for p in points):
+                errors.append(f"winner[{c!r}].point {entry['point']!r} must name a point in sweep[{c!r}]")
+            for key in ("score", "saturation"):
+                if key in entry:
+                    value = entry[key]
+                    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                        errors.append(f"winner[{c!r}].{key} {value!r} must be a positive number")
     if not isinstance(d["verified"], bool):
         errors.append("verified must be true or false")
     return errors
@@ -288,6 +304,14 @@ def env(d, cores, database_url, point=None, extra=None):
     out.update({k: expand(str(v), database_url, d["port"]) for k, v in knobs.items()})
     out.update(extra or {})
     return out
+
+
+def winner_point(d, cores):
+    """The sweep point selected for this core count, or None when no winner exists."""
+    entry = (d.get("winner") or {}).get(str(cores))
+    if entry is None:
+        return None
+    return next((p for p in d["sweep"][str(cores)] if p["id"] == entry["point"]), None)
 
 
 def load_mapping(d):

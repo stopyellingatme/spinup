@@ -48,10 +48,37 @@
   },
   "connections": 20,
   "sweep": {
-    "1": [],
-    "2": []
+    "1": [
+      {
+        "id": "c10g",
+        "connections": 10,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "10",
+          "GOGC": "400",
+          "GOMEMLIMIT": "1536MiB"
+        }
+      }
+    ],
+    "2": [
+      {
+        "id": "c40g",
+        "connections": 40,
+        "knobs": {
+          "DATABASE_MAX_CONNS": "40",
+          "GOGC": "400",
+          "GOMEMLIMIT": "1536MiB"
+        }
+      }
+    ]
   },
-  "winner": null,
+  "winner": {
+    "1": {
+      "point": "c10g"
+    },
+    "2": {
+      "point": "c40g"
+    }
+  },
   "prewarm": [
     "notes",
     "sessions",

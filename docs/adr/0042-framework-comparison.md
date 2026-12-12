@@ -664,3 +664,137 @@ The owner decides these questions later. Until then, the rules of B.2 apply as t
 1. Do the anchors replace the second session of 15.6?
 2. May a pause fall inside a round, or only at the end of a round? A pause at the end of a round costs up to about 3 hours each night.
 3. May the owner change `--allow-container` between nights?
+
+## Amendment C: pilot values (Accepted)
+
+Status: Accepted on 2026-12-12. The owner accepted this amendment before the full run (section 2, item 2).
+This amendment writes the values of the pilot (issue #99): the vCPU layout, rate A, and the sweep winners. All numbers are preliminary.
+
+### C.1 Context
+
+The pilot has two parts. Both used the quick profile on the reference laptop (Apple M1 Max, Docker Desktop, 10 vCPUs).
+
+1. Session 3 (2026-11-29): one session and the sweeps of spinup, Django, Rails, Laravel, and Phoenix. Each sweep point ran once.
+2. The repeat night (2026-12-10 to 2026-12-11): 3 to 6 repeats of the four results that were close or unclear in session 3. The runner was at commit `c1632d14`. The fans were fixed at 75 percent. No other agent work ran in the window.
+
+The pilot repeats count a difference only when the score ranges of the two settings do not overlap. The score is the sustainable step rate of section 16.4.
+
+### C.2 vCPU layout
+
+1. The default layout of section 6.3 stays: the system role, an app pool of 2 vCPUs, PostgreSQL 3 vCPUs, and the load generator 3 vCPUs.
+2. Every pilot session found all 10 vCPUs within 5 percent (6.4). No session needed the fallback of 6.5 or a relaxed layout.
+3. The app pool was vCPUs 1 and 2 in every session. The second system vCPU changed between sessions (vCPU 3, 4, 5, 6, 7, or 9), as rule 6.2 says.
+4. No row of spinup or of a Tier 1 framework had the label `limited by load generator or PostgreSQL`. In session 3 only rows of the Go control, Corten, and Loco had it. So rule 6.9 changes nothing.
+
+### C.3 Rate A
+
+The owner approved rate A for W2 on 2026-11-29. It is 50 req/s at 1 core and 150 req/s at 2 cores.
+
+| Cores | Lowest own saturation (session 3, Laravel) | 50 percent | Rate A |
+| --- | --- | --- | --- |
+| 1 | 167.8 | 83.9 | 50 |
+| 2 | 331.8 | 165.9 | 150 |
+
+Both values are below every sustainable rate of session 3. So no framework loses its open-loop row at A (13.10). At 50 req/s, a window of 120 s has 6,000 samples, so the report shows no p99.9 at rate A for 1 core (13.7).
+
+### C.4 Sweep winners
+
+The rule is section 16.4: the highest score wins, and the lower connection count breaks a tie (`rules.sweep_winner`). The score is in req/s for W2.
+
+| Framework | Cores | Winner | Settings | Score | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| spinup | 1 | `c10g` | `DATABASE_MAX_CONNS=10`, `GOGC=400`, `GOMEMLIMIT=1536MiB` | 5,719 | Session 3, one run. All three points with the GC settings (5,384 to 5,719) are above all three points without them (4,301 to 4,854). |
+| spinup | 2 | `c40g` | `DATABASE_MAX_CONNS=40`, `GOGC=400`, `GOMEMLIMIT=1536MiB` | 10,462 | Repeat night: 11,339 against 9,187 for `c40` (+23.4 percent), 3 repeats each. The ranges do not overlap. The CV is 1.2 and 1.1 percent. |
+| Django | 1 | `t16_p8` | 16 threads, pool 8 | 566 | Session 3, one run. See C.6, item 3. |
+| Django | 2 | `t4_p4` | 4 threads, pool 4 | 1,121 | Session 3, one run. See C.6, item 3. |
+| Rails | 1 | `t3` | `RAILS_MAX_THREADS=3` | 428 | Session 3, one run. |
+| Rails | 2 | `t3` | `RAILS_MAX_THREADS=3` | 944 | Repeat night: the fixed step at 912 req/s passed in 6 of 6 repeats (p99 25 to 84 ms, no errors). So the sustainable rate at 2 cores is 912 req/s, not 456. |
+| Laravel | 1 | `w8` | `OCTANE_WORKERS=8` | 192 | Repeat night: 216 against 209 for `w4` (+3.0 percent), 4 repeats each, 2 on each app vCPU. The ranges do not overlap. |
+| Laravel | 2 | `w16` | `OCTANE_WORKERS=16` | 376 | Repeat night: 421 to 423 against 409 for two repeats of `w8`. The third `w8` repeat failed its 80 percent step (p99 123 ms). The ranges do not overlap. |
+| Phoenix | 1 | `p20` | `POOL_SIZE=20` | 2,143 | Session 3, one run. See C.6, item 3. |
+| Phoenix | 2 | `p20` | `POOL_SIZE=20` | 4,040 | Session 3, one run. |
+
+The score column is the sweep score of session 3. The winner check uses the W2 saturation of the winner point in the same sweep (C.6, item 2). At 1 core and 2 cores, these are: spinup 7,149 and 13,078, Django 709 and 1,402, Rails 536 and 1,180, Laravel 241 and 471, Phoenix 2,679 and 5,051 req/s.
+
+### C.5 Sweep tables (session 3)
+
+Each cell is the saturation and the score in req/s. No sweep used more than 6 points for a core count (16.1). An empty cell means that the point did not run at that core count.
+
+| Framework | Point | Settings | 1 core | 2 cores |
+| --- | --- | --- | --- | --- |
+| spinup | `c10` | `DATABASE_MAX_CONNS=10` | 5,377 / 4,301 | 7,723 / 6,178 |
+| spinup | `c20` | `DATABASE_MAX_CONNS=20` | 6,068 / 4,854 | 9,212 / 7,369 |
+| spinup | `c40` | `DATABASE_MAX_CONNS=40` | 5,855 / 4,683 | 10,184 / 8,147 |
+| spinup | `c10g` | `c10` with `GOGC=400`, `GOMEMLIMIT=1536MiB` | 7,149 / 5,719 | 10,584 / 8,467 |
+| spinup | `c20g` | `c20` with the same GC settings | 6,830 / 5,464 | 9,462 / 7,569 |
+| spinup | `c40g` | `c40` with the same GC settings | 6,730 / 5,384 | 13,078 / 10,462 |
+| Django | `t4_p4` | 4 threads, pool 4 | 683 / 546 | 1,402 / 1,121 |
+| Django | `t8_p8` | 8 threads, pool 8 | 662 / 529 | 1,397 / 1,117 |
+| Django | `t16_p16` | 16 threads, pool 16 | 695 / 555 | 1,287 / 1,029 |
+| Django | `t16_p8` | 16 threads, pool 8 | 709 / 566 | 1,345 / 1,075 |
+| Django | `w2_t8_p8` | 2 workers, 8 threads, pool 8 | 606 / 484 | |
+| Django | `w3_t8_p8` | 3 workers, 8 threads, pool 8 | 577 / 461 | 1,330 / 1,063 |
+| Django | `w5_t8_p8` | 5 workers, 8 threads, pool 8 | | 1,137 / 909 |
+| Rails | `t3` | `RAILS_MAX_THREADS=3` | 536 / 428 | 1,180 / 944 |
+| Rails | `t5` | `RAILS_MAX_THREADS=5` | 510 / 408 | 1,125 / 900 |
+| Rails | `t16` | `RAILS_MAX_THREADS=16` | 479 / 383 | 1,073 / 858 |
+| Rails | `t5_narenas2` | `t5` with `MALLOC_CONF=narenas:2` | | 1,103 / 882 |
+| Laravel | `w1` | `OCTANE_WORKERS=1` | 170 / 136 | |
+| Laravel | `w2` | `OCTANE_WORKERS=2` | 210 / 167 | 372 / 297 |
+| Laravel | `w4` | `OCTANE_WORKERS=4` | 231 / 184 | 406 / no score |
+| Laravel | `w8` | `OCTANE_WORKERS=8` | 241 / 192 | 467 / 373 |
+| Laravel | `w16` | `OCTANE_WORKERS=16` | | 471 / 376 |
+| Laravel | `w2_maxreq_high` | `w2` with `OCTANE_MAX_REQUESTS=1000000` | 198 / 158 | |
+| Laravel | `w2_mem256` | `w2` with `PHP_MEMORY_LIMIT=256M` | 214 / 171 | |
+| Laravel | `w4_maxreq_high` | `w4` with `OCTANE_MAX_REQUESTS=1000000` | | 416 / 332 |
+| Laravel | `w4_mem256` | `w4` with `PHP_MEMORY_LIMIT=256M` | | 384 / 307 |
+| Phoenix | `p5` | `POOL_SIZE=5` | 2,584 / 2,067 | 4,657 / 3,725 |
+| Phoenix | `p10` | `POOL_SIZE=10` | 2,508 / 2,006 | 4,900 / 3,919 |
+| Phoenix | `p20` | `POOL_SIZE=20` | 2,679 / 2,143 | 5,051 / 4,040 |
+| Phoenix | `p40` | `POOL_SIZE=40` | 2,667 / 2,133 | 4,896 / 3,916 |
+| Phoenix | `p10_sbwt_none` | `p10` with `+sbwt none +sbwtdcpu none +sbwtdio none` | 2,630 / 2,104 | 4,549 / 3,639 |
+| Phoenix | `p10_aobf` | `p10` with `+MBas aobf +MHas aobf` | 2,458 / 1,966 | 4,475 / 3,580 |
+
+Laravel `w4` at 2 cores has no score because its 40 percent step failed.
+
+### C.6 Findings that need a decision before the full run
+
+1. **The calibration check of 6.7 fails on most quick-profile windows.** This is not host noise. The noise check of 7.6 failed in 1 window of 71 on the repeat night.
+   - The calibration before and after one window agrees well. The median difference is about 1 percent. On the repeat night, 90 percent of the differences were below 3.5 percent.
+   - The session start calibration is the problem. It is one run in the quick profile. In most sessions, the window calibrations move in one direction from it.
+   - Repeat night: the windows were 1.1 to 5.2 percent faster than the start (the median of each session). Session 3: the windows were 0 to 4.6 percent slower.
+   - The quick profile only marks such a window. The full profile drops the repeat, runs it again at most 3 times, and then stops the session (15.4). It also compares every night with night 1 at 5 percent (Amendment B, item 2).
+   - The full profile uses 5 start runs and 3 window runs. No pilot data shows if the median of 5 runs removes the offset.
+   - Proposal: before night 1, run a calibration trial of about 1 hour with the full profile in a quiet window. If more than 1 window in 10 fails the calibration, the owner chooses a change of 6.7 before night 1.
+   - Result (2026-12-11, 22:30 to 23:33, spinup and Django, full profile): 0 of 12 windows failed the calibration check, and 0 failed the noise check. The median difference before and after a window was 0.7 percent (90th percentile 2.4 percent). The window calibrations were within -0.4 and +2.1 percent of the session start (10th and 90th percentile).
+   - Decision: rule 6.7 stays as it is. The median of 5 start runs removes the offset of the quick profile.
+2. **The level moves between sessions.** On the repeat night, every score was 8 to 14 percent above session 3. The order of the settings did not change.
+   - The winner check of 16.5 accepts a score within 5 percent of the sweep score. With this shift, the check fails for every framework. No rule decides what happens then.
+   - Decision (the owner, 2026-12-11): the winner check compares two ratios at 5 percent. Each ratio is the W2 saturation of the framework over the W2 saturation of spinup.
+   - The first ratio comes from the rate repeats of the main session. The second ratio comes from the sweep: the winner point over the spinup winner point (7,149 req/s at 1 core, 13,078 req/s at 2 cores).
+   - The check uses the saturation, not the score. In all 10 sweeps of C.4, the score is 80 percent of the saturation of the point, because the sweeps used the steps 40, 80, and 120 percent. The full profile uses steps of 10 percent. One step more moves the score by 12.5 percent with no real change.
+   - The sustainable rate stays the headline score. Spinup is the reference, so its ratio is always 1 and its row has no check.
+   - If the check fails, the row gets the label `winner check failed`. The owner decides about a new sweep before the result is published.
+3. **Three winners are inside the spread of one run.** The pilot repeats had a CV of about 1 percent in one session. A difference of less than 3 percent between two single runs is not clear.
+   - Django 1 core: `t16_p8` 566, `t16_p16` 555 (2.0 percent lower), `t4_p4` 546 (3.5 percent lower).
+   - Django 2 cores: `t4_p4` 1,121, `t8_p8` 1,117 (0.4 percent lower). The winner already has the lower connection count.
+   - Phoenix 1 core: `p20` 2,143, `p40` 2,133 (0.5 percent lower). The winner already has the lower connection count.
+   - Decision (the owner, 2026-12-11): keep the winners of C.4. A different pick in this spread moves a headline score by 3.5 percent or less.
+4. **The controls have no sweep.** Session 3 swept no point of the Go control or Corten. Their session 3 rows had the label `limited by load generator or PostgreSQL`.
+   - Decision (the owner, 2026-12-11): the controls run with the settings of their descriptor and the label `no sweep (control)`. They get no winner check.
+
+### C.7 Work before the full run
+
+These items are runner work. They change no rule of this ADR. Items 1 to 3 are done: spinup pull request #127 and bench pull request #14.
+
+1. The `run` command measures the settings of the descriptor. It does not yet apply the winner point of each core count.
+2. The `run` command does not yet run the winner check of 16.5. It writes the note `winner check: not run in this runner version (pilot #99)`.
+3. The descriptors in the public repository `stopyellingatme/spinup-framework-bench` have `"winner": null`. They need the winners of C.4, with the score and the saturation of the winner point.
+4. The pilot had no ceilings file (issue #83). The label `limited by load generator or PostgreSQL` used only the 70 percent CPU rule of section 7.
+
+### C.8 What this amendment does not change
+
+- The workloads, the fairness rules, and the metrics stay the same.
+- The 5 percent calibration tolerance stays (C.6, item 1).
+- Amendment A stays as it is (Proposed). Amendment B stays as it is (Accepted).
+- The framework list of the full run is spinup, the Tier 1 frameworks (Django, Rails, Laravel, Phoenix), and the controls (Go control, Corten). The owner chose it on 2026-12-11.

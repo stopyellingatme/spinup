@@ -356,6 +356,16 @@ def build(result: dict):
                     "This is a pilot result and not a score under the ADR 0042 section 16 rule. It gives no headline winner.") if fixed else ""
             out.extend([f"Winner: {winner}.{note}",
                         f"Time box used: {_number(sweep.get('time_box_s_used'))} s.", ""])
+    if result.get("winner_check"):
+        out.extend(["## Winner check", "", "W2 saturation ratio to spinup. The tolerance is 5 percent.", ""])
+        _table(out, ["Framework", "Cores", "Point", "Reference ratio", "Main ratio", "Difference (percent)", "Passed"],
+               [[fw_id, core, check.get("point") or "none", _number(check.get("ref_ratio")),
+                 _number(check.get("main_ratio")),
+                 _number(100 * check["diff"]) if check.get("diff") is not None else "n/a",
+                 ("yes" if check["passed"] else "no") if check.get("passed") is not None
+                 else f"not run ({check.get('reason')})"]
+                for fw_id, cores in sorted(result["winner_check"].items())
+                for core, check in sorted(cores.items(), key=lambda x: int(x[0]))])
     out.extend(["## Spinup cache rows", "", "The seed has 100 users, so the cache hit rate is 100 percent by design.",
                 "The decode cache is a kit feature. Each request still reads the database session.",
                 "Other frameworks may have no equivalent cache.", ""])
@@ -396,7 +406,9 @@ def build(result: dict):
         for title, value in (("Version and source", desc.get("version", {})), ("Image", image),
                              ("Image build", desc.get("image", {})), ("Command", desc.get("cmd", [])),
                              ("Environment", desc.get("env", {})), ("Workers", desc.get("workers", {})),
-                             ("Pool and knobs", {"connections": desc.get("connections"), "knobs": desc.get("knobs", {})}),
+                             ("Pool and knobs", {c: core["applied"] for c, core in sorted(fw.get("cores", {}).items())
+                                                 if "applied" in core}
+                              or {"connections": desc.get("connections"), "knobs": desc.get("knobs", {})}),
                              ("Middleware", desc.get("middleware", "no data")), ("Configuration sheet", desc.get("config_sheet", "no data")),
                              ("Conformance statements and EXPLAIN", fw.get("precheck", {}))):
             out.append(f"- {title}: {md_cell(_json(value))}.")
