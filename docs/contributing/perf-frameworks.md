@@ -343,6 +343,8 @@ A descriptor can supply a label that starts with `no sweep`, such as `no sweep (
 The runner keeps that label and adds no second label for the missing winner.
 With `--default-knobs`, the runner adds no label for a missing winner.
 
+The descriptor `spinup_cacheoff` has the winner points of `spinup` (`c10g` and `c40g`), so the two rows differ only in the session cache (ADR 0042 section 17). Its winner has no saturation, so it gets no winner check.
+
 ### Winner check
 
 The runner checks winners once, immediately after the rates freeze.
