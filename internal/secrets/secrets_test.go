@@ -38,6 +38,28 @@ func TestCreationRule(t *testing.T) {
 	}
 }
 
+func TestRecipientPattern(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		recipient string
+		valid     bool
+	}{
+		{"age1lvyvwawkr0mcnnnncaghunadrqkmuf9e6507x9y920xxpp866cnql7dp2z", true},
+		{"age1pq1acdef023456789", true},
+		{"not-age", false},
+		{"age1", false},
+		{"age1pq1", false},
+		{"age1pq11abc", false},
+		{"age1abc1def", false},
+		{"age1pq1ABC", false},
+		{"age1pq1abc!", false},
+	} {
+		if got := recipientPattern.MatchString(tt.recipient); got != tt.valid {
+			t.Errorf("recipient %q: got %t, want %t", tt.recipient, got, tt.valid)
+		}
+	}
+}
+
 func TestInitGuards(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

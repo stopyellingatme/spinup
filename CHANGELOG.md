@@ -84,6 +84,7 @@ Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and 
 
 ### Fixed
 
+- `spinup secrets init` accepts the post-quantum `age1pq1` recipients that `age-keygen` 1.4 makes by default. sops 3.13.3 encrypts to them (#133).
 - Ended session tokens retain empty rows until cleanup, so a slow request cannot restore an ended session ([Sign-in security](docs/build/auth-security.md)).
 - `spinup dev`: an edit of an OpenAPI file now rebuilds the API. Before, Air did not watch `api/internal/gen`, so the API kept the old generated types until the next Go edit.
 - `spinup dev` on Windows: an edit of a query file now runs sqlc. Before, the watcher compared a Windows path with a slash path and ignored the edit.
