@@ -432,7 +432,7 @@ func TestExpiryRemovalLock(t *testing.T) {
 	r := &remote.Fake{}
 	p := newTest(t, r)
 	p.MaxAge = time.Hour
-	r.Expect("sh").Return("exists\n"+p.directory()+"/"+label+".dump\t1\t1\n", "", 0)
+	r.Expect("sh").Return("exists\n"+p.directory()+"/"+label+".dump\t1\t1\n"+p.directory()+"/20261016T110000ZF.dump\t1\t2\n", "", 0)
 	r.Expect("flock", "/opt/my-app/backups/run.lock").Return("", "", 0)
 	p.Now = func() time.Time { return time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC) }
 	if err := p.Expire(context.Background()); err != nil {

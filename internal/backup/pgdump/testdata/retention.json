@@ -120,13 +120,11 @@
           "mtime": 9999999999
         }
       ],
-      "expire": [
-        "20261013T120000ZF"
-      ]
+      "expire": []
     },
     {
       "name": "all old",
-      "retention": 1,
+      "retention": 7,
       "max_age": "1h",
       "dumps": [
         {
@@ -136,6 +134,10 @@
         {
           "label": "20261014T120000ZF",
           "mtime": 2
+        },
+        {
+          "label": "20261015T100000ZF",
+          "mtime": 0
         }
       ],
       "expire": [

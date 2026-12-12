@@ -249,7 +249,7 @@ func (p *PGDump) expiryCandidates(ctx context.Context) ([]backup.Info, error) {
 	}
 	var candidates []backup.Info
 	for i, f := range files {
-		if i < len(files)-p.Retention || (p.MaxAge > 0 && !f.Start.After(cutoff)) {
+		if i < len(files)-1 && (i < len(files)-p.Retention || (p.MaxAge > 0 && !f.Start.After(cutoff))) {
 			candidates = append(candidates, f)
 		}
 	}
