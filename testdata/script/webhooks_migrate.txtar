@@ -8,6 +8,11 @@ exec go build -o $WORK/demo-api ./cmd/api
 cd $WORK/demo
 env SPINUP_ENV=production
 
+# CI root jobs have no PostgreSQL. The origin checks need only a database URL, not a server:
+# the pool connects on first use. A placeholder URL lets the checks run, and the
+# migrations below skip. A [env:NAME] condition reads the environment of the test process.
+[!env:DATABASE_URL] env DATABASE_URL=postgres://spinup:spinup@127.0.0.1:1/none?sslmode=disable
+
 # The commands that need the origin fail with the text of the check.
 ! exec $WORK/demo-api
 stderr 'PUBLIC_ORIGIN "http://localhost:5173" is not a valid external origin: the scheme is not https outside dev'
