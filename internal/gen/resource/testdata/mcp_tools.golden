@@ -8,6 +8,7 @@ import (
 	"example.com/demo/api/internal/gen"
 	"example.com/demo/api/internal/handlers"
 	"github.com/jackc/pgx/v5"
+	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/httpx"
 	kitmcp "github.com/stopyellingatme/spinup/kit/x/mcp"
 )
@@ -38,6 +39,9 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 		Name: "list_notes", Description: "List notes.",
 		ReadOnly: true, Destructive: false, Idempotent: false, Roles: []string{"manager"},
 	}, func(ctx context.Context, in notesListIn) (notesListOut, error) {
+		if user, ok := auth.UserFrom(ctx); !ok || user.TenantID == 0 {
+			return notesListOut{}, kitmcp.ToolError("The request has no tenant. Try: use an API key of a tenant.")
+		}
 		limit := in.Limit
 		if limit == 0 {
 			limit = 50
@@ -56,6 +60,8 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 			return notesListOut(result), nil
 		case gen.ListNotes422ApplicationProblemPlusJSONResponse:
 			return notesListOut{}, notesToolDetail(result.Detail)
+		case gen.ListNotes403ApplicationProblemPlusJSONResponse:
+			return notesListOut{}, notesToolDetail(result.Detail)
 		default:
 			return notesListOut{}, fmt.Errorf("unexpected ListNotes response %T", response)
 		}
@@ -64,6 +70,9 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 		Name: "get_note", Description: "Get note.",
 		ReadOnly: true, Destructive: false, Idempotent: false, Roles: []string{"manager"},
 	}, func(ctx context.Context, in notesIDIn) (gen.Note, error) {
+		if user, ok := auth.UserFrom(ctx); !ok || user.TenantID == 0 {
+			return gen.Note{}, kitmcp.ToolError("The request has no tenant. Try: use an API key of a tenant.")
+		}
 		response, err := server.GetNote(ctx, gen.GetNoteRequestObject{
 			Id: in.ID,
 		})
@@ -75,6 +84,8 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 			return gen.Note(result), nil
 		case gen.GetNote404ApplicationProblemPlusJSONResponse:
 			return gen.Note{}, notesToolDetail(result.Detail)
+		case gen.GetNote403ApplicationProblemPlusJSONResponse:
+			return gen.Note{}, notesToolDetail(result.Detail)
 		default:
 			return gen.Note{}, fmt.Errorf("unexpected GetNote response %T", response)
 		}
@@ -83,6 +94,9 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 		Name: "create_note", Description: "Create note.",
 		ReadOnly: false, Destructive: false, Idempotent: false, Roles: []string{"manager"},
 	}, func(ctx context.Context, in gen.NoteInput) (gen.Note, error) {
+		if user, ok := auth.UserFrom(ctx); !ok || user.TenantID == 0 {
+			return gen.Note{}, kitmcp.ToolError("The request has no tenant. Try: use an API key of a tenant.")
+		}
 		response, err := server.CreateNote(ctx, gen.CreateNoteRequestObject{
 			Body: &in,
 		})
@@ -94,6 +108,8 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 			return gen.Note(result), nil
 		case gen.CreateNote422ApplicationProblemPlusJSONResponse:
 			return gen.Note{}, notesToolDetail(result.Detail)
+		case gen.CreateNote403ApplicationProblemPlusJSONResponse:
+			return gen.Note{}, notesToolDetail(result.Detail)
 		default:
 			return gen.Note{}, fmt.Errorf("unexpected CreateNote response %T", response)
 		}
@@ -102,6 +118,9 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 		Name: "update_note", Description: "Update note.",
 		ReadOnly: false, Destructive: false, Idempotent: true, Roles: []string{"manager"},
 	}, func(ctx context.Context, in notesUpdateIn) (gen.Note, error) {
+		if user, ok := auth.UserFrom(ctx); !ok || user.TenantID == 0 {
+			return gen.Note{}, kitmcp.ToolError("The request has no tenant. Try: use an API key of a tenant.")
+		}
 		response, err := server.UpdateNote(ctx, gen.UpdateNoteRequestObject{
 			Id: in.ID, Body: &in.NoteInput,
 		})
@@ -115,6 +134,8 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 			return gen.Note{}, notesToolDetail(result.Detail)
 		case gen.UpdateNote422ApplicationProblemPlusJSONResponse:
 			return gen.Note{}, notesToolDetail(result.Detail)
+		case gen.UpdateNote403ApplicationProblemPlusJSONResponse:
+			return gen.Note{}, notesToolDetail(result.Detail)
 		default:
 			return gen.Note{}, fmt.Errorf("unexpected UpdateNote response %T", response)
 		}
@@ -123,6 +144,9 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 		Name: "delete_note", Description: "Delete note.",
 		ReadOnly: false, Destructive: true, Idempotent: true, Roles: []string{"manager"},
 	}, func(ctx context.Context, in notesIDIn) (notesDeleteOut, error) {
+		if user, ok := auth.UserFrom(ctx); !ok || user.TenantID == 0 {
+			return notesDeleteOut{}, kitmcp.ToolError("The request has no tenant. Try: use an API key of a tenant.")
+		}
 		response, err := server.DeleteNote(ctx, gen.DeleteNoteRequestObject{
 			Id: in.ID,
 		})
@@ -133,6 +157,8 @@ func registerNotesTools(s *kitmcp.Server, d Deps) {
 		case gen.DeleteNote204Response:
 			return notesDeleteOut{Deleted: true}, nil
 		case gen.DeleteNote404ApplicationProblemPlusJSONResponse:
+			return notesDeleteOut{}, notesToolDetail(result.Detail)
+		case gen.DeleteNote403ApplicationProblemPlusJSONResponse:
 			return notesDeleteOut{}, notesToolDetail(result.Detail)
 		default:
 			return notesDeleteOut{}, fmt.Errorf("unexpected DeleteNote response %T", response)

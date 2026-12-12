@@ -17,10 +17,10 @@ const notesFeed = "notes"
 func registerNotesFeed(mux *http.ServeMux, h *kitlive.Hub, d Deps) {
 	key := func(r *http.Request) (kitlive.Key, error) {
 		user, ok := auth.UserFrom(r.Context())
-		if !ok {
+		if !ok || user.TenantID == 0 {
 			return "", kitlive.ErrUnauthorized
 		}
-		return kitlive.OwnedKey(notesFeed, user.ID), nil
+		return kitlive.TenantKey(notesFeed, user.TenantID), nil
 	}
 	server := handlers.NewServer(d.DB)
 	mux.Handle("GET /api/live/notes", kitlive.Snapshot(h, key, func(ctx context.Context, _ kitlive.Key, limit int) ([]gen.Note, error) {

@@ -62,7 +62,7 @@ exec $WORK/gateapikeys-api apikeys create ada@example.com --name writer --scope 
 stdout '^gate_[A-Za-z0-9_-]{43}$'
 cp stdout write.out
 exec $WORK/gateapikeys-api apikeys list
-stdout 'ada@example.com\s+tiny\s+0'
+stdout 'ada@example.com\s+tiny\s+2\s+0'
 
 # Start the server with a flush time of one second.
 env PORT=38438
@@ -122,17 +122,17 @@ grep '(?i)^ratelimit-limit: 5' limited.headers
 grep 'The tiny plan allows 3 requests a minute\. Try again in [0-9]+ seconds\.' limited.json
 
 # Wait for a flush. The counts show three accepted calls: two with the read key, one with the write key.
-exec sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do $WORK/gateapikeys-api apikeys usage ada@example.com --json | grep -q "\"count\":2" && exit 0; sleep 1; done; echo "the usage was not flushed"; exit 1'
-exec $WORK/gateapikeys-api apikeys usage ada@example.com --json
+exec sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do $WORK/gateapikeys-api apikeys usage --tenant 1 --json | grep -q "\"count\":2" && exit 0; sleep 1; done; echo "the usage was not flushed"; exit 1'
+exec $WORK/gateapikeys-api apikeys usage --tenant 1 --json
 stdout '"key_id":1,"day":"[0-9]{4}-[0-9]{2}-[0-9]{2}","count":2'
 stdout '"key_id":2,"day":"[0-9]{4}-[0-9]{2}-[0-9]{2}","count":1'
-exec $WORK/gateapikeys-api apikeys list --email ada@example.com
-stdout 'ada@example.com\s+tiny\s+3'
+exec $WORK/gateapikeys-api apikeys list --tenant 1
+stdout 'ada@example.com\s+tiny\s+2\s+3'
 
 # The pro plan lifts the limit. The server reads the plan on each key request.
 # The old minute state needs a moment to drain, so allow a few tries.
-exec $WORK/gateapikeys-api apikeys plan ada@example.com pro
-stdout 'updated ada@example.com\s+pro'
+exec $WORK/gateapikeys-api apikeys plan pro --tenant 1
+stdout 'updated tenant 1\s+pro'
 exec sh $WORK/lift.sh write.out
 grep '(?i)^ratelimit-limit: 1000' pro.headers
 

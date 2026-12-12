@@ -30,7 +30,7 @@ func newProject(t *testing.T, backups bool, retention string, migrations map[str
 	if retention != "" {
 		toml += "\n[backups]\nretention = \"" + retention + "\"\n"
 	}
-	files := map[string]string{"spinup.toml": toml}
+	files := map[string]string{"spinup.toml": toml, "spinup.lock": `{ "schema": 2, "packs": ["base", "api", "deploy", "backups"] }`}
 	if backups {
 		files[ConfigPath] = testConfig
 	}

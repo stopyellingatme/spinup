@@ -1,0 +1,14 @@
+# The tables of this app and their tenant scope (ADR 0043).
+# `spinup g resource` adds an entry. Edit `scope` and `reason` by hand for a handwritten table.
+schema = 1
+confirmed = true
+
+[[tables]]
+name = "notes"
+scope = "tenant"
+generated = true
+
+[[tables]]
+name = "projects"
+scope = "tenant"
+generated = true

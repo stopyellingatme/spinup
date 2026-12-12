@@ -109,6 +109,77 @@ handler = authtest.AsRole(handler, 1, roles.Manager) // act as user 1 with the r
 If the table of your resource refers to `users`, insert a user row first.
 The generated tests for an owned resource do this with `INSERT INTO users`.
 
+### Test tenant isolation
+
+`authtest.TwoTenants` inserts two tenants and three accounts. Use it to prove that one tenant cannot read the rows of another tenant.
+
+| Account | Tenant | Role |
+| --- | --- | --- |
+| `fixture.AdminA` (`admin-a@example.test`) | `fixture.TenantA` | the admin role |
+| `fixture.MemberA` (`member-a@example.test`) | `fixture.TenantA` | the default role |
+| `fixture.AdminB` (`admin-b@example.test`) | `fixture.TenantB` | the admin role |
+
+No tenant ID of the fixture equals a user ID of the fixture. So a query that uses a user ID in place of a tenant ID fails the test.
+
+```go
+func TestTodoIsolation(t *testing.T) {
+	t.Parallel()
+	pool := testkit.DBWithMigrations(t, migrations.FS, testkit.WithKitMigrations(kitmigrations.FS))
+	fixture := authtest.TwoTenants(t, pool, roles.Set)
+	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
+		routes.Register(mux, routes.Deps{DB: pool})
+	})).Handler()
+
+	asB := authtest.AsMember(handler, fixture.AdminB.ID, fixture.TenantB, fixture.AdminB.Role)
+	rec := testkit.Do(t, asB, http.MethodGet, "/api/todos", nil)
+	if list := testkit.DecodeJSON[gen.TodoList](t, rec); list.Total != 0 {
+		t.Fatalf("tenant B sees %d rows of tenant A", list.Total)
+	}
+}
+```
+
+| Helper | What it does |
+| --- | --- |
+| `authtest.TwoTenants(t, pool, roles)` | Inserts the fixture of the table above |
+| `authtest.AddMember(t, pool, tenantID, userID, role)` | Adds a membership |
+| `authtest.AsMember(handler, userID, tenantID, role)` | Runs the handler as a member of a tenant with a role |
+| `authtest.AsOperator(handler, userID, tenantID)` | Runs the handler as a user with the operator mark |
+
+`AsMember` sets the role of the request user. The membership row of the fixture does not need that role.
+
+### Test the tenant schema
+
+`testkit.AssertTenantSchema` reads the catalog of a test database and fails the test for each table that breaks a tenant rule (ADR 0043 section 8.4).
+It reads the real schema, so the form of your migration statements does not matter.
+
+```go
+func TestTenantSchema(t *testing.T) {
+	t.Parallel()
+	pool := testkit.DBWithMigrations(t, migrations.FS, testkit.WithKitMigrations(kitmigrations.FS))
+	testkit.AssertTenantSchema(t, pool,
+		testkit.SkipTablesOf(kitmigrations.FS),
+		testkit.SharedTables("countries"),
+	)
+}
+```
+
+Each table must be a tenant table, or `SharedTables` must name it. A tenant table has:
+
+- the column `tenant_id bigint NOT NULL` with a foreign key to `tenants(id)`,
+- a unique index or constraint on exactly `(tenant_id, id)`,
+- a composite foreign key for each reference to another tenant table, such as `FOREIGN KEY (project_id, tenant_id) REFERENCES projects (id, tenant_id)`.
+
+A table that `SharedTables` names must not have a column `tenant_id`.
+A reference to a shared table or to a kit table stays a plain foreign key.
+
+| Option | What it does |
+| --- | --- |
+| `testkit.SharedTables(names...)` | Names the tables that have no tenant on purpose |
+| `testkit.SkipTablesOf(fsys)` | Skips each table that a migration of `fsys` creates. Pass the kit migrations of the app. |
+
+The assertion always skips `goose_db_version`, `spinup_kit_version`, and each table whose name starts with `river_`.
+Each failure names the table and the rule, and ends with a `Try:` line with the fix.
+
 ## Run the web tests
 
 The web app uses [Vitest](https://vitest.dev) for unit tests and `svelte-check` for types.

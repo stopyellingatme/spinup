@@ -373,6 +373,117 @@ auth = "session"
 env = { LANGUAGE = "eng" }
 ```
 
+## The webhooks module
+
+The [webhooks](../build/webhooks.md) module has no table in `spinup.toml`. Its bindings are Go code in `api/internal/webhooks/webhooks.go`.
+The API and the worker read three environment variables:
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `WEBHOOK_ORIGIN` | see below | The address that a vendor calls: a scheme and a host, with an optional port. It has no path, no query, and no trailing slash. Outside dev, the scheme is `https`. |
+| `WEBHOOKS_MAX_BODY` | `1048576` | The body limit in bytes of each source with no limit of its own. The range is 1024 to 16777216. |
+| `WEBHOOKS_RETENTION_DAYS` | `30` | The age in days at which the worker removes the payload of an event in a terminal status. The row stays. `0` keeps each payload. The range is 0 to 3650. |
+
+When `WEBHOOK_ORIGIN` is empty, the origin is `http://localhost:<PORT>` in dev, and `PUBLIC_ORIGIN` in each other environment.
+`WEBHOOK_ORIGIN` is separate from `PUBLIC_ORIGIN`, the origin of the browser app. `spinup dev` never sets it.
+A value outside its range, or an origin that is not valid, stops the start. The error names the variable and ends with a `Try:` line.
+The generated deploy serves the web app and `/api/` on one host, so production needs no value.
+To set a value in production, put it in a file of the secrets directory.
+
+## Encryption at rest
+
+The [encryption](../build/encryption.md) package `kit/crypt` has no table in `spinup.toml`.
+It reads one environment variable:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `DATA_KEYS` | yes | none. In dev, a public dev key with the ID `dev`. | The data keys: `<id>:<key>` entries with a comma between them. The first entry seals, and each entry opens. |
+
+An ID has 1 to 16 lowercase letters and digits. A key is 32 random bytes in standard base64 with padding. `openssl rand -base64 32` prints one.
+On a VM, set the value with `spinup secrets`. In dev, put it in `.env`.
+A value that breaks a rule stops the start. The error names the entry and ends with a `Try:` line. It never shows a key.
+Outside dev, the start also fails for an entry with the ID `dev` or with the dev key.
+
+## Connected accounts
+
+The [connect](../build/connected-accounts.md) module has no table in `spinup.toml`. Its providers are Go code in `api/internal/connect/connect.go`.
+Each provider reads its own variables. `<NAME>` is the provider name in upper case:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `CONNECT_<NAME>_CLIENT_ID` | no | none | The client ID of the app at the service. |
+| `CONNECT_<NAME>_CLIENT_SECRET` | yes | none | The client secret. |
+| `CONNECT_<NAME>_API_BASE` | no | empty | The base URL of a fake. Empty means the real endpoints. A value outside dev stops the start. |
+
+A client ID with no client secret stops the start, and a secret with no ID stops the start. The error ends with a `Try:` line.
+When both are empty, the provider is not configured. The app leaves it out and starts.
+In dev, with both empty and with `SPINUP_DEV_FAKES` set, a provider uses the OAuth fake under `<SPINUP_DEV_FAKES>/oauth`.
+The module also reads `DATA_KEYS` (see [Encryption at rest](#encryption-at-rest)) and `PUBLIC_ORIGIN`, the origin of the redirect URL.
+Outside dev, an empty `DATA_KEYS` does not stop the app. The API logs one warning, and the connect routes answer 503.
+
+## Texts
+
+The [sms](../build/texts.md) module has no table in `spinup.toml`.
+It reads eight variables of its own:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `TWILIO_ACCOUNT_SID` | no | none | The account ID at the vendor. |
+| `TWILIO_AUTH_TOKEN` | yes | none | The token for each send and for the signature check of each reply. |
+| `TWILIO_API_BASE` | no | empty | The base URL of a fake. Empty means the real API. A value in production stops the start. |
+| `TWILIO_TRUNK_SID` | no | empty | The ID of the phone trunk at the vendor. `RouteCalls` sends the calls of a bought number to it. Empty means no trunk: `RouteCalls` returns `ErrCallsNotConfigured`. A value that is not 1 to 64 letters and digits stops the start. |
+| `SMS_VENDOR_STORAGE` | no | none. With no value no text goes out. | `keep` or `remove`: what happens to the body of a sent text at the vendor. |
+| `SMS_MAX_PER_DAY` | no | `100` | The send limit of each tenant for 24 hours. The range is 1 to 100000. |
+| `SMS_RETENTION_DAYS` | no | `30` | The age in days at which the worker removes the body and the number of a finished text. `0` keeps them. The range is 0 to 3650. |
+| `SMS_MAX_NUMBERS` | no | `1` | The maximum number of live number orders of one tenant. An `unknown` order is a live order. The range is 1 to 100. |
+
+A value outside its range stops the start of the API and of the worker. The error ends with a `Try:` line.
+An account SID with no token stops the start, and a token with no account SID stops the start.
+When both are empty, the app starts, logs one warning, and sends no text.
+In dev, with both empty and with `SPINUP_DEV_FAKES` set, the adapter uses the fake under `<SPINUP_DEV_FAKES>/twilio`.
+The module also reads `WEBHOOK_ORIGIN` (see [The webhooks module](#the-webhooks-module)).
+A bought number gets the address of the replies from that origin. With no valid origin, the API and the worker log one warning, and `BuyNumber` refuses each purchase. See [Buy a number for a tenant](../build/texts.md#buy-a-number-for-a-tenant).
+On a VM, set the token with `spinup secrets`. Put a production value of each other name into a file of the secrets directory.
+
+## Language models
+
+The [llm](../build/llm.md) module has no table in `spinup.toml`.
+It reads six variables of its own:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `LLM_API_KEY` | yes | none | The key of the vendor. With no value each model call returns `ErrNotConfigured`. |
+| `LLM_MODEL` | no | none | The model name at the vendor. A key with no model stops the start. |
+| `LLM_API_BASE` | no | empty | The base URL of a fake. Empty means the real API. A value in production stops the start. |
+| `LLM_TIMEOUT` | no | `60s` | The time limit of one try. The range is 1 second to 10 minutes. |
+| `LLM_MAX_TOKENS_PER_DAY` | no | `200000` | The token limit of each tenant for one UTC day. The range is 1 to 1000000000. A request passes only when its reserve is not more than this value. |
+| `LLM_USAGE_RETENTION_DAYS` | no | `400` | The age in days at which the worker deletes a use row. The range is 30 to 3650. |
+
+A value outside its range stops the start of the API and of the worker. The error ends with a `Try:` line.
+The model has no default. Take a name from the models page of the vendor, and change it when the vendor retires the model.
+When the key is empty, the app starts, logs one warning, and each model call returns `ErrNotConfigured`.
+In dev, with the key empty and with `SPINUP_DEV_FAKES` set, the adapter uses the fake under `<SPINUP_DEV_FAKES>/anthropic`.
+On a VM, set the key with `spinup secrets`. Put a production value of each other name into a file of the secrets directory.
+
+## Vendor fakes and the voice adapter
+
+The [voice adapter](../build/voice.md) and the [vendor fakes](../build/vendor-fakes.md) have no table in `spinup.toml`.
+They read eight environment variables:
+
+| Variable | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `RETELL_API_KEY` | yes | none | The key for each API call and for the signature check of each event. |
+| `RETELL_API_BASE` | no | empty | The base URL of a fake. Empty means the real API. A value in production stops the start. |
+| `RETELL_VOICE_ID` | no | none | The voice of an agent whose spec names no voice. |
+| `RETELL_SIP_TERMINATION_URI` | no | empty | The termination address of the phone trunk, as a host name. Empty means no trunk: `ImportNumber` returns `voice.ErrTrunkNotConfigured`. A value that is not a host name stops the start. |
+| `RETELL_SIP_USERNAME` | no | empty | The user name of the credential list of the trunk. Empty with an allowlist. It needs `RETELL_SIP_PASSWORD`. |
+| `RETELL_SIP_PASSWORD` | yes | none | The password of the credential list of the trunk. It needs `RETELL_SIP_USERNAME`. |
+| `SPINUP_DEV_FAKES` | no | none | The address of the dev server for fakes. `spinup dev` sets it. An adapter reads it only in dev. |
+| `SPINUP_DEV_FAKES_ADDR` | no | none | The listen address of the process `fakes`. `spinup dev` sets it. |
+
+On a VM, set the key and `RETELL_SIP_PASSWORD` with `spinup secrets`. In dev, put them in `.env`.
+To set a production value of `RETELL_VOICE_ID`, put it in a file of the secrets directory.
+
 ## Check the file
 
 spinup checks `spinup.toml` before a deploy, a monitoring command, a maintenance command, and a restore.
@@ -406,3 +517,69 @@ Error: Deploy preflight failed
 - [Sidecar services](../services.md): the `[[services]]` tables in use
 - [Behavior versions](../policy/behavior-version.md): when to raise `behavior_version`
 - [Global flags](global-flags.md): `--env` and `--dir`
+
+## Tenant lifecycle and retention
+
+These plain variables configure the API and worker when both auth and jobs are enabled.
+Set them in `[env]` of `deploy/environments/<env>.toml` for production.
+
+| Variable | Default | Range and meaning |
+| --- | --- | --- |
+| `TENANT_DELETE_WAIT_DAYS` | `14` | 1 to 90 days between the mark and removal. |
+| `TENANT_EXPORT_MAX_BYTES` | `268435456` | 1048576 to 4294967296 bytes for the compressed archive. |
+| `TENANT_EXPORT_DAYS` | `7` | 1 to 30 days from export creation. |
+| `TENANT_AUDIT_FILE_DAYS` | `365` | 0 to 3650 days. Zero keeps every audit file. |
+| `TENANT_DELETE_LIST` | empty locally | Compose sets `/run/deletions/tenants.jsonl` in production. |
+
+An invalid range stops service creation.
+An empty delete-list path blocks removal outside dev.
+The audit files contain personal data and live beside the delete list.
+See [Tenant lifecycle](../build/tenant-lifecycle.md) and [Retention](../build/retention.md).
+
+## Public route limits
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PUBLIC_RATE_LIMIT` | `on` | `off` disables each public class. |
+| `PUBLIC_RATE_LIMIT_<CLASS>` | The class default | `off` or `burst=<n>,every=<duration>`. Use the class name in upper case. |
+| `PUBLIC_RATE_LIMIT_CLIENTS` | `65536` | At most 1024 to 4194304 entries across the classes. |
+| `PUBLIC_MAX_IN_FLIGHT` | `64` | At most 1 to 4096 concurrent public requests per process. |
+| `SPINUP_API_REPLICAS` | `1` | Compose supplies the count of API processes. |
+
+The `public` class permits a burst of 60 and refills one token each second.
+The `webhook` class permits 20 failures and refills one token every three seconds.
+Valid signatures consume no tokens in the `webhook` class.
+The webhook and voice tool routes use this class.
+Billing webhooks remain inside the app middleware and have no public class.
+
+The public limit trusts `AUTH_TRUSTED_PROXIES` by default.
+An app can use `app.WithPublicTrustedProxies` for a separate proxy list.
+The public store stays in each process.
+Replica division gives an approximate total limit, not a shared counter.
+A full public semaphore returns 503 and `Retry-After: 1`.
+An empty client bucket returns 429 with `Retry-After`.
+See [Public routes](../build/public-routes.md).
+
+## Production values for modules
+
+A secret uses `spinup secrets set --env <env> <NAME>`.
+A plain value uses `[env]` in `deploy/environments/<env>.toml`.
+The deploy supplies those plain values to the API, worker, and migration service.
+Do not put secrets in that table.
+
+| Class | Variables |
+| --- | --- |
+| Secret | `RETELL_API_KEY`, `DATA_KEYS`, `CONNECT_<NAME>_CLIENT_SECRET`, `TWILIO_AUTH_TOKEN`, `RETELL_SIP_PASSWORD`, `LLM_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` |
+| Plain webhook settings | `WEBHOOK_ORIGIN`, `WEBHOOKS_MAX_BODY`, `WEBHOOKS_RETENTION_DAYS` |
+| Plain voice settings | `RETELL_VOICE_ID`, `RETELL_SIP_TERMINATION_URI`, `RETELL_SIP_USERNAME` |
+| Plain connection settings | `CONNECT_<NAME>_CLIENT_ID` |
+| Plain text settings | `TWILIO_ACCOUNT_SID`, `SMS_VENDOR_STORAGE`, `SMS_MAX_PER_DAY`, `SMS_RETENTION_DAYS`, `SMS_MAX_NUMBERS`, `TWILIO_TRUNK_SID` |
+| Plain model settings | `LLM_MODEL`, `LLM_TIMEOUT`, `LLM_MAX_TOKENS_PER_DAY`, `LLM_USAGE_RETENTION_DAYS` |
+| Plain lifecycle settings | `TENANT_DELETE_WAIT_DAYS`, `TENANT_EXPORT_MAX_BYTES`, `TENANT_EXPORT_DAYS`, `TENANT_AUDIT_FILE_DAYS` |
+| Plain public limits | `PUBLIC_RATE_LIMIT`, `PUBLIC_RATE_LIMIT_<CLASS>`, `PUBLIC_RATE_LIMIT_CLIENTS`, `PUBLIC_MAX_IN_FLIGHT` |
+| Plain auth settings | `AUTH_TRUSTED_PROXIES`, `AUTH_RATE_LIMIT*` |
+| Compose values | `TENANT_DELETE_LIST`, `SPINUP_API_REPLICAS` |
+
+Compose owns its two values. Do not override them through `[env]`.
+The module checks its credentials when its own operations need them.
+The deploy does not require a value for every optional module setting.

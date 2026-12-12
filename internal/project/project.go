@@ -104,6 +104,9 @@ type Config struct {
 		ScheduleFull   string `toml:"schedule_full"`
 		ScheduleDiff   string `toml:"schedule_diff"`
 		ScheduleVerify string `toml:"schedule_verify"`
+		// MaxAge is an optional Go duration from 1h to 87600h. Only the pgdump
+		// backend supports it (ADR 0059 §5). Read it with BackupMaxAge.
+		MaxAge string `toml:"max_age"`
 	} `toml:"backups"`
 	Maintenance struct {
 		// Window is the maintenance window in UTC, such as "Sun 02:00-05:00". Empty means any time.
@@ -215,6 +218,9 @@ func (c *Config) Validate() error {
 	}
 	if b := c.Backups.Backend; b != "" && b != "pgbackrest" && b != "pgdump" && b != "walg" {
 		problems = append(problems, fmt.Errorf("backups backend %q must be pgbackrest, pgdump, or walg", b))
+	}
+	if _, err := c.BackupMaxAge(); err != nil {
+		problems = append(problems, err)
 	}
 	envNames := make([]string, 0, len(c.Envs))
 	for name := range c.Envs {

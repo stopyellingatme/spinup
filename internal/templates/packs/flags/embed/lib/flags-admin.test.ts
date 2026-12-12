@@ -20,11 +20,23 @@ describe('pendingKey', () => {
 		expect(pendingKey('clearUser', 'beta', 'ada@example.com')).toBe(pendingKey('clearUser', 'beta', 'ada@example.com'));
 	});
 
+	it('gives the tenant add form one key, whatever tenant it holds', () => {
+		expect(pendingKey('tenant', 'beta', 12)).toBe(pendingKey('tenant', 'beta'));
+	});
+
+	it('gives each tenant clear button the key of its tenant', () => {
+		expect(pendingKey('clearTenant', 'beta', 12)).not.toBe(pendingKey('clearTenant', 'beta', 13));
+		expect(pendingKey('clearTenant', 'beta', 12)).toBe(pendingKey('clearTenant', 'beta', 12));
+	});
+
 	it('keeps the forms and the flags apart', () => {
 		const keys = [
 			pendingKey('rule', 'beta'),
 			pendingKey('user', 'beta'),
 			pendingKey('clearUser', 'beta', ''),
+			pendingKey('tenant', 'beta'),
+			pendingKey('clearTenant', 'beta', 12),
+			pendingKey('clearUser', 'beta', '12'),
 			pendingKey('rule', 'gamma'),
 			pendingKey('user', 'gamma')
 		];

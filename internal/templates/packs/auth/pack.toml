@@ -23,6 +23,12 @@ path = "api/db/kit/00007_users_auth_version.sql"
 source = "files/api/db/kit/00007_users_auth_version.sql"
 class = "seed"
 
+# Tenants, memberships, the operator mark, and the active tenant of a session (ADR 0043).
+[[files]]
+path = "api/db/kit/00012_tenants.sql"
+source = "files/api/db/kit/00012_tenants.sql"
+class = "seed"
+
 [[files]]
 path = "api/internal/roles/roles.gen.go"
 source = "files/api/internal/roles/roles.gen.go"
@@ -32,3 +38,21 @@ class = "managed"
 path = "api/db/kit/embed.go"
 source = "files/api/db/kit/embed.go"
 class = "managed"
+
+# Operator entries and the state of a tenant (ADR 0055).
+[[files]]
+path = "api/db/kit/00025_operator_entries.sql"
+source = "files/api/db/kit/00025_operator_entries.sql"
+class = "seed"
+
+# Tenant exports and removal records (ADR 0056).
+[[files]]
+path = "api/db/kit/00027_tenant_lifecycle.sql"
+source = "files/api/db/kit/00027_tenant_lifecycle.sql"
+class = "seed"
+
+# The index for tenant removal permits writes during its scan.
+[[files]]
+path = "api/db/kit/00031_tenants_delete_after_index.sql"
+source = "files/api/db/kit/00031_tenants_delete_after_index.sql"
+class = "seed"

@@ -57,6 +57,12 @@
           application/problem+json:
             schema:
               $ref: "#/components/schemas/Problem"
+      "404":
+        description: The note does not exist.
+        content:
+          application/problem+json:
+            schema:
+              $ref: "#/components/schemas/Problem"
       "422":
         description: The request has invalid values.
         content:

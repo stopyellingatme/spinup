@@ -48,6 +48,7 @@ authn, err := auth.New(pool,
 
 - Sign-in and registration rotate the session token. The old token stops working.
 - Sign-out deletes the session from the store and expires the cookie.
+- An ended token stays dead. The store keeps an empty row for it until the background task deletes the row, so a slow request with the old token cannot bring the session back.
 - The session of a deleted user ends at its next request.
 - Each account has an auth version, the column `users.auth_version`. A session keeps the version of its sign-in.
 - A password reset and an OIDC link increment the version. Every older session of the account ends at its next request.
@@ -57,10 +58,94 @@ authn, err := auth.New(pool,
 - With an idle timeout, the browser cookie can expire before the server session, because server-side calls do not refresh the browser cookie.
 
 {: .note }
-The auth version and the session user come from the migration `api/db/kit/00007_users_auth_version.sql`. `spinup upgrade` adds it to an older app. Run `spinup db migrate up` before you start the new API. Without the migration, each request with a session gets 500, and the API log says `Try: run spinup db migrate up`. A session from before the migration keeps working. It costs one more query until it ends.
+The auth version and the session user come from the migration `api/db/kit/00007_users_auth_version.sql`. `spinup upgrade` adds it to an older app. Run `spinup db migrate up` before you start the new API. Without the migration, each request with a session gets 500, and the API log says `Try: run spinup db migrate up`. A session from before the migration has no session user. It ends at its next request after the migration `00012_tenants.sql`, and the user signs in again.
 
 If `SPINUP_ENV` is not set, the API assumes `production`. Cookies stay `Secure`, and the `/_dev` routes stay off.
 The generated `Dockerfile.api` sets `SPINUP_ENV=production`. `spinup dev` and `.env.example` select `dev`.
+
+## Tenants
+
+A tenant is a group of accounts that share data. An account is a member of a tenant, and each membership has a role.
+The migration `api/db/kit/00012_tenants.sql` adds the tables `tenants` and `memberships`, the column `users.operator`, and the column `sessions.tenant_id`.
+
+```console
+$ spinup new team --module example.com/team --modules auth --no-git --non-interactive
+...
+$ ls team/api/db/kit | grep tenants
+00012_tenants.sql
+00031_tenants_delete_after_index.sql
+```
+
+- Each new account gets a personal tenant. The name of the tenant is the email of the account. The account is a member with the admin role of `[auth]`.
+- Register, the first OIDC sign-in, and `user create` make the account and its personal tenant in one transaction.
+- The migration gives each existing account a personal tenant. An open session moves into the personal tenant of its user, so the user stays signed in.
+- The role lives in the membership. The kit no longer reads or writes `users.role`. The column stays for old rows. Read the role of the request user.
+- An admin of a tenant adds members with an invitation. Read [Teams](teams.md) for the member routes and the invitation routes.
+
+### The active tenant
+
+Each session has one active tenant. A sign-in picks it in this order:
+
+1. The personal tenant, when the account is a member of it.
+2. The oldest membership of the account.
+3. A new personal tenant, when the account has no membership.
+
+`User.Role` is the role of the membership in the active tenant. `RequireRole` reads this role.
+If the membership ends, the session ends at its next request.
+`GET /api/session` returns the fields `tenant_id` and `operator` in `user`.
+It also returns the active tenant in `tenant` and the memberships of the user in `tenants`, in the order above.
+A request with an API key gets only the tenant of the key, with the role of the key.
+
+### Switch the active tenant
+
+`POST /api/session/tenant` changes the active tenant of the session. `Auth.Routes` always registers this route.
+The body names the tenant:
+
+```json
+{"tenant_id": 12}
+```
+
+The user must be a member of the tenant. The kit renews the session token, as a sign-in does, and the old token stops working at once.
+The new cookie holds the new token. The answer has the body of `GET /api/session`, with the new `tenant_id`, the role in the new tenant, and the new `tenant`.
+
+| Request | Answer |
+| --- | --- |
+| No user is signed in | 401 |
+| The request has an API key | 403. A key stays in the tenant of the key. |
+| The body is not `application/json` | 415 |
+| The body is not valid JSON, has an unknown field, or has no positive `tenant_id` | 422 |
+| The user is not a member of the tenant | 404 `You are not a member of this tenant. Try: ask an admin of the tenant for an invitation.` |
+| The user is a member | 200 |
+
+The route has no rate limit. The answer is 404 for a tenant that does not exist and for a tenant of other users, so a caller cannot find the IDs of other tenants.
+
+Read the active tenant with `auth.TenantFrom`. Do not read it from a request body or a query parameter:
+
+```go
+tenantID, ok := auth.TenantFrom(r.Context())
+if !ok {
+	httpx.WriteProblem(w, r, http.StatusUnauthorized, "No user is signed in.")
+	return
+}
+rows, err := queries.ListTodos(ctx, tenantID)
+```
+
+### The operator mark
+
+An operator runs the app. The operator mark is the column `users.operator`. The mark is not a role, and `RequireRole` ignores it.
+No route and no migration sets the mark. Only the operator command of the app binary sets it, with `user set-operator`. See [Operators](roles.md#operators).
+Each route under `/api/admin/` needs the mark:
+
+```go
+mux.Handle("GET /api/admin/report", authn.RequireOperator(reportHandler))
+```
+
+| Request | Answer |
+| --- | --- |
+| No user is signed in | 401 |
+| The user has no operator mark | 403 `This route needs an operator account. Try: ask an operator of this app.` |
+| The request has an API key | 403. An API key never acts as an operator. |
+| The user has the operator mark | The handler runs |
 
 ## Passwords
 
@@ -121,7 +206,7 @@ Each class has its own limit. The burst passes at once. After that, one request 
 | `login` | `POST /api/auth/login` | 20 | 3 s |
 | `register` | `POST /api/auth/register` | 20 | 20 s |
 | `reset_request` | `POST /api/auth/reset/request` | 10 | 30 s |
-| `reset_confirm` | `POST /api/auth/reset/confirm` | 10 | 30 s |
+| `reset_confirm` | `POST /api/auth/reset/confirm`, `POST /api/auth/invitations/lookup`, and `POST /api/auth/invitations/accept` | 10 | 30 s |
 | `oidc_callback` | `GET /api/auth/oidc/<provider>/callback` | 100 | 1 s |
 
 Sign-out, `GET /api/session`, the provider list, and the OIDC start route have no limit.
@@ -177,7 +262,11 @@ Step 2 edits `deploy/compose.yml`. [Deploy to your own server](../deploy.md) sho
 
 ### Limits of the rate limit
 
-- Each API process has its own counters. With 2 replicas, a client can pass about twice the numbers. Use a firewall or a CDN for an exact global limit.
+- Each API process has its own counters. Set `SPINUP_API_REPLICAS` to the process count N, from 1 to 64. The default is 1.
+- Each process uses `ceil(Burst / N)` and `Every * N`. The infrastructure bucket uses the same division.
+- With round robin routing, a client receives about the full limit. If one process receives every request, the client receives 1/N of the rate.
+- A deploy starts empty buckets and permits a new burst at each color change. Rounding can add a burst for each process.
+- Use a firewall or a CDN when you need an exact global limit. See [Public routes](public-routes.md#division-by-replicas) for the shared division rules.
 - The limit stops costly work, not a flood of cheap requests. Use a firewall or a CDN to stop that flood.
 - The counters are empty after a restart.
 - A proxy with a public address that is not in `AUTH_TRUSTED_PROXIES` makes all users share one bucket. Add the proxy to the list.
@@ -223,16 +312,25 @@ $ grep -E 'WithEvents|WithActorContext' todo/api/cmd/api/main.go
 | --- | --- | --- |
 | `register` | A new account, through the register route or the first OIDC sign-in | The insert fails |
 | `user_create` | `user create` of the operator command | The insert fails |
-| `role_change` | `user set-role` and `user backfill` | The change fails |
+| `role_change` | `user set-role` without `--tenant`, and `user backfill` | The change fails |
+| `member_added` | `user add-member` | The change fails |
+| `member_role_changed` | `user set-role --tenant` | The change fails |
+| `member_removed` | `user remove-member` | The change fails |
+| `operator_set`, `operator_cleared` | `user set-operator` and `user set-operator --off` | The change fails |
 | `password_reset` | A new password through a reset token | The change fails |
 | `password_rehash` | A new hash of the same password, with new parameters | The change fails |
 | `sign_in` | A successful sign-in, with the method `password` or `oidc` | The kit logs the error, and the user signs in |
 | `sign_out` | A sign-out | The kit logs the error, and the user signs out |
 | `lockout` | The start of a lockout of an existing account | The kit logs the error |
+| `tenant_switched` | A switch of the active tenant through `POST /api/session/tenant` | The kit logs the error, and the switch stays |
+| `invitation_sent` | A new invitation through `POST /api/tenant/invitations` | The kit logs the error, and the mail stays sent |
+| `invitation_accepted` | An accepted invitation through `POST /api/auth/invitations/accept` | The accept fails |
 
-- The first five events are row changes of `users`. In `audit list`, they show as `create` and `update`.
-- `sign_in`, `sign_out`, and `lockout` show as the actions `auth.sign_in`, `auth.sign_out`, and `auth.lockout` on the table `users`.
-- The actor of `register` is the new account, with the reason `register`. The actor of `user_create` and `role_change` is `operator:<login>`. Add `--reason` to record why.
+- `register`, `user_create`, `role_change`, `password_reset`, and `password_rehash` are row changes of `users`. In `audit list`, they show as `create` and `update`.
+- The member events and the operator events bind the actor to the row changes of their transaction.
+- `sign_in`, `sign_out`, `lockout`, `tenant_switched`, and `invitation_sent` show as the actions `auth.sign_in`, `auth.sign_out`, `auth.lockout`, `auth.tenant_switched`, and `auth.invitation_sent` on the table `users`. Each one has the active tenant of the user.
+- `invitation_accepted` binds the actor to the new membership and the mark of the invitation. The audit trigger of `invitations` hides `token_hash`.
+- The actor of `register` is the new account, with the reason `register`. The actor of the events of the `user` command is `operator:<login>`. Add `--reason` to record why.
 - A failed sign-in for an email that has no account writes nothing. A `lockout` event is written once for each lockout.
 - The trigger never stores `password_hash`. The event shows `changed (value hidden)`.
 
@@ -269,5 +367,6 @@ The mail link is `<origin>/reset/confirm#<token>`.
 
 - [Accounts and sign-in](../auth.md)
 - [Sign in with an identity provider](oidc.md)
+- [Teams](teams.md)
 - [Audit trail](../audit.md)
 - [Deploy to your own server](../deploy.md) for Caddy and the Compose files

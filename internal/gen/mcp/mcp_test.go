@@ -118,6 +118,7 @@ func TestToolSource(t *testing.T) {
 import (
 	"context"
 
+	"github.com/stopyellingatme/spinup/kit/auth"
 	kitmcp "github.com/stopyellingatme/spinup/kit/x/mcp"
 )
 
@@ -136,6 +137,11 @@ func registerLookupOrder(s *kitmcp.Server, d Deps) {
 		Destructive: false,
 		Roles:       []string(nil),
 	}, func(ctx context.Context, in LookupOrderIn) (LookupOrderOut, error) {
+		// The tool reads the tenant as a handler does. Pass user.TenantID to each query.
+		user, ok := auth.UserFrom(ctx)
+		if !ok || user.TenantID == 0 {
+			return LookupOrderOut{}, kitmcp.ToolError("The request has no tenant. Try: use an API key of a tenant.")
+		}
 		return LookupOrderOut{}, kitmcp.ToolError("not implemented")
 	})
 }

@@ -22,7 +22,7 @@ func TestRequestCounter(t *testing.T) {
 	s := testStore(t, &now)
 	req := testRequest()
 	req.Plan = Plan{PerMinute: 1, PerDay: 1}
-	s.days[userDay{1, utcDay(now)}] = &dayUsage{}
+	s.days[tenantDay{1, utcDay(now)}] = &dayUsage{}
 	h := s.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	for _, path := range []string{"/api/admin/keys", "/api/notes", "/api/notes"} {
 		r := httptest.NewRequestWithContext(requestContext(t.Context(), req), "GET", path, nil)

@@ -3,13 +3,15 @@ package main
 import (
 	"context"
 	"errors"
-	applive "example.com/todo/api/internal/live"
 	"fmt"
-	kitlive "github.com/stopyellingatme/spinup/kit/x/live"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
+
+	applive "example.com/todo/api/internal/live"
+	kitlive "github.com/stopyellingatme/spinup/kit/x/live"
 
 	kitmigrations "example.com/todo/api/db/kit"
 	"example.com/todo/api/db/migrations"
@@ -22,6 +24,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/config"
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
 var version = "dev"
@@ -69,6 +72,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantRoutes, err := teamRoutes(authn)
+	if err != nil {
+		return err
+	}
 	var liveEnv struct {
 		MaxStreams        int `env:"LIVE_MAX_STREAMS" default:"2000"`
 		MaxStreamsPerUser int `env:"LIVE_MAX_STREAMS_PER_USER" default:"8"`
@@ -77,6 +84,7 @@ func run() (err error) {
 		return err
 	}
 	liveHub, err := kitlive.New(pool,
+		kitlive.WithStreamCheck(authn.Recheck, 15*time.Second),
 		kitlive.WithMaxStreams(liveEnv.MaxStreams),
 		kitlive.WithMaxStreamsPerUser(liveEnv.MaxStreamsPerUser),
 	)
@@ -84,6 +92,10 @@ func run() (err error) {
 		return err
 	}
 	if err := liveHub.Start(ctx); err != nil {
+		return err
+	}
+	tenantAdmin, err := tenants.New(pool)
+	if err != nil {
 		return err
 	}
 	a := app.New(
@@ -96,6 +108,13 @@ func run() (err error) {
 		app.WithMiddleware(authn.Middleware()),
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
+		app.WithRoutes(tenantRoutes),
+		app.WithRoutes(func(mux *http.ServeMux) {
+			// With no worker, expose only the operator list.
+			tenantMux := http.NewServeMux()
+			tenantAdmin.AdminRoutes(tenantMux, authn)
+			mux.Handle("GET /api/admin/tenants", tenantMux)
+		}),
 		app.WithRequestTimeoutExempt(kitlive.IsStream),
 		app.WithRoutes(applive.Routes(liveHub, applive.Deps{DB: pool})),
 		app.WithCommand("live", liveHub.Command()),

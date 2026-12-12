@@ -1,7 +1,7 @@
 # Keep this command test offline. Tool shims record the phase commands.
 # Package tests exercise the planner, Git worktrees, lock, conflicts, and recovery.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/bun
+exec chmod +x tools/go tools/bun tools/bunx
 env PATH=$WORK/tools:$PATH
 env MODULE_TOOL_LOG=$WORK/tool-calls.txt
 mkversion 0.0.1
@@ -129,4 +129,7 @@ exit 0
 -- tools/bun --
 #!/bin/sh
 printf 'bun %s\n' "$*" >> "$MODULE_TOOL_LOG"
+exit 0
+-- tools/bunx --
+#!/bin/sh
 exit 0

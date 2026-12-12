@@ -11,7 +11,7 @@ import (
 )
 
 // embedModulesGoldenFiles are the files of the golden row web-embed-modules (ADR 0039, section 11.12):
-// the embed shell, the apikeys and billing pages, and the Caddyfile.
+// the embed shell, the apikeys, billing, webhooks, and connect pages, and the Caddyfile.
 var embedModulesGoldenFiles = []string{
 	"AGENTS.md",
 	"web/vite.config.js",
@@ -27,6 +27,13 @@ var embedModulesGoldenFiles = []string{
 	"web/src/routes/pricing/+page.svelte",
 	"web/src/routes/settings/billing/+page.ts",
 	"web/src/routes/settings/billing/+page.svelte",
+	"web/src/lib/webhooks-admin.ts",
+	"web/src/routes/admin/webhooks/+page.ts",
+	"web/src/routes/admin/webhooks/+page.svelte",
+	"web/src/lib/connect.ts",
+	"web/src/lib/connect-role.ts",
+	"web/src/routes/settings/connections/+page.ts",
+	"web/src/routes/settings/connections/+page.svelte",
 	"deploy/Caddyfile",
 }
 

@@ -22,6 +22,8 @@ import (
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/jobs"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/retention"
+	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
 var version = "dev"
@@ -78,6 +80,22 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	tenantRoutes, err := teamRoutes(authn)
+	if err != nil {
+		return err
+	}
+	tenantAdmin, err := tenants.New(pool)
+	if err != nil {
+		return err
+	}
+	reg := retention.New(pool, retention.WithMarker(func(ctx context.Context, tenantID int64, reason string) error {
+		_, err := tenantAdmin.Mark(ctx, tenantID, reason, reason)
+		if errors.Is(err, tenants.ErrNotActive) {
+			return nil
+		}
+		return err
+	}))
+	tenantAdmin.Retention(reg)
 	a := app.New(
 		app.WithName("todo"),
 		app.WithVersion(version),
@@ -89,6 +107,11 @@ func run() (err error) {
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
 		app.WithRoutes(resetRoutes),
+		app.WithRoutes(tenantRoutes),
+		app.WithRoutes(tenantAdmin.Routes(authn)),
+		app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
+		app.WithCommand("tenants", tenantAdmin.Command()),
+		app.WithCommand("retention", reg.Command()),
 		app.WithCommand("mail-worker", mailers.WorkerCommand(pool)),
 		app.WithReadiness("db", pool.Ping),
 		app.WithCommand("migrate", db.MigrateCommand(migrations.FS, db.WithDatabaseURL(cfg.DatabaseURL), db.WithKitMigrations(kitmigrations.FS), db.WithHook(jobs.MigrationHook()))),

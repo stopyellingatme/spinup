@@ -15,29 +15,29 @@ import (
 	"github.com/stopyellingatme/spinup/kit/httpx"
 )
 
-// ErrUserNotFound means no user has the requested ID or email.
-var ErrUserNotFound = errors.New("billing: the user was not found.\nTry: run user list and use an existing account")
+// ErrTenantNotFound means no tenant has the requested ID.
+var ErrTenantNotFound = errors.New("billing: the tenant was not found.\nTry: run user list and use the ID of an existing tenant")
 
 // PlanRequiredType is the problem type of the 402 answer of Require.
 const PlanRequiredType = "plan_required"
 
-// Entitlement returns the effective plan of the user. A user with no
-// entitlement row has the default plan. The features come from the current
-// Config, so a changed declaration applies at once.
-func (s *Service) Entitlement(ctx context.Context, userID int64) (Entitlement, error) {
+// Entitlement returns the effective plan of the tenant (ADR 0043 section 12.4).
+// A tenant with no entitlement row has the default plan. The features come
+// from the current Config, so a changed declaration applies at once.
+func (s *Service) Entitlement(ctx context.Context, tenantID int64) (Entitlement, error) {
 	var plan, status *string
 	var e Entitlement
 	var periodEnd *time.Time
-	err := s.pool.QueryRow(ctx, `SELECT e.plan, e.status, c.user_id IS NOT NULL, sub.current_period_end, COALESCE(sub.cancel_at_period_end, false)
-FROM users u
-LEFT JOIN billing_entitlements e ON e.user_id = u.id
-LEFT JOIN billing_customers c ON c.user_id = u.id
+	err := s.pool.QueryRow(ctx, `SELECT e.plan, e.status, c.tenant_id IS NOT NULL, sub.current_period_end, COALESCE(sub.cancel_at_period_end, false)
+FROM tenants t
+LEFT JOIN billing_entitlements e ON e.tenant_id = t.id
+LEFT JOIN billing_customers c ON c.tenant_id = t.id
 LEFT JOIN LATERAL (SELECT current_period_end, cancel_at_period_end FROM billing_subscriptions
-  WHERE user_id = u.id AND plan = e.plan AND status = e.status
+  WHERE tenant_id = t.id AND plan = e.plan AND status = e.status
   ORDER BY current_period_end DESC NULLS LAST, id LIMIT 1) sub ON true
-WHERE u.id = $1`, userID).Scan(&plan, &status, &e.HasCustomer, &periodEnd, &e.CancelAtPeriodEnd)
+WHERE t.id = $1`, tenantID).Scan(&plan, &status, &e.HasCustomer, &periodEnd, &e.CancelAtPeriodEnd)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Entitlement{}, ErrUserNotFound
+		return Entitlement{}, ErrTenantNotFound
 	}
 	if err != nil {
 		return Entitlement{}, fmt.Errorf("billing: cannot read the entitlement: %w\nTry: check the database connection and run spinup db migrate up, then retry", err)
@@ -47,7 +47,7 @@ WHERE u.id = $1`, userID).Scan(&plan, &status, &e.HasCustomer, &periodEnd, &e.Ca
 		if _, ok := s.cfg.Plan(*plan); ok {
 			e.Plan = *plan
 		} else {
-			s.warnOnce(ctx, "plan:"+*plan, "billing: a stored plan has no declaration, so the user has the default plan. Try: declare the plan or run billing sync.", "plan", *plan)
+			s.warnOnce(ctx, "plan:"+*plan, "billing: a stored plan has no declaration, so the tenant has the default plan. Try: declare the plan or run billing sync.", "plan", *plan)
 		}
 	}
 	if status != nil && e.Plan == *plan {
@@ -66,47 +66,48 @@ WHERE u.id = $1`, userID).Scan(&plan, &status, &e.HasCustomer, &periodEnd, &e.Ca
 type entitlementKey struct{}
 
 type cachedEntitlement struct {
-	userID int64
-	e      Entitlement
+	tenantID int64
+	e        Entitlement
 }
 
-// entitlementFor returns the entitlement of the user, from the request
+// entitlementFor returns the entitlement of the tenant, from the request
 // context when Require already read it.
-func (s *Service) entitlementFor(ctx context.Context, userID int64) (Entitlement, error) {
-	if c, ok := ctx.Value(entitlementKey{}).(cachedEntitlement); ok && c.userID == userID {
+func (s *Service) entitlementFor(ctx context.Context, tenantID int64) (Entitlement, error) {
+	if c, ok := ctx.Value(entitlementKey{}).(cachedEntitlement); ok && c.tenantID == tenantID {
 		return c.e, nil
 	}
-	return s.Entitlement(ctx, userID)
+	return s.Entitlement(ctx, tenantID)
 }
 
-// Has reports whether the signed-in user of ctx has the feature. Without a
-// user it returns false.
+// Has reports whether the active tenant of ctx has the feature. It works for a
+// session and for an API key. Without a tenant it returns false.
 func (s *Service) Has(ctx context.Context, feature string) (bool, error) {
-	u, ok := auth.UserFrom(ctx)
+	tenant, ok := auth.TenantFrom(ctx)
 	if !ok {
 		return false, nil
 	}
-	e, err := s.entitlementFor(ctx, u.ID)
+	e, err := s.entitlementFor(ctx, tenant)
 	if err != nil {
 		return false, err
 	}
 	return slices.Contains(e.Features, feature), nil
 }
 
-// Require answers 401 without a signed-in user, and 402 with the problem type
-// plan_required when the plan lacks a listed feature. It keeps the
-// entitlement in the request context, so a request reads it once.
+// Require answers 401 without an active tenant, and 402 with the problem type
+// plan_required when the plan of the tenant lacks a listed feature. It works
+// for a session and for an API key. It keeps the entitlement in the request
+// context, so a request reads it once.
 func (s *Service) Require(features ...string) httpx.Middleware {
 	features = slices.Clone(features)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
-			u, ok := auth.UserFrom(ctx)
+			tenant, ok := auth.TenantFrom(ctx)
 			if !ok {
-				problem(w, r, http.StatusUnauthorized, "No user is signed in. Try: sign in.")
+				problem(w, r, http.StatusUnauthorized, "No user is signed in, or the session has no active tenant. Try: sign in again.")
 				return
 			}
-			e, err := s.entitlementFor(ctx, u.ID)
+			e, err := s.entitlementFor(ctx, tenant)
 			if err != nil {
 				s.logger.ErrorContext(ctx, "billing: cannot read the entitlement", "error", err, "request_id", httpx.RequestIDFrom(ctx))
 				problem(w, r, http.StatusInternalServerError, "The plan could not be read. Try: retry later. Check the server logs.")
@@ -118,7 +119,7 @@ func (s *Service) Require(features ...string) httpx.Middleware {
 					return
 				}
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, entitlementKey{}, cachedEntitlement{u.ID, e})))
+			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, entitlementKey{}, cachedEntitlement{tenant, e})))
 		})
 	}
 }

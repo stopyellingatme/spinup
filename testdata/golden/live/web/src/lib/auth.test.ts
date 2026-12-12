@@ -7,6 +7,7 @@ import {
 	loginHref,
 	postAuth,
 	requireGuest,
+	requireOperator,
 	requireRole,
 	requireUser,
 	safeRedirect
@@ -15,7 +16,8 @@ import {
 // Exercise a resource home instead of the empty app's root.
 vi.mock('#lib/nav.gen.js', () => ({ home: '/workspace' }));
 
-const ada = { id: 1, email: 'ada@example.com', role: 'staff' };
+const ada: App.User = { id: 1, email: 'ada@example.com', role: 'staff', tenant_id: 3, operator: false };
+const operator: App.User = { ...ada, operator: true };
 
 // The helpers log each failure. Keep the test output quiet.
 beforeEach(() => {
@@ -113,6 +115,31 @@ describe('requireRole', () => {
 	});
 });
 
+describe('requireOperator', () => {
+	const operatorDenied = 'Only an operator can open this page. Try: ask an operator of this app.';
+
+	it.each(['staff', 'manager', ''])('returns an operator with the role %j', (role) => {
+		const user = { ...operator, role };
+		expect(requireOperator(user, new URL('https://app.example.com/admin/flags'))).toBe(user);
+	});
+
+	it('shows 403 for a user with no operator mark, also with each role', () => {
+		for (const role of ['staff', 'manager']) {
+			expect(thrown(() => requireOperator({ ...ada, role }, new URL('https://app.example.com/admin/flags')))).toMatchObject({
+				status: 403,
+				body: { message: operatorDenied }
+			});
+		}
+	});
+
+	it('sends a signed-out visitor to sign-in first', () => {
+		expect(thrown(() => requireOperator(null, new URL('https://app.example.com/admin/apikeys?page=2')))).toMatchObject({
+			status: 303,
+			location: '/login?redirectTo=%2Fadmin%2Fapikeys%3Fpage%3D2'
+		});
+	});
+});
+
 describe('requireGuest', () => {
 	it('sends a signed-in visitor home', () => {
 		expect(thrown(() => requireGuest(ada, new URL('https://app.example.com/login?redirectTo=%2Ftodos')))).toMatchObject({
@@ -162,6 +189,8 @@ describe('the guards on a session that is not verified', () => {
 			() => guards.requireUser(ada, url),
 			() => guards.requireRole(null, url, 'manager'),
 			() => guards.requireRole(ada, url, 'staff'),
+			() => guards.requireOperator(null, url),
+			() => guards.requireOperator(operator, url),
 			() => guards.requireGuest(null, signIn),
 			() => guards.requireGuest(ada, signIn)
 		]) {
@@ -208,6 +237,7 @@ describe('the guards on a session that is not verified', () => {
 		await state.readSession(fetch);
 		expect(guards.requireUser(ada, url)).toBe(ada);
 		expect(guards.requireRole(ada, url, 'staff')).toBe(ada);
+		expect(guards.requireOperator(operator, url)).toBe(operator);
 		expect(thrown(() => guards.requireGuest(ada, signIn))).toMatchObject({ status: 303, location: '/workspace' });
 		// A later failed read keeps the last verified user, and the guards stop deciding again.
 		await expect(state.readSession(fetch)).rejects.toMatchObject(unverified);
@@ -324,10 +354,43 @@ describe('postAuth', () => {
 });
 
 describe('loadSession', () => {
-	it('returns the user of the session answer, and only its known fields', async () => {
-		const fetch = vi.fn(reply(Response.json({ user: { ...ada, token: 'x' } })));
-		expect(await loadSession(fetch)).toEqual(ada);
+	const acme = { id: 12, name: 'Acme', personal: false };
+	const choices = [
+		{ id: 3, name: 'ada@example.com', role: 'manager', personal: true },
+		{ ...acme, role: 'staff' }
+	];
+
+	it('returns the user, the tenant, and the memberships of the session answer, and only their known fields', async () => {
+		const fetch = vi.fn(
+			reply(
+				Response.json({
+					user: { ...ada, token: 'x' },
+					tenant: { ...acme, secret: 'x' },
+					tenants: [{ ...choices[0], extra: 1 }, choices[1]],
+					other: true
+				})
+			)
+		);
+		expect(await loadSession(fetch)).toEqual({ user: ada, tenant: acme, tenants: choices });
 		expect(fetch).toHaveBeenCalledWith('/api/session', expect.objectContaining({ credentials: 'same-origin' }));
+	});
+
+	it('gives no tenant and no memberships for an answer from an API with no tenants', async () => {
+		expect(await loadSession(reply(Response.json({ user: ada })))).toEqual({ user: ada, tenant: null, tenants: [] });
+	});
+
+	it('reads a missing operator mark as false and a missing tenant as 0', async () => {
+		const old = { id: 1, email: 'ada@example.com', role: 'staff' };
+		expect(await loadSession(reply(Response.json({ user: { ...old, operator: 'yes' } })))).toEqual({
+			user: { ...old, tenant_id: 0, operator: false },
+			tenant: null,
+			tenants: []
+		});
+	});
+
+	it('drops a tenant or a membership that has the wrong form', async () => {
+		const body = { user: ada, tenant: { id: '12', name: 'Acme' }, tenants: [choices[0], { id: 4, name: 'B' }, null, 'x'] };
+		expect(await loadSession(reply(Response.json(body)))).toEqual({ user: ada, tenant: null, tenants: [choices[0]] });
 	});
 
 	it('treats only a 401 as a signed-out visitor', async () => {
@@ -347,6 +410,65 @@ describe('loadSession', () => {
 		]
 	])('fails closed on %s', async (_name, fetch) => {
 		await expect(loadSession(fetch)).rejects.toMatchObject({ status: 503 });
+	});
+});
+
+describe('switchTenant', () => {
+	let replace: ReturnType<typeof vi.fn>;
+
+	// Each test gets a new session module, so no departure stays from another test.
+	beforeEach(() => {
+		vi.resetModules();
+		replace = vi.fn();
+		vi.stubGlobal('window', { location: { replace } });
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('posts the tenant to the switch endpoint and leaves the session for home on 200', async () => {
+		const { switchTenant } = await import('./auth.js');
+		let seen: Request | undefined;
+		let seenInit: RequestInit | undefined;
+		const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+			seenInit = init;
+			seen = new Request(new URL(String(input), 'https://app.example.com'), init);
+			return Response.json({ user: { ...ada, tenant_id: 12 } });
+		};
+		expect(await switchTenant(fetch as typeof globalThis.fetch, 12)).toEqual({ ok: true });
+		expect(seen?.url).toBe('https://app.example.com/api/session/tenant');
+		expect(seen?.method).toBe('POST');
+		expect(seenInit?.credentials).toBe('same-origin');
+		expect(seen?.headers.get('content-type')).toBe('application/json');
+		expect(await seen?.json()).toEqual({ tenant_id: 12 });
+		expect(replace).toHaveBeenCalledExactlyOnceWith('/workspace');
+	});
+
+	it('returns the detail of a 404 and stays in the session', async () => {
+		const { switchTenant } = await import('./auth.js');
+		const detail = 'You are not a member of this tenant. Try: ask an admin of the tenant for an invitation.';
+		expect(await switchTenant(reply(response(404, { detail })), 12)).toEqual({ ok: false, status: 404, message: detail });
+		expect(replace).not.toHaveBeenCalled();
+	});
+
+	it('never throws', async () => {
+		const { switchTenant } = await import('./auth.js');
+		const down = (async () => {
+			throw new TypeError('fetch failed');
+		}) as unknown as typeof globalThis.fetch;
+		expect(await switchTenant(down, 12)).toEqual({ ok: false, status: 503, message: 'The server is not available. Try again later.' });
+		expect(await switchTenant(reply(response(500, { detail: 'internal' })), 12)).toEqual({
+			ok: false,
+			status: 500,
+			message: 'Something went wrong on the server. Try again later.'
+		});
+		expect(await switchTenant(reply(new Response('<html>', { status: 403 })), 12)).toEqual({
+			ok: false,
+			status: 403,
+			message: 'The request failed (403).'
+		});
+		expect(replace).not.toHaveBeenCalled();
 	});
 });
 

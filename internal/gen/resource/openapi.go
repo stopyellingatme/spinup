@@ -8,7 +8,11 @@ import (
 )
 
 // yamlWriter writes indented YAML lines.
-type yamlWriter struct{ b strings.Builder }
+type yamlWriter struct {
+	b strings.Builder
+	// forbidden replaces the description of the 403 answer when it is set.
+	forbidden string
+}
 
 func (w *yamlWriter) line(indent int, format string, args ...any) {
 	w.b.WriteString(strings.Repeat("  ", indent))
@@ -63,6 +67,9 @@ func schemasYAML(spec Spec) []byte {
 	w.line(0, "%s:", name)
 	w.line(1, "type: object")
 	all := []string{"id"}
+	if spec.Owned {
+		all = append(all, "tenant_id")
+	}
 	for _, f := range spec.Fields {
 		all = append(all, f.Column())
 	}
@@ -71,6 +78,14 @@ func schemasYAML(spec Spec) []byte {
 	w.line(2, "id:")
 	w.line(3, "type: integer")
 	w.line(3, "format: int64")
+	if spec.Owned {
+		// The tenant of the row. The input schema has no tenant: the handler
+		// takes it from the session (ADR 0043 section 5.5).
+		w.line(2, "tenant_id:")
+		w.line(3, "type: integer")
+		w.line(3, "format: int64")
+		w.line(3, "readOnly: true")
+	}
 	for _, f := range spec.Fields {
 		w.property(2, f)
 	}
@@ -134,6 +149,9 @@ func (w *yamlWriter) problems(words string, codes ...string) {
 		"413": "The request body exceeds 1 MiB.",
 		"422": "The request has invalid values.",
 	}
+	if w.forbidden != "" {
+		descriptions["403"] = w.forbidden
+	}
 	for _, code := range codes {
 		w.response(code, descriptions[code], "application/problem+json", "Problem")
 	}
@@ -162,11 +180,19 @@ func pathsYAML(spec Spec) []byte {
 	words := strings.ReplaceAll(n.Snake(), "_", " ")
 	pluralWords := strings.ReplaceAll(n.PluralSnake(), "_", " ")
 	var w yamlWriter
-	problems := func(words string, codes ...string) {
+	// problems writes the problem answers of an operation. A write of a
+	// shared resource answers 403 to a user who is not an operator, and a
+	// role guard limits only its reads (ADR 0043 section 5.7).
+	problems := func(words string, write bool, codes ...string) {
 		if spec.Owned || spec.Shared {
 			codes = append(codes, "401")
 		}
-		if len(spec.Roles) > 0 {
+		w.forbidden = ""
+		switch {
+		case write && spec.Shared:
+			codes = append(codes, "403")
+			w.forbidden = "Only an operator can change " + pluralWords + "."
+		case len(spec.Roles) > 0:
 			codes = append(codes, "403")
 		}
 		w.problems(words, codes...)
@@ -199,7 +225,7 @@ func pathsYAML(spec Spec) []byte {
 	w.line(5, "default: 0")
 	w.line(2, "responses:")
 	w.response("200", fmt.Sprintf("A page of %s in id order.", pluralWords), "application/json", singular+"List")
-	problems(words, "400", "422")
+	problems(words, false, "400", "422")
 
 	w.line(1, "post:")
 	w.line(2, "operationId: create%s", singular)
@@ -208,7 +234,7 @@ func pathsYAML(spec Spec) []byte {
 	w.body(2, singular+"Input")
 	w.line(2, "responses:")
 	w.response("201", fmt.Sprintf("The new %s.", words), "application/json", singular)
-	problems(words, "400", "409", "413", "422")
+	problems(words, true, "400", "409", "413", "422")
 
 	w.line(0, "/api/%s/{id}:", n.PluralSnake())
 	w.line(1, "parameters:")
@@ -224,7 +250,7 @@ func pathsYAML(spec Spec) []byte {
 	w.line(2, "tags: [%s]", n.PluralSnake())
 	w.line(2, "responses:")
 	w.response("200", fmt.Sprintf("The %s.", words), "application/json", singular)
-	problems(words, "400", "404")
+	problems(words, false, "400", "404")
 
 	w.line(1, "put:")
 	w.line(2, "operationId: update%s", singular)
@@ -233,7 +259,7 @@ func pathsYAML(spec Spec) []byte {
 	w.body(2, singular+"Input")
 	w.line(2, "responses:")
 	w.response("200", fmt.Sprintf("The updated %s.", words), "application/json", singular)
-	problems(words, "400", "404", "409", "413", "422")
+	problems(words, true, "400", "404", "409", "413", "422")
 
 	w.line(1, "delete:")
 	w.line(2, "operationId: delete%s", singular)
@@ -241,6 +267,6 @@ func pathsYAML(spec Spec) []byte {
 	w.line(2, "tags: [%s]", n.PluralSnake())
 	w.line(2, "responses:")
 	w.response("204", fmt.Sprintf("The %s is deleted.", words), "", "")
-	problems(words, "400", "404", "409")
+	problems(words, true, "400", "404", "409")
 	return []byte(w.b.String())
 }

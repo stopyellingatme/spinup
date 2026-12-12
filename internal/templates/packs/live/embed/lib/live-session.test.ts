@@ -19,7 +19,7 @@ vi.mock('#lib/nav.gen.js', () => ({ home: '/workspace' }));
 type Fetch = typeof globalThis.fetch;
 type Row = { id: number; title: string };
 type Held = { path: string; give: (res: Response) => void };
-const ada = { id: 1, email: 'ada@example.com', role: 'staff' };
+const ada = { id: 1, email: 'ada@example.com', role: 'staff', tenant_id: 3, operator: false };
 const origin = 'https://app.example.com';
 const stream = '/api/live/todos/live';
 const snapshot = '/api/live/todos';

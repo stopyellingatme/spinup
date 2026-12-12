@@ -1,0 +1,40 @@
+# Schemas of the project resource. spinup bundles them into api/openapi/bundle.gen.yaml.
+Project:
+  type: object
+  required:
+    - id
+    - name
+    - created_at
+    - updated_at
+  properties:
+    id:
+      type: integer
+      format: int64
+    name:
+      type: string
+    created_at:
+      type: string
+      format: date-time
+    updated_at:
+      type: string
+      format: date-time
+ProjectInput:
+  type: object
+  required:
+    - name
+  properties:
+    name:
+      type: string
+ProjectList:
+  type: object
+  required:
+    - items
+    - total
+  properties:
+    items:
+      type: array
+      items:
+        $ref: "#/components/schemas/Project"
+    total:
+      type: integer
+      format: int64

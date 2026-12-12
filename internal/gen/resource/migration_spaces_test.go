@@ -18,9 +18,9 @@ func TestKitMigrationReaders(t *testing.T) {
 	if err != nil || !ok || !def.Kit || !strings.Contains(def.Body, "email") {
 		t.Fatalf("findTable = %+v, %v, %v", def, ok, err)
 	}
-	key, err := hasOwnerKey(root, "projects", "")
-	if err != nil || !key {
-		t.Fatalf("hasOwnerKey = %v, %v", key, err)
+	projects, ok, err := findTable(root, "projects")
+	if err != nil || !ok || !projects.ownerKey() {
+		t.Fatalf("findTable(projects) = %+v, %v, %v", projects, ok, err)
 	}
 	spec, err := ParseSpec(root, []string{"note", "user:ref:user"}, "")
 	if err != nil {

@@ -23,6 +23,11 @@ api/db/kit:
 00004_oidc_identities.sql
 00005_users_role.sql
 00007_users_auth_version.sql
+00012_tenants.sql
+00018_invitations.sql
+00025_operator_entries.sql
+00027_tenant_lifecycle.sql
+00031_tenants_delete_after_index.sql
 embed.go
 
 api/db/migrations:

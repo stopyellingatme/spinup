@@ -13,6 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stopyellingatme/spinup/kit/auth"
+	"github.com/stopyellingatme/spinup/kit/auth/authtest"
+	"github.com/stopyellingatme/spinup/kit/httpx"
+	"github.com/stopyellingatme/spinup/kit/x/apikeys"
 	"github.com/stopyellingatme/spinup/kit/x/billing/stripe"
 	"github.com/stopyellingatme/spinup/kit/x/billing/stripe/stripefake"
 )
@@ -40,10 +44,11 @@ func TestGetBilling(t *testing.T) {
 	}
 	body := w.Body.String()
 	if !strings.Contains(body, `"plan":"free"`) || !strings.Contains(body, `"features":["basic"]`) || !strings.Contains(body, `"status":""`) ||
-		!strings.Contains(body, `"current_period_end":null`) || !strings.Contains(body, `"cancel_at_period_end":false`) || !strings.Contains(body, `"has_customer":false`) {
+		!strings.Contains(body, `"current_period_end":null`) || !strings.Contains(body, `"cancel_at_period_end":false`) || !strings.Contains(body, `"has_customer":false`) ||
+		!strings.Contains(body, `"can_manage":true`) {
 		t.Fatalf("body = %s", body)
 	}
-	f.subscribe(uid, "pro_monthly")
+	f.subscribe(f.tenant(uid), "pro_monthly")
 	f.drain()
 	out := decode(t, f.do(call{method: "GET", path: SessionPrefix, cookie: cookie}))
 	if out["plan"] != "pro" || out["status"] != "active" || out["has_customer"] != true || out["current_period_end"] != testStart.Add(30*24*time.Hour).Format(time.RFC3339) {
@@ -71,7 +76,7 @@ func TestCheckout(t *testing.T) {
 	if !strings.HasPrefix(url, "https://checkout.stripe.fake/") {
 		t.Fatalf("url = %q", url)
 	}
-	user := strconv.FormatInt(uid, 10)
+	tenant := strconv.FormatInt(f.tenant(uid), 10)
 	var customerReq, sessionReq *stripefake.Request
 	for _, r := range f.fake.Requests() {
 		switch r.Path {
@@ -81,15 +86,16 @@ func TestCheckout(t *testing.T) {
 			sessionReq = &r
 		}
 	}
-	if customerReq == nil || customerReq.Headers.Get("Idempotency-Key") != "customer:"+user || customerReq.Form.Get("metadata[user_id]") != user || customerReq.Form.Get("email") != "buy@example.com" {
+	if customerReq == nil || customerReq.Headers.Get("Idempotency-Key") != "customer:tenant:"+tenant || customerReq.Form.Get("metadata[tenant_id]") != tenant ||
+		customerReq.Form.Get("metadata[user_id]") != "" || customerReq.Form.Get("email") != "buy@example.com" || customerReq.Form.Get("name") != "buy@example.com" {
 		t.Fatalf("customer request = %+v", customerReq)
 	}
 	form := sessionReq.Form
-	if form.Get("client_reference_id") != user || form.Get("metadata[user_id]") != user || form.Get("line_items[0][price]") != "price_pro_m" ||
+	if form.Get("client_reference_id") != tenant || form.Get("metadata[tenant_id]") != tenant || form.Get("metadata[user_id]") != "" || form.Get("line_items[0][price]") != "price_pro_m" ||
 		form.Get("success_url") != testOrigin+"/settings/billing?session_id={CHECKOUT_SESSION_ID}" || form.Get("cancel_url") != testOrigin+"/pricing" {
 		t.Fatalf("session form = %v", form)
 	}
-	if !f.entitlement(uid).HasCustomer {
+	if !f.entitlement(f.tenant(uid)).HasCustomer {
 		t.Fatal("the checkout did not store the customer")
 	}
 	// A second checkout reuses the customer.
@@ -102,7 +108,7 @@ func TestCheckout(t *testing.T) {
 	// A declared price that Stripe does not have is unavailable.
 	expect(t, checkout(`{"price":"pro_gone"}`), http.StatusServiceUnavailable)
 	// A live subscription answers 409.
-	f.subscribe(uid, "pro_monthly")
+	f.subscribe(f.tenant(uid), "pro_monthly")
 	f.drain()
 	w = checkout(`{"price":"team_monthly"}`)
 	expect(t, w, http.StatusConflict)
@@ -133,7 +139,7 @@ func TestPortal(t *testing.T) {
 	uid, cookie := f.register("portal@example.com")
 	w := f.do(call{method: "POST", path: SessionPrefix + "/portal", body: `{}`, cookie: cookie})
 	expect(t, w, http.StatusConflict)
-	f.customer(uid)
+	f.customer(f.tenant(uid))
 	w = f.do(call{method: "POST", path: SessionPrefix + "/portal", body: `{}`, cookie: cookie})
 	expect(t, w, http.StatusOK)
 	if url, _ := decode(t, w)["url"].(string); !strings.HasPrefix(url, "https://billing.stripe.fake/") {
@@ -156,7 +162,7 @@ func TestSyncRoute(t *testing.T) {
 	}
 	// No customer yet, an unknown session, and a malformed ID answer 404.
 	expect(t, syncCall(cookie, "cs_test_404"), http.StatusNotFound)
-	f.customer(uid)
+	f.customer(f.tenant(uid))
 	expect(t, syncCall(cookie, "cs_test_404"), http.StatusNotFound)
 	expect(t, syncCall(cookie, "pi_123"), http.StatusNotFound)
 	w := f.do(call{method: "POST", path: SessionPrefix + "/checkout", body: `{"price":"pro_monthly"}`, cookie: cookie})
@@ -172,17 +178,187 @@ func TestSyncRoute(t *testing.T) {
 	}
 	// Another user's session is not found, with or without a customer.
 	expect(t, syncCall(otherCookie, session), http.StatusNotFound)
-	f.customer(other)
+	f.customer(f.tenant(other))
 	expect(t, syncCall(otherCookie, session), http.StatusNotFound)
 	w = syncCall(cookie, session)
 	expect(t, w, http.StatusOK)
 	if out := decode(t, w); out["plan"] != "pro" || out["status"] != "active" || out["has_customer"] != true {
 		t.Fatalf("body = %v", out)
 	}
-	if e := f.entitlement(other); e.Plan != "free" {
+	if e := f.entitlement(f.tenant(other)); e.Plan != "free" {
 		t.Fatalf("the other user got %q", e.Plan)
 	}
 	expect(t, f.do(call{method: "POST", path: SessionPrefix + "/sync", body: `{}`, cookie: cookie}), http.StatusUnprocessableEntity)
+}
+
+// TestRoutesTenants checks the guards of the session routes for the members of
+// two tenants (ADR 0043 section 12.3).
+func TestRoutesTenants(t *testing.T) {
+	f := newFixture(t, fixtureOptions{})
+	fx := authtest.TwoTenants(t, f.pool, testRoles())
+	mux := http.NewServeMux()
+	f.svc.Routes(f.auth)(mux)
+	h := httpx.Chain(mux, f.auth.Middleware())
+	as := func(u auth.User, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), method, "http://api.test"+path, strings.NewReader(body))
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		authtest.AsUser(h, u).ServeHTTP(w, r)
+		return w
+	}
+	// Each member reads the plan of the active tenant. Only the admin role can manage it.
+	for _, tc := range []struct {
+		u      auth.User
+		manage bool
+	}{{fx.AdminA, true}, {fx.MemberA, false}, {fx.AdminB, true}} {
+		w := as(tc.u, "GET", SessionPrefix, "")
+		expect(t, w, http.StatusOK)
+		if out := decode(t, w); out["plan"] != "free" || out["can_manage"] != tc.manage {
+			t.Errorf("%s: %v, want can_manage %t", tc.u.Email, out, tc.manage)
+		}
+	}
+	// A user with no active tenant gets 401.
+	expect(t, as(auth.User{ID: fx.AdminA.ID}, "GET", SessionPrefix, ""), http.StatusUnauthorized)
+	// A member without the admin role cannot start a Checkout, open the portal, or sync.
+	for _, c := range []struct{ path, body string }{
+		{"/checkout", `{"price":"pro_monthly"}`}, {"/portal", `{}`}, {"/sync", `{"session_id":"cs_test_1"}`},
+	} {
+		w := as(fx.MemberA, "POST", SessionPrefix+c.path, c.body)
+		expect(t, w, http.StatusForbidden)
+		if !strings.Contains(w.Body.String(), `role \"manager\"`) {
+			t.Errorf("%s: body = %s", c.path, w.Body)
+		}
+	}
+	if n := len(f.fake.Requests()); n != 0 {
+		t.Fatalf("a refused request made %d Stripe calls", n)
+	}
+	// The admin of tenant A buys the plan for tenant A.
+	w := as(fx.AdminA, "POST", SessionPrefix+"/checkout", `{"price":"pro_monthly"}`)
+	expect(t, w, http.StatusOK)
+	tenant := strconv.FormatInt(fx.TenantA, 10)
+	for _, r := range f.fake.Requests() {
+		switch r.Path {
+		case "/v1/customers":
+			if r.Form.Get("name") != "Tenant A" || r.Form.Get("email") != fx.AdminA.Email || r.Headers.Get("Idempotency-Key") != "customer:tenant:"+tenant {
+				t.Errorf("customer request = %+v", r)
+			}
+		case "/v1/checkout/sessions":
+			if r.Form.Get("client_reference_id") != tenant || r.Form.Get("metadata[tenant_id]") != tenant {
+				t.Errorf("session form = %v", r.Form)
+			}
+		}
+	}
+	url, _ := decode(t, w)["url"].(string)
+	session := url[strings.LastIndex(url, "/")+1:]
+	if _, err := f.fake.CompleteCheckout(session); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `DELETE FROM river_job`); err != nil {
+		t.Fatal(err)
+	}
+	// The admin of tenant B cannot apply the session of tenant A.
+	expect(t, as(fx.AdminB, "POST", SessionPrefix+"/sync", `{"session_id":"`+session+`"}`), http.StatusNotFound)
+	w = as(fx.AdminA, "POST", SessionPrefix+"/sync", `{"session_id":"`+session+`"}`)
+	expect(t, w, http.StatusOK)
+	if out := decode(t, w); out["plan"] != "pro" || out["can_manage"] != true {
+		t.Fatalf("sync = %v", out)
+	}
+	for _, tc := range []struct {
+		u    auth.User
+		plan string
+	}{{fx.AdminA, "pro"}, {fx.MemberA, "pro"}, {fx.AdminB, "free"}} {
+		if out := decode(t, as(tc.u, "GET", SessionPrefix, "")); out["plan"] != tc.plan {
+			t.Errorf("%s: plan %v, want %s", tc.u.Email, out["plan"], tc.plan)
+		}
+	}
+	// The portal of the tenant opens for its admin only.
+	expect(t, as(fx.AdminA, "POST", SessionPrefix+"/portal", `{}`), http.StatusOK)
+	expect(t, as(fx.AdminB, "POST", SessionPrefix+"/portal", `{}`), http.StatusConflict)
+}
+
+// TestSyncRouteRefusesAUserReference checks a Checkout that started before the
+// move and returns after it: its reference is a user ID, so the return check
+// fails. The webhook still applies its subscription (ADR 0043 section 12.3).
+func TestSyncRouteRefusesAUserReference(t *testing.T) {
+	f := newFixture(t, fixtureOptions{})
+	uid, cookie := f.register("before@example.com")
+	tenant := f.tenant(uid)
+	customer := f.customer(tenant)
+	session, err := f.client.CreateCheckoutSession(t.Context(), stripe.CheckoutParams{Customer: customer, Price: "price_pro_m", ClientReferenceID: strconv.FormatInt(uid, 10),
+		SuccessURL: testOrigin + "/settings/billing", CancelURL: testOrigin + "/pricing", Metadata: map[string]string{"user_id": strconv.FormatInt(uid, 10)}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.fake.CompleteCheckout(session.ID); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, f.do(call{method: "POST", path: SessionPrefix + "/sync", body: `{"session_id":"` + session.ID + `"}`, cookie: cookie}), http.StatusNotFound)
+	f.drain()
+	if e := f.entitlement(tenant); e.Plan != "pro" {
+		t.Fatalf("after the webhook: %+v, want pro", e)
+	}
+}
+
+// TestSyncRouteNeedsTheTenantMetadata checks that the return check reads the
+// metadata tenant_id of the Checkout, not only its reference (ADR 0043 section
+// 12.3). A Checkout from before the move has a user ID as its reference. When
+// that user ID equals the tenant ID, the reference alone passes.
+func TestSyncRouteNeedsTheTenantMetadata(t *testing.T) {
+	f := newFixture(t, fixtureOptions{})
+	uid, cookie := f.register("equal@example.com")
+	tenant := f.tenant(uid)
+	customer := f.customer(tenant)
+	ref := strconv.FormatInt(tenant, 10)
+	syncCall := func(id string) *httptest.ResponseRecorder {
+		return f.do(call{method: "POST", path: SessionPrefix + "/sync", body: `{"session_id":"` + id + `"}`, cookie: cookie})
+	}
+	missing := syncCall("cs_test_404")
+	expect(t, missing, http.StatusNotFound)
+	for _, tc := range []struct {
+		name     string
+		metadata map[string]string
+	}{
+		{"an old Checkout with the user metadata", map[string]string{"user_id": ref}},
+		{"no metadata", nil},
+		{"another tenant", map[string]string{"tenant_id": strconv.FormatInt(tenant+1, 10)}},
+	} {
+		session, err := f.client.CreateCheckoutSession(t.Context(), stripe.CheckoutParams{Customer: customer, Price: "price_pro_m", ClientReferenceID: ref,
+			SuccessURL: testOrigin + "/settings/billing", CancelURL: testOrigin + "/pricing", Metadata: tc.metadata}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.fake.CompleteCheckout(session.ID); err != nil {
+			t.Fatal(err)
+		}
+		w := syncCall(session.ID)
+		expect(t, w, http.StatusNotFound)
+		if got, want := problemDetail(t, w), problemDetail(t, missing); got != want {
+			t.Errorf("%s: detail %q, want %q", tc.name, got, want)
+		}
+	}
+	// A Checkout of the route sets the metadata, so its return passes.
+	w := f.do(call{method: "POST", path: SessionPrefix + "/checkout", body: `{"price":"pro_monthly"}`, cookie: cookie})
+	expect(t, w, http.StatusOK)
+	url, _ := decode(t, w)["url"].(string)
+	session := url[strings.LastIndex(url, "/")+1:]
+	if _, err := f.fake.CompleteCheckout(session); err != nil {
+		t.Fatal(err)
+	}
+	w = syncCall(session)
+	expect(t, w, http.StatusOK)
+	if out := decode(t, w); out["plan"] != "pro" {
+		t.Fatalf("sync of a new Checkout = %v", out)
+	}
+}
+
+// problemDetail returns the detail of the problem body of w.
+func problemDetail(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	detail, _ := decode(t, w)["detail"].(string)
+	return detail
 }
 
 func TestSessionRoutesRejectAPIKeys(t *testing.T) {
@@ -208,6 +384,17 @@ func TestSessionRoutesRejectAPIKeys(t *testing.T) {
 		if n := len(f.fake.Requests()); n != 0 {
 			t.Errorf("an API key request made %d Stripe calls", n)
 		}
+	}
+	// The API key answer comes before the role check.
+	f := newFixture(t, fixtureOptions{})
+	fx := authtest.TwoTenants(t, f.pool, testRoles())
+	_, token, err := f.keys.Create(t.Context(), fx.MemberA.ID, apikeys.CreateInput{TenantID: fx.TenantA, Name: "member", Scope: apikeys.ScopeWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.do(call{method: "POST", path: SessionPrefix + "/checkout", body: `{"price":"pro_monthly"}`, bearer: token})
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "An API key cannot call the billing routes") {
+		t.Errorf("member key: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -353,7 +540,7 @@ func TestCheckoutCarriesTheMeteredPrice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	subs, err := f.client.ListSubscriptions(t.Context(), f.customer(uid))
+	subs, err := f.client.ListSubscriptions(t.Context(), f.customer(f.tenant(uid)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +548,7 @@ func TestCheckoutCarriesTheMeteredPrice(t *testing.T) {
 		t.Fatalf("subscriptions = %+v", subs)
 	}
 	f.drain()
-	if e := f.entitlement(uid); e.Plan != "pro" || e.Status != "active" {
+	if e := f.entitlement(f.tenant(uid)); e.Plan != "pro" || e.Status != "active" {
 		t.Fatalf("entitlement = %+v, want the pro plan", e)
 	}
 	var lookupKey string

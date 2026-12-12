@@ -11,11 +11,13 @@ grep 'registerWhoami\(s\)' api/internal/mcp/server.go
 grep 'registerGenerated\(s, d\)' api/internal/mcp/server.go
 grep 'Name: +"whoami",' api/internal/mcp/whoami.go
 grep 'ReadOnly: +true,' api/internal/mcp/whoami.go
+grep 'TenantID +int64 +.json:"tenant_id".' api/internal/mcp/whoami.go
 
 # The main.go lines of §9.2.
 grep 'appmcp "example.com/demo/api/internal/mcp"' api/cmd/api/main.go
 grep 'kitmcp "github.com/stopyellingatme/spinup/kit/x/mcp"' api/cmd/api/main.go
-grep 'apikeys.NewStore\(pool, appapikeys.Config, apikeys.WithRPCPath\(kitmcp.Path\)\)' api/cmd/api/main.go
+grep 'keyStore, err := apikeys.NewStore\(pool, appapikeys.Config,' api/cmd/api/main.go
+grep 'apikeys.WithRPCPath\(kitmcp.Path\),' api/cmd/api/main.go
 grep 'mcpServer, err := appmcp.New\(appmcp.Deps\{DB: pool, Version: version\}\)' api/cmd/api/main.go
 grep 'app.WithRoutes\(mcpServer.Routes\(web.PublicOrigin\)\),' api/cmd/api/main.go
 grep 'app.WithCommand\("mcp", mcpServer.Command\(\)\),' api/cmd/api/main.go

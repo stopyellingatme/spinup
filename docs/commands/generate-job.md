@@ -24,6 +24,10 @@ $ spinup g job send_digest
 Created 3, updated 0 files
 Next: cd api && go test ./internal/jobs/...
 Next: cd api && go run ./cmd/worker
+$ spinup g job tenant_digest --tenant
+Created 2, updated 1 files
+Next: cd api && go test ./internal/jobs/...
+Next: cd api && go run ./cmd/worker
 ```
 
 Edit `api/internal/jobs/send_digest.go` to do the work.
@@ -46,6 +50,9 @@ A name with spaces or a leading digit fails with a `Try:` line.
 
 The generator builds `register_gen.go` from every Go file in `api/internal/jobs/`.
 It lists each `<Name>Args` type that has a `Kind` method and a `<Name>` function.
+A constructor that returns a tenant handler uses `jobs.RegisterTenant`.
+If the package registers a constructor with `jobs.Register` or `jobs.RegisterTenant`, the generator skips it.
+
 The `jobs` module itself adds `api/cmd/worker/main.go` (the worker process), `api/internal/jobs/deps.go` (what the jobs may use, such as the database pool), and `register.go`.
 
 The job file looks like this:
@@ -66,6 +73,24 @@ func SendDigest(d Deps) func(ctx context.Context, job jobs.Job[SendDigestArgs]) 
 Add the job arguments as exported fields of `SendDigestArgs` with `json` tags, because River stores them as JSON.
 Return an error from the function to retry the job later.
 Do not change the `Kind` value after jobs of that kind exist, or River cannot find their worker.
+
+## Generate a tenant job
+
+Pass `--tenant` to generate a job for one tenant.
+The arguments include `TenantID` with a `json:"tenant_id"` tag and a `Tenant()` method.
+The handler receives `tenantID int64` before the job parameter.
+The generated registration uses `jobs.RegisterTenant`.
+The generated test passes a tenant ID to the handler.
+
+Set `TenantID` before you insert the job.
+Use that tenant ID in each query that the handler makes.
+See [Jobs for a tenant](../build/jobs.md#jobs-for-a-tenant) for insertion and scheduling.
+
+`--force` replaces an existing scaffold, including your handler changes.
+The generator refuses a replacement when the existing handler and the requested scaffold have different kinds.
+For a tenant handler, use `spinup g job <name> --tenant --force`.
+For a global handler, use `spinup g job <name> --force`.
+The refusal changes no files.
 
 ## Insert a job
 
@@ -141,7 +166,7 @@ Error: generator "job" failed: cannot generate a job: the app has no jobs module
 
 | Symptom | Cause and fix |
 | --- | --- |
-| A job file exists with different content | The command lists it and stops. Pass `--force` to replace it, or `--diff` to compare. |
+| A job file exists with different content | The command lists it and stops. Use `--diff` to compare. Pass `--force` to replace a global job, or `--tenant --force` to replace a tenant job. |
 | A job never runs | Check that the worker runs. Check that the job is in `register_gen.go`: it needs a `<Name>Args` type with a `Kind` method and a `<Name>` function. |
 | A job runs twice | A job that fails is retried. Make the work safe to repeat. |
 

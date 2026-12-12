@@ -14,7 +14,6 @@ import (
 
 [[ if has "billing" .modules ]]
  appbilling "[[ .module ]]/api/internal/billing"
- "[[ .module ]]/api/internal/roles"
  kitbilling "github.com/stopyellingatme/spinup/kit/x/billing"
  "github.com/stopyellingatme/spinup/kit/x/billing/stripe"
 [[- if has "apikeys" .modules ]]
@@ -22,9 +21,31 @@ import (
  "github.com/stopyellingatme/spinup/kit/x/apikeys"
 [[- end ]]
 [[- end ]]
+[[- if has "auth" .modules ]]
+ "github.com/stopyellingatme/spinup/kit/x/tenants"
+ "github.com/stopyellingatme/spinup/kit/x/retention"
+[[- end ]]
+[[- if has "connect" .modules ]]
+ appconnect "[[ .module ]]/api/internal/connect"
+ "[[ .module ]]/api/internal/roles"
+ "github.com/stopyellingatme/spinup/kit/crypt"
+ kitconnect "github.com/stopyellingatme/spinup/kit/x/connect"
+[[- end ]]
 	jobsapp "[[ .module ]]/api/internal/jobs"
 [[- if has "mail" .modules ]]
 	mailapp "[[ .module ]]/api/internal/mail"
+[[- end ]]
+[[- if has "webhooks" .modules ]]
+	appwebhooks "[[ .module ]]/api/internal/webhooks"
+	kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"
+[[- end ]]
+[[- if has "sms" .modules ]]
+	appsms "[[ .module ]]/api/internal/sms"
+	kitsms "github.com/stopyellingatme/spinup/kit/x/sms"
+	"github.com/stopyellingatme/spinup/kit/x/sms/twilio"
+[[- end ]]
+[[- if has "llm" .modules ]]
+	appllm "[[ .module ]]/api/internal/llm"
 [[- end ]]
 	"github.com/stopyellingatme/spinup/kit/config"
 	"github.com/stopyellingatme/spinup/kit/db"
@@ -74,7 +95,7 @@ func run() (err error) {
 	}
 	defer pool.Close()
 
-	w, err := newWorker(pool, logger)
+	w, err := newWorker(pool, logger[[ if or (has "webhooks" .modules) (has "llm" .modules) (has "connect" .modules) ]], cfg[[ end ]])
 	if err != nil {
 		return err
 	}
@@ -89,7 +110,7 @@ func run() (err error) {
 	return w.Stop(stopCtx)
 }
 
-func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
+func newWorker(pool *pgxpool.Pool, logger *slog.Logger[[ if or (has "webhooks" .modules) (has "llm" .modules) (has "connect" .modules) ]], cfg config.Base[[ end ]]) (*jobs.Worker, error) {
 	w, err := jobs.NewWorker(pool, jobs.WithLogger(logger)[[ if has "mail" .modules ]],
 		jobs.WithQueue(jobs.DefaultQueue, jobs.DefaultQueueWorkers),
 		jobs.WithQueue("mail", 10),
@@ -97,6 +118,16 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
 	if err != nil {
 		return nil, err
 	}
+[[- if has "llm" .modules ]]
+	// The language model client of the app (ADR 0053). Pass llmSvc to the jobs
+	// of the app in jobsapp.Deps. With no key the worker still starts, and each
+	// model call returns ErrNotConfigured. The daily job llm.prune deletes old use rows.
+	llmSvc, err := appllm.New(pool, cfg)
+	if err != nil {
+		return nil, err
+	}
+	llmSvc.Work(w)
+[[- end ]]
 	jobsapp.Register(w, jobsapp.Deps{DB: pool})
 [[- if has "mail" .modules ]]
 	mailers, err := mailapp.New(pool)
@@ -104,6 +135,11 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
 		return nil, err
 	}
 	mailers.Register(w)
+[[- if has "auth" .modules ]]
+	if err := mailers.RegisterTenant(w, pool); err != nil {
+		return nil, err
+	}
+[[- end ]]
 [[- end ]]
 [[- if has "billing" .modules ]]
  // Without STRIPE_SECRET_KEY the worker still starts. Then the billing sync
@@ -132,7 +168,6 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
 [[- end ]]
  billingSvc, err := kitbilling.New(pool, appbilling.Config, stripeClient,
   kitbilling.WithJobs(jobsClient),
-  kitbilling.WithRoles(roles.Set),
   kitbilling.WithPublicOrigin(billingEnv.PublicOrigin),
   kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret),
   kitbilling.WithLogger(logger),
@@ -141,7 +176,142 @@ func newWorker(pool *pgxpool.Pool, logger *slog.Logger) (*jobs.Worker, error) {
 [[- end ]]
  )
  if err != nil { return nil, err }
+ // The handlers of the app for billing events (ADR 0052 part 4). The API calls it too.
+ appbilling.Hooks(billingSvc)
  billingSvc.Register(w)
+[[- end ]]
+[[- if has "webhooks" .modules ]]
+	// The worker builds the webhooks module from the same bindings as the API
+	// (ADR 0044 section 4.7). It runs each event and the hourly upkeep.
+	var hooksEnv kitwebhooks.Env
+	if err := config.Load(&hooksEnv); err != nil {
+		return nil, err
+	}
+	var hooksWeb struct {
+		PublicOrigin string `env:"PUBLIC_ORIGIN" default:"http://localhost:5173"`
+	}
+	if err := config.Load(&hooksWeb); err != nil {
+		return nil, err
+	}
+	hooksOptions, err := hooksEnv.Options(cfg, hooksWeb.PublicOrigin)
+	if err != nil {
+		return nil, err
+	}
+	// A module that adds a vendor source appends its binding to this list (ADR 0050 section 11.3).
+	hookBindings := appwebhooks.Bindings()
+[[- if has "sms" .modules ]]
+	// The texts module runs the handler of each reply and the hourly upkeep
+	// (ADR 0050). With no credential the worker still starts.
+	var twilioEnv twilio.Env
+	if err := config.Load(&twilioEnv); err != nil {
+		return nil, err
+	}
+	var smsEnv kitsms.Env
+	if err := config.Load(&smsEnv); err != nil {
+		return nil, err
+	}
+	smsOptions, err := smsEnv.Options()
+	if err != nil {
+		return nil, err
+	}
+	var smsSender kitsms.Sender
+	smsProvider, err := twilio.New(cfg, twilioEnv)
+	switch {
+	case errors.Is(err, kitsms.ErrNotConfigured):
+		logger.Warn("sms: TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are not set, so no text goes out and no reply arrives. Try: set both variables, then restart the API and the worker. Read [[ docurl "build/texts.md" ]]")
+	case err != nil:
+		return nil, err
+	default:
+		smsSender = smsProvider
+		smsOptions = append(smsOptions, kitsms.WithReceiver(smsProvider))
+		// The number side of the adapter lets the worker settle and release the number orders (ADR 0054).
+		smsOptions = append(smsOptions, kitsms.WithNumbers(smsProvider))
+	}
+	smsSvc, err := kitsms.New(pool, smsSender, append(smsOptions, kitsms.WithLogger(logger))...)
+	if err != nil {
+		return nil, err
+	}
+	if smsSender != nil {
+		// The API adds the same binding (ADR 0044 section 4.7).
+		smsBinding, err := smsSvc.Binding(appsms.HandleInbound)
+		if err != nil {
+			return nil, err
+		}
+		hookBindings = append(hookBindings, smsBinding)
+	}
+	smsSvc.Work(w)
+[[- end ]]
+	hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithLogger(logger))...)
+	if err != nil {
+		return nil, err
+	}
+[[- if has "sms" .modules ]]
+	if smsSender != nil {
+		// A bought number sends its replies to the receiver of the texts. The
+		// address is the line that webhooks urls prints (ADR 0054 section 9.3).
+		smsURL, err := hooks.URL("twilio_sms")
+		if err == nil {
+			err = smsSvc.UseInboundURL(smsURL)
+		}
+		if err != nil {
+			logger.Warn("sms: the address for the replies to a bought number is not known, so BuyNumber refuses each purchase. Try: set WEBHOOK_ORIGIN to the external origin of the API, then restart the API and the worker. Read [[ docurl "build/texts.md" ]]", "error", err)
+		}
+	}
+[[- end ]]
+	hooks.Work(w)
+[[- end ]]
+[[- if has "connect" .modules ]]
+ var cryptEnv crypt.Env
+ if err := config.Load(&cryptEnv); err != nil { return nil, err }
+ keys, err := crypt.Load(cfg, cryptEnv)
+ if errors.Is(err, crypt.ErrNoKeys) {
+  logger.Warn("crypt: DATA_KEYS is absent, so the worker cannot open connection tokens.\nTry: set DATA_KEYS and restart the worker.")
+ } else if err != nil { return nil, err }
+ connectProviders, err := appconnect.Providers(cfg)
+ if err != nil { return nil, err }
+ connectSvc, err := kitconnect.New(pool, keys, connectProviders,
+  kitconnect.WithRoles(roles.Set), kitconnect.WithLogger(logger),
+[[- if has "audit" .modules ]]
+  kitconnect.WithAudit(),
+[[- end ]]
+ )
+ if err != nil { return nil, err }
+[[- end ]]
+[[- if has "auth" .modules ]]
+ tenantAdmin, err := tenants.New(pool, tenants.WithLogger(logger),
+[[- if has "audit" .modules ]]
+  tenants.WithAudit(),
+[[- end ]]
+ )
+ if err != nil { return nil, err }
+[[- if has "billing" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "billing.customer", Order: 100, Run: billingSvc.RemoveTenant})
+[[- end ]]
+[[- if has "connect" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "connect.accounts", Order: 200, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := connectSvc.RemoveTenantStrict(ctx, tenantID)
+  return err
+ }})
+[[- end ]]
+[[- if has "sms" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "sms.numbers", Order: 400, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := smsSvc.ReleaseTenantNumbers(ctx, tenantID)
+  return err
+ }})
+ tenantAdmin.AddHook(tenants.Hook{Name: "sms.vendor", Order: 410, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := smsSvc.PurgeTenant(ctx, tenantID)
+  return err
+ }})
+[[- end ]]
+ reg := retention.New(pool, retention.WithMarker(func(ctx context.Context, tenantID int64, reason string) error {
+  _, err := tenantAdmin.Mark(ctx, tenantID, reason, reason)
+  if errors.Is(err, tenants.ErrNotActive) { return nil }
+  return err
+ }))
+ tenantAdmin.Retention(reg)
+ if err := reg.Check(context.Background()); err != nil { return nil, err }
+ reg.Schedule(w, jobs.Daily(3, 30))
+ tenantAdmin.Work(w)
 [[- end ]]
 	return w, nil
 }

@@ -17,6 +17,8 @@ import (
 	"text/template"
 	"unicode"
 
+	"github.com/spf13/pflag"
+
 	"github.com/stopyellingatme/spinup/internal/gen"
 	"github.com/stopyellingatme/spinup/internal/gen/registry"
 	"github.com/stopyellingatme/spinup/internal/manifest"
@@ -65,7 +67,10 @@ func init() {
 		Example: `  # Add a background job
   spinup g job send_digest`,
 		Usage: "<name>",
-		Run:   plan,
+		Flags: func(fs *pflag.FlagSet) {
+			fs.Bool("tenant", false, "generate a tenant handler with tenant arguments")
+		},
+		Run: plan,
 	})
 }
 
@@ -157,7 +162,11 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	if module == "" {
 		return nil, fmt.Errorf("cannot generate a job: spinup.lock has no module answer\nTry: spinup doctor")
 	}
-	data := map[string]any{"Snake": name.Snake, "Pascal": name.Pascal, "Module": module, "Auth": modules.Enabled(&project.Config{Modules: in.Lock.Packs}, "auth")}
+	var tenant bool
+	if in.Flags != nil {
+		tenant, _ = in.Flags.GetBool("tenant")
+	}
+	data := map[string]any{"Snake": name.Snake, "Pascal": name.Pascal, "Module": module, "Auth": modules.Enabled(&project.Config{Modules: in.Lock.Packs}, "auth"), "Tenant": tenant}
 	jobFile, err := render(jobTemplate(), data)
 	if err != nil {
 		return nil, err
@@ -175,11 +184,18 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 	if existing.hasDeclarationOutside(name.Pascal, name.Snake+".go") {
 		return nil, fmt.Errorf("cannot generate job %q: %s is already declared in %s\nTry: use a different job name", name.Snake, name.Pascal, Dir)
 	}
-	found, err := Scan(dir, map[string][]byte{name.Snake + ".go": jobFile})
+	if existing.funcs[name.Pascal] && existing.tenant[name.Pascal] != tenant {
+		kind, flag := "global", ""
+		if existing.tenant[name.Pascal] {
+			kind, flag = "tenant", " --tenant"
+		}
+		return nil, fmt.Errorf("cannot generate job %q: %s has a %s handler, but the requested scaffold has a different kind\nTry: spinup g job %s%s --force", name.Snake, jobPath, kind, name.Snake, flag)
+	}
+	found, err := scan(dir, map[string][]byte{name.Snake + ".go": jobFile})
 	if err != nil {
 		return nil, err
 	}
-	register, err := RegisterSource(found)
+	register, err := registerSource(found.jobs, found.tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -217,6 +233,7 @@ func Scan(dir string, extra map[string][]byte) ([]string, error) {
 
 type scanResult struct {
 	jobs         []string
+	tenant       map[string]bool
 	args         map[string]bool
 	funcs        map[string]bool
 	declarations map[string]map[string]bool
@@ -265,10 +282,34 @@ func scan(dir string, extra map[string][]byte) (scanResult, error) {
 	kinds := map[string]bool{}
 	funcs := map[string]bool{}
 	declarations := map[string]map[string]bool{}
+	tenant := map[string]bool{}
+	registered := map[string]bool{}
 	for _, name := range names {
-		file, err := parser.ParseFile(fset, path.Join(Dir, name), sources[name], parser.SkipObjectResolution)
+		file, err := parser.ParseFile(fset, path.Join(Dir, name), sources[name], parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return scanResult{}, fmt.Errorf("parse %s/%s: %w\nTry: fix the Go syntax error, then run spinup g job again", Dir, name, err)
+		}
+		if !ast.IsGenerated(file) {
+			for n := range ast.Preorder(file) {
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) < 2 {
+					continue
+				}
+				selector, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || (selector.Sel.Name != "Register" && selector.Sel.Name != "RegisterTenant") {
+					continue
+				}
+				pkg, ok := selector.X.(*ast.Ident)
+				if !ok || pkg.Name != "jobs" {
+					continue
+				}
+				constructor, ok := call.Args[1].(*ast.CallExpr)
+				if ok {
+					if id, ok := constructor.Fun.(*ast.Ident); ok {
+						registered[id.Name] = true
+					}
+				}
+			}
 		}
 		for _, decl := range file.Decls {
 			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.TYPE {
@@ -292,6 +333,7 @@ func scan(dir string, extra map[string][]byte) (scanResult, error) {
 			}
 			if fn.Recv == nil {
 				funcs[fn.Name.Name] = true
+				tenant[fn.Name.Name] = tenantHandler(fn.Type.Results)
 				if declarations[fn.Name.Name] == nil {
 					declarations[fn.Name.Name] = map[string]bool{}
 				}
@@ -308,12 +350,35 @@ func scan(dir string, extra map[string][]byte) (scanResult, error) {
 	}
 	var jobs []string
 	for base := range kinds {
-		if funcs[base] {
+		if funcs[base] && !registered[base] {
 			jobs = append(jobs, base)
 		}
 	}
 	sort.Strings(jobs)
-	return scanResult{jobs: jobs, args: args, funcs: funcs, declarations: declarations}, nil
+	return scanResult{jobs: jobs, tenant: tenant, args: args, funcs: funcs, declarations: declarations}, nil
+}
+
+func tenantHandler(results *ast.FieldList) bool {
+	if results == nil || results.NumFields() != 1 {
+		return false
+	}
+	handler, ok := results.List[0].Type.(*ast.FuncType)
+	if !ok || handler.Params.NumFields() != 3 {
+		return false
+	}
+	index := 0
+	for _, field := range handler.Params.List {
+		count := len(field.Names)
+		if count == 0 {
+			count = 1
+		}
+		if index <= 1 && index+count > 1 {
+			id, ok := field.Type.(*ast.Ident)
+			return ok && id.Name == "int64"
+		}
+		index += count
+	}
+	return false
 }
 
 func receiverType(expr ast.Expr) string {
@@ -328,7 +393,11 @@ func receiverType(expr ast.Expr) string {
 
 // RegisterSource returns register_gen.go for the jobs in found.
 func RegisterSource(found []string) ([]byte, error) {
-	return render(registerTemplate(), map[string]any{"Jobs": found})
+	return registerSource(found, nil)
+}
+
+func registerSource(found []string, tenant map[string]bool) ([]byte, error) {
+	return render(registerTemplate(), map[string]any{"Jobs": found, "Tenant": tenant})
 }
 
 func render(tmpl *template.Template, data any) ([]byte, error) {
@@ -357,7 +426,7 @@ func init() { generated = registerGenerated }
 // functions it finds in the package.
 func registerGenerated(w *jobs.Worker, d Deps) {
 {{- range .Jobs }}
-	jobs.Register(w, {{ . }}(d))
+	jobs.Register{{ if index $.Tenant . }}Tenant{{ end }}(w, {{ . }}(d))
 {{- end }}
 }
 `))
@@ -375,19 +444,25 @@ import (
 
 // {{ .Pascal }}Args are the arguments of a {{ .Snake }} job. River stores them as
 // JSON, so add exported fields with json tags.
-type {{ .Pascal }}Args struct{}
+type {{ .Pascal }}Args struct{{ if .Tenant }} {
+	TenantID int64 ` + "`json:\"tenant_id\"`" + `
+}{{ else }}{}{{ end }}
 
 // Kind names the job kind in River. Do not change it after jobs exist.
 func ({{ .Pascal }}Args) Kind() string { return "{{ .Snake }}" }
+{{ if .Tenant }}
+// Tenant returns the tenant that owns the job.
+func (a {{ .Pascal }}Args) Tenant() int64 { return a.TenantID }
+{{ end }}
 
 // {{ .Pascal }} returns the function that works {{ .Snake }} jobs. Return an
 // error to retry the job later.
 //
 // Insert a job from the API with a jobs.Client:
 //
-//	client.Insert(ctx, jobsapp.{{ .Pascal }}Args{})
-func {{ .Pascal }}(d Deps) func(ctx context.Context, job jobs.Job[{{ .Pascal }}Args]) error {
-	return func(ctx context.Context, job jobs.Job[{{ .Pascal }}Args]) error {
+//	client.Insert(ctx, jobsapp.{{ .Pascal }}Args{ {{- if .Tenant }}TenantID: tenantID{{ end -}} })
+func {{ .Pascal }}(d Deps) func(ctx context.Context, {{ if .Tenant }}tenantID int64, {{ end }}job jobs.Job[{{ .Pascal }}Args]) error {
+	return func(ctx context.Context, {{ if .Tenant }}tenantID int64, {{ end }}job jobs.Job[{{ .Pascal }}Args]) error {
 		slog.InfoContext(ctx, "job {{ .Snake }}", "job_id", job.ID, "attempt", job.Attempt)
 		return nil
 	}
@@ -414,8 +489,8 @@ func Test{{ .Pascal }}(t *testing.T) {
 	}
 	pool := testkit.DBWithMigrations(t, migrations.FS{{ if .Auth }}, testkit.WithKitMigrations(kitmigrations.FS){{ end }})
 	work := {{ .Pascal }}(Deps{DB: pool})
-	job := jobs.Job[{{ .Pascal }}Args]{ID: 1, Args: {{ .Pascal }}Args{}, Attempt: 1}
-	if err := work(context.Background(), job); err != nil {
+	job := jobs.Job[{{ .Pascal }}Args]{ID: 1, Args: {{ .Pascal }}Args{ {{- if .Tenant }}TenantID: 1{{ end -}} }, Attempt: 1}
+	if err := work(context.Background(), {{ if .Tenant }}job.Args.TenantID, {{ end }}job); err != nil {
 		t.Fatal(err)
 	}
 }

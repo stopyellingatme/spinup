@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +22,7 @@ const (
 	defaultMaxStreamsPerUser = 8
 	defaultMaxStreamAge      = 15 * time.Minute
 	defaultHeartbeat         = 15 * time.Second
+	defaultStreamCheckEvery  = 15 * time.Second
 	defaultPollInterval      = 5 * time.Second
 	defaultRingPatches       = 1024
 	defaultRingBytes         = 8 << 20
@@ -121,6 +123,8 @@ type options struct {
 	idleTTL           time.Duration
 	writeTimeout      time.Duration
 	snapshotLimit     int
+	streamCheck       func(context.Context, *http.Request) error
+	streamCheckEvery  time.Duration
 
 	// The settings below have no exported option. Tests change them.
 	noListen     bool          // poll only, with no LISTEN connection
@@ -175,6 +179,7 @@ func (o *options) resolve() error {
 	}{
 		{"WithMaxStreamAge", &o.maxStreamAge, defaultMaxStreamAge},
 		{"WithHeartbeat", &o.heartbeat, defaultHeartbeat},
+		{"WithStreamCheck", &o.streamCheckEvery, defaultStreamCheckEvery},
 		{"WithPollInterval", &o.pollInterval, defaultPollInterval},
 		{"WithBootstrapWait", &o.bootstrapWait, defaultBootstrapWait},
 		{"WithRetention", &o.retention, defaultRetention},
@@ -500,6 +505,12 @@ func WithMaxStreamAge(d time.Duration) Option { return func(o *options) { o.maxS
 
 // WithHeartbeat sets the time between two pings of an idle stream. The default is 15 seconds.
 func WithHeartbeat(d time.Duration) Option { return func(o *options) { o.heartbeat = d } }
+
+// WithStreamCheck checks each open stream on a separate timer. An error ends
+// the stream with bye and the reason "session". The default interval is 15 seconds.
+func WithStreamCheck(check func(context.Context, *http.Request) error, every time.Duration) Option {
+	return func(o *options) { o.streamCheck, o.streamCheckEvery = check, every }
+}
 
 // WithPollInterval sets the time between two polls. The default is 5 seconds.
 func WithPollInterval(d time.Duration) Option { return func(o *options) { o.pollInterval = d } }

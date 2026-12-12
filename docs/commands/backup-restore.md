@@ -63,6 +63,11 @@ OpenSSH tunnel: ssh -N -L 5433:127.0.0.1:5433 'deploy@app.example.com'
 
 Copy the printed `ssh -N -L` line to open a tunnel, then connect to `127.0.0.1:5433` on your computer.
 
+The command also prints a replay command. It does not run that command.
+Run the printed command on the VM, after you set `DATABASE_URL` for the restored database at `127.0.0.1:5433`.
+It uses the image of the live release and mounts the delete list with write access for the audit file.
+Until you run it, the separate database can contain removed tenants.
+
 ## Replace the live database
 
 {: .warning }
@@ -124,8 +129,22 @@ What the command does, in order:
 3. It reads the live release on the VM. If that release has a `web` container, the command stops with no change. See [A release from before the Node removal](#a-release-from-before-the-node-removal).
 4. It takes a full safety backup, so you can undo the restore. For pgBackRest, this backup keeps the target backup from expiring.
 5. It stops the app services of both colors, restores the database, and starts PostgreSQL.
-6. It runs the migrations of the live release, starts the live color, and runs the deploy smoke checks.
-7. It releases the lock, also after a failure.
+6. It runs the migrations of the live release.
+7. If the app has lifecycle support, it replays the tenant delete list before any app service starts.
+8. It starts the live color and runs the deploy smoke checks.
+9. It releases the lock, also after a failure.
+
+Before it stops any service, the restore reads `spinup.lock` to determine lifecycle support.
+Lifecycle support requires both `auth` and `jobs` in the `packs` list, as specified in ADR 0056 section 13.5.
+The restore uses the locked packs, regardless of pending changes to `spinup.toml`.
+If either pack is absent, the restore skips replay, prints the reason once, and starts the live color.
+If the lock is missing or invalid, the restore stops before any service changes.
+
+With lifecycle support, the replay runs `tenants replay-deletions --file /run/deletions/tenants.jsonl` in the service `migrate`.
+If the VM has no delete list, the restore creates an empty list with mode 0600 before replay.
+An existing list keeps its contents.
+A failed replay stops the restore and keeps the live color stopped.
+The replay uses no vendor hooks.
 
 With `pgdump`, PostgreSQL keeps running.
 spinup restores the dump into `<db>_restore`, then swaps the database names.
@@ -185,7 +204,16 @@ The encrypted secrets file in your repository holds them, so the new VM gets the
    ...
    ```
 
-5. Replace the empty database with the backup. With pgBackRest, the safety backup fails with error 051, because the repository does not know the new database cluster. Add `--no-safety-backup`. The empty database has nothing to undo.
+5. Restore the delete list from your machine before the database restore:
+
+   <!-- doctest: skip -->
+   ```sh
+   spinup backup deletions push --env production
+   ```
+
+   See [the delete list copy](backup.md#keep-a-copy-of-the-delete-list) for the local path and the `--file` flag.
+
+6. Replace the empty database with the backup. With pgBackRest, the safety backup fails with error 051, because the repository does not know the new database cluster. Add `--no-safety-backup`. The empty database has nothing to undo.
 
    <!-- doctest: skip -->
    ```console

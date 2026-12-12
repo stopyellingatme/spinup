@@ -36,7 +36,8 @@ go run ./cmd/api migrate up
 
 The commands in the first group run the migrations through your app binary.
 They read `DATABASE_URL` from the environment or from `.env`.
-The commands in the second group (`psql`, `dump`, `restore`, `seed`, `reset`, `doctor`) work on the Docker Compose database of `spinup dev`.
+By default, `psql`, `dump`, `restore`, `seed`, `reset`, and `doctor` use the Docker Compose database of `spinup dev`.
+For `dump` and `restore`, `--database-url` selects an explicit database through local PostgreSQL client tools.
 
 ## Apply migrations
 
@@ -184,6 +185,58 @@ $ spinup db restore backup.dump --dry-run --yes
 docker compose -f deploy/compose.dev.yml exec -T postgres pg_restore -U app -d app --clean --if-exists < backup.dump
 ```
 
+### Copy an explicit database
+
+Use `--database-url` to copy between databases that you select.
+Run these commands from a project with `spinup.toml`.
+Install compatible PostgreSQL client tools on your machine.
+The commands run local `pg_dump` and `pg_restore` directly.
+They do not require Docker.
+
+```sh
+spinup db dump copy.dump --database-url "$SOURCE_DATABASE_URL" --non-interactive
+spinup db restore copy.dump --database-url "$DESTINATION_DATABASE_URL" --yes --non-interactive
+```
+
+Set each variable to a `postgres://` or `postgresql://` URL with one host and a database name.
+The URL can include credentials, libpq SSL parameters, and `connect_timeout`.
+The commands reject unsupported parameters and parameters that override the target, such as `host`, `port`, or `dbname`.
+The commands remove inherited `PG*` settings before they construct the connection environment.
+They do not print credentials or the URL.
+
+Setting `DATABASE_URL` alone does not change either command.
+Without `--database-url`, both commands continue to use the development database through Docker Compose.
+
+Only `localhost`, `127.0.0.1`, and `::1` count as local hosts.
+For another host, pass `--allow-production` after you verify the target.
+An explicit protected environment, or an environment named `production`, also requires `--allow-production`.
+For a protected environment without a terminal, also pass `--confirm-env <name>`.
+Restore still requires `--yes` without a terminal.
+The `--yes` flag does not replace `--allow-production`.
+
+```sh
+spinup db restore copy.dump --database-url "$DESTINATION_DATABASE_URL" \
+  --env production --allow-production --confirm-env production --yes --non-interactive
+```
+
+A direct dump uses the custom archive format and a private temporary file with mode `0600`.
+The command publishes the archive only after success.
+A failed dump preserves an existing archive.
+Direct restore uses `--clean --if-exists --no-owner --no-acl --single-transaction --exit-on-error`.
+If restore fails, the transaction preserves the destination schema and rows.
+
+{: .warning }
+Restore replaces archive objects in the selected database.
+Verify the destination before you pass `--yes`.
+
+Add `--dry-run` to validate the target and print the command without a database connection.
+The protection and confirmation checks still apply.
+
+```console
+$ spinup db dump copy.dump --database-url postgres://127.0.0.1/source --non-interactive --dry-run
+pg_dump --format=custom --no-password '--dbname=***' > copy.dump
+```
+
 ### Seed sample rows
 
 `spinup db seed` runs the files `api/db/seeds/*.sql` in name order.
@@ -211,7 +264,7 @@ docker compose -f deploy/compose.dev.yml exec -T postgres psql -U app -d app -v 
 go run ./cmd/api migrate up
 ```
 
-The development commands work only on a local database.
+Without an explicit database URL, the development commands work only on a local database.
 If `--env` names an environment other than `local`, `dev`, or `development`, they fail.
 
 ```console
@@ -257,6 +310,8 @@ Try: spinup g resource <name> <field:type>...
 | Flag | Meaning | Example |
 | --- | --- | --- |
 | `--i-know` | Allow `db migrate down`, `db redo`, or a `db to` that moves down. | `spinup db redo --i-know` |
+| `--database-url <url>` | Select an explicit database for `dump` or `restore` through local client tools. | `spinup db dump copy.dump --database-url "$SOURCE_DATABASE_URL"` |
+| `--allow-production` | Permit a protected or non-local explicit database target. | `spinup db dump copy.dump --database-url "$SOURCE_DATABASE_URL" --allow-production` |
 | `--env <name>` | Pick the environment and its protection guard. | `spinup db migrate down --env staging --i-know` |
 | `--confirm-env <name>` | Confirm a protected environment without a terminal. | `--confirm-env staging` |
 | `--yes`, `-y` | Confirm `reset`, `restore`, or a protected environment in CI. | `spinup db reset --yes` |
@@ -272,6 +327,8 @@ Try: spinup g resource <name> <field:type>...
 | `could not resolve environment` | `spinup.toml` has several environments. Pass `--env <name>`. |
 | The command cannot find Docker | The development commands need Docker. Install it and start `deploy/compose.dev.yml`. |
 | `DATABASE_URL` is empty | Set it in the environment or in `.env`. |
+| The explicit target is protected or is not local | Verify the target, then pass `--allow-production`. |
+| `pg_dump` or `pg_restore` is missing | Install compatible PostgreSQL client tools on your machine. |
 
 ## See also
 

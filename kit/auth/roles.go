@@ -43,6 +43,34 @@ func (a *Auth) Roles() Roles {
 // Valid reports whether role is a declared name.
 func (r Roles) Valid(role string) bool { return slices.Contains(r.Names, role) }
 
+// Rank returns 0 for the admin role, 1 and up for the other names in declared order, and -1 for an unknown name.
+// A lower rank is a higher role (ADR 0043 section 3).
+func (r Roles) Rank(role string) int {
+	if role == "" || !r.Valid(role) {
+		return -1
+	}
+	if role == r.Admin {
+		return 0
+	}
+	rank := 1
+	for _, name := range r.Names {
+		if name == role {
+			return rank
+		}
+		if name != r.Admin {
+			rank++
+		}
+	}
+	return -1
+}
+
+// AtMost reports whether role is declared and is not higher than limit.
+// An unknown limit allows no role.
+func (r Roles) AtMost(role, limit string) bool {
+	rank, top := r.Rank(role), r.Rank(limit)
+	return rank >= 0 && top >= 0 && rank >= top
+}
+
 // HasRole reports whether the user has one of the given roles.
 func (u User) HasRole(roles ...string) bool { return u.Role != "" && slices.Contains(roles, u.Role) }
 

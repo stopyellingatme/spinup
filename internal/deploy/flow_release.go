@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -58,6 +59,7 @@ type Release struct {
 	User             string            `json:"user"`
 	CreatedAt        time.Time         `json:"created_at"`
 	Secrets          map[string]string `json:"secrets"`
+	AppEnvSHA256     string            `json:"app_env_sha256"`
 	// Services are the sidecar services of the release (ADR 0022 §2). Rollback reads them
 	// for its readiness checks and its Compose files. A release without services omits them.
 	Services []ReleaseService `json:"services,omitempty"`
@@ -102,6 +104,7 @@ func SecretHashes(values map[string]string) map[string]string {
 
 // EnvFile is deploy/environments/<env>.toml.
 type EnvFile struct {
+	Env       map[string]any            `toml:"env"`
 	SmokeURLs []string                  `toml:"smoke_urls"`
 	Replicas  map[string]int            `toml:"replicas"`
 	Resources map[string]ResourceLimits `toml:"resources"`
@@ -121,9 +124,22 @@ func LoadEnvFile(root, env string) (EnvFile, error) {
 		return EnvFile{}, fmt.Errorf("read deploy/environments/%s.toml: %w\nTry: create the file from deploy/environments/staging.toml", env, err)
 	}
 	var f EnvFile
-	if err := toml.Unmarshal(data, &f); err != nil {
-		return EnvFile{}, fmt.Errorf("parse deploy/environments/%s.toml: %w\nTry: correct the TOML syntax", env, err)
+	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&f); err != nil {
+		var unknown *toml.StrictMissingError
+		if errors.As(err, &unknown) {
+			var keys []string
+			for _, field := range unknown.Errors {
+				keys = append(keys, strings.Join(field.Key(), "."))
+			}
+			return EnvFile{}, fmt.Errorf("deploy/environments/%s.toml: unknown key %s\nTry: correct the key, or move a variable into the table [env]", env, strings.Join(keys, ", "))
+		}
+		// Decoder errors can contain source text. Do not expose a secret value.
+		return EnvFile{}, fmt.Errorf("parse deploy/environments/%s.toml: invalid TOML syntax or field type\nTry: correct the TOML syntax and field types", env)
 	}
+	if err := ValidateEnv(env, f.Env, nil); err != nil {
+		return EnvFile{}, err
+	}
+
 	for _, u := range f.SmokeURLs {
 		if !strings.HasPrefix(u, "/") || strings.ContainsAny(u, " \t\r\n") {
 			return EnvFile{}, fmt.Errorf("deploy/environments/%s.toml: smoke URL %q is not a path\nTry: use paths that start with /", env, u)

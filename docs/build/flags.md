@@ -8,7 +8,8 @@ nav_order: 17
 
 A feature flag turns a feature on or off without a deploy.
 You declare each flag in `spinup.toml`. Your code asks if the flag is on.
-An administrator changes the flag with a command or on the page `/admin/flags`.
+An operator changes the flag with a command or on the page `/admin/flags`.
+A flag can be on for one user, for one tenant, for the operators of the app, for a role, or for a percentage of users.
 The `flags` module needs the `auth` module.
 
 ```console
@@ -149,7 +150,7 @@ You have three ways to change a flag. All three write to the database.
 | Way | Use it when |
 | --- | --- |
 | The app command `flags` | You work in a terminal, or in a script. |
-| The page `/admin/flags` | An administrator works in the browser. |
+| The page `/admin/flags` | An operator works in the browser. |
 | `PUT /api/admin/flags/{key}` | Another program must change a rule. |
 
 ### With the app command
@@ -164,14 +165,19 @@ $ cd api
 $ go run ./cmd/api flags enable new_checkout
 updated new_checkout	on
 $ go run ./cmd/api flags set new_checkout --roles manager --percent 50
-updated new_checkout	roles=manager percent=50
+updated new_checkout	roles=manager percent=50 operators=false
+$ go run ./cmd/api flags set new_checkout --operators=true
+updated new_checkout	roles=manager percent=50 operators=true
 $ go run ./cmd/api flags list
 ...
 $ go run ./cmd/api flags disable new_checkout
 updated new_checkout	off
-$ go run ./cmd/api flags set new_checkout --roles "" --percent 0
-updated new_checkout	roles= percent=0
+$ go run ./cmd/api flags set new_checkout --roles "" --percent 0 --operators=false
+updated new_checkout	roles= percent=0 operators=false
 ```
+
+The operator rule `--operators=true` turns the flag on for each user with the operator mark.
+Only the app command `user set-operator` gives the mark. Use the rule to try a feature as staff before your users see it.
 
 To turn a flag on or off for one account, use `flags user`:
 
@@ -181,6 +187,30 @@ $ go run ./cmd/api flags user new_checkout --email bob@example.com --on
 updated new_checkout	bob@example.com on
 $ go run ./cmd/api flags user new_checkout --email bob@example.com --clear
 updated new_checkout	bob@example.com clear
+```
+
+To turn a flag on or off for each member of one tenant, use `flags tenant` with the tenant ID.
+The command `user list` shows the ID of each tenant in its third column.
+
+<!-- doctest: skip -->
+```console
+$ go run ./cmd/api user list
+bob@example.com	-	12	bob@example.com	manager
+$ go run ./cmd/api flags tenant new_checkout --tenant 12 --on
+updated new_checkout	tenant 12 on
+$ go run ./cmd/api flags tenant new_checkout --tenant 12 --clear
+updated new_checkout	tenant 12 clear
+```
+
+A tenant that does not exist fails:
+
+<!-- doctest: requires-env DATABASE_URL -->
+```console
+$ go run ./cmd/api flags tenant new_checkout --tenant 999999 --on
+flags tenant: flags: no tenant has this ID.
+Try: run "user list" to see the tenants and their IDs.
+exit status 1
+[exit 1]
 ```
 
 A wrong call fails and prints a `Try:` line:
@@ -200,7 +230,7 @@ On a server, open a shell on the VM and run the command in the `api` container:
 ```console
 $ spinup server ssh --env production
 $ docker exec -i "$(docker ps --filter name=api --format '{{.Names}}' | head -n 1)" /api flags set new_checkout --percent 10
-updated new_checkout	roles= percent=10
+updated new_checkout	roles= percent=10 operators=false
 ```
 
 The command needs no web server. It writes to the database that the container uses.
@@ -210,44 +240,56 @@ Set the time with `FLAGS_REFRESH`. The default is `10s`, and the lowest value is
 ### On the admin page
 
 An account with the `admin_role` sees the link `Feature flags` in the user menu.
-The page `/admin/flags` shows one row for each flag.
-A row has a switch for the global value, one checkbox for each role, and a number for the percentage.
+The page `/admin/flags` shows one card for each flag.
+A card has a switch for the global value, a switch for the operator rule, one checkbox for each role, and a number for the percentage.
 It also lists the rules for single users, and a form to add one by email address.
+It lists the rules for tenants with the tenant name and ID, and a form to add one by tenant ID.
 
-The page works without JavaScript. Every change posts a form.
-Another role gets a 403. A visitor who is not signed in goes to the sign-in page.
+Each change calls the Go API from the browser.
+The Go API answers only to an operator. Another account gets a 403. A visitor who is not signed in goes to the sign-in page.
 
 ### With the API
 
-The admin routes answer only to the `admin_role`. They are not part of the OpenAPI document.
+The admin routes answer only to an operator: a user with the operator mark.
+A request with an API key never passes, also when the maker of the key is an operator.
+The routes are not part of the OpenAPI document.
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/admin/flags` | Lists the flags, the declared roles, and the `admin_role`. |
-| `PUT /api/admin/flags/{key}` | Replaces the rule. The body needs `enabled`, `roles`, and `percentage`. |
+| `GET /api/admin/flags` | Lists the flags, the declared roles, and the `admin_role`. Each flag has `operators`, `users`, and `tenant_rules`. |
+| `PUT /api/admin/flags/{key}` | Replaces the rule. The body needs `enabled`, `roles`, and `percentage`. The field `operators` is optional. Without it, the operator rule does not change. |
 | `PUT /api/admin/flags/{key}/users/{email}` | Sets a rule for one user. The body is `{"enabled": true}`. |
 | `DELETE /api/admin/flags/{key}/users/{email}` | Removes the rule of one user. |
+| `PUT /api/admin/flags/{key}/tenants/{id}` | Sets a rule for one tenant. The body is `{"enabled": true}`. An unknown tenant gives 404. |
+| `DELETE /api/admin/flags/{key}/tenants/{id}` | Removes the rule of one tenant. An unknown tenant gives 404. |
 | `GET /api/flags` | Gives the public flags as booleans. Every visitor can call it. |
+
+Each item of `tenant_rules` has `tenant_id`, `tenant_name`, and `enabled`.
 
 ## Precedence and the percentage
 
-For a signed-in user, the first step that decides gives the answer.
+For a signed-in user, the first step that matches gives the answer.
 A specific rule beats a general one.
 
-| Step | Condition | Answer |
-| --- | --- | --- |
-| 1 | The flag is not declared. | `false` |
-| 2 | The flag has no stored rule yet. | The declared `default`. |
-| 3 | The user has a rule. | The value of that rule, `on` or `off`. |
-| 4 | The global switch is on. | `true` |
-| 5 | The role of the user is in the role list. | `true` |
-| 6 | The percentage is above 0, and the bucket of the user is below it. | `true` |
-| 7 | Nothing above matched. | `false` |
+1. An unknown key or a store error gives the declared default. A key with no declaration gives `false`. A declared key with no stored rule, or with no loaded snapshot, gives its `default`.
+2. A user override gives its value, `on` or `off`.
+3. A tenant override for the active tenant of the user gives its value, `on` or `off`.
+4. The global switch `enabled` gives `true` when it is on.
+5. The operator rule gives `true` when `operators` is on and the user is an operator.
+6. The role rule gives `true` when the role of the user is in the role list.
+7. The percentage gives `true` when the bucket of the user is below it.
+8. Otherwise the answer is `false`.
 
-A rule for one user that says `off` beats a global `on`.
-A signed-out visitor gets only steps 1, 2, 4, and 7. Only the global value counts.
+A rule for one user that says `off` beats a tenant `on` and a global `on`.
+So support can turn a feature off for one person of a tenant.
+A rule for a tenant that says `off` beats a global `on`.
+A signed-out visitor gets only steps 1, 4, and 8. Only the global value counts.
+
+The role of a user is the role of the membership in the active tenant.
+A request with an API key has the tenant and the role of the key, and is never an operator.
 
 The bucket is a number from 0 to 99. It is `FNV-1a("<key>:<user id>") % 100`.
+The tenant is not in the hash, so a user gets the same bucket in each tenant.
 Each flag has its own key, so each flag picks other users.
 The same user always gets the same bucket for the same flag.
 For example, user 42 has bucket 42 for `new_checkout`. A percentage of 42 gives `off`, and 43 gives `on`.
@@ -281,6 +323,15 @@ To test a handler, give the request a scope with `flagstest.Context`. Use `flags
 ```go
 ctx := flagstest.Context(context.Background(), map[string]bool{appflags.NewCheckout: true})
 req := httptest.NewRequest(http.MethodGet, "/checkout", nil).WithContext(ctx)
+```
+
+To test a tenant override or the operator rule, use `flagstest.ContextRules`.
+It takes a full rule for each key, and a subject with each field:
+
+```go
+ctx := flagstest.ContextRules(context.Background(),
+	map[string]flags.Rule{appflags.NewCheckout: {Tenants: map[int64]bool{12: true}}},
+	flags.Subject{UserID: 5, TenantID: 12, Role: "staff"})
 ```
 
 A test with `flagstest` needs no database.
@@ -327,7 +378,9 @@ An administrator on the admin page is the actor. The command uses the operator o
 Without the audit module, the pages show only the time of the last change.
 
 If you add the audit module after the flags module, the database has no triggers on the flag tables.
-The API logs a warning at startup: `feature_flags has no audit triggers`. The check `flags-wired` cannot always see this case, because it reads only files. Run `spinup db new audit_feature_flags`, and paste these four statements into the new file:
+The API logs a warning at startup: `feature_flags has no audit triggers`, or `feature_flag_tenants has no audit triggers`.
+The check `flags-wired` prints the statements when it sees this case. It cannot always see it, because it reads only files.
+Run `spinup db new audit_feature_flags`, and paste these statements into the new file:
 
 ```sql
 -- +goose Up
@@ -339,15 +392,22 @@ CREATE TRIGGER feature_flag_users_audit AFTER INSERT OR UPDATE OR DELETE ON publ
     FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'flag_key,user_id');
 CREATE TRIGGER feature_flag_users_audit_truncate AFTER TRUNCATE ON public.feature_flag_users
     FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();
+CREATE TRIGGER feature_flag_tenants_audit AFTER INSERT OR UPDATE OR DELETE ON public.feature_flag_tenants
+    FOR EACH ROW EXECUTE FUNCTION audit_row_change('', 'flag_key,tenant_id');
+CREATE TRIGGER feature_flag_tenants_audit_truncate AFTER TRUNCATE ON public.feature_flag_tenants
+    FOR EACH STATEMENT EXECUTE FUNCTION audit_truncate();
 
 -- +goose Down
+DROP TRIGGER feature_flag_tenants_audit_truncate ON public.feature_flag_tenants;
+DROP TRIGGER feature_flag_tenants_audit ON public.feature_flag_tenants;
 DROP TRIGGER feature_flag_users_audit_truncate ON public.feature_flag_users;
 DROP TRIGGER feature_flag_users_audit ON public.feature_flag_users;
 DROP TRIGGER feature_flags_audit_truncate ON public.feature_flags;
 DROP TRIGGER feature_flags_audit ON public.feature_flags;
 ```
 
-Then run `spinup db migrate up`.
+Leave out the statements of a table that already has its triggers. Then run `spinup db migrate up`.
+The audit event of a tenant override has the tenant of its row.
 
 ## Add flags to an existing app
 
@@ -361,7 +421,7 @@ $ spinup module add flags --yes --non-interactive
 Next: git merge spinup/module-flags
 ```
 
-The flags migration is in `api/db/kit/`. It does not clash with the migrations of your app.
+The flags migrations are in `api/db/kit/`. They do not clash with the migrations of your app.
 The command prints `Next:` lines for the files that spinup does not overwrite.
 These are the edits in `api/cmd/api/main.go`:
 
@@ -410,11 +470,12 @@ The module needs the `auth` module.
 - If the read of the flags fails, the browser logs a warning and every public flag is off. The API still evaluates all rules.
 - A save on `/admin/flags` refreshes the admin data and the public flags in one step.
 - The admin link shows only for the `admin_role`. The page calls `requireRole` first, then reads the admin endpoint.
-- The browser guard controls navigation only. The Go API checks the role on every admin call, so a direct request without the role fails.
+- The browser guard controls navigation only. The Go API checks the operator mark on every admin call, so a direct request of another account fails.
 
 ## Limits
 
 - A change takes up to `FLAGS_REFRESH` (10 seconds by default) to reach another process.
+- A tenant override applies to the active tenant of a session or of an API key. A user who switches the tenant gets the override of the new tenant.
 - A percentage applies to signed-in users only. A signed-out visitor gets the global value. There is no rollout by percentage for visitors.
 - The browser reads the public flags (see [The web app](#the-web-app)).
 - `spinup new` needs `--modules auth,flags`. `spinup module add flags` adds `auth` for you.

@@ -1,6 +1,6 @@
 # The pack and module flow need no network or database.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/bun
+exec chmod +x tools/go tools/bun tools/bunx
 env PATH=$WORK/tools:$PATH
 
 # New audit apps include auth and the exact kit wiring.
@@ -9,6 +9,10 @@ cd audited
 exists api/db/kit/00002_create_auth.sql
 exists api/db/kit/00005_users_role.sql
 exists api/db/kit/00006_audit_events.sql
+exists api/db/kit/00012_tenants.sql
+exists api/db/kit/00013_audit_tenant.sql
+grep '^ALTER TABLE audit_events ADD COLUMN tenant_id bigint;$' api/db/kit/00013_audit_tenant.sql
+grep '^-- spinup:audit-backfill begin$' api/db/kit/00013_audit_tenant.sql
 exists web/src/lib/components/app/history-list.svelte
 grep 'auth.WithEvents\(authsink.New\(pool\)\)' api/cmd/api/main.go
 grep 'auth.WithActorContext\(authsink.ActorContext\)' api/cmd/api/main.go
@@ -30,8 +34,10 @@ exec spinup module add audit --yes --non-interactive
 stdout 'Adding required modules: auth'
 stdout 'git merge spinup/module-audit'
 exists .spinup/upgrade/0.0.0-dev/api/db/kit/00006_audit_events.sql
+exists .spinup/upgrade/0.0.0-dev/api/db/kit/00013_audit_tenant.sql
 exists .spinup/upgrade/0.0.0-dev/web/src/lib/components/app/history-list.svelte
 ! exists api/db/kit/00006_audit_events.sql
+! exists api/db/kit/00013_audit_tenant.sql
 ! grep 'audit.Command' api/cmd/api/main.go
 grep '^modules = .*audit.*auth' .spinup/upgrade/0.0.0-dev/spinup.toml
 exec git status --porcelain
@@ -46,5 +52,8 @@ esac
 exit 0
 
 -- tools/bun --
+#!/bin/sh
+exit 0
+-- tools/bunx --
 #!/bin/sh
 exit 0

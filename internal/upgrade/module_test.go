@@ -306,3 +306,99 @@ func TestModuleBrowserAdvice(t *testing.T) {
 		t.Fatalf("output lacks the browser advice: %s", out)
 	}
 }
+
+// TestModuleWebhooksNextSteps prints the next steps of the webhooks module (ADR 0044 section 11.5).
+func TestModuleWebhooksNextSteps(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["webhooks/pack.toml"] = &fstest.MapFile{Data: []byte("name='webhooks'\nrequires=['api']\n[[files]]\npath='api/internal/webhooks/webhooks.go'\nsource='webhooks.go'\nclass='scaffold'\n")}
+	fsys["webhooks/webhooks.go"] = &fstest.MapFile{Data: []byte("package webhooks\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"webhooks"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	if !strings.Contains(out, strings.ReplaceAll(modules.WebhooksNextSteps(), "<module>", "example.com/demo")) {
+		t.Fatalf("output=%s", out)
+	}
+	if !strings.Contains(out, `appwebhooks "example.com/demo/api/internal/webhooks"`) || strings.Contains(out, "<module>") {
+		t.Fatalf("output does not name the module path of the app: %s", out)
+	}
+}
+
+// TestModuleNextStepsAfterRun prints the next steps of a module one time, after the merge
+// line at the end of the run. The plan output of a large app is long, so next steps in the
+// middle of the output scroll away before the owner reads them.
+func TestModuleNextStepsAfterRun(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["webhooks/pack.toml"] = &fstest.MapFile{Data: []byte("name='webhooks'\nrequires=['api']\n[[files]]\npath='api/internal/webhooks/webhooks.go'\nsource='webhooks.go'\nclass='scaffold'\n")}
+	fsys["webhooks/webhooks.go"] = &fstest.MapFile{Data: []byte("package webhooks\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"webhooks"}, Options: Options{Yes: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	steps := strings.ReplaceAll(modules.WebhooksNextSteps(), "<module>", "example.com/demo")
+	merge := strings.Index(out, "Next: git merge spinup/module-webhooks")
+	if strings.Count(out, steps) != 1 || merge < 0 || strings.Index(out, steps) < merge {
+		t.Fatalf("the next steps do not follow the merge line one time:\n%s", out)
+	}
+}
+
+// TestModuleConnectNextSteps prints the next steps of the connect module (ADR 0049 section 11.5).
+func TestModuleConnectNextSteps(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["connect/pack.toml"] = &fstest.MapFile{Data: []byte("name='connect'\nrequires=['api']\n[[files]]\npath='api/internal/connect/connect.go'\nsource='connect.go'\nclass='scaffold'\n")}
+	fsys["connect/connect.go"] = &fstest.MapFile{Data: []byte("package connect\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"connect"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	if !strings.Contains(out, strings.ReplaceAll(modules.ConnectNextSteps(), "<module>", "example.com/demo")) {
+		t.Fatalf("output=%s", out)
+	}
+	if !strings.Contains(out, `appconnect "example.com/demo/api/internal/connect"`) || strings.Contains(out, "<module>") {
+		t.Fatalf("output does not name the module path of the app: %s", out)
+	}
+}
+
+// TestModuleSMSNextSteps prints the next steps of the sms module (ADR 0050 section 11.4).
+func TestModuleSMSNextSteps(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["sms/pack.toml"] = &fstest.MapFile{Data: []byte("name='sms'\nrequires=['api']\n[[files]]\npath='api/internal/sms/sms.go'\nsource='sms.go'\nclass='scaffold'\n")}
+	fsys["sms/sms.go"] = &fstest.MapFile{Data: []byte("package sms\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"sms"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	if !strings.Contains(out, strings.ReplaceAll(modules.SMSNextSteps(), "<module>", "example.com/demo")) {
+		t.Fatalf("output=%s", out)
+	}
+	if !strings.Contains(out, `appsms "example.com/demo/api/internal/sms"`) || strings.Contains(out, "<module>") {
+		t.Fatalf("output does not name the module path of the app: %s", out)
+	}
+}
+
+// TestModuleLLMNextSteps prints the next steps of the llm module (ADR 0053 section 10.4).
+func TestModuleLLMNextSteps(t *testing.T) {
+	t.Parallel()
+	r, _ := moduleFixture(t, false)
+	fsys := r.Source.(chainSource)["0.1.0"].Packs.(fstest.MapFS)
+	fsys["llm/pack.toml"] = &fstest.MapFile{Data: []byte("name='llm'\nrequires=['api']\n[[files]]\npath='api/internal/llm/llm.go'\nsource='llm.go'\nclass='scaffold'\n")}
+	fsys["llm/llm.go"] = &fstest.MapFile{Data: []byte("package llm\n")}
+	if err := r.AddModules(t.Context(), ModuleOptions{Names: []string{"llm"}, Options: Options{DryRun: true, NoVerify: true}}); err != nil {
+		t.Fatal(err)
+	}
+	out := r.Out.(*bytes.Buffer).String()
+	if !strings.Contains(out, strings.ReplaceAll(modules.LLMNextSteps(), "<module>", "example.com/demo")) {
+		t.Fatalf("output=%s", out)
+	}
+	if !strings.Contains(out, `appllm "example.com/demo/api/internal/llm"`) || strings.Contains(out, "<module>") {
+		t.Fatalf("output does not name the module path of the app: %s", out)
+	}
+}

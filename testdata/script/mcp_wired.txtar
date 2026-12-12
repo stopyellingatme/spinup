@@ -6,7 +6,7 @@ exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "mcp-wired",\s+"status": "ok"'
 
 # Delete the WithRPCPath option. The check warns and names the missing line.
-exec sh -c 'sed "s/, apikeys.WithRPCPath(kitmcp.Path)//" api/cmd/api/main.go > main.tmp && mv main.tmp api/cmd/api/main.go'
+exec sh -c 'sed "/apikeys.WithRPCPath(/d" api/cmd/api/main.go > main.tmp && mv main.tmp api/cmd/api/main.go'
 ! grep 'WithRPCPath' api/cmd/api/main.go
 exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
 stdout 'warn\tmcp-wired\tapi/cmd/api/main.go lacks apikeys.WithRPCPath inside apikeys.NewStore\.'

@@ -34,3 +34,15 @@ func TestAPIKeysNextSteps(t *testing.T) {
 		}
 	}
 }
+
+// The admin link shows for an operator, not for a role (ADR 0043 section 14.3).
+func TestAPIKeysNextStepsOperatorLink(t *testing.T) {
+	t.Parallel()
+	steps := APIKeysNextSteps()
+	if !strings.Contains(steps, "Link /admin/apikeys for an operator (data.user.operator).") {
+		t.Errorf("the steps do not show the admin link for an operator:\n%s", steps)
+	}
+	if strings.Contains(steps, "admin role") {
+		t.Errorf("the steps name the admin role for the admin link:\n%s", steps)
+	}
+}

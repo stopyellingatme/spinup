@@ -3,6 +3,8 @@ package deploy
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +32,10 @@ import (
 func Deploy(ctx context.Context, o Options, d Deps) error {
 	o.fill()
 	d.fill()
+	if o.Offline {
+		return offlinePreview(ctx, o, d)
+	}
+	o.Plan = o.Plan || o.DryRun
 	out := &redactor{w: o.Out}
 	errOut := &redactor{w: o.ErrOut}
 	l, err := preflight(ctx, o, d, out, !o.Plan)
@@ -55,13 +61,14 @@ type flow struct {
 	errOut      io.Writer
 	redact      []string
 
-	vm       remote.Runner
-	lock     *Lock
-	journal  *Journal
-	release  string
-	images   []Image
-	color    string
-	uid, gid string
+	vm           remote.Runner
+	lock         *Lock
+	journal      *Journal
+	release      string
+	images       []Image
+	color        string
+	uid, gid     string
+	appEnvSHA256 string
 	// recorded holds the services of release.json when a resume starts after the upload.
 	// The switch then follows the release on the VM, not the current spinup.toml.
 	recorded    []ReleaseService
@@ -470,6 +477,7 @@ func (f *flow) resume(ctx context.Context) (int, error) {
 			return 0, &ui.Error{What: "Cannot resume release " + f.release, Why: "release.json of the release is missing on the VM", Try: "run spinup deploy without --resume"}
 		}
 		f.color, f.images = rel.Color, rel.Images
+		f.appEnvSHA256 = rel.AppEnvSHA256
 		f.recorded, f.hasRecorded = rel.Services, true
 		f.backupHashes = make(map[string]string)
 		for name, hash := range rel.Secrets {
@@ -557,7 +565,8 @@ func (f *flow) releaseSnapshot() Release {
 		transport = TransportSSH
 	}
 	r := Release{
-		Release: f.release, App: f.l.app, Env: f.l.env.Name, GitSHA: f.l.sha, Color: f.color, Transport: transport,
+		AppEnvSHA256: f.appEnvSHA256,
+		Release:      f.release, App: f.l.app, Env: f.l.env.Name, GitSHA: f.l.sha, Color: f.color, Transport: transport,
 		Images: f.images, MigrationVersion: migrationVersion(f.l.migrations), User: f.d.User(),
 		CreatedAt: releaseTime(f.release), Secrets: SecretHashes(f.l.secrets), Services: f.releaseServices(),
 	}
@@ -626,7 +635,12 @@ func (f *flow) releaseFiles() ([]releaseFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	files := append(slices.Clone(f.l.files), releaseFile{Path: ".env", Data: env, Mode: 0644})
+	plain, err := appEnv(f.l.env.Name, f.l.envFile.Env)
+	if err != nil {
+		return nil, err
+	}
+	files := slices.DeleteFunc(slices.Clone(f.l.files), func(file releaseFile) bool { return file.Path == "app.env" })
+	files = append(files, releaseFile{Path: ".env", Data: env, Mode: 0644}, releaseFile{Path: "app.env", Data: plain, Mode: 0644})
 	sidecars, err := f.servicesCompose()
 	if err != nil {
 		return nil, err
@@ -645,6 +659,13 @@ func (f *flow) releaseFiles() ([]releaseFile, error) {
 	return files, nil
 }
 
+// deletionsDirScript preserves an existing directory and prepares a new bind source.
+const deletionsDirScript = `set -eu
+if [ ! -d "$1" ]; then
+    mkdir -m 0700 -- "$1"
+    chown "$2:$3" "$1"
+fi`
+
 // upload writes the release directory and pushes the secrets (step 6).
 func (f *flow) upload(ctx context.Context) (string, error) {
 	live, err := ReadUpstream(ctx, f.vm, f.l.app)
@@ -655,6 +676,18 @@ func (f *flow) upload(ctx context.Context) (string, error) {
 	files, err := f.releaseFiles()
 	if err != nil {
 		return "", err
+	}
+
+	if f.l.auth {
+		if _, err := f.cmd(ctx, false, "sh", "-c", deletionsDirScript, "spinup-deletions", f.root()+"/deletions", f.uid, f.gid); err != nil {
+			return "", fmt.Errorf("create the delete list directory: %w\nTry: check the deploy user and the permissions of %s", err, f.root())
+		}
+	}
+	for _, file := range files {
+		if file.Path == "app.env" {
+			sum := sha256.Sum256(file.Data)
+			f.appEnvSHA256 = hex.EncodeToString(sum[:])
+		}
 	}
 	dir := f.releaseDir()
 	if _, err := f.cmd(ctx, false, append([]string{"mkdir", "-p", "--"}, releaseDirs(dir, files)...)...); err != nil {
@@ -994,8 +1027,16 @@ func (f *flow) post(ctx context.Context) (string, error) {
 	if len(hooks) == 0 {
 		return "no hooks", nil
 	}
-	if err := RunHooks(ctx, hooks, &HookContext{Env: f.l.env, App: f.l.app, Release: f.release, Remote: f.vm, Out: f.out}); err != nil {
-		fmt.Fprintf(f.errOut, "Warning: a post-release hook failed: %s\n", stripTry(err.Error()))
+	hooks = slices.Clone(hooks)
+	slices.SortStableFunc(hooks, func(a, b Hook) int { return strings.Compare(a.Name, b.Name) })
+	var failures []error
+	for _, h := range hooks {
+		if err := RunHooks(ctx, []Hook{h}, &HookContext{Env: f.l.env, App: f.l.app, Release: f.release, Remote: f.vm, Out: f.out}); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := errors.Join(failures...); err != nil {
+		fmt.Fprintf(f.errOut, "Warning: a post-release hook failed: %s\n", err.Error())
 		return "warning: " + stripTry(err.Error()), nil
 	}
 	return "ok", nil

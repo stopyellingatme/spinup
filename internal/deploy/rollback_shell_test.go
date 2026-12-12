@@ -2,14 +2,68 @@ package deploy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	runexec "github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/remote"
 )
+
+// rollbackEnvProbe reads app.env when the restored Compose project starts.
+type rollbackEnvProbe struct {
+	remote.Runner
+	root string
+	file string
+	data []byte
+}
+
+func (p *rollbackEnvProbe) Run(ctx context.Context, c remote.Cmd) (runexec.Result, error) {
+	if len(c.Argv) > 2 && c.Argv[0] == "docker" && c.Argv[1] == "compose" && slices.Contains(c.Argv, "up") {
+		i := slices.Index(c.Argv, "-f")
+		if i < 0 || i+1 >= len(c.Argv) {
+			return runexec.Result{}, fmt.Errorf("the Compose start has no file: %v", c.Argv)
+		}
+		composePath := c.Argv[i+1]
+		compose, err := os.ReadFile(filepath.Join(p.root, strings.TrimPrefix(composePath, testRoot+"/")))
+		if err != nil {
+			return runexec.Result{}, err
+		}
+		if !ComposeReadsAppEnv(compose) {
+			return runexec.Result{}, fmt.Errorf("%s does not read app.env", composePath)
+		}
+		p.file = path.Join(path.Dir(composePath), "app.env")
+		p.data, err = os.ReadFile(filepath.Join(p.root, strings.TrimPrefix(p.file, testRoot+"/")))
+		if err != nil {
+			return runexec.Result{}, err
+		}
+	}
+	return p.Runner.Run(ctx, c)
+}
+
+func (p *rollbackEnvProbe) release(t *testing.T, id, value string) string {
+	t.Helper()
+	f, err := LoadEnvFile(envFixture(t, "staging", "[env]\nEXAMPLE = "+fmt.Sprintf("%q", value)+"\n"), "staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := appEnv("staging", f.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, p.root, map[string]string{
+		"releases/" + id + "/app.env":     string(data),
+		"releases/" + id + "/compose.yml": "services:\n  api:\n    env_file: [app.env]\n",
+	})
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
 
 func TestRollbackConfigurationScript(t *testing.T) {
 	t.Parallel()

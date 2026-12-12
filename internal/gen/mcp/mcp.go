@@ -114,6 +114,7 @@ func plan(_ context.Context, in gen.Input) (*gen.Output, error) {
 import (
  "context"
 
+ "github.com/stopyellingatme/spinup/kit/auth"
  kitmcp "github.com/stopyellingatme/spinup/kit/x/mcp"
 )
 
@@ -132,10 +133,15 @@ func register%s(s *kitmcp.Server, d Deps) {
  Destructive: %t,
  Roles: %#v,
  }, func(ctx context.Context, in %sIn) (%sOut, error) {
+ // The tool reads the tenant as a handler does. Pass user.TenantID to each query.
+ user, ok := auth.UserFrom(ctx)
+ if !ok || user.TenantID == 0 {
+ return %sOut{}, kitmcp.ToolError("The request has no tenant. Try: use an API key of a tenant.")
+ }
  return %sOut{}, kitmcp.ToolError("not implemented")
  })
 }
-`, camel, camel, camel, camel, camel, camel, name, "Runs "+strings.ReplaceAll(name, "_", " ")+".", !boolFlag(in.Flags, "write") && !boolFlag(in.Flags, "destructive"), boolFlag(in.Flags, "destructive"), roles, camel, camel, camel)
+`, camel, camel, camel, camel, camel, camel, name, "Runs "+strings.ReplaceAll(name, "_", " ")+".", !boolFlag(in.Flags, "write") && !boolFlag(in.Flags, "destructive"), boolFlag(in.Flags, "destructive"), roles, camel, camel, camel, camel)
 	data, err := format.Source([]byte(source))
 	if err != nil {
 		return nil, fmt.Errorf("cannot format MCP tool: %w\nTry: report this generator bug", err)

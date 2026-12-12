@@ -16,9 +16,12 @@ import (
 	"github.com/stopyellingatme/spinup/kit/audit"
 )
 
-const commandUsage = "apikeys list [--email <email>] [--json] | apikeys create <email> --name <name> [--scope read|write] [--expires-days n] | apikeys revoke <id> | apikeys plan <email> <plan> | apikeys usage <email> [--days 30] [--json] | apikeys prune --days <n> --yes"
+const commandUsage = "apikeys list [--tenant <id>] [--json] | apikeys create <email> [--tenant <id>] --name <name> [--scope read|write] [--role <role>] [--expires-days n] | apikeys revoke <id> | apikeys plan <plan> --tenant <id> | apikeys usage --tenant <id> [--days 30] [--json] | apikeys prune --days <n> --yes"
 
-// Command returns the noninteractive operator command.
+// Command returns the noninteractive operator command. The actions that work on
+// the plan or the usage of a tenant take --tenant <id> (ADR 0043 section 9.6).
+// create makes a key of the user with the email. With no --tenant, the key is in
+// the personal tenant of the user.
 func (s *Store) Command() func(context.Context, []string) error {
 	return func(ctx context.Context, args []string) error { return s.runCommand(ctx, args, os.Stdout) }
 }
@@ -36,6 +39,35 @@ func (s *Store) commandUser(ctx context.Context, email string) (int64, error) {
 	}
 	return id, nil
 }
+
+// commandTenant checks that the tenant exists.
+func (s *Store) commandTenant(ctx context.Context, id int64) error {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM tenants WHERE id=$1)", id).Scan(&exists); err != nil {
+		return storeFailure("find the tenant", err)
+	}
+	if !exists {
+		return ErrTenantNotFound
+	}
+	return nil
+}
+
+// parseArgs parses the flags of f and returns the positional arguments. A flag
+// can come before or after a positional argument.
+func parseArgs(f *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := f.Parse(args); err != nil {
+			return nil, err
+		}
+		if f.NArg() == 0 {
+			return positional, nil
+		}
+		positional = append(positional, f.Arg(0))
+		args = f.Args()[1:]
+	}
+}
+
 func (s *Store) runCommand(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return commandError("apikeys", "no action was given")
@@ -43,52 +75,58 @@ func (s *Store) runCommand(ctx context.Context, args []string, out io.Writer) er
 	name := args[0]
 	args = args[1:]
 	action := "apikeys " + name
+	want := 0
 	switch name {
-	case "list", "create", "revoke", "plan", "usage", "prune":
+	case "list", "usage", "prune":
+	case "create", "revoke", "plan":
+		want = 1
 	default:
 		return commandError("apikeys", fmt.Sprintf("unknown action %q", name))
 	}
 	ctx = audit.WithActor(ctx, audit.Operator())
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	var positional []string
-	n := 0
-	switch name {
-	case "create", "revoke", "usage":
-		n = 1
-	case "plan":
-		n = 2
-	}
-	for i := 0; i < n; i++ {
-		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-			return commandError(action, "missing required argument")
-		}
-		positional = append(positional, args[0])
-		args = args[1:]
-	}
-	var email, keyName, scope string
+	var keyName, scope, role string
 	var asJSON, yes bool
 	var days, expires int
+	var tenant int64
 	switch name {
 	case "list":
-		f.StringVar(&email, "email", "", "account email")
+		f.Int64Var(&tenant, "tenant", 0, "tenant ID")
 		f.BoolVar(&asJSON, "json", false, "JSON output")
 	case "create":
+		f.Int64Var(&tenant, "tenant", 0, "tenant ID")
 		f.StringVar(&keyName, "name", "", "key name")
 		f.StringVar(&scope, "scope", "read", "scope")
+		f.StringVar(&role, "role", "", "key role")
 		f.IntVar(&expires, "expires-days", 0, "expiry")
+	case "plan":
+		f.Int64Var(&tenant, "tenant", 0, "tenant ID")
 	case "usage":
+		f.Int64Var(&tenant, "tenant", 0, "tenant ID")
 		f.IntVar(&days, "days", 30, "days")
 		f.BoolVar(&asJSON, "json", false, "JSON output")
 	case "prune":
 		f.IntVar(&days, "days", 0, "days")
 		f.BoolVar(&yes, "yes", false, "confirm")
 	}
-	if err := f.Parse(args); err != nil {
+	positional, err := parseArgs(f, args)
+	if err != nil {
 		return commandError(action, err.Error())
 	}
-	if f.NArg() != 0 {
-		return commandError(action, "unexpected argument "+f.Arg(0))
+	if len(positional) < want {
+		return commandError(action, "missing required argument")
+	}
+	if len(positional) > want {
+		return commandError(action, "unexpected argument "+positional[want])
+	}
+	tenantSet := false
+	f.Visit(func(fl *flag.Flag) { tenantSet = tenantSet || fl.Name == "tenant" })
+	if (name == "plan" || name == "usage") && !tenantSet {
+		return commandError(action, "--tenant is required")
+	}
+	if tenantSet && tenant <= 0 {
+		return commandError(action, "--tenant must be a positive tenant ID")
 	}
 	if name == "create" {
 		if keyName == "" {
@@ -109,30 +147,26 @@ func (s *Store) runCommand(ctx context.Context, args []string, out io.Writer) er
 	}
 	var value any
 	var text string
-	var err error
 	switch name {
 	case "list":
 		var accounts []Account
-		accounts, err = s.Accounts(ctx)
-		if email != "" {
-			filtered := []Account{}
-			for _, a := range accounts {
-				if a.Email == strings.ToLower(strings.TrimSpace(email)) {
-					filtered = append(filtered, a)
-				}
-			}
-			accounts = filtered
+		if tenant != 0 {
+			var a Account
+			a, err = s.account(ctx, tenant)
+			accounts = []Account{a}
+		} else {
+			accounts, err = s.Accounts(ctx)
 		}
 		value = accounts
 		for _, a := range accounts {
-			text += fmt.Sprintf("%s\t%s\t%d\n", a.Email, a.Plan, a.Today)
+			text += fmt.Sprintf("%d\t%s\t%s\t%d\t%d\n", a.TenantID, a.Name, a.Plan, len(a.Keys), a.Today)
 		}
 	case "create":
 		var id int64
 		id, err = s.commandUser(ctx, positional[0])
 		if err == nil {
 			var token string
-			_, token, err = s.Create(ctx, id, CreateInput{Name: keyName, Scope: Scope(scope), ExpiresIn: time.Duration(expires) * 24 * time.Hour})
+			_, token, err = s.Create(ctx, id, CreateInput{TenantID: tenant, Role: role, Name: keyName, Scope: Scope(scope), ExpiresIn: time.Duration(expires) * 24 * time.Hour})
 			text = token + "\nThis token cannot be shown again.\n"
 		}
 	case "revoke":
@@ -141,17 +175,16 @@ func (s *Store) runCommand(ctx context.Context, args []string, out io.Writer) er
 		if err != nil || id <= 0 {
 			return commandError(action, "the ID must be a positive integer")
 		}
-		err = s.Revoke(ctx, 0, id)
+		err = s.Revoke(ctx, 0, 0, id)
 		text = "revoked " + positional[0] + "\n"
 	case "plan":
-		err = s.SetPlan(ctx, positional[0], positional[1])
-		text = "updated " + positional[0] + "\t" + positional[1] + "\n"
+		err = s.SetPlan(ctx, tenant, positional[0])
+		text = fmt.Sprintf("updated tenant %d\t%s\n", tenant, positional[0])
 	case "usage":
-		var id int64
-		id, err = s.commandUser(ctx, positional[0])
+		err = s.commandTenant(ctx, tenant)
 		if err == nil {
 			var usage []UsageDay
-			usage, err = s.Usage(ctx, id, days)
+			usage, err = s.Usage(ctx, tenant, days)
 			value = usage
 			for _, u := range usage {
 				text += fmt.Sprintf("%s\t%d\t%d\n", u.Day, u.KeyID, u.Count)

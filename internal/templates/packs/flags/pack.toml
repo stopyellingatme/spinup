@@ -19,6 +19,12 @@ path = "api/db/kit/00008_feature_flags.sql"
 source = "files/api/db/kit/00008_feature_flags.sql"
 class = "seed"
 
+# A flag gets an override for each tenant and a rule for operators (ADR 0043 section 10).
+[[files]]
+path = "api/db/kit/00015_flags_tenant.sql"
+source = "files/api/db/kit/00015_flags_tenant.sql"
+class = "seed"
+
 [[files]]
 path = "web/src/lib/flags.ts"
 source = "files/web/src/lib/flags.ts"
@@ -29,7 +35,7 @@ path = "web/src/routes/admin/flags/schema.ts"
 source = "files/web/src/routes/admin/flags/schema.ts"
 class = "scaffold"
 
-# The browser admin page of embed mode. The Go API checks the admin role on every call.
+# The browser admin page of embed mode. The Go API checks the operator mark on every call.
 [[files]]
 path = "web/src/lib/flags-admin.ts"
 source = "embed/lib/flags-admin.ts"

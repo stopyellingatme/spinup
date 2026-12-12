@@ -1,2 +1,4 @@
 | Change the plans or prices. Edit `[billing]` in `spinup.toml` first. | `spinup g billing` | [Billing with Stripe]([[ docurl "build/billing.md" ]]) |
 | Check the Stripe setup of the app | `cd api && go run ./cmd/api billing check` | [Billing with Stripe]([[ docurl "build/billing.md" ]]) |
+| Run app code for a billing event, such as a failed payment. Register the handler in `Hooks`. A handler can run two times for one event, so use `Event.ID` to do the work one time. | Edit `api/internal/billing/hooks.go` | [Billing with Stripe]([[ docurl "build/billing.md" ]]) |
+| Bill what a tenant uses. Call `RecordUsageTx` in the transaction of the work with a stable key from a row of the app. `At` is the time of the use, and each retry passes the same value. App code never sends use to Stripe. The kit sends it. | Add the meter to `[billing] meters`, then `spinup g billing` | [Billing with Stripe]([[ docurl "build/billing.md" ]]) |

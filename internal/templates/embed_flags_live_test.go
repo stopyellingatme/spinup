@@ -82,12 +82,24 @@ func TestEmbedFlagsLive(t *testing.T) {
 			"export function clearUser(fetch: typeof globalThis.fetch, key: string, email: string): Promise<FlagResult<void>>",
 			"'GET', '/api/admin/flags'",
 			"encodeURIComponent(email)",
+			// ADR 0043 section 10.4: the operator rule and the tenant overrides.
+			"operators: boolean;",
+			"tenant_rules: TenantRule[];",
+			"export function putTenant(fetch: typeof globalThis.fetch, key: string, tenantId: number, enabled: boolean): Promise<FlagResult<FlagEntry>>",
+			"export function clearTenant(fetch: typeof globalThis.fetch, key: string, tenantId: number): Promise<FlagResult<void>>",
+			"/tenants/${tenantId}`",
+		},
+		"web/src/routes/admin/flags/schema.ts": {
+			"operators: z.boolean().default(false)",
+			"export const tenantSchema = z.object({",
+			"export const clearTenantSchema = z.object({",
 		},
 		"web/src/routes/admin/flags/+page.ts": {
 			"depends(FLAGS_ADMIN_DEP);",
 			"const { user } = await parent();",
-			"requireRole(user, url, adminRole);",
-			"import { adminRole } from '#lib/flags.gen.js';",
+			// Only an operator opens a page under /admin/ (ADR 0043 section 14.3).
+			"requireOperator(user, url);",
+			"import { requireOperator } from '#lib/auth.js';",
 		},
 		"web/src/routes/admin/flags/+page.svelte": {
 			"url.href === FLAGS_ADMIN_DEP || url.href === FLAGS_DEP",
@@ -98,6 +110,14 @@ func TestEmbedFlagsLive(t *testing.T) {
 			"Add user rule",
 			"User rules",
 			"Stale flags",
+			`name="operators"`,
+			"On for operators of this app",
+			"Tenant rules",
+			"{#each flag.tenant_rules as rule (rule.tenant_id)}",
+			"Add tenant rule",
+			"submit(e, 'clearTenant')",
+			"putTenant(fetch, v.key, v.tenant_id, v.enabled)",
+			"clearTenant(fetch, v.key, v.tenant_id)",
 		},
 		"web/src/lib/live.svelte.ts": {
 			"onSessionPause(",
@@ -109,13 +129,13 @@ func TestEmbedFlagsLive(t *testing.T) {
 		"web/src/lib/live-session.test.ts": {"await import('./sign-out.js')", "'POST /api/auth/logout'"},
 	}, contains{
 		"web/src/lib/flags-admin.ts":              {"__PUBLIC_ORIGIN__", "#lib/server"},
-		"web/src/routes/admin/flags/+page.ts":     {"locals"},
+		"web/src/routes/admin/flags/+page.ts":     {"locals", "requireRole", "adminRole"},
 		"web/src/routes/admin/flags/+page.svelte": {"$app/forms", "use:enhance", "action=\"?/"},
 	})
 	// The guard runs before the admin read.
 	load := embedFile(t, embed, "web/src/routes/admin/flags/+page.ts")
-	if strings.Index(load, "requireRole(") > strings.Index(load, "await listFlags(") {
-		t.Errorf("the admin load reads the flags before the role guard:\n%s", load)
+	if guard := strings.Index(load, "requireOperator("); guard < 0 || guard > strings.Index(load, "await listFlags(") {
+		t.Errorf("the admin load reads the flags before the operator guard:\n%s", load)
 	}
 	// A 401 of the live helper never refreshes all page data. Only the default refresh does.
 	liveTS := embedFile(t, embed, "web/src/lib/live.svelte.ts")

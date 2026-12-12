@@ -22,6 +22,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/config"
 	"github.com/stopyellingatme/spinup/kit/db"
 	"github.com/stopyellingatme/spinup/kit/telemetry"
+	"github.com/stopyellingatme/spinup/kit/x/tenants"
 )
 
 var version = "dev"
@@ -63,10 +64,22 @@ func run() (err error) {
 	authn, err := auth.New(pool,
 		auth.WithRoles(roles.Set),
 		auth.WithEvents(authsink.New(pool)),
+		auth.WithEntry(),
 		auth.WithActorContext(authsink.ActorContext),
 		auth.WithRegistration(auth.RegistrationMode(os.Getenv("AUTH_REGISTRATION"))),
 		auth.WithSecureCookie(cfg.Env != "dev"),
 		auth.WithTrustedOrigins(web.PublicOrigin),
+	)
+	if err != nil {
+		return err
+	}
+	tenantRoutes, err := teamRoutes(authn)
+	if err != nil {
+		return err
+	}
+	tenantAdmin, err := tenants.New(pool,
+		tenants.WithEntry(),
+		tenants.WithAudit(),
 	)
 	if err != nil {
 		return err
@@ -81,7 +94,17 @@ func run() (err error) {
 		app.WithMiddleware(authn.Middleware()),
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
+		app.WithRoutes(tenantRoutes),
+		app.WithRoutes(func(mux *http.ServeMux) {
+			// With no worker, expose only the operator list.
+			tenantMux := http.NewServeMux()
+			tenantAdmin.AdminRoutes(tenantMux, authn)
+			mux.Handle("GET /api/admin/tenants", tenantMux)
+		}),
 		app.WithCommand("audit", audit.Command(pool)),
+		app.WithRoutes(func(mux *http.ServeMux) {
+			mux.Handle("GET /api/admin/audit", authn.RequireOperator(audit.AdminHandler(pool)))
+		}),
 		app.WithReadiness("db", pool.Ping),
 		app.WithCommand("migrate", db.MigrateCommand(migrations.FS, db.WithDatabaseURL(cfg.DatabaseURL), db.WithKitMigrations(kitmigrations.FS))),
 		app.WithShutdown(func(context.Context) error { pool.Close(); return nil }),

@@ -1,0 +1,31 @@
+# The member routes and the invitation routes of each app with auth (ADR 0043 section 13).
+# The module teams adds only the pages of the web app. teams.go passes the mailer
+# options only when the app has the modules mail and teams.
+
+[[files]]
+path = "api/cmd/api/teams.go"
+source = "files/api/cmd/api/teams.go.tmpl"
+class = "managed"
+
+[[files]]
+path = "api/db/kit/00018_invitations.sql"
+source = "files/api/db/kit/00018_invitations.sql"
+class = "seed"
+
+[[files]]
+path = "api/internal/mail/templates/invitation.subject.tmpl"
+source = "files/api/internal/mail/templates/invitation.subject.tmpl"
+class = "seed"
+when = "modules contains 'mail'"
+
+[[files]]
+path = "api/internal/mail/templates/invitation.txt.tmpl"
+source = "files/api/internal/mail/templates/invitation.txt.tmpl"
+class = "seed"
+when = "modules contains 'mail'"
+
+[[files]]
+path = "api/internal/mail/templates/invitation.html.tmpl"
+source = "files/api/internal/mail/templates/invitation.html.tmpl"
+class = "seed"
+when = "modules contains 'mail'"

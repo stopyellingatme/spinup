@@ -45,16 +45,11 @@ func TestNotesCRUD(t *testing.T) {
 		u, _ := auth.UserFrom(r.Context())
 		actorBase.ServeHTTP(w, r.WithContext(authsink.ActorContext(r.Context(), u)))
 	})
-	var userA int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-a@example.com', 'test-hash-a') RETURNING id`).Scan(&userA); err != nil {
-		t.Fatalf("insert user A: %v", err)
-	}
-	var userB int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-b@example.com', 'test-hash-b') RETURNING id`).Scan(&userB); err != nil {
-		t.Fatalf("insert user B: %v", err)
-	}
-	other := authtest.AsRole(handler, userB, roles.Manager)
-	handler = authtest.AsUser(handler, auth.User{ID: userA, Email: "owner-a@example.com", Role: "manager"})
+	fixture := authtest.TwoTenants(t, pool, roles.Set)
+	userA, userB := fixture.AdminA, fixture.AdminB
+	userA.Role, userB.Role = "manager", "manager"
+	other := authtest.AsUser(handler, userB)
+	handler = authtest.AsUser(handler, userA)
 
 	rec := testkit.Do(t, handler, http.MethodPost, "/api/notes", strings.NewReader(`{"title": "title 1", "api_token": "api token 1"}`))
 	if rec.Code != http.StatusCreated {
@@ -140,7 +135,7 @@ func TestNotesCRUD(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("get after delete: status %d, want %d\n%s", rec.Code, http.StatusNotFound, rec.Body)
 	}
-	history := authtest.AsRole(historyBase, userA, "manager")
+	history := authtest.AsMember(historyBase, fixture.MemberA.ID, fixture.TenantA, "manager")
 	rec = testkit.Do(t, history, http.MethodGet, path+"/history", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("history status %d: %s", rec.Code, rec.Body)
@@ -159,7 +154,7 @@ func TestNotesCRUD(t *testing.T) {
 		if event.Table != "notes" || event.RecordID != strconv.FormatInt(created.Id, 10) {
 			t.Fatalf("event subject = %q %q, want %q %d", event.Table, event.RecordID, "notes", created.Id)
 		}
-		if event.Action != actions[i] || event.Actor.Kind != audit.KindUser || event.Actor.ID != userA || event.Actor.Email != "owner-a@example.com" || event.Actor.Role != "manager" || event.Actor.Source != audit.SourceAPI {
+		if event.Action != actions[i] || event.Actor.Kind != audit.KindUser || event.Actor.ID != userA.ID || event.Actor.Email != userA.Email || event.Actor.Role != "manager" || event.Actor.Source != audit.SourceAPI {
 			t.Fatalf("event = %+v", event)
 		}
 		var changes map[string]map[string]any
@@ -205,16 +200,10 @@ func TestNotesCRUD(t *testing.T) {
 			}
 		}
 	}
-	otherHistory := authtest.AsRole(historyBase, userB, "manager")
+	otherHistory := authtest.AsMember(historyBase, fixture.AdminB.ID, fixture.TenantB, "manager")
 	rec = testkit.Do(t, otherHistory, http.MethodGet, path+"/history", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("other history status %d: %s", rec.Code, rec.Body)
-	}
-	otherEvents := testkit.DecodeJSON[struct {
-		Items []audit.Event `json:"items"`
-	}](t, rec)
-	if len(otherEvents.Items) != 0 {
-		t.Fatalf("another owner saw events: %+v", otherEvents)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("history of another tenant: status %d, want 404: %s", rec.Code, rec.Body)
 	}
 }
 
@@ -224,7 +213,7 @@ func TestNotesRejectsBadInput(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.AsRole(handler, 1, roles.Manager)
+	handler = authtest.AsMember(handler, 1, 1, roles.Manager)
 	tests := []struct {
 		name, method, path, body string
 		status                   int
@@ -264,7 +253,7 @@ func TestNotesRejectsBadInput(t *testing.T) {
 func TestNotesHistoryGuards(t *testing.T) {
 	t.Parallel()
 	base := app.New(app.WithRoutes(func(mux *http.ServeMux) { routes.Register(mux, routes.Deps{}) })).Handler()
-	handler := authtest.AsRole(base, 1, "manager")
+	handler := authtest.AsMember(base, 1, 1, "manager")
 	for _, query := range []string{"limit=201", "offset=10001", "limit=0", "offset=-1", "before_id=0", "before_id=-1"} {
 		rec := testkit.Do(t, handler, http.MethodGet, "/api/notes/1/history?"+query, nil)
 		if rec.Code != http.StatusUnprocessableEntity || rec.Header().Get("Content-Type") != "application/problem+json" || !strings.Contains(rec.Body.String(), "Try:") {
@@ -275,10 +264,14 @@ func TestNotesHistoryGuards(t *testing.T) {
 			t.Fatalf("invalid history problem: %+v", problem)
 		}
 	}
-	denied := authtest.AsRole(base, 1, "__spinup_forbidden_role")
+	denied := authtest.AsMember(base, 1, 1, "__spinup_forbidden_role")
 	rec := testkit.Do(t, denied, http.MethodGet, "/api/notes/1/history", nil)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("history status %d, want 403: %s", rec.Code, rec.Body)
+	}
+	noTenant := testkit.Do(t, authtest.As(base, 1), http.MethodGet, "/api/notes/1/history", nil)
+	if noTenant.Code != http.StatusUnauthorized {
+		t.Fatalf("history with no tenant: status %d, want 401: %s", noTenant.Code, noTenant.Body)
 	}
 	unauthorized := testkit.Do(t, base, http.MethodGet, "/api/notes/1/history", nil)
 	if unauthorized.Code != http.StatusUnauthorized {
@@ -291,7 +284,7 @@ func TestNotesRequiresFields(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.AsRole(handler, 1, roles.Manager)
+	handler = authtest.AsMember(handler, 1, 1, roles.Manager)
 	tests := []struct {
 		name, body string
 		want       []httpx.FieldError
@@ -522,7 +515,7 @@ func TestNotesRejectsForbiddenRoles(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.AsRole(handler, 1, "__spinup_forbidden_role")
+	handler = authtest.AsMember(handler, 1, 1, "__spinup_forbidden_role")
 	tests := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/notes", ""},
 		{http.MethodPost, "/api/notes", "{\"title\": \"title 1\", \"api_token\": \"api token 1\"}"},

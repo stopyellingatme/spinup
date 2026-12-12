@@ -28,7 +28,9 @@ type PGDump struct {
 	Env backup.Env
 	// Retention is the number of dumps to keep. New defaults it to seven.
 	Retention int
-	// Now supplies the clock for labels and elapsed restore time.
+	// MaxAge limits dump age. Zero disables age expiry.
+	MaxAge time.Duration
+	// Now supplies the clock for labels, expiry, and elapsed restore time.
 	Now func() time.Time
 }
 
@@ -50,7 +52,11 @@ func New(e backup.Env) (backup.Backend, error) {
 		}
 		retention = n
 	}
-	return &PGDump{Env: e, Retention: retention, Now: time.Now}, nil
+	maxAge, err := e.Config.BackupMaxAge()
+	if err != nil {
+		return nil, err
+	}
+	return &PGDump{Env: e, Retention: retention, MaxAge: maxAge, Now: time.Now}, nil
 }
 
 func (p *PGDump) directory() string { return path.Join("/opt", p.Env.App, "backups/pgdump") }
@@ -122,7 +128,7 @@ stat -c %s -- "$dest"`
 const listScript = `if [ ! -d "$1" ]; then printf 'missing\n'; exit 0; fi
 printf 'exists\n'
 for f in "$1"/*.dump; do
- [ -f "$f" ] || continue
+ [ -f "$f" ] && [ ! -L "$f" ] || continue
  stat --printf '%n\t%s\t%Y\n' -- "$f"
 done`
 
@@ -199,22 +205,67 @@ func (p *PGDump) Info(ctx context.Context) (backup.Status, error) {
 	return s, nil
 }
 
-// Expire deletes older dumps while retaining at least the newest dump.
+// Expire removes dumps outside the count or age limit.
 func (p *PGDump) Expire(ctx context.Context) error {
-	if p.Retention < 1 {
-		return fmt.Errorf("expire pgdump backups: retention must be positive\nTry: set [backups] retention to \"7\"")
-	}
-	files, err := p.List(ctx)
-	if err != nil {
+	files, err := p.expiryCandidates(ctx)
+	if err != nil || len(files) == 0 {
 		return err
 	}
-	if len(files) <= p.Retention {
-		return nil
-	}
-	args := []string{"rm", "-f", "--"}
-	for _, f := range files[:len(files)-p.Retention] {
+	args := []string{"flock", path.Join("/opt", p.Env.App, "backups/run.lock"), "sh", "-eu", "-c", expireScript, "pgdump", p.directory()}
+	for _, f := range files {
 		args = append(args, path.Join(p.directory(), f.Label+".dump"))
 	}
 	_, err = p.run(ctx, "expire pgdump backups", args...)
 	return err
 }
+
+// PlanExpire prints the expiry candidates without removing files.
+func (p *PGDump) PlanExpire(ctx context.Context) error {
+	files, err := p.expiryCandidates(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if _, err := fmt.Fprintf(p.progress(), "Would remove %s\n", path.Join(p.directory(), f.Label+".dump")); err != nil {
+			return fmt.Errorf("write pgdump expiry plan: %w\nTry: check the output destination and run the plan again", err)
+		}
+	}
+	return nil
+}
+
+func (p *PGDump) expiryCandidates(ctx context.Context) ([]backup.Info, error) {
+	if p.Retention < 1 {
+		return nil, fmt.Errorf("expire pgdump backups: retention must be positive\nTry: set [backups] retention to \"7\"")
+	}
+	files, err := p.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var cutoff time.Time
+	if p.MaxAge > 0 {
+		cutoff = p.Now().UTC().Add(-p.MaxAge)
+		// With age expiry, copied files must not change the creation order.
+		sort.Slice(files, func(i, j int) bool { return files[i].Start.Before(files[j].Start) })
+	}
+	var candidates []backup.Info
+	for i, f := range files {
+		if i < len(files)-p.Retention || (p.MaxAge > 0 && !f.Start.After(cutoff)) {
+			candidates = append(candidates, f)
+		}
+	}
+	return candidates, nil
+}
+
+// The runner lock covers validation and removal. Validate every path before deleting any file.
+const expireScript = `dir=$1
+shift
+[ "$(cd -P -- "$dir" && pwd)" = "$dir" ] || { echo 'dump directory resolves to another path' >&2; exit 1; }
+for f do
+ label=${f##*/}
+ case "$label" in
+  [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]ZF.dump) ;;
+  *) echo 'invalid dump label' >&2; exit 1 ;;
+ esac
+ [ "$f" = "$dir/$label" ] && [ -f "$f" ] && [ ! -L "$f" ] || { echo 'dump path is not a regular file in the backup directory' >&2; exit 1; }
+done
+rm -f -- "$@"`

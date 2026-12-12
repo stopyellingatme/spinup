@@ -3,6 +3,11 @@
 // The scripts can use these commands in addition to the testscript built-ins:
 //
 //   - dofake start: runs the DigitalOcean API fake and points the CLI at it.
+//   - migration <VAR> <name>: sets the script variable VAR to the path
+//     api/db/migrations/<number>_<name>.sql of the app migration with that name, under
+//     the current directory. It fails when no file or more than one file matches. A
+//     new kit migration moves the number of each app migration, so a script names an
+//     app migration by its name only (ADR 0043 section 3.9).
 //   - mkversion <version> [overlay-dir]: writes a synthetic template version under
 //     $WORK/templates for SPINUP_TEMPLATES_DIR (see makeVersion).
 //   - stripefake start <secret> <webhook-url>: runs the Stripe fake of the kit
@@ -30,6 +35,10 @@
 // Every script gets REMOVE_NODE_SINCE, the value of migrate.RemoveNodeSince, and
 // REMOVE_NODE_BEFORE, the same version with its last number minus 1. An upgrade from
 // REMOVE_NODE_BEFORE to REMOVE_NODE_SINCE runs the codemods 0007 and 0008 (ADR 0041).
+//
+// Every script gets TENANCY_SINCE, the value of migrate.TenancySince, and TENANCY_BEFORE,
+// the same version with its last number minus 1. An upgrade from TENANCY_BEFORE to
+// TENANCY_SINCE runs the codemod 0009_tenancy (ADR 0043 section 15.1).
 //
 // The no-node guard (ADR 0041 section 17.7): every script has its own spies of
 // testutil.WriteSpies (one for each Node tool) first on PATH, after the spinup binary. Each

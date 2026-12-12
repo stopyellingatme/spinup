@@ -65,7 +65,9 @@ type Spec struct {
 	Name fields.Name
 	// Fields are the writable fields, in argument order.
 	Fields []fields.Field
-	// Owned reports whether each row belongs to its signed-in user.
+	// Owned reports a tenant resource (ADR 0043 section 5): each row belongs
+	// to the active tenant of the user that made it. The column tenant_id
+	// holds the tenant, and the maker column user_id holds the user.
 	Owned bool
 	// Shared reports whether auth protects a table shared by all signed-in users.
 	Shared bool
@@ -77,8 +79,12 @@ type Spec struct {
 	Roles []string
 	// pagesOnly permits the runner to apply the existing page overwrite rules.
 	pagesOnly bool
-	// ownerRefs are the ref fields that must refer to rows of the same user.
-	ownerRefs []ownerRef
+	// tenantRefs are the ref fields that must refer to rows of the same tenant.
+	tenantRefs []tenantRef
+	// columnOrder holds the columns of the table in the order of the migrated schema, when
+	// a migration creates the table. The query file lists its columns in this order, so
+	// sqlc maps a row of a moved table to the model (ADR 0043 section 15.5).
+	columnOrder []string
 }
 
 // Part plans extra files for each resource, such as web pages.
@@ -149,11 +155,12 @@ func handlersTestPath(name fields.Name) string {
 }
 
 // Paths returns the files that a resource owns, without its migration and
-// without the files that all resources share (server.go and routes_gen.go).
+// without the files that all resources share (server.go, routes_gen.go,
+// tenant_schema_test.go, and spinup.resources.toml).
 // The list includes the files of registered parts. It is sorted.
 // Destroy ignores absent paths and preserves the shared feed registrations.
 func Paths(name fields.Name) []string {
-	paths := []string{livegen.FeedPath(name), QueriesPath(name), openapiPathsPath(name), SchemasPath(name), handlersPath(name), handlersTestPath(name), historyHandlerPath(Spec{Name: name}), historyPathsPath(Spec{Name: name})}
+	paths := []string{livegen.FeedPath(name), QueriesPath(name), openapiPathsPath(name), SchemasPath(name), handlersPath(name), handlersTestPath(name), tenantTestPath(name), historyHandlerPath(Spec{Name: name}), historyPathsPath(Spec{Name: name})}
 	for _, p := range registeredParts() {
 		if p.Paths != nil {
 			paths = append(paths, p.Paths(name)...)
@@ -235,6 +242,9 @@ func PlanModel(spec Spec, force bool) (vfs.Plan, error) {
 			return vfs.Plan{}, err
 		}
 	}
+	if ok {
+		spec.columnOrder = existing.columnNames()
+	}
 	files := []vfs.File{
 		{Path: QueriesPath(spec.Name), Data: queriesSQL(spec), Class: string(manifest.Scaffold)},
 		{Path: SchemasPath(spec.Name), Data: schemasYAML(spec), Class: string(manifest.Scaffold)},
@@ -295,12 +305,15 @@ func build(ctx context.Context, in gen.Input, parts []Part) (*gen.Output, error)
 	}
 	if spec.Owned {
 		for _, f := range spec.Fields {
-			if f.Column() == "user_id" {
-				return nil, fmt.Errorf("field %q conflicts with the resource owner column\nTry: choose another field name", f.Column())
+			switch f.Column() {
+			case "user_id":
+				return nil, fmt.Errorf("field %q conflicts with the maker column of a tenant resource\nTry: choose another field name", f.Column())
+			case "tenant_id":
+				return nil, fmt.Errorf("field %q conflicts with the tenant column of a tenant resource\nTry: choose another field name", f.Column())
 			}
 		}
 	}
-	if spec.ownerRefs, err = planOwnerRefs(spec); err != nil {
+	if spec.tenantRefs, err = planTenantRefs(spec); err != nil {
 		return nil, err
 	}
 	plan, err := PlanModel(spec, Bool(in.Flags, "force"))
@@ -344,15 +357,19 @@ func build(ctx context.Context, in gen.Input, parts []Part) (*gen.Output, error)
 			return nil, err
 		}
 	}
-	next := []string{"spinup db migrate up", "cd api && go test ./..."}
-	if len(spec.Roles) > 0 && !spec.Shared {
-		next = append(next, "a role guard does not share owned rows. Try: add --shared to share rows between users.")
+	edits := validationEdits(apiPlan)
+	if authenticated {
+		var listEdits []string
+		if plan, listEdits, err = planTenancy(spec, plan, !Bool(in.Flags, "no-tests")); err != nil {
+			return nil, err
+		}
+		edits = append(edits, listEdits...)
 	}
 	out := &gen.Output{
 		Plan:      plan,
 		PostSteps: steps,
-		Next:      next,
-		Edits:     validationEdits(apiPlan),
+		Next:      []string{"spinup db migrate up", "cd api && go test ./..."},
+		Edits:     edits,
 	}
 	if spec.Live {
 		out, err = addLive(spec, in, out)

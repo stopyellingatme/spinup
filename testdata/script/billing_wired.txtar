@@ -9,7 +9,7 @@ exec cp api/cmd/worker/main.go $WORK/worker.go
 exec cp deploy/compose.yml $WORK/compose.yml
 
 # Delete the WithSessionOnly option. The check warns and names the missing line.
-exec sh -c 'sed "s/, apikeys.WithSessionOnly(kitbilling.SessionPrefix)//" $WORK/api.go > api/cmd/api/main.go'
+exec sh -c 'sed "/apikeys.WithSessionOnly(/d" $WORK/api.go > api/cmd/api/main.go'
 ! grep 'WithSessionOnly' api/cmd/api/main.go
 exec sh -c 'spinup doctor --quick 2>/dev/null || test "$?" -eq 1'
 stdout 'warn\tbilling-wired\tapi/cmd/api/main.go lacks apikeys.WithSessionOnly inside apikeys.NewStore\.'

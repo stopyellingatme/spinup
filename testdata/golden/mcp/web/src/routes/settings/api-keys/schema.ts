@@ -16,7 +16,9 @@ export const createSchema = z.object({
 		.int('Use a whole number from 1 to 365.')
 		.min(1, 'Use a whole number from 1 to 365.')
 		.max(365, 'Use a whole number from 1 to 365.')
-		.optional()
+		.optional(),
+	// Leave the role out for a key with your role. The API refuses a role above your role.
+	role: z.string().trim().min(1, 'Select a role.').optional()
 });
 
 /** revokeSchema checks the revoke of one key. */

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/stopyellingatme/spinup/internal/deploy"
 	"github.com/stopyellingatme/spinup/internal/maintain"
+	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/project"
 	"github.com/stopyellingatme/spinup/internal/remote"
 )
@@ -55,11 +58,20 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 	if err != nil {
 		return err
 	}
+	lifecycle := false
+	if o.Into == "in-place" {
+		lock, loadErr := manifest.Load(filepath.Join(s.Root, "spinup.lock"))
+		if loadErr != nil {
+			s.Close()
+			return loadErr
+		}
+		lifecycle = slices.Contains(lock.Packs, "auth") && slices.Contains(lock.Packs, "jobs")
+	}
 	out, errOut := writers(o.Options)
 	if o.Plan {
 		if o.Into == "new" {
 			fmt.Fprintln(out, "Plan: restore into a new container at 127.0.0.1:5433")
-			return nil
+			return printNewReplay(out, s.App)
 		}
 		steps := []string{"Check --i-know, protected confirmation, and maintenance window", "Take the deploy lock", "Resolve and check the restore target", maintain.WebReleaseStep}
 		if !o.NoSafetyBackup {
@@ -75,7 +87,13 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 		} else {
 			steps = append(steps, "Stop postgres", "Restore the live database", "Start postgres")
 		}
-		steps = append(steps, "Run migrate with the live release", "Start the live color", "Run the deploy smoke checks", "Release the deploy lock")
+		steps = append(steps, "Run migrate with the live release")
+		if lifecycle {
+			steps = append(steps, "Replay tenant deletions")
+		} else {
+			steps = append(steps, skipReplayText)
+		}
+		steps = append(steps, "Start the live color", "Run the deploy smoke checks", "Release the deploy lock")
 		for _, step := range steps {
 			fmt.Fprintln(out, "Plan: "+step)
 		}
@@ -89,6 +107,9 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 		_, err = fmt.Fprintf(out, "Restored database at 127.0.0.1:5433 on the VM\n")
 		if err == nil {
 			_, err = fmt.Fprintf(out, "OpenSSH tunnel: %s\n", restoreTunnel(s.Environment))
+		}
+		if err == nil {
+			err = printNewReplay(out, s.App)
 		}
 		return err
 	}
@@ -211,6 +232,18 @@ func Restore(ctx context.Context, o RestoreOptions) (err error) {
 	args := deploy.ComposeArgv(s.App+"-migrate", dir, releaseFiles(dir, rel), "--profile", "migrate", "run", "--rm", "-T", "migrate")
 	if _, err = s.Remote.Run(ctx, remote.Cmd{Argv: args, Stdout: errOut, Stderr: errOut}); err != nil {
 		return restoreFailure("migrate the restored database", err)
+	}
+	if lifecycle {
+		fmt.Fprintln(out, "Replaying tenant deletions")
+		if _, err = s.Remote.Run(ctx, remote.Cmd{Argv: []string{"sh", "-c", prepareReplayListScript, "spinup-deletions-prepare", "/opt/" + s.App + "/deletions/tenants.jsonl"}}); err != nil {
+			return restoreFailure("prepare the tenant delete list", err)
+		}
+		args = deploy.ComposeArgv(s.App+"-migrate", dir, releaseFiles(dir, rel), "--profile", "migrate", "run", "--rm", "-T", "migrate", "tenants", "replay-deletions", "--file", "/run/deletions/tenants.jsonl")
+		if _, err = s.Remote.Run(ctx, remote.Cmd{Argv: args, Stdout: errOut, Stderr: errOut}); err != nil {
+			return restoreFailure("replay tenant deletions", err)
+		}
+	} else {
+		fmt.Fprintln(out, skipReplayText)
 	}
 	fmt.Fprintln(out, "Starting the live color")
 	args = liveCompose(s, rel, "up", "-d", "--no-deps", "--wait")
@@ -336,3 +369,24 @@ func restoreTunnel(env project.Env) string {
 	}
 	return strings.Join(append(args, remote.Quote(host)), " ")
 }
+
+// printNewReplay leaves the separate database under the control of the owner.
+func printNewReplay(out io.Writer, app string) error {
+	dir := "/opt/" + app + "/current"
+	compose := deploy.ComposeArgv(app+"-migrate", dir, []string{dir + "/compose.yml"}, "--profile", "migrate", "config", "--images", "migrate")
+	image := "$(" + shellCommand(compose) + ")"
+	command := "docker run --rm --network host --user" + ` "$(id -u):$(id -g)" ` + shellCommand([]string{"--env-file", dir + "/app.env", "--env", "DATABASE_URL", "--env", "DATABASE_URL_FILE=", "--mount", "type=bind,src=/opt/" + app + "/secrets,dst=/run/secrets,readonly", "--mount", "type=bind,src=/opt/" + app + "/deletions,dst=/run/deletions"}) + ` "` + image + `" tenants replay-deletions --file /run/deletions/tenants.jsonl`
+	_, err := fmt.Fprintln(out, "Replay command for the new database.\nRun it on the VM.\nExport DATABASE_URL for the restored database at 127.0.0.1:5433.\n"+command)
+	if err != nil {
+		return fmt.Errorf("print the replay command: %w\nTry: check the output destination and retry with --into new --plan", err)
+	}
+	return nil
+}
+
+const skipReplayText = "Skipping tenant deletions: spinup.lock does not include both auth and jobs"
+
+const prepareReplayListScript = `umask 077
+mkdir -p -- "${1%/*}" || exit 1
+if [ ! -e "$1" ]; then
+ : >> "$1" || exit 1
+fi`

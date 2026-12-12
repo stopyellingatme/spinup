@@ -1,0 +1,85 @@
+# Generate the sms module, build the API and the worker, and run its command (ADR 0050 section 11).
+# The script sets no credential of the vendor and reads no .env file.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+env TWILIO_ACCOUNT_SID=
+env TWILIO_AUTH_TOKEN=
+env TWILIO_API_BASE=
+env SPINUP_DEV_FAKES=
+exec spinup new demo --modules auth,jobs,webhooks,sms --module example.com/demo --no-git --non-interactive
+cd demo
+grep '^modules = .*sms' spinup.toml
+
+# The files of ADR 11.1. The module has no page.
+exists api/db/kit/00021_sms.sql
+exists api/internal/sms/sms.go
+grep 'func HandleInbound\(ctx context.Context, tx pgx.Tx, tenantID int64, in kitsms.Inbound\) error \{' api/internal/sms/sms.go
+! grep 'sms' web/src/routes/+layout.svelte
+
+# The wiring of ADR 11.3 in the two main.go files.
+grep 'appsms "example.com/demo/api/internal/sms"' api/cmd/api/main.go
+grep 'kitsms "github.com/stopyellingatme/spinup/kit/x/sms"' api/cmd/api/main.go
+grep 'smsProvider, err := twilio.New\(cfg, twilioEnv\)' api/cmd/api/main.go
+grep 'case errors.Is\(err, kitsms.ErrNotConfigured\):' api/cmd/api/main.go
+grep 'hookBindings = append\(hookBindings, smsBinding\)' api/cmd/api/main.go
+grep 'app.WithCommand\("sms", smsSvc.Command\(\)\),' api/cmd/api/main.go
+grep 'appsms "example.com/demo/api/internal/sms"' api/cmd/worker/main.go
+grep 'smsBinding, err := smsSvc.Binding\(appsms.HandleInbound\)' api/cmd/worker/main.go
+grep 'smsSvc.Work\(w\)' api/cmd/worker/main.go
+
+# The wiring of number orders (ADR 0054 section 9.3) in the two main.go files.
+grep 'kitsms.WithNumbers\(smsProvider\)' api/cmd/api/main.go
+grep 'smsURL, err := hooks.URL\("twilio_sms"\)' api/cmd/api/main.go
+grep 'err = smsSvc.UseInboundURL\(smsURL\)' api/cmd/api/main.go
+grep 'kitsms.WithNumbers\(smsProvider\)' api/cmd/worker/main.go
+grep 'smsURL, err := hooks.URL\("twilio_sms"\)' api/cmd/worker/main.go
+grep 'err = smsSvc.UseInboundURL\(smsURL\)' api/cmd/worker/main.go
+
+# The doctor check finds the wiring.
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'ok\tsms-wired\tsms wiring is present'
+! stdout 'fail\twebhooks-wired'
+
+cd api
+exec go build ./...
+exec go vet ./...
+exec go build -o $WORK/demo-api ./cmd/api
+cd $WORK/demo
+
+# The kit migration 00021 makes the tables. With no credential the API logs one warning and
+# goes on: the command lists no text, and the module has no source for the replies.
+[env:DATABASE_URL] env SPINUP_ENV=dev
+[env:DATABASE_URL] exec spinup db migrate up
+[env:DATABASE_URL] stdout 'applied  kit 00021_sms\.sql'
+[env:DATABASE_URL] stdout 'applied  kit 00022_sms_number_orders\.sql'
+[env:DATABASE_URL] cd api
+[env:DATABASE_URL] exec go run ./cmd/api sms list
+[env:DATABASE_URL] ! stdout .
+[env:DATABASE_URL] stderr 'TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are not set.*Try:'
+# The number orders of ADR 0054: with no credential no order exists, and the command prints nothing.
+[env:DATABASE_URL] exec go run ./cmd/api sms numbers
+[env:DATABASE_URL] ! stdout .
+[env:DATABASE_URL] ! stderr 'BuyNumber refuses'
+[env:DATABASE_URL] exec go run ./cmd/api webhooks urls
+[env:DATABASE_URL] ! stdout 'twilio_sms'
+[env:DATABASE_URL] ! exec $WORK/demo-api sms consent
+[env:DATABASE_URL] stderr 'Try:'
+cd $WORK
+
+# An app with webhooks and no sms has no sms file and no line of the module, and the check skips.
+exec spinup new plain --modules auth,jobs,webhooks --module example.com/plain --no-git --non-interactive
+cd plain
+! exists api/db/kit/00021_sms.sql
+! exists api/internal/sms/sms.go
+! grep 'sms' api/cmd/api/main.go
+! grep 'sms' api/cmd/worker/main.go
+grep 'hooks, err := kitwebhooks.New\(pool, hookBindings,' api/cmd/api/main.go
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'skip\tsms-wired\tno sms module'
+cd api
+exec go build ./...
+cd $WORK
+
+# The module requires webhooks.
+! exec spinup new nohooks --modules auth,jobs,sms --module example.com/nohooks --no-git --non-interactive
+stderr 'pack "sms" requires missing pack "webhooks"'
+stderr 'Try:'

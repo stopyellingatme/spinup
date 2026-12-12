@@ -1,0 +1,127 @@
+# CI root jobs have no PostgreSQL. The milestone gate runs this script with DATABASE_URL.
+[!env:DATABASE_URL] skip 'the database copy requires PostgreSQL through DATABASE_URL'
+exec bash copy.sh
+stdout '^copy: restored rows match the source$'
+stdout '^copy: a failed restore preserves destination rows and schema$'
+stdout '^copy: source and unrelated rows remain unchanged$'
+stdout '^copy: removed three databases and private archives$'
+
+-- spinup.toml --
+[app]
+name = "sample"
+
+-- copy.sh --
+set -euo pipefail
+umask 077
+
+fail() {
+  echo "Cannot verify the database copy because $*" >&2
+  echo 'Try: inject a PostgreSQL server and install compatible PostgreSQL client tools.' >&2
+  exit 1
+}
+
+[[ -n ${DATABASE_URL:-} ]] || fail 'DATABASE_URL is empty'
+for tool in psql pg_dump pg_restore; do
+  command -v "$tool" >/dev/null || fail "$tool is missing"
+done
+
+# The harness owns this database. Derive all three names from its unique name.
+admin_url=$DATABASE_URL
+base=$(psql "$admin_url" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT current_database()')
+[[ $base == spinup_script_* && $base != *[!a-z0-9_]* ]] || fail 'the harness database identity is invalid'
+source_db=${base}_source
+destination_db=${base}_destination
+unrelated_db=${base}_unrelated
+private=''
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  for database in "$source_db" "$destination_db" "$unrelated_db"; do
+    if ! psql "$admin_url" -Xq -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS $database WITH (FORCE)"; then
+      echo 'Cannot remove a copy database because PostgreSQL refused the cleanup.' >&2
+      echo 'Try: remove the copy databases on the injected server.' >&2
+      status=1
+    fi
+  done
+  if [[ -n $private ]]; then
+    rm -rf "$private" || status=1
+    [[ ! -e $private ]] || status=1
+  fi
+  if [[ $status == 0 ]]; then
+    echo 'copy: removed three databases and private archives'
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+private=$(mktemp -d "$PWD/copy-private.XXXXXX")
+for database in "$source_db" "$destination_db" "$unrelated_db"; do
+  psql "$admin_url" -Xq -v ON_ERROR_STOP=1 -c "CREATE DATABASE $database"
+done
+
+server=${admin_url%%\?*}
+server=${server%/*}
+query=''
+if [[ $admin_url == *\?* ]]; then query="?${admin_url#*\?}"; fi
+source_url="$server/$source_db$query"
+destination_url="$server/$destination_db$query"
+unrelated_url="$server/$unrelated_db$query"
+echo "copy: source=$source_db destination=$destination_db unrelated=$unrelated_db"
+
+psql "$source_url" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+CREATE FUNCTION copy_value() RETURNS text LANGUAGE sql AS $$ SELECT 'source'::text $$;
+CREATE TABLE widgets (id integer PRIMARY KEY, value text NOT NULL DEFAULT copy_value());
+INSERT INTO widgets VALUES (1, 'alpha'), (2, 'beta');
+SQL
+psql "$unrelated_url" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+CREATE TABLE widgets (id integer PRIMARY KEY, value text NOT NULL);
+INSERT INTO widgets VALUES (9, 'untouched');
+SQL
+rows() {
+  psql "$1" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT id, value FROM widgets ORDER BY id'
+}
+rows "$source_url" > "$private/source.rows"
+rows "$unrelated_url" > "$private/unrelated.rows"
+[[ $(psql "$destination_url" -XAtq -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_tables WHERE schemaname='public'") == 0 ]] || fail 'the destination is not empty'
+
+# Neither inherited setting can select the explicit target.
+export DATABASE_URL="$unrelated_url" PGDATABASE="$unrelated_db"
+spinup db dump "$private/copy.dump" --database-url "$source_url" --non-interactive
+spinup db restore "$private/copy.dump" --database-url "$destination_url" --yes --non-interactive
+rows "$destination_url" > "$private/destination.rows"
+cmp "$private/source.rows" "$private/destination.rows"
+echo 'copy: restored rows match the source'
+
+# The table depends on copy_value, so restore drops the table before the function.
+# This destination-only view blocks the function drop after the table drop succeeds.
+psql "$destination_url" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+ALTER TABLE widgets ADD COLUMN marker text NOT NULL DEFAULT 'kept';
+UPDATE widgets SET value = 'destination';
+CREATE VIEW copy_guard AS SELECT copy_value() AS value;
+SQL
+snapshot() {
+  psql "$destination_url" -XAtq -v ON_ERROR_STOP=1 <<'SQL'
+SELECT id, value, marker FROM widgets ORDER BY id;
+SELECT column_name, data_type, is_nullable, column_default
+FROM information_schema.columns WHERE table_name='widgets' AND table_schema='public' ORDER BY ordinal_position;
+SELECT * FROM copy_guard;
+SQL
+}
+snapshot > "$private/before.rows"
+if spinup db restore "$private/copy.dump" --database-url "$destination_url" --yes --non-interactive > "$private/restore.out" 2> "$private/restore.err"; then
+  fail 'the injected restore failure did not occur'
+fi
+grep 'pg_restore exited with status' "$private/restore.err"
+grep 'Try:' "$private/restore.err"
+snapshot > "$private/after.rows"
+cmp "$private/before.rows" "$private/after.rows"
+echo 'copy: a failed restore preserves destination rows and schema'
+
+rows "$source_url" > "$private/source.after"
+rows "$unrelated_url" > "$private/unrelated.after"
+cmp "$private/source.rows" "$private/source.after"
+cmp "$private/unrelated.rows" "$private/unrelated.after"
+echo 'copy: source and unrelated rows remain unchanged'

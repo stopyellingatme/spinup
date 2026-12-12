@@ -119,12 +119,10 @@ func TestRegistrationModes(t *testing.T) {
 						t.Fatalf("register = %d: %s", rec.Code, rec.Body)
 					}
 					user := testkit.DecodeJSON[userResponse](t, rec).User
-					want := roles.Default
-					if mode == RegistrationFirstUser {
-						want = roles.Admin
-					}
+					// Each new account is the administrator of its personal tenant (ADR 0043 section 4.6).
+					want := roles.Admin
 					var stored string
-					if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id=$1`, user.ID).Scan(&stored); err != nil || user.Role != want || stored != want {
+					if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id=$1`, user.ID).Scan(&stored); err != nil || user.Role != want || stored != "" || user.TenantID == 0 {
 						t.Fatalf("user=%+v stored=%q, %v", user, stored, err)
 					}
 				}
@@ -228,15 +226,12 @@ func TestOIDCRegistrationModes(t *testing.T) {
 						}
 						continue
 					}
-					want := roles.Default
-					if mode == RegistrationFirstUser {
-						want = roles.Admin
-					}
+					want := roles.Admin
 					var stored string
 					if err != nil || user.Role != want {
 						t.Fatalf("OIDC creation = %+v, %v", user, err)
 					}
-					if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id=$1`, user.ID).Scan(&stored); err != nil || stored != want {
+					if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id=$1`, user.ID).Scan(&stored); err != nil || stored != "" {
 						t.Fatalf("OIDC stored role = %q, %v", stored, err)
 					}
 					// A known identity can sign in when creation is closed.
@@ -273,6 +268,8 @@ func TestOIDCLinksExistingAccountWhenRegistrationClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			linked, _, err := f.auth.oidcUser(t.Context(), "test", "subject", user.Email, true)
+			// oidcUser gives no tenant: the session start picks it.
+			user.TenantID = 0
 			if err != nil || linked != user {
 				t.Fatalf("existing OIDC account = %+v, %v", linked, err)
 			}
@@ -287,6 +284,7 @@ func TestParallelOIDCAndRegisterFirstUser(t *testing.T) {
 	app := newOIDCTestApp(t, p)
 	app.h.auth = f.auth
 	app.h.user = f.auth.oidcUser
+	app.h.tenant = f.auth.sessionTenant
 	mux := http.NewServeMux()
 	mux.Handle("GET /api/auth/oidc/{provider}/start", f.auth.endpoint(app.h.start))
 	mux.Handle("GET /api/auth/oidc/{provider}/callback", f.auth.endpoint(app.h.callback))

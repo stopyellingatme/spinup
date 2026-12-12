@@ -1,0 +1,61 @@
+# Schemas of the note resource. spinup bundles them into api/openapi/bundle.gen.yaml.
+Note:
+  type: object
+  required:
+    - id
+    - tenant_id
+    - title
+    - body
+    - project_id
+    - created_at
+    - updated_at
+  properties:
+    id:
+      type: integer
+      format: int64
+    tenant_id:
+      type: integer
+      format: int64
+      readOnly: true
+    title:
+      type: string
+    body:
+      type: string
+    project_id:
+      type: integer
+      format: int64
+      description: The id of a row in projects.
+    created_at:
+      type: string
+      format: date-time
+    updated_at:
+      type: string
+      format: date-time
+NoteInput:
+  type: object
+  required:
+    - title
+    - body
+    - project_id
+  properties:
+    title:
+      type: string
+    body:
+      type: string
+    project_id:
+      type: integer
+      format: int64
+      description: The id of a row in projects.
+NoteList:
+  type: object
+  required:
+    - items
+    - total
+  properties:
+    items:
+      type: array
+      items:
+        $ref: "#/components/schemas/Note"
+    total:
+      type: integer
+      format: int64

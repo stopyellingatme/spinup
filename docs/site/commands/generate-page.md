@@ -25,6 +25,9 @@ spinup generate page <route> [flags]
 | `--env` | `` | target environment |
 | `--force` | `false` | overwrite files with different content |
 | `--json` | `false` | write JSON output |
+| `--nav` | `false` | add a sidebar entry and rebuild navigation |
+| `--nav-label` | `` | sidebar label, requires --nav |
+| `--nav-order` | `100` | sidebar sort value from 0 to 9999, requires --nav |
 | `--no-color` | `false` | turn off color |
 | `--non-interactive` | `false` | never prompt |
 | `--offline` | `false` | never download template versions |

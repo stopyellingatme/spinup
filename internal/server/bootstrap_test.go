@@ -204,8 +204,15 @@ func TestCloudInitBackupSudoers(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(data), "[[ .app_name ]]", "todo")
-	if !strings.Contains(text, strings.TrimSpace(backupSudoers("todo"))) {
-		t.Fatal("cloud-init policy differs from bootstrap")
+	// Compare the whole rule, so an extra command in cloud-init fails the test.
+	var rules []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "deploy ALL=(root)") {
+			rules = append(rules, line)
+		}
+	}
+	if len(rules) != 1 || rules[0] != strings.TrimSpace(backupSudoers("todo")) {
+		t.Fatalf("cloud-init policy differs from bootstrap: %q", rules)
 	}
 	for _, want := range []string{"permissions: \"0440\"", "visudo -cf /run/spinup-todo-sudoers && mv -f /run/spinup-todo-sudoers /etc/sudoers.d/spinup-todo"} {
 		if !strings.Contains(text, want) {
@@ -220,8 +227,25 @@ func TestCloudInitBackupSudoers(t *testing.T) {
 func TestBackupSudoersPermitsScheduleRemove(t *testing.T) {
 	t.Parallel()
 	got := backupSudoers("todo")
-	want := "/usr/bin/rm -f /etc/systemd/system/spinup-todo-backup-full.timer /etc/systemd/system/spinup-todo-backup-full.service /etc/systemd/system/spinup-todo-backup-diff.timer /etc/systemd/system/spinup-todo-backup-diff.service /etc/systemd/system/spinup-todo-backup-verify.timer /etc/systemd/system/spinup-todo-backup-verify.service\n"
+	want := "/usr/bin/rm -f /etc/systemd/system/spinup-todo-backup-full.timer /etc/systemd/system/spinup-todo-backup-full.service /etc/systemd/system/spinup-todo-backup-diff.timer /etc/systemd/system/spinup-todo-backup-diff.service /etc/systemd/system/spinup-todo-backup-verify.timer /etc/systemd/system/spinup-todo-backup-verify.service /etc/systemd/system/spinup-todo-backup-prune.timer /etc/systemd/system/spinup-todo-backup-prune.service\n"
 	if !strings.HasSuffix(got, ", "+want) {
 		t.Fatalf("sudoers = %q, want the rm rule of backup schedule --remove last", got)
+	}
+}
+
+func TestBackupSudoersPermitsPruneTimer(t *testing.T) {
+	t.Parallel()
+	got := backupSudoers("todo")
+	for _, want := range []string{
+		"/usr/bin/systemctl enable --now spinup-todo-backup-prune.timer",
+		"/usr/bin/systemctl disable --now spinup-todo-backup-prune.timer",
+		"/usr/bin/systemctl start --now spinup-todo-backup-prune.timer",
+		"/usr/bin/systemctl stop --now spinup-todo-backup-prune.timer",
+		"/usr/bin/install -m 0644 /opt/todo/backups/spinup-todo-backup-prune.service /etc/systemd/system/spinup-todo-backup-prune.service",
+		"/usr/bin/install -m 0644 /opt/todo/backups/spinup-todo-backup-prune.timer /etc/systemd/system/spinup-todo-backup-prune.timer",
+	} {
+		if !strings.Contains(got, want+",") {
+			t.Errorf("sudoers lacks %q", want)
+		}
 	}
 }

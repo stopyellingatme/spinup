@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -16,9 +17,10 @@ import (
 	"github.com/stopyellingatme/spinup/kit/x/billing/stripe"
 )
 
-const commandUsage = "billing check | billing status <email> | billing sync <email> | billing report-usage"
+const commandUsage = "billing check | billing status --tenant <id> | billing sync --tenant <id> | billing report-usage"
 
-// Command returns the noninteractive operator command "billing" (ADR 0032 section 14).
+// Command returns the noninteractive operator command "billing" (ADR 0032
+// section 14). The actions status and sync take --tenant <id> (ADR 0043 section 12.4).
 func (s *Service) Command() func(context.Context, []string) error {
 	return func(ctx context.Context, args []string) error { return s.runCommand(ctx, args, os.Stdout) }
 }
@@ -33,19 +35,31 @@ func (s *Service) runCommand(ctx context.Context, args []string, out io.Writer) 
 	}
 	name, rest := args[0], args[1:]
 	action := "billing " + name
-	want := 0
 	switch name {
-	case "check", "report-usage":
-	case "status", "sync":
-		want = 1
+	case "check", "report-usage", "status", "sync":
 	default:
 		return commandError("billing", fmt.Sprintf("unknown action %q", name))
 	}
-	if len(rest) < want {
-		return commandError(action, "missing the email argument")
+	f := flag.NewFlagSet(name, flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	var tenant int64
+	if name == "status" || name == "sync" {
+		f.Int64Var(&tenant, "tenant", 0, "tenant ID")
 	}
-	if len(rest) > want {
-		return commandError(action, "unexpected argument "+rest[want])
+	if err := f.Parse(rest); err != nil {
+		return commandError(action, err.Error())
+	}
+	if f.NArg() > 0 {
+		why := "unexpected argument " + f.Arg(0)
+		if strings.Contains(f.Arg(0), "@") {
+			why += ": the action takes --tenant <id> in place of an email, and user list shows the tenant IDs"
+		}
+		return commandError(action, why)
+	}
+	if name == "status" || name == "sync" {
+		if tenant <= 0 {
+			return commandError(action, "--tenant <id> is required and must be a positive tenant ID")
+		}
 	}
 	ctx = audit.WithActor(ctx, audit.Operator())
 	var text string
@@ -54,9 +68,9 @@ func (s *Service) runCommand(ctx context.Context, args []string, out io.Writer) 
 	case "check":
 		return s.check(ctx, out)
 	case "status":
-		text, err = s.status(ctx, rest[0])
+		text, err = s.status(ctx, tenant)
 	case "sync":
-		text, err = s.syncUser(ctx, rest[0])
+		text, err = s.syncTenant(ctx, tenant)
 	case "report-usage":
 		var n int
 		n, err = s.reportUsage(ctx)
@@ -101,11 +115,16 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 		line(true, "Stripe key")
 	}
 	keys := s.cfg.lookupKeys()
-	if len(keys) > 0 {
-		prices, err := s.listPrices(ctx, keys)
+	// The plan prices and the setup prices come from one price list.
+	var prices []stripe.Price
+	pricesRead := false
+	if all := s.cfg.catalogKeys(); len(all) > 0 {
+		var err error
+		prices, err = s.listPrices(ctx, all)
 		if err != nil {
 			line(false, "prices: %s", firstLine(err))
 		} else {
+			pricesRead = true
 			for _, key := range keys {
 				i := slices.IndexFunc(prices, func(p stripe.Price) bool { return p.LookupKey == key })
 				switch {
@@ -152,6 +171,7 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 					_, _ = fmt.Fprintf(out, "warn  plan %s: has a metered price but no meter, so no usage is reported\n", p.Name)
 				}
 			}
+			s.checkSetupPrices(prices, line)
 		}
 	}
 	var meters []string
@@ -160,6 +180,7 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 			meters = append(meters, p.Meter)
 		}
 	}
+	meters = append(meters, s.cfg.Meters...)
 	if len(meters) > 0 {
 		list, err := s.client.ListMeters(ctx)
 		if err != nil {
@@ -174,6 +195,10 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 					line(false, "meter %s: the meter is %s, not active", name, list[i].Status)
 				default:
 					line(true, "meter %s (%s)", name, list[i].ID)
+					// A meter of the app with no metered price bills nothing (ADR 0052 section 7.5).
+					if pricesRead && slices.Contains(s.cfg.Meters, name) && !s.meterHasPrice(prices, list[i].ID) {
+						_, _ = fmt.Fprintf(out, "warn  meter %s: no plan has a metered price on this meter, so Stripe counts the usage and bills nothing\n", name)
+					}
 				}
 			}
 		}
@@ -189,6 +214,58 @@ func (s *Service) check(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
+// checkSetupPrices prints one line for each plan with a setup price (ADR 0052
+// section 7.5). The price must be active and one-time, and it must have the
+// currency of each price of the plan.
+func (s *Service) checkSetupPrices(prices []stripe.Price, line func(bool, string, ...any)) {
+	byKey := func(key string) (stripe.Price, bool) {
+		i := slices.IndexFunc(prices, func(p stripe.Price) bool { return p.LookupKey == key })
+		if i < 0 {
+			return stripe.Price{}, false
+		}
+		return prices[i], true
+	}
+	for _, p := range s.cfg.Plans {
+		if p.SetupPrice == "" {
+			continue
+		}
+		label := fmt.Sprintf("setup price %s of plan %s", p.SetupPrice, p.Name)
+		setup, ok := byKey(p.SetupPrice)
+		switch {
+		case !ok || !setup.Active:
+			line(false, "%s: no active price has this lookup key", label)
+			continue
+		case setup.Type != "one_time" || setup.Recurring != nil:
+			kind := setup.Type
+			if kind == "" {
+				kind = "recurring"
+			}
+			line(false, "%s: the price has the type %s, and a setup price must be one_time", label, kind)
+			continue
+		}
+		other := ""
+		for _, key := range p.Prices {
+			if price, ok := byKey(key); ok && price.Currency != setup.Currency {
+				other = fmt.Sprintf("the currency %s is not the currency %s of the price %s", setup.Currency, price.Currency, key)
+				break
+			}
+		}
+		if other != "" {
+			line(false, "%s: %s", label, other)
+			continue
+		}
+		line(true, "%s (%s, one_time, %s)", label, setup.ID, setup.Currency)
+	}
+}
+
+// meterHasPrice reports whether a declared plan price is a metered price on the meter.
+func (s *Service) meterHasPrice(prices []stripe.Price, meterID string) bool {
+	declared := s.cfg.lookupKeys()
+	return slices.ContainsFunc(prices, func(p stripe.Price) bool {
+		return isMetered(p) && p.Recurring.Meter == meterID && slices.Contains(declared, p.LookupKey)
+	})
+}
+
 func usageType(t string) string {
 	if t == "" {
 		return "licensed"
@@ -196,17 +273,17 @@ func usageType(t string) string {
 	return t
 }
 
-// commandUser returns the ID of the user with the normalized email.
-func (s *Service) commandUser(ctx context.Context, email string) (int64, error) {
-	var id int64
-	err := s.pool.QueryRow(ctx, `SELECT id FROM users WHERE email=$1`, strings.ToLower(strings.TrimSpace(email))).Scan(&id)
+// tenantName returns the name of the tenant, or ErrTenantNotFound.
+func (s *Service) tenantName(ctx context.Context, id int64) (string, error) {
+	var name string
+	err := s.pool.QueryRow(ctx, `SELECT name FROM tenants WHERE id=$1`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrUserNotFound
+		return "", ErrTenantNotFound
 	}
 	if err != nil {
-		return 0, fmt.Errorf("billing: cannot find the user: %w\nTry: check the database connection", err)
+		return "", fmt.Errorf("billing: cannot find the tenant: %w\nTry: check the database connection", err)
 	}
-	return id, nil
+	return name, nil
 }
 
 func formatTime(t *time.Time) string {
@@ -216,9 +293,9 @@ func formatTime(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// status prints the customer, the subscriptions, and the entitlement of the user.
-func (s *Service) status(ctx context.Context, email string) (string, error) {
-	id, err := s.commandUser(ctx, email)
+// status prints the customer, the subscriptions, and the entitlement of the tenant.
+func (s *Service) status(ctx context.Context, id int64) (string, error) {
+	name, err := s.tenantName(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -230,9 +307,9 @@ func (s *Service) status(ctx context.Context, email string) (string, error) {
 	if customer == "" {
 		customer = "none"
 	}
-	fmt.Fprintf(&b, "user\t%s\t%d\n", strings.ToLower(strings.TrimSpace(email)), id)
+	fmt.Fprintf(&b, "tenant\t%d\t%s\n", id, name)
 	fmt.Fprintf(&b, "customer\t%s\n", customer)
-	rows, err := s.pool.Query(ctx, `SELECT id, status, plan, price_lookup_key, current_period_end, cancel_at_period_end FROM billing_subscriptions WHERE user_id=$1 ORDER BY id`, id)
+	rows, err := s.pool.Query(ctx, `SELECT id, status, plan, price_lookup_key, current_period_end, cancel_at_period_end FROM billing_subscriptions WHERE tenant_id=$1 ORDER BY id`, id)
 	if err != nil {
 		return "", fmt.Errorf("billing: cannot read the subscriptions: %w\nTry: check the database connection", err)
 	}
@@ -268,10 +345,9 @@ func (s *Service) status(ctx context.Context, email string) (string, error) {
 	return b.String(), nil
 }
 
-// syncUser runs Sync for the customer of the user.
-func (s *Service) syncUser(ctx context.Context, email string) (string, error) {
-	id, err := s.commandUser(ctx, email)
-	if err != nil {
+// syncTenant runs Sync for the customer of the tenant.
+func (s *Service) syncTenant(ctx context.Context, id int64) (string, error) {
+	if _, err := s.tenantName(ctx, id); err != nil {
 		return "", err
 	}
 	customer, err := s.customerOf(ctx, id)
@@ -279,7 +355,7 @@ func (s *Service) syncUser(ctx context.Context, email string) (string, error) {
 		return "", fmt.Errorf("billing: cannot read the customer: %w\nTry: check the database connection", err)
 	}
 	if customer == "" {
-		return "", errors.New("billing: the user has no Stripe customer.\nTry: subscribe on /pricing first, or check the email")
+		return "", errors.New("billing: the tenant has no Stripe customer.\nTry: subscribe on /pricing first, or check the tenant ID with user list")
 	}
 	if err := s.Sync(ctx, customer); err != nil {
 		return "", err
@@ -288,5 +364,5 @@ func (s *Service) syncUser(ctx context.Context, email string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("synced %s\t%s\tplan=%s\n", strings.ToLower(strings.TrimSpace(email)), customer, e.Plan), nil
+	return fmt.Sprintf("synced tenant %d\t%s\tplan=%s\n", id, customer, e.Plan), nil
 }

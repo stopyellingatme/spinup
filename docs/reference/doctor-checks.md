@@ -68,8 +68,13 @@ If your app uses an [executable plugin](../plugins-exec.md), the plugin can add 
 | [`ports`](#ports) | yes | The development ports are free. | Another program uses port 8080, or port 5173 for an app with a web app. |
 | [`env-file`](#env-file) | yes | The file `.env` exists. | `.env` is missing. |
 | [`compose-security`](#compose-security) | yes | The Compose files follow safe settings. | A service has an unsafe setting. |
+| [`tenant-filter`](#tenant-filter) | no | Each sqlc statement has the required tenant boundary. | A tenant predicate or an annotation is missing. |
+| [`tenant-schema`](#tenant-schema) | no | App migrations follow the tenant schema rules. | A table, key, or foreign key breaks a rule. |
 | [`roles-drift`](#roles-drift) | yes | The roles file matches `[auth]`. | The two differ. |
 | [`audit-wired`](#audit-wired) | yes | The audit module is wired into the API. | `main.go` or a migration lacks the wiring. |
+| [`connect-wired`](#connect-wired) | yes | The connect module is wired into the API. | A route, the keyring, the session prefix, or a module file is missing (fails). `Providers` returns no provider, or the `crypt` command is missing (warns). |
+| [`webhooks-wired`](#webhooks-wired) | yes | The webhooks module is wired into the API and the worker. | The public route, the worker call, or a module file is missing (fails). `Bindings` returns no binding (warns). |
+| [`sms-wired`](#sms-wired) | yes | The sms module is wired into the API and the worker. | A `Binding` call in the API or the worker, the worker call `Work`, or a module file is missing (fails). |
 | [`lock-valid`](#lock-valid) | no | `spinup.lock` is valid. | The file is damaged. |
 | [`cli-version`](#cli-version) | yes | The CLI version fits the version that wrote `spinup.lock`. | The CLI is older, or much newer. |
 | [`managed-missing`](#managed-missing) | no | Every managed file exists. | You deleted a managed file. |
@@ -78,6 +83,7 @@ If your app uses an [executable plugin](../plugins-exec.md), the plugin can add 
 | [`sqlc-drift`](#sqlc-drift) | no | The generated store matches the SQL sources. | A generated file is stale. |
 | [`client-drift`](#client-drift) | no | The TypeScript client matches the API. | The client is stale or its tool fails. |
 | [`web-bundle`](#web-bundle) | no | The built web app meets its size limits. | The JavaScript and CSS exceed a limit. |
+| [`deploy-env`](#deploy-env) | yes | Each deploy environment has valid plain variables. | A key, value, secret overlap, or Compose entry is invalid. An unreadable secrets file gives a warning. |
 | [`plaintext-secrets`](#plaintext-secrets) | no | No secret is in Git as plain text. | A key file or a plain secrets file is tracked. |
 | [`services`](#services) | no | The `[[services]]` tables and files are complete. | A service file or secret is missing. |
 
@@ -154,6 +160,108 @@ image: ${API_IMAGE} # spinup:allow unpinned-image spinup deploy sets the release
 
 A comment with no reason is itself a finding (`bad-suppression`).
 
+### tenant-filter
+
+This local check reads `api/db/queries/*.sql`, app migrations, and `spinup.resources.toml`.
+It checks each statement after a `-- name:` line.
+A table has tenant scope when its list entry says `tenant` or its migration adds `tenant_id`.
+
+Each table name or alias in a read, update, or delete needs a tenant predicate.
+The predicate must appear in `WHERE` or a join `ON` clause.
+It must compare `tenant_id` with a bound argument.
+The accepted arguments are `$1`, `sqlc.arg(tenant_id)`, `sqlc.narg(tenant_id)`, and `@tenant_id`.
+Either side can appear first.
+A join can instead equate its tenant column with another name that has a bound predicate.
+
+An insert must include `tenant_id` in its column list.
+An update must not change `tenant_id`, including through a tuple assignment.
+A modifying CTE needs its own tenant predicate.
+An alias resolves only within its statement scope.
+The check reads `FROM ONLY`, comma joins, `DELETE ... USING`, and `UPDATE ... FROM`.
+
+An `ON CONFLICT ... DO UPDATE` action needs its own bound tenant predicate.
+Its conflict target must include the plain `tenant_id` column.
+Its assignments must not change `tenant_id`.
+An `ON CONFLICT ... DO NOTHING` action needs no update predicate.
+
+A shared table needs an `operator` annotation for each write.
+Reads of shared tables need no annotation.
+A statement on a manual table gives a warning.
+
+Place an annotation directly after the statement name.
+Use `resolver` when the statement finds the tenant itself.
+Use `operator` when an operator guard protects the route.
+Give a reason with at least 10 characters.
+The annotation permits a tenant query without a bound predicate, including a literal or a change to `tenant_id`.
+
+```sql
+-- name: FindNoteByShareToken :one
+-- spinup:tenant-scope resolver: the share token finds the tenant before a session exists
+SELECT id, tenant_id, title FROM notes WHERE share_token = $1;
+
+-- name: CountNotesOfAllTenants :one
+-- spinup:tenant-scope operator: the admin dashboard counts across tenants
+SELECT count(*) FROM notes;
+```
+
+Only actual line comments can name a statement or give an annotation.
+The comment must start its line after only whitespace.
+Text inside strings and block comments has no effect.
+The check reads escape strings, dollar quotes, and doubled quotes as complete values.
+
+The success message counts the annotated statements.
+An unknown annotation, a missing reason, a short reason, or another position fails the check.
+
+This text check proves only that a bound predicate exists.
+It does not prove that the argument contains the active tenant.
+It does not evaluate clause logic, including an `OR` beside the predicate.
+The generated isolation test checks the behavior.
+The check does not prove that an operator guard protects an annotated route.
+A reviewer must check that guard.
+
+An unsupported statement fails with `cannot check this statement`.
+These forms include relation functions, `LATERAL`, grouped relations, `MERGE`, `TABLE`, set operations, and multiple statements under one name.
+Named conflict constraints and conflict expressions also need simpler SQL or an annotation.
+Unfinished strings, comments, or parentheses cannot pass the check.
+
+**Fix:** add the tenant filter, use simpler SQL, or add an annotation with a reason.
+For a shared write, add the `operator` annotation and protect the route with an operator guard.
+
+### tenant-schema
+
+This local check reads only the `Up` parts of `api/db/migrations/*.sql` in file order.
+It builds the final schema from the forms that the generator and tenancy migration write.
+It does not check kit tables as app tables.
+
+Each app table needs an entry in `spinup.resources.toml`.
+A tenant table needs `tenant_id bigint NOT NULL` with a foreign key to `tenants(id)`.
+It also needs a unique key on exactly `(tenant_id, id)`.
+A foreign key between tenant tables must use `(<ref>, tenant_id) REFERENCES <parent> (id, tenant_id)`.
+A shared table must have no `tenant_id` column.
+A table that a later migration drops needs no entry.
+
+The check reads unlogged tables, `IF NOT EXISTS`, and names with a schema prefix.
+Temporary tables create no entry.
+An unsupported table declaration gives a warning with the file and line.
+These declarations include `AS SELECT`, `LIKE`, inherited tables, and partitions.
+
+A manual table gives a warning.
+Both tenant checks read constraint drops, additions with `NOT VALID`, and `VALIDATE CONSTRAINT`, including actions separated by commas.
+An unsupported constraint change gives a warning with the file and line.
+This text check cannot verify an arbitrary SQL form.
+Use `testkit.AssertTenantSchema` to check the schema in a database.
+
+Both tenant checks skip an app without the auth module or `api/db/migrations`.
+Neither check runs with `spinup doctor --quick`.
+Both checks run during the verification of `spinup upgrade`.
+If the lock has the auth pack but lacks `api/db/kit/00012_tenants.sql`, each check gives one warning.
+The warning tells you to run `spinup upgrade`.
+This rule uses the lock entry and compares no version.
+
+**Fix:** run `spinup g tenancy` and review `spinup.resources.toml`.
+Then correct the schema with an app migration.
+If the list does not parse, correct the error that the check reports.
+
 ### roles-drift
 
 The file `api/internal/roles/roles.gen.go` comes from `[auth]` in `spinup.toml`. The check also reads `api/cmd/api/main.go` for `auth.WithRoles`.
@@ -229,6 +337,50 @@ If the app also has the audit module, it warns when the audit functions did not 
 
 **Fix:** add the line that `Try:` shows. For the audit triggers, see [Feature flags](../build/flags.md#the-audit-trail).
 
+### webhooks-wired
+
+The webhooks module needs wiring in the API and in the worker. The check reads each Go file under `api/cmd/` and `api/internal/`, so a wiring in a helper package counts.
+It skips an app without the webhooks module. It fails when:
+
+- No Go file under `api/cmd/api/` or `api/internal/` calls `app.WithPublicRoute` with `kitwebhooks.Pattern`.
+- A Go file mounts the path `/api/webhooks/` with `WithRoutes` or `mux.Handle`. That mount is inside the session and API key middleware.
+- No Go file under `api/cmd/worker/` or `api/internal/` calls the method `Work` of the module.
+- The file `api/internal/webhooks/webhooks.go` or the file `api/db/kit/00019_webhook_events.sql` is missing.
+
+It warns when `Bindings` in `api/internal/webhooks/webhooks.go` returns no binding. A new app has no source yet, so the warning is correct there.
+
+**Fix:** add the line that `Try:` shows. To end the warning, add a binding. See [Signed webhooks](../build/webhooks.md).
+
+### connect-wired
+
+The connect module needs wiring in the API. The check reads each Go file under `api/cmd/api/` and `api/internal/`, so a wiring in a helper package counts.
+It skips an app without the connect module. It fails when:
+
+- The file `api/internal/connect/connect.go` or the file `api/db/kit/00020_connect.sql` is missing.
+- A Go file mounts a path under `/api/connect/` with `app.WithPublicRoute`. That mount has no session.
+- No Go file passes the method `Routes` of the connect service to `app.WithRoutes`.
+- No Go file calls `crypt.Load`, so the service has no data key.
+- The app has the apikeys module, and no Go file passes `kitconnect.SessionPrefix` to `apikeys.WithSessionOnly`.
+
+It warns when `Providers` in `api/internal/connect/connect.go` returns no provider. A new app has no provider yet, so the warning is correct there.
+It also warns when no Go file mounts the app command `crypt`.
+
+**Fix:** add the line that `Try:` shows. To end the warning, declare a provider. See [Connected accounts](../build/connected-accounts.md).
+
+### sms-wired
+
+The sms module needs wiring in the API and in the worker. The check reads each Go file under `api/cmd/` and `api/internal/`, so a wiring in a helper package counts.
+It skips an app without the sms module. It reads no variable and no secret. It fails when:
+
+- No Go file under `api/cmd/api/` or `api/internal/` calls the method `Binding` of the kit service. Then no reply reaches the ledger, and a `STOP` does nothing.
+- No Go file under `api/cmd/worker/` or `api/internal/` calls the method `Binding`. The worker runs the handler of a reply, so it needs the same binding.
+- No Go file under `api/cmd/worker/` or `api/internal/` calls the method `Work` of the kit service. Then no text is pruned.
+- The file `api/internal/sms/sms.go` or the file `api/db/kit/00021_sms.sql` is missing.
+
+The binding of the texts is in `main.go`, not in `Bindings` of `api/internal/webhooks/webhooks.go`. So `webhooks-wired` can still warn that `Bindings` returns no binding.
+
+**Fix:** add the line that `Try:` shows. See [Texts](../build/texts.md).
+
 ### lock-valid
 
 `spinup.lock` records what spinup rendered. The check parses it.
@@ -288,6 +440,20 @@ This local check is not quick. It sums the client JavaScript and CSS in `web/bui
 The default limits are 1,500,000 bytes raw and 400,000 bytes brotli. The file `web/bundle-budget.json` can override these limits.
 It warns above either limit. It skips without a build. See [Web bundle](../web-bundle.md).
 
+### deploy-env
+
+The check reads each `deploy/environments/*.toml` file.
+It fails for an unknown key or invalid TOML.
+It also fails for an invalid name, type, or value in `[env]`.
+It refuses reserved names, secret names, and `_API_BASE` names in production.
+A non-empty `[env]` requires `env_file: [app.env]` on `api` in `deploy/compose.yml`.
+
+The check reads names in `secrets/<env>.enc.yaml` without decryption.
+It fails when a name also appears in `[env]`.
+If it cannot parse the secrets file, it warns. The deploy checks the overlap after decryption.
+
+**Fix:** follow each `Try:` line. See [Plain variables](../deploy/environments.md#plain-variables).
+
 ### plaintext-secrets
 
 The check lists the files in Git (`git ls-files`). It fails for each of these:
@@ -329,6 +495,7 @@ ok	remote-unattended-upgrades	Unattended upgrades are enabled.
 | ID | Warns when | Fails when | Fix |
 | --- | --- | --- | --- |
 | `remote-backup-age` | The newest backup is older than 26 hours, or the VM has no readable backup metric. | The newest backup is older than 48 hours. | Run `spinup backup now --env <env>`. |
+| `remote-backup-retention` | The prune timer is absent, disabled, inactive, or failed. The prune service failed or cannot be inspected. | An expired dump remains, the inventory is unreadable or invalid, or the age policy is invalid. | Inspect `spinup backup prune --env <env> --plan`. Repeat bootstrap and schedule installation. |
 | `remote-certs` | The certificate expires in less than 30 days. | The certificate expires in less than 7 days, or the chain or host name is wrong. | Check the public URL. Caddy renews certificates on its own. |
 | `remote-clock` | The VM clock is not synchronized. | | Turn on NTP, for example `timedatectl set-ntp true`. |
 | `remote-deploy-lock` | A lock has expired or is damaged. | | Run `spinup deploy unlock --force --env <env>` after you check that no deploy runs. |
@@ -339,6 +506,41 @@ ok	remote-unattended-upgrades	Unattended upgrades are enabled.
 | `remote-unattended-upgrades` | Automatic security updates are off. | | Enable the `unattended-upgrades` service. |
 
 `remote-backup-age` shows `ok` when the app has no backups module. `remote-certs` skips an environment with no `public_url`. `remote-monitoring` skips an app without monitoring.
+
+### remote-backup-retention
+
+The check runs only when the backups module and a non-empty `max_age` enable the age policy.
+Otherwise, it reports `ok` without reading remote inventory or timer state.
+It uses the shared age parser. Only `pgdump` supports this policy. The default backend remains `pgbackrest`.
+
+The check reads the actual directory at `/opt/<app>/backups/pgdump/`.
+It uses UTC creation times from dump labels, rather than file modification times or the newest-backup metric.
+A dump at or before the cutoff causes failure, even when a recent dump also exists.
+An unreadable, missing, or invalid inventory causes failure.
+An empty readable inventory has no expired dumps and can pass this check.
+The separate `remote-backup-age` check keeps its freshness thresholds of 26 and 48 hours.
+
+The check inspects the prune timer and its service.
+An absent, disabled, inactive, failed, or unreadable schedule causes a warning.
+An inventory failure takes precedence over a schedule warning. The result includes both findings.
+The check performs no deletion.
+
+After an upgrade, run these commands:
+
+```sh
+spinup server bootstrap --env production
+spinup backup schedule --env production
+```
+
+Bootstrap connects as a user with passwordless sudo. The `deploy` user does not have general sudo. So for the bootstrap run, set `user` of the environment to an administrator account with passwordless sudo. Then set `user` back to `deploy` and install the schedule.
+
+An existing VM needs bootstrap again to receive the sudo rule for the prune timer.
+
+The count and age rules can expire the final dump.
+The `max_age = "672h"` example means 28 days, with margin below 30 days for a healthy daily prune.
+A stopped VM or scheduler can exceed that interval. The doctor reports the breach when it runs.
+Separate copies, exports, snapshots, and storage versions require separate expiry policies.
+See [Limit the age of dumps](../commands/backup.md#limit-the-age-of-dumps).
 
 ## Troubleshooting
 

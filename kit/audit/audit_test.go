@@ -343,3 +343,54 @@ func TestPrune(t *testing.T) {
 	// The guard still rejects a plain delete.
 	execFails(t, pool, "DELETE on audit_events is not allowed", `DELETE FROM audit_events`)
 }
+
+// TestRecordAndListTenant covers Event.TenantID and Filter.TenantID (ADR 0043 section 6.4).
+func TestRecordAndListTenant(t *testing.T) {
+	t.Parallel()
+	pool, _ := auditDB(t)
+	ctx := context.Background()
+	start := lastID(t, pool)
+	for _, e := range []audit.Event{
+		{Action: "export", Table: "todos", RecordID: "1", TenantID: 5, Actor: ana},
+		{Action: "export", Table: "todos", RecordID: "2", TenantID: 6, Actor: ana},
+		{Action: "export", Table: "todos", RecordID: "3", Actor: ana},
+	} {
+		if err := audit.Record(ctx, pool, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []int64{5, 6, 0} {
+		var tenant *int64
+		if err := pool.QueryRow(ctx, `SELECT tenant_id FROM audit_events WHERE id = $1`, start+int64(i)+1).Scan(&tenant); err != nil {
+			t.Fatal(err)
+		}
+		if (want == 0) != (tenant == nil) || tenant != nil && *tenant != want {
+			t.Errorf("event %d: tenant_id = %v, want %d (0 means NULL)", i, tenant, want)
+		}
+	}
+
+	got, err := audit.List(ctx, pool, audit.Filter{TenantID: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].TenantID != 5 || got[0].RecordID != "1" {
+		t.Fatalf("List(tenant 5) = %+v, want the one event of tenant 5", got)
+	}
+	got, err = audit.List(ctx, pool, audit.Filter{Action: "export"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].TenantID != 0 || got[1].TenantID != 6 || got[2].TenantID != 5 {
+		t.Fatalf("List(no tenant filter) = %+v, want the events of each tenant", got)
+	}
+	if got, err := audit.List(ctx, pool, audit.Filter{TenantID: 7}); err != nil || len(got) != 0 {
+		t.Errorf("List(tenant 7) = %+v, %v; want none", got, err)
+	}
+
+	// The JSON form names the tenant, and leaves it out when there is none.
+	withTenant, _ := json.Marshal(audit.Event{TenantID: 5})
+	withoutTenant, _ := json.Marshal(audit.Event{})
+	if !strings.Contains(string(withTenant), `"tenant_id":5`) || strings.Contains(string(withoutTenant), "tenant_id") {
+		t.Errorf("JSON = %s and %s", withTenant, withoutTenant)
+	}
+}

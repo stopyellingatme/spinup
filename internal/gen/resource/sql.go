@@ -7,16 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/stopyellingatme/spinup/internal/db/ops"
 	"github.com/stopyellingatme/spinup/internal/gen/fields"
+	"github.com/stopyellingatme/spinup/internal/tenancy"
 )
 
 // sqlType returns the column type and constraints of f, without the name.
-// A ref column of an owner reference gets no inline foreign key, because a
+// A ref column of a tenant reference gets no inline foreign key, because a
 // composite key on the table checks it.
-func sqlType(f fields.Field, ownerChecked bool) string {
+func sqlType(f fields.Field, tenantChecked bool) string {
 	var b strings.Builder
 	if f.Type.Ref != "" {
 		b.WriteString("bigint")
@@ -26,7 +28,7 @@ func sqlType(f fields.Field, ownerChecked bool) string {
 	if !f.Nullable {
 		b.WriteString(" NOT NULL")
 	}
-	if f.Type.Ref != "" && !ownerChecked {
+	if f.Type.Ref != "" && !tenantChecked {
 		parent, _ := fields.ParseName(f.Type.Ref)
 		fmt.Fprintf(&b, " REFERENCES %s (id)", parent.Table())
 	}
@@ -45,49 +47,42 @@ func sqlList(values []string) string {
 }
 
 // migrationSQL renders the goose migration that creates the table of spec.
-// An owned table gets a unique (user_id, id) index, so that the owner
-// references of later resources can use it.
+// A tenant table gets the tenant key: a unique index on (tenant_id, id). The
+// tenant references of later resources use it (ADR 0043 section 5.2).
 func migrationSQL(spec Spec) []byte {
 	table := spec.Name.Table()
 	var b strings.Builder
 	b.WriteString("-- +goose Up\n")
-	keyed := map[string]bool{}
-	for _, r := range spec.ownerRefs {
-		if !r.AddKey || keyed[r.Table] {
-			continue
-		}
-		keyed[r.Table] = true
-		// The override must be the line just before the statement.
-		fmt.Fprintf(&b, "-- spinup:allow-destructive the owner check of %s.%s needs a unique (user_id, id) key on %s\n", table, r.Column, r.Table)
-		fmt.Fprintf(&b, "CREATE UNIQUE INDEX IF NOT EXISTS %s ON %s (user_id, id);\n", ownerKeyName(r.Table), r.Table)
-	}
 	lines := []string{"id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY"}
 	if spec.Owned {
-		lines = append(lines, "user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE")
+		lines = append(lines,
+			"tenant_id bigint NOT NULL REFERENCES tenants(id) ON DELETE CASCADE",
+			"user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE")
 	}
 	for _, f := range spec.Fields {
-		_, checked := spec.ownerRefFor(f.Column())
+		_, checked := spec.tenantRefFor(f.Column())
 		lines = append(lines, f.Column()+" "+sqlType(f, checked))
 	}
 	lines = append(lines, "created_at timestamptz NOT NULL DEFAULT now()", "updated_at timestamptz NOT NULL DEFAULT now()")
-	for _, r := range spec.ownerRefs {
+	for _, r := range spec.tenantRefs {
 		if !r.Self {
-			lines = append(lines, fmt.Sprintf("CONSTRAINT %s FOREIGN KEY (%s, user_id) REFERENCES %s (id, user_id)", r.constraint(table), r.Column, r.Table))
+			lines = append(lines, fmt.Sprintf("CONSTRAINT %s FOREIGN KEY (%s, tenant_id) REFERENCES %s (id, tenant_id)", r.constraint(table), r.Column, r.Table))
 		}
 	}
 	fmt.Fprintf(&b, "CREATE TABLE %s (\n    %s\n);\n", table, strings.Join(lines, ",\n    "))
 	if spec.Owned {
-		fmt.Fprintf(&b, "CREATE UNIQUE INDEX %s_user_id_id_idx ON %s (user_id, id);\n", table, table)
+		fmt.Fprintf(&b, "CREATE UNIQUE INDEX %s_tenant_id_id_idx ON %s (tenant_id, id);\n", table, table)
+		fmt.Fprintf(&b, "CREATE INDEX %s_user_id_idx ON %s (user_id);\n", table, table)
 	}
 	for _, f := range spec.Fields {
 		if f.Type.Ref != "" {
 			fmt.Fprintf(&b, "CREATE INDEX %s_%s_idx ON %s (%s);\n", table, f.Column(), table, f.Column())
 		}
 	}
-	for _, r := range spec.ownerRefs {
-		// A reference to the table itself needs the unique index above.
+	for _, r := range spec.tenantRefs {
+		// A reference to the table itself needs the tenant key above.
 		if r.Self {
-			fmt.Fprintf(&b, "ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s, user_id) REFERENCES %s (id, user_id);\n", table, r.constraint(table), r.Column, table)
+			fmt.Fprintf(&b, "ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s, tenant_id) REFERENCES %s (id, tenant_id);\n", table, r.constraint(table), r.Column, table)
 		}
 	}
 	if spec.Audit.On {
@@ -99,7 +94,6 @@ func migrationSQL(spec Spec) []byte {
 		_, down := resourceAuditTriggers(spec)
 		b.WriteString(down)
 	}
-	// An owner key added to a parent table stays: other tables can use it.
 	fmt.Fprintf(&b, "DROP TABLE %s;\n", table)
 	return []byte(b.String())
 }
@@ -109,11 +103,11 @@ func migrationSQL(spec Spec) []byte {
 // once, from the index, and the page itself still stops after the limit.
 // The count query serves an empty page, which has no row to carry the total.
 func queriesSQL(spec Spec) []byte {
+	if spec.Owned {
+		return tenantQueriesSQL(spec)
+	}
 	table := spec.Name.Table()
 	columns := []string{"id"}
-	if spec.Owned {
-		columns = append(columns, "user_id")
-	}
 	var writable, placeholders, sets []string
 	for i, f := range spec.Fields {
 		columns = append(columns, f.Column())
@@ -121,37 +115,92 @@ func queriesSQL(spec Spec) []byte {
 		placeholders = append(placeholders, fmt.Sprintf("$%d", i+1))
 		sets = append(sets, fmt.Sprintf("%s = $%d", f.Column(), i+2))
 	}
-	if spec.Owned {
-		writable = append(writable, "user_id")
-		placeholders = append(placeholders, fmt.Sprintf("$%d", len(spec.Fields)+1))
-	}
 	columns = append(columns, "created_at", "updated_at")
-	all := strings.Join(columns, ", ")
+	all := strings.Join(schemaOrder(columns, spec.columnOrder), ", ")
 	singular, plural := spec.Name.Pascal(), spec.Name.PluralPascal()
-
-	listFilter, totalFilter, countFilter, idFilter, updateFilter := "", "", "", "", ""
-	if spec.Owned {
-		listFilter = "WHERE user_id = sqlc.arg(user_id)\n"
-		totalFilter = " WHERE counted.user_id = sqlc.arg(user_id)"
-		countFilter = " WHERE user_id = $1"
-		idFilter = " AND user_id = $2"
-		updateFilter = fmt.Sprintf(" AND user_id = $%d", len(spec.Fields)+2)
-	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "-- Queries for the %s table. sqlc turns them into Go code in api/internal/store.\n", table)
-	b.WriteString("-- Run `spinup db sqlc` after you change this file or a migration.\n\n")
+	queriesHeader(&b, table)
 	fmt.Fprintf(&b, "-- name: List%s :many\n", plural)
-	fmt.Fprintf(&b, "SELECT sqlc.embed(%s), (SELECT count(*) FROM %s AS counted%s)::bigint AS total\nFROM %s\n%sORDER BY id\nLIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);\n\n", table, table, totalFilter, table, listFilter)
+	fmt.Fprintf(&b, "SELECT sqlc.embed(%s), (SELECT count(*) FROM %s AS counted)::bigint AS total\nFROM %s\nORDER BY id\nLIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);\n\n", table, table, table)
 	fmt.Fprintf(&b, "-- name: Count%s :one\n", plural)
-	fmt.Fprintf(&b, "SELECT count(*) FROM %s%s;\n\n", table, countFilter)
+	fmt.Fprintf(&b, "SELECT count(*) FROM %s;\n\n", table)
 	fmt.Fprintf(&b, "-- name: Get%s :one\n", singular)
-	fmt.Fprintf(&b, "SELECT %s\nFROM %s\nWHERE id = $1%s;\n\n", all, table, idFilter)
-	fmt.Fprintf(&b, "-- name: Create%s :one\n", singular)
+	fmt.Fprintf(&b, "SELECT %s\nFROM %s\nWHERE id = $1;\n\n", all, table)
+	// Each write of a shared table carries the operator annotation of the
+	// tenant-filter check (ADR 0043 sections 5.7 and 8.3).
+	annotation := ""
+	if spec.Shared {
+		annotation = sharedWriteAnnotation + "\n"
+	}
+	fmt.Fprintf(&b, "-- name: Create%s :one\n%s", singular, annotation)
 	fmt.Fprintf(&b, "INSERT INTO %s (%s)\nVALUES (%s)\nRETURNING %s;\n\n", table, strings.Join(writable, ", "), strings.Join(placeholders, ", "), all)
+	fmt.Fprintf(&b, "-- name: Update%s :one\n%s", singular, annotation)
+	fmt.Fprintf(&b, "UPDATE %s\nSET %s, updated_at = now()\nWHERE id = $1\nRETURNING %s;\n\n", table, strings.Join(sets, ", "), all)
+	fmt.Fprintf(&b, "-- name: Delete%s :execrows\n%s", singular, annotation)
+	fmt.Fprintf(&b, "DELETE FROM %s\nWHERE id = $1;\n", table)
+	return []byte(b.String())
+}
+
+// schemaOrder returns columns in the order of the migrated table, when order holds exactly
+// the same columns. A table that codemod 0009_tenancy moved has tenant_id last (ADR 0043
+// section 15.5). sqlc returns the model of the table only when a column list follows the
+// order of the table. In each other case, and for a new table, it returns columns as they
+// are, so the output for a new app does not change.
+func schemaOrder(columns, order []string) []string {
+	if len(order) != len(columns) {
+		return columns
+	}
+	for _, c := range columns {
+		if !slices.Contains(order, c) {
+			return columns
+		}
+	}
+	return slices.Clone(order)
+}
+
+// sharedWriteAnnotation marks each write statement of a shared resource.
+const sharedWriteAnnotation = "-- spinup:tenant-scope operator: shared table, written by operators only"
+
+// queriesHeader writes the comment at the top of a query file.
+func queriesHeader(b *strings.Builder, table string) {
+	fmt.Fprintf(b, "-- Queries for the %s table. sqlc turns them into Go code in api/internal/store.\n", table)
+	b.WriteString("-- Run `spinup db sqlc` after you change this file or a migration.\n\n")
+}
+
+// tenantQueriesSQL renders the queries of a tenant resource (ADR 0043
+// section 5.5). Each statement filters on tenant_id. The insert writes
+// tenant_id and the maker column user_id. No statement filters on user_id,
+// and no update changes it.
+func tenantQueriesSQL(spec Spec) []byte {
+	table := spec.Name.Table()
+	n := len(spec.Fields)
+	columns := []string{"id", "tenant_id", "user_id"}
+	var writable, placeholders, sets []string
+	for i, f := range spec.Fields {
+		columns = append(columns, f.Column())
+		writable = append(writable, f.Column())
+		placeholders = append(placeholders, fmt.Sprintf("$%d", i+1))
+		sets = append(sets, fmt.Sprintf("%s = $%d", f.Column(), i+2))
+	}
+	writable = append(writable, "tenant_id", "user_id")
+	placeholders = append(placeholders, fmt.Sprintf("$%d", n+1), fmt.Sprintf("$%d", n+2))
+	columns = append(columns, "created_at", "updated_at")
+	all := strings.Join(schemaOrder(columns, spec.columnOrder), ", ")
+	singular, plural := spec.Name.Pascal(), spec.Name.PluralPascal()
+	var b strings.Builder
+	queriesHeader(&b, table)
+	fmt.Fprintf(&b, "-- name: List%s :many\n", plural)
+	fmt.Fprintf(&b, "SELECT sqlc.embed(%s), (SELECT count(*) FROM %s AS counted WHERE counted.tenant_id = sqlc.arg(tenant_id))::bigint AS total\nFROM %s\nWHERE tenant_id = sqlc.arg(tenant_id)\nORDER BY id\nLIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);\n\n", table, table, table)
+	fmt.Fprintf(&b, "-- name: Count%s :one\n", plural)
+	fmt.Fprintf(&b, "SELECT count(*) FROM %s WHERE tenant_id = $1;\n\n", table)
+	fmt.Fprintf(&b, "-- name: Get%s :one\n", singular)
+	fmt.Fprintf(&b, "SELECT %s FROM %s\nWHERE id = $1 AND tenant_id = $2;\n\n", all, table)
+	fmt.Fprintf(&b, "-- name: Create%s :one\n", singular)
+	fmt.Fprintf(&b, "INSERT INTO %s (%s) VALUES (%s)\nRETURNING %s;\n\n", table, strings.Join(writable, ", "), strings.Join(placeholders, ", "), all)
 	fmt.Fprintf(&b, "-- name: Update%s :one\n", singular)
-	fmt.Fprintf(&b, "UPDATE %s\nSET %s, updated_at = now()\nWHERE id = $1%s\nRETURNING %s;\n\n", table, strings.Join(sets, ", "), updateFilter, all)
+	fmt.Fprintf(&b, "UPDATE %s SET %s, updated_at = now()\nWHERE id = $1 AND tenant_id = $%d\nRETURNING %s;\n\n", table, strings.Join(sets, ", "), n+2, all)
 	fmt.Fprintf(&b, "-- name: Delete%s :execrows\n", singular)
-	fmt.Fprintf(&b, "DELETE FROM %s\nWHERE id = $1%s;\n", table, idFilter)
+	fmt.Fprintf(&b, "DELETE FROM %s WHERE id = $1 AND tenant_id = $2;\n", table)
 	return []byte(b.String())
 }
 
@@ -160,41 +209,25 @@ func migrationsDir(root string) string {
 	return filepath.Join(root, filepath.FromSlash(ops.MigrationsDir))
 }
 
-// tableDef is the CREATE TABLE statement of a table in a migration file.
+// tableDef is a table after each migration of an app (schema.go).
 type tableDef struct {
-	// File is the migration file name.
+	// File is the name of the migration file that creates the table.
 	File string
-	// Kit reports whether the statement belongs to the kit space.
+	// Kit reports whether that file belongs to the kit space.
 	Kit bool
-	// Body is the text between the parentheses of the statement.
+	// Body is the column and constraint definitions of the table, one
+	// for each line, in the form of the text between the parentheses of a
+	// CREATE TABLE statement. A definition that ALTER TABLE adds comes last.
 	Body string
+
+	defs         []string
+	keys         []uniqueKey
+	auditTrigger string
+	auditArgs    []string
 }
 
-// findTable returns the migration that creates table, or false when no
-// migration in root creates it. Only the Up section of each file counts.
-func findTable(root, table string) (tableDef, bool, error) {
-	paths, err := migrationPaths(root)
-	if err != nil {
-		return tableDef{}, false, err
-	}
-	create := regexp.MustCompile(`(?is)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?public"?\.)?"?` + regexp.QuoteMeta(table) + `"?\s*\(`)
-	for _, path := range paths {
-		data, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil {
-			return tableDef{}, false, fmt.Errorf("read %s: %w\nTry: check the file permissions", path, err)
-		}
-		up := upSection(string(data))
-		loc := create.FindStringIndex(up)
-		if loc == nil {
-			continue
-		}
-		return tableDef{File: filepath.Base(path), Kit: filepath.ToSlash(filepath.Dir(path)) == "api/db/kit", Body: parenBody(up[loc[1]:])}, true, nil
-	}
-	return tableDef{}, false, nil
-}
-
-// migrationPaths lists SQL files in kit order, then app order.
-// Missing directories are empty. os.ReadDir sorts each directory by name.
+// migrationPaths lists SQL files in kit order, then app order. Each directory is in the
+// order of goose: by the numeric prefix of the file name. Missing directories are empty.
 func migrationPaths(root string) ([]string, error) {
 	var paths []string
 	for _, dir := range []string{"api/db/kit", ops.MigrationsDir} {
@@ -205,10 +238,15 @@ func migrationPaths(root string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w\nTry: check the directory permissions", dir, err)
 		}
+		var names []string
 		for _, entry := range entries {
 			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sql") {
-				paths = append(paths, filepath.Join(dir, entry.Name()))
+				names = append(names, entry.Name())
 			}
+		}
+		slices.SortFunc(names, tenancy.CompareMigrationNames)
+		for _, name := range names {
+			paths = append(paths, filepath.Join(dir, name))
 		}
 	}
 	return paths, nil
@@ -293,9 +331,45 @@ type requiredColumn struct {
 	Ref string
 }
 
+// tableColumn is a column of a CREATE TABLE body.
+type tableColumn struct {
+	requiredColumn
+	// Type is the first word of the column type in lower case, such as text.
+	Type string
+	// Enum is the first value of a CHECK (column IN (...)) list, if any.
+	Enum string
+	// Required reports that an INSERT must set the column.
+	Required bool
+}
+
+// arg returns the argument kind of a column that a test sets per row:
+// "tenant" for the tenant column and "user" for the maker column.
+func (c requiredColumn) arg() string {
+	switch {
+	case c.Name == "tenant_id" && c.Ref == "tenants":
+		return "tenant"
+	case c.Name == "user_id" && c.Ref == "users":
+		return "user"
+	}
+	return ""
+}
+
 // requiredColumns returns the columns of a CREATE TABLE body that an INSERT
 // must set.
 func requiredColumns(body string) []requiredColumn {
+	var cols []requiredColumn
+	for _, col := range tableColumns(body) {
+		if col.Required {
+			cols = append(cols, col.requiredColumn)
+		}
+	}
+	return cols
+}
+
+// tableColumns returns the columns of a CREATE TABLE body, without the table
+// constraints. A column that a composite foreign key of the body names first
+// references the table of that key.
+func tableColumns(body string) []tableColumn {
 	defs := splitTopLevel(body)
 	tableRefs := map[string]string{}
 	for _, def := range defs {
@@ -305,7 +379,7 @@ func requiredColumns(body string) []requiredColumn {
 			}
 		}
 	}
-	var cols []requiredColumn
+	var cols []tableColumn
 	for _, def := range defs {
 		words := strings.Fields(def)
 		if len(words) < 2 {
@@ -316,21 +390,20 @@ func requiredColumns(body string) []requiredColumn {
 			continue
 		}
 		upper := strings.ToUpper(def)
-		if !strings.Contains(upper, "NOT NULL") && !strings.Contains(upper, "PRIMARY KEY") {
-			continue
+		col := tableColumn{requiredColumn: requiredColumn{Name: strings.Trim(words[0], `"`)}, Type: strings.ToLower(words[1])}
+		col.Required = (strings.Contains(upper, "NOT NULL") || strings.Contains(upper, "PRIMARY KEY")) &&
+			!strings.Contains(upper, "DEFAULT") && !strings.Contains(upper, "GENERATED") && !strings.Contains(upper, "SERIAL")
+		if m := checkInRE.FindStringSubmatch(def); m != nil {
+			col.Enum = m[1]
 		}
-		if strings.Contains(upper, "DEFAULT") || strings.Contains(upper, "GENERATED") || strings.Contains(upper, "SERIAL") {
-			continue
-		}
-		col := requiredColumn{Name: strings.Trim(words[0], `"`)}
 		if m := referencesRE.FindStringSubmatch(def); m != nil {
 			col.Ref = m[1]
 		} else if ref, ok := tableRefs[col.Name]; ok {
 			col.Ref = ref
-		} else if m := checkInRE.FindStringSubmatch(def); m != nil {
-			col.Value = "'" + m[1] + "'"
+		} else if col.Enum != "" {
+			col.Value = "'" + col.Enum + "'"
 		} else {
-			col.Value = sampleSQL(strings.ToLower(words[1]))
+			col.Value = sampleSQL(col.Type)
 		}
 		cols = append(cols, col)
 	}
@@ -364,18 +437,37 @@ func sampleSQL(typ string) string {
 type parentInsert struct {
 	Table string
 	SQL   string
-	// Owned reports that SQL takes the owner user ID as $1.
-	Owned bool
+	// Args are the arguments of SQL in order: "tenant" for the tenant of the
+	// row and "user" for its maker.
+	Args []string
 }
 
+// Tenant reports whether the row of p belongs to a tenant.
+func (p parentInsert) Tenant() bool { return slices.Contains(p.Args, "tenant") }
+
 // parentInserts returns the INSERT statements that create one row in each
-// table that the ref fields of spec need, dependencies first. A table whose
-// migration it cannot read gets an INSERT with default values. The owner
-// column of an owned table takes $1, so that the test can give all rows of
-// one chain to the same user, as the owner keys require.
+// table that the ref fields of spec need, dependencies first.
 func parentInserts(root string, spec Spec) ([]parentInsert, error) {
+	var tables []string
+	for _, f := range spec.Fields {
+		if f.Type.Ref == "" {
+			continue
+		}
+		parent, _ := fields.ParseName(f.Type.Ref)
+		tables = append(tables, parent.Table())
+	}
+	return insertChain(root, spec.Name.Table(), tables)
+}
+
+// insertChain returns the INSERT statements that create one row in each of
+// tables, and first in each table that their required columns reference. A
+// table whose migration it cannot read gets an INSERT with default values.
+// The tenant column of a tenant table and the maker column take arguments,
+// so that a test can give all rows of one chain to the same tenant, as the
+// tenant keys require. The table self gets no row.
+func insertChain(root, self string, tables []string) ([]parentInsert, error) {
 	var out []parentInsert
-	done := map[string]bool{spec.Name.Table(): true}
+	done := map[string]bool{self: true}
 	var visit func(table string, depth int) error
 	visit = func(table string, depth int) error {
 		if done[table] {
@@ -386,45 +478,53 @@ func parentInserts(root string, spec Spec) ([]parentInsert, error) {
 		if err != nil {
 			return err
 		}
-		var names, values []string
-		owned := false
+		var cols []requiredColumn
 		if ok {
-			for _, col := range requiredColumns(def.Body) {
-				value := col.Value
-				switch {
-				case col.Name == "user_id" && col.Ref == "users":
-					owned = true
-					value = "$1"
-				case col.Ref != "":
-					if depth < 5 {
-						if err := visit(col.Ref, depth+1); err != nil {
-							return err
-						}
-					}
-					value = fmt.Sprintf("(SELECT max(id) FROM %s)", col.Ref)
+			cols = requiredColumns(def.Body)
+		}
+		for _, col := range cols {
+			if col.Ref != "" && col.arg() == "" && depth < 5 {
+				if err := visit(col.Ref, depth+1); err != nil {
+					return err
 				}
-				if value == "" {
-					continue
-				}
-				names = append(names, col.Name)
-				values = append(values, value)
 			}
 		}
-		stmt := fmt.Sprintf("INSERT INTO %s DEFAULT VALUES", table)
-		if len(names) > 0 {
-			stmt = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", table, strings.Join(names, ", "), strings.Join(values, ", "))
-		}
-		out = append(out, parentInsert{Table: table, SQL: stmt, Owned: owned})
+		p := parentInsert{Table: table}
+		p.SQL = insertSQL(table, cols, func(col requiredColumn) string {
+			if col.Ref == "" {
+				return col.Value
+			}
+			if arg := col.arg(); arg != "" {
+				p.Args = append(p.Args, arg)
+				return fmt.Sprintf("$%d", len(p.Args))
+			}
+			return fmt.Sprintf("(SELECT max(id) FROM %s)", col.Ref)
+		})
+		out = append(out, p)
 		return nil
 	}
-	for _, f := range spec.Fields {
-		if f.Type.Ref == "" {
-			continue
-		}
-		parent, _ := fields.ParseName(f.Type.Ref)
-		if err := visit(parent.Table(), 0); err != nil {
+	for _, table := range tables {
+		if err := visit(table, 0); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+// insertSQL returns an INSERT statement for table that sets each column of
+// cols to its value. A column with the value "" stays out.
+func insertSQL(table string, cols []requiredColumn, value func(requiredColumn) string) string {
+	var names, values []string
+	for _, col := range cols {
+		v := value(col)
+		if v == "" {
+			continue
+		}
+		names = append(names, col.Name)
+		values = append(values, v)
+	}
+	if len(names) == 0 {
+		return fmt.Sprintf("INSERT INTO %s DEFAULT VALUES", table)
+	}
+	return fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", table, strings.Join(names, ", "), strings.Join(values, ", "))
 }

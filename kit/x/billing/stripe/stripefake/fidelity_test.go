@@ -266,7 +266,8 @@ func TestFidelitySubscriptionsIncludeCanceled(t *testing.T) {
 		t.Fatalf("%+v %v", subs, err)
 	}
 	sub := subs[0]
-	if sub.Status != "trialing" || sub.TrialEnd != now.Add(72*time.Hour).Unix() || len(sub.Items) != 1 || sub.Items[0].CurrentPeriodEnd != now.Add(30*24*time.Hour).Unix() {
+	if sub.Status != "trialing" || sub.TrialEnd != now.Add(72*time.Hour).Unix() || len(sub.Items) != 1 || sub.Items[0].CurrentPeriodEnd != now.Add(72*time.Hour).Unix() {
+		// The trial is the first period (entry S28).
 		t.Fatal(sub)
 	}
 	if err := f.SetStatus(subID, "canceled"); err != nil {
@@ -322,7 +323,7 @@ func TestSignedLifecycleAndResend(t *testing.T) {
 		}
 	}
 	events := f.Events()
-	if len(events) != 8 || len(delivered) != 8 || events[0].Type != "checkout.session.completed" || events[1].Type != "customer.subscription.created" || events[7].Type != "customer.subscription.deleted" {
+	if len(events) != 9 || len(delivered) != 9 || events[0].Type != "checkout.session.completed" || events[1].Type != "customer.subscription.created" || events[2].Type != "invoice.paid" || events[8].Type != "customer.subscription.deleted" {
 		t.Fatal(events)
 	}
 	for _, event := range events {
@@ -340,13 +341,14 @@ func TestSignedLifecycleAndResend(t *testing.T) {
 	if err := f.Resend(events[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Events()) != 8 || len(delivered) != 9 || delivered[8].ID != events[0].ID || !bytes.Equal(delivered[8].Data.Object, events[0].Data.Object) {
+	if len(f.Events()) != 9 || len(delivered) != 10 || delivered[9].ID != events[0].ID || !bytes.Equal(delivered[9].Data.Object, events[0].Data.Object) {
 		t.Fatal("resend changed event")
 	}
 	if err := f.Resend("evt_missing"); err == nil {
 		t.Fatal("accepted missing event")
 	}
-	if _, err := f.CompleteCheckout(session.ID); err != nil || len(f.Events()) != 8 {
+	// A session that is complete cannot complete again (ADR 0052 section 3.7).
+	if _, err := f.CompleteCheckout(session.ID); err == nil || len(f.Events()) != 9 {
 		t.Fatal("duplicate completion")
 	}
 }
@@ -448,10 +450,10 @@ func TestWebhookDeliveryFailureAndResend(t *testing.T) {
 	id := customer(t, c)
 	session := checkout(t, c, id, 0)
 	subID, err := f.CompleteCheckout(session.ID)
-	if err == nil || subID == "" || attempts != 2 || len(f.Events()) != 2 {
+	if err == nil || subID == "" || attempts != 3 || len(f.Events()) != 3 {
 		t.Fatalf("subscription %s, attempts %d, error %v", subID, attempts, err)
 	}
-	if err := f.Resend(f.Events()[0].ID); err != nil || attempts != 3 {
+	if err := f.Resend(f.Events()[0].ID); err != nil || attempts != 4 {
 		t.Fatalf("attempts %d, error %v", attempts, err)
 	}
 }

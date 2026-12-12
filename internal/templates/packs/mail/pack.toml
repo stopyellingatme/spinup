@@ -22,3 +22,15 @@ path = "api/internal/mail/worker.go"
 source = "files/api/internal/mail/worker.go.tmpl"
 class = "managed"
 when = "modules contains 'jobs'"
+
+[[files]]
+path = "api/internal/mail/tenant.go"
+source = "files/api/internal/mail/tenant.go.tmpl"
+class = "managed"
+when = "modules contains 'jobs' && modules contains 'auth'"
+
+[[files]]
+path = "api/db/kit/00030_mail_submissions.sql"
+source = "files/api/db/kit/00030_mail_submissions.sql"
+class = "managed"
+when = "modules contains 'jobs' && modules contains 'auth'"

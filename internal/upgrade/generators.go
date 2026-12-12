@@ -12,6 +12,7 @@ import (
 	"github.com/stopyellingatme/spinup/internal/gen/apikeys"
 	"github.com/stopyellingatme/spinup/internal/gen/billing"
 	"github.com/stopyellingatme/spinup/internal/gen/flags"
+	livegen "github.com/stopyellingatme/spinup/internal/gen/live"
 	"github.com/stopyellingatme/spinup/internal/gen/mcp"
 	"github.com/stopyellingatme/spinup/internal/gen/roles"
 	"github.com/stopyellingatme/spinup/internal/manifest"
@@ -24,6 +25,7 @@ var generatedFiles = []struct{ path, pack string }{
 	{project.APIKeysFilePath, "apikeys"}, {project.APIKeysTSFilePath, "apikeys"},
 	{project.FlagsFilePath, "flags"}, {project.FlagsTSFilePath, "flags"},
 	{project.RolesFilePath, "auth"}, {mcp.GeneratedPath, "mcp"},
+	{livegen.GeneratedPath, "live"},
 }
 
 func regeneratedPath(path string, packs []string) bool {
@@ -67,11 +69,12 @@ func applyGeneratedPlan(ctx context.Context, root string, lock *manifest.Lock, p
 // regenerate also runs before the lock commit, after codemods and conflict resolution.
 // A nil original checks current files before the lock commit.
 func regenerate(ctx context.Context, root string, lock *manifest.Lock, plan *Plan, original map[string]planDisk, force bool) error {
-	configConflict, mcpConflict := false, false
+	configConflict, mcpConflict, liveConflict := false, false, false
 	for _, file := range plan.Files {
 		if file.Action == ActionConflict {
 			configConflict = configConflict || file.Path == project.ConfigFile
 			mcpConflict = mcpConflict || strings.HasPrefix(file.Path, "api/internal/mcp/") && file.Path != mcp.GeneratedPath
+			liveConflict = liveConflict || strings.HasPrefix(file.Path, livegen.Dir+"/") && file.Path != livegen.GeneratedPath
 		}
 	}
 	if configConflict {
@@ -89,8 +92,11 @@ func regenerate(ctx context.Context, root string, lock *manifest.Lock, plan *Pla
 			file, err := mcp.RenderGenerated(in.Root, nil)
 			return &gen.Output{Plan: vfs.Plan{Files: []vfs.File{file}}}, err
 		}},
+		{"live", "live", func(_ context.Context, in gen.Input) (*gen.Output, error) {
+			return renderLiveFeeds(in.Root)
+		}},
 	} {
-		if !slices.Contains(lock.Packs, g.pack) || g.name == "mcp" && mcpConflict {
+		if !slices.Contains(lock.Packs, g.pack) || g.name == "mcp" && mcpConflict || g.name == "live" && liveConflict {
 			continue
 		}
 		managed := slices.ContainsFunc(generatedFiles, func(file struct{ path, pack string }) bool {
@@ -184,8 +190,38 @@ func generatorCommand(name string) string {
 		name = "roles"
 	}
 	command := "spinup g " + name
-	if name == "mcp" {
+	switch name {
+	case "mcp":
 		command += " tool <name>"
+	case "live":
+		command += " <resource> --force"
 	}
 	return command
+}
+
+// renderLiveFeeds renders feeds_gen.go from the feed markers of the app, as spinup g live
+// does (ADR 0033 section 13). The lock keeps the pack template of the file, so without this
+// step a pristine file got the empty pack template again and lost each feed. With no feed,
+// the output is empty and the plan decision of the pack template stands (liveFeedsOwned).
+func renderLiveFeeds(root string) (*gen.Output, error) {
+	feeds, err := livegen.ScanFeeds(root, nil)
+	if err != nil || len(feeds) == 0 {
+		return &gen.Output{}, err
+	}
+	file, err := livegen.RenderGenerated(root, nil)
+	return &gen.Output{Plan: vfs.Plan{Files: []vfs.File{file}}}, err
+}
+
+// liveFeedsOwned reports whether the generator owns feeds_gen.go in this plan: the live
+// pack is selected and the app declares at least one feed. A file with no feed follows the
+// pack template like any other managed file.
+func liveFeedsOwned(root string, packs []string) (bool, error) {
+	if !slices.Contains(packs, "live") {
+		return false, nil
+	}
+	feeds, err := livegen.ScanFeeds(root, nil)
+	if err != nil {
+		return false, fmt.Errorf("upgrade generator live failed: %w", err)
+	}
+	return len(feeds) > 0, nil
 }

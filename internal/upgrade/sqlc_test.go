@@ -142,14 +142,15 @@ func TestRunSqlcStepChainAndContinue(t *testing.T) {
 	oldSqlc := sqlcPhase
 	defer func() { sqlcPhase = oldSqlc }()
 	var calls []string
-	failed := false
+	count := map[string]int{}
 	sqlcPhase = func(_ context.Context, s *Step) (bool, error) {
 		calls = append(calls, s.To.Version)
-		if s.To.Version == "0.3.0" && !failed {
-			failed = true
+		count[s.To.Version]++
+		// The first call of a step runs before go fix. The second call runs in the status sqlc.
+		if s.To.Version == "0.3.0" && count["0.3.0"] == 2 {
 			return false, errors.New("run sqlc generate in api: exit 1\nTry: fix the queries, check the output with spinup db sqlc, then run spinup upgrade --continue")
 		}
-		if s.To.Version == "0.2.0" {
+		if s.To.Version == "0.2.0" && count["0.2.0"] == 1 {
 			writePlanFile(t, s.Worktree, "api/internal/store/models.go", "package store\n", 0644)
 			return true, nil
 		}
@@ -169,7 +170,7 @@ func TestRunSqlcStepChainAndContinue(t *testing.T) {
 	if err := r.Continue(ctx, Options{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(calls, " "); got != "0.2.0 0.3.0 0.3.0" {
+	if got := strings.Join(calls, " "); got != "0.2.0 0.2.0 0.3.0 0.3.0 0.3.0" {
 		t.Fatalf("sqlc calls = %s", got)
 	}
 	work := filepath.Join(root, ".spinup/upgrade/0.3.0")
@@ -177,12 +178,9 @@ func TestRunSqlcStepChainAndContinue(t *testing.T) {
 	if strings.Count(log, "spinup upgrade: sqlc generate") != 1 {
 		t.Fatalf("log = %s", log)
 	}
-	// The sqlc commit of a step comes after its lock commit.
-	lines := strings.Split(strings.TrimSpace(log), "\n")
-	for i, line := range lines {
-		if line == "spinup upgrade: sqlc generate" && (i+1 >= len(lines) || lines[i+1] != "spinup upgrade: lock 0.2.0") {
-			t.Fatalf("log = %s", log)
-		}
+	// The sqlc output of 0.2.0 changes before go fix, so its commit comes before the lock.
+	if !strings.Contains(log, "spinup upgrade: lock 0.2.0\nspinup upgrade: sqlc generate\nspinup upgrade 0.1.0 -> 0.2.0") {
+		t.Fatalf("log = %s", log)
 	}
 }
 

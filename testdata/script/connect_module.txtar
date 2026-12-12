@@ -1,0 +1,74 @@
+# Generate the connect module, build the API, and run its command crypt (ADR 0049 section 11).
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+exec spinup new demo --modules auth,connect --module example.com/demo --no-git --non-interactive
+cd demo
+grep '^modules = .*connect' spinup.toml
+
+# The files of ADR 11.1.
+exists api/db/kit/00020_connect.sql
+exists api/internal/connect/connect.go
+exists web/src/lib/connect.ts
+exists web/src/lib/connect.test.ts
+exists web/src/lib/connect-role.ts
+exists web/src/routes/settings/connections/+page.ts
+exists web/src/routes/settings/connections/+page.svelte
+grep 'func Providers\(cfg config.Base\) \(\[\]kitconnect.Provider, error\) \{' api/internal/connect/connect.go
+grep 'requireRole\(user, url, connectAdminRole\)' web/src/routes/settings/connections/+page.ts
+grep 'href: ./settings/connections., label: .Connections.' web/src/routes/+layout.svelte
+
+# The wiring of ADR 11.2 in the API main.go. The module needs no worker.
+grep 'appconnect "example.com/demo/api/internal/connect"' api/cmd/api/main.go
+grep 'kitconnect "github.com/stopyellingatme/spinup/kit/x/connect"' api/cmd/api/main.go
+grep 'keys, err := crypt.Load\(cfg, cryptEnv\)' api/cmd/api/main.go
+grep 'connectSvc, err := kitconnect.New\(pool, keys, connectProviders,' api/cmd/api/main.go
+grep 'app.WithRoutes\(connectSvc.Routes\(authn\)\),' api/cmd/api/main.go
+grep 'app.WithCommand\("crypt", crypt.Command\(keys, connectSvc.Rotator\(\)\)\),' api/cmd/api/main.go
+! grep 'kitconnect.WithAudit' api/cmd/api/main.go
+! exists api/cmd/worker/main.go
+
+# The doctor check finds the wiring. A new app has no provider, so the check warns.
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'warn\tconnect-wired\tconnect wiring is present, but Providers in api/internal/connect/connect.go returns no provider'
+
+cd api
+exec go build ./...
+exec go vet ./...
+exec go build -o $WORK/demo-api ./cmd/api
+cd $WORK/demo
+
+# The kit migration 00020 makes the tables. In dev the app uses the public dev key.
+[env:DATABASE_URL] env SPINUP_ENV=dev
+[env:DATABASE_URL] exec spinup db migrate up
+[env:DATABASE_URL] stdout 'applied  kit 00020_connect\.sql'
+[env:DATABASE_URL] cd api
+[env:DATABASE_URL] exec $WORK/demo-api crypt status
+[env:DATABASE_URL] stdout 'primary key: dev'
+[env:DATABASE_URL] exec $WORK/demo-api crypt rotate
+[env:DATABASE_URL] ! exec $WORK/demo-api crypt lost
+[env:DATABASE_URL] stderr 'Try:'
+cd $WORK
+
+# With the audit module and the apikeys module the wiring gets the audit option and the session prefix.
+exec spinup new full --modules auth,apikeys,audit,connect --module example.com/full --no-git --non-interactive
+cd full
+grep 'kitconnect.WithAudit\(\),' api/cmd/api/main.go
+grep 'apikeys.WithSessionOnly\([^)]*kitconnect.SessionPrefix\)' api/cmd/api/main.go
+cd $WORK
+
+# An app without the module has no connect file and no wiring, and the check skips.
+exec spinup new plain --modules auth --module example.com/plain --no-git --non-interactive
+cd plain
+! exists api/db/kit/00020_connect.sql
+! exists api/internal/connect/connect.go
+! exists web/src/routes/settings/connections/+page.svelte
+! grep 'connect' api/cmd/api/main.go
+! grep 'crypt' api/cmd/api/main.go
+! grep 'settings/connections' web/src/routes/+layout.svelte
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'skip\tconnect-wired\tno connect module'
+cd $WORK
+
+# The module requires auth.
+! exec spinup new noauth --modules connect --module example.com/noauth --no-git --non-interactive
+stderr 'pack "connect" requires missing pack "auth"'
+stderr 'Try:'

@@ -35,7 +35,9 @@ func TestSessionIncludesRole(t *testing.T) {
 	t.Parallel()
 	a := &Auth{}
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/session", nil)
-	req = req.WithContext(context.WithValue(req.Context(), userContextKey, User{ID: 7, Email: "cook@example.com", Role: "cook"}))
+	// A bearer request with no tenant reads no row, so the test needs no pool.
+	ctx := context.WithValue(req.Context(), bearerContextKey, true)
+	req = req.WithContext(context.WithValue(ctx, userContextKey, User{ID: 7, Email: "cook@example.com", Role: "cook"}))
 	rec := httptest.NewRecorder()
 	a.session(rec, req)
 	if got := testkit.DecodeJSON[userResponse](t, rec); got.User.Role != "cook" || !strings.Contains(rec.Body.String(), `"role":"cook"`) {
@@ -45,34 +47,21 @@ func TestSessionIncludesRole(t *testing.T) {
 
 func TestRoleStoreReads(t *testing.T) {
 	t.Parallel()
-	for _, adminDefault := range []bool{false, true} {
-		t.Run(map[bool]string{false: "default", true: "administrator default"}[adminDefault], func(t *testing.T) {
-			t.Parallel()
-			roles := Roles{Names: []string{"owner", "cook"}, Admin: "owner", Default: "cook"}
-			if adminDefault {
-				roles.Default = roles.Admin
-			}
-			f := newFixture(t, WithRoles(roles))
-			for _, stored := range []string{"", "cook", "owner", "retired"} {
-				email := "user" + stored + "@example.com"
-				var id int64
-				if err := f.pool.QueryRow(t.Context(), `INSERT INTO users(email, password_hash, role) VALUES ($1, 'test hash', $2) RETURNING id`, email, stored).Scan(&id); err != nil {
-					t.Fatal(err)
-				}
-				want := stored
-				if stored == "" && !adminDefault {
-					want = roles.Default
-				}
-				user, found, err := f.auth.userByID(t.Context(), id)
-				if err != nil || !found || user.Role != want {
-					t.Fatalf("userByID: user=%+v found=%v error=%v", user, found, err)
-				}
-				credential, _, hash, found, err := f.auth.credentialsByEmail(t.Context(), email)
-				if err != nil || !found || credential != user || hash != "test hash" {
-					t.Fatalf("credentialsByEmail: user=%+v hash=%q found=%v error=%v", credential, hash, found, err)
-				}
-			}
-		})
+	roles := Roles{Names: []string{"owner", "cook"}, Admin: "owner", Default: "cook"}
+	f := newFixture(t, WithRoles(roles))
+	// credentialsByEmail does not read users.role. The session takes the role
+	// of the membership (ADR 0043 section 4.14).
+	for _, stored := range []string{"", "cook", "owner", "retired"} {
+		email := "user" + stored + "@example.com"
+		var id int64
+		if err := f.pool.QueryRow(t.Context(), `INSERT INTO users(email, password_hash, role, operator) VALUES ($1, 'test hash', $2, $3) RETURNING id`, email, stored, stored == "owner").Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		credential, _, hash, found, err := f.auth.credentialsByEmail(t.Context(), email)
+		want := User{ID: id, Email: email, Operator: stored == "owner"}
+		if err != nil || !found || credential != want || hash != "test hash" {
+			t.Fatalf("credentialsByEmail: user=%+v hash=%q found=%v error=%v", credential, hash, found, err)
+		}
 	}
 }
 
@@ -83,51 +72,18 @@ func TestOIDCCustomRoles(t *testing.T) {
 			t.Parallel()
 			f := oidcDBFixture(t, WithRoles(roles))
 			user, _, err := f.auth.oidcUser(t.Context(), "test", "subject", "person@example.com", true)
-			if err != nil || user.Role != roles.Default {
+			// A new account is the administrator of its personal tenant (ADR 0043 section 4.6).
+			if err != nil || user.Role != roles.Admin {
 				t.Fatalf("create=%+v, %v", user, err)
 			}
-			var stored string
-			if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE id=$1`, user.ID).Scan(&stored); err != nil || stored != roles.Default {
-				t.Fatalf("stored role=%q, %v", stored, err)
-			}
-			if err := f.auth.SetRole(t.Context(), user.Email, roles.Admin); err != nil {
-				t.Fatal(err)
+			var stored, member string
+			if err := f.pool.QueryRow(t.Context(), `SELECT u.role, m.role FROM users u JOIN memberships m ON m.user_id = u.id WHERE u.id=$1`, user.ID).Scan(&stored, &member); err != nil || stored != "" || member != roles.Admin {
+				t.Fatalf("stored role=%q, membership role=%q, %v", stored, member, err)
 			}
 			// The identity and users tables both have email columns.
 			joined, _, err := f.auth.oidcUser(t.Context(), "test", "subject", "changed@example.com", true)
 			if err != nil || joined.ID != user.ID || joined.Email != user.Email || joined.Role != roles.Admin {
 				t.Fatalf("join=%+v, %v", joined, err)
-			}
-		})
-	}
-}
-
-func TestOIDCJoinEffectiveRole(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, stored, fallback, want string
-	}{
-		{"empty", "", "cook", "cook"},
-		{"empty with administrator default", "", "owner", ""},
-		{"undeclared", "retired", "cook", "retired"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			roles := Roles{Names: []string{"owner", "cook"}, Admin: "owner", Default: tc.fallback}
-			f := oidcDBFixture(t, WithRoles(roles))
-			user, _, err := f.auth.oidcUser(t.Context(), "test", "subject", "person@example.com", true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.pool.Exec(t.Context(), `UPDATE users SET role=$1 WHERE id=$2`, tc.stored, user.ID); err != nil {
-				t.Fatal(err)
-			}
-			joined, _, err := f.auth.oidcUser(t.Context(), "test", "subject", "changed@example.com", true)
-			if err != nil || joined.ID != user.ID || joined.Email != user.Email || joined.Role != tc.want {
-				t.Fatalf("joined user = %+v, %v", joined, err)
-			}
-			if tc.stored == "" && tc.fallback == roles.Admin && joined.HasRole(roles.Names...) {
-				t.Fatalf("empty role granted access: %+v", joined)
 			}
 		})
 	}

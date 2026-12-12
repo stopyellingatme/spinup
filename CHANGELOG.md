@@ -8,6 +8,21 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+Apps move to tenants (ADR 0043). Every app with the `auth` module keys its data on `tenant_id`. A user can be a member of many tenants, and each session has one active tenant.
+
+- Each existing user becomes the admin of a personal tenant. A resource with `--role <admin role>` is open to each user for the rows of the own tenant.
+- The pages under `/admin/` answer 403 until you name an operator with the app command `user set-operator`.
+- The deploy of this release needs a maintenance stop. The kit migrations 00012 to 00018 change the primary key of four kit tables and add `tenant_id` to each app table.
+- Before the upgrade, run `spinup g tenancy`, check the scope of each table in `spinup.resources.toml`, set `confirmed = true`, and commit the file. Then run `spinup upgrade`. The codemods `0009_tenancy` and `0010_tenancy_report` move the generated files and print one `Manual step:` line for each thing that they cannot do.
+- The upgrade writes the OpenAPI output, the sqlc output, and the TypeScript client again, before `go fix` and after the lock commit.
+- An app with edited resource files gets a build failure or a doctor failure in the upgrade worktree, never a query without a tenant.
+- The new doctor checks `tenant-filter` and `tenant-schema` fail on a query with no tenant predicate and on a tenant table with no tenant key. They fail closed: a statement form that the check cannot read is a finding. `spinup doctor --quick` and the checks before `spinup dev` do not run them.
+- The new module `teams` turns on the team pages, the invitations, and the tenant switcher (`spinup module add teams`). The member routes and the invitation routes are in each app with `auth`.
+- API keys, plans, quotas, feature flag rules, billing, live feeds, and the audit trail belong to the tenant. An API key request has no email. The app commands changed: `apikeys list|usage --tenant ID`, `apikeys plan PLAN --tenant ID`, `flags tenant KEY --tenant ID`, `flags set --operators`, and `user list` prints one line for each membership.
+- `billing.WithRoles` and `apikeys.SetPlanForUser` are gone. The membership role is the role, and no kit code reads `users.role`. `users.role` and five kit columns stay unused for one release.
+- The next app migration number moves by seven. Each tenant query has one more predicate, and each tenant table has one more index.
+- See [Move to tenants](docs/upgrade/tenancy.md).
+
 Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and bun is the only JavaScript tool. spinup needs no Node binary at run time, build time, dev time, test time, or in CI. This is a hard cut with no flag alias.
 
 - The flags `--frontend-mode` and `--package-manager` of `spinup new` and `spinup module add` are gone. A call that uses one fails with a `Try:` line that names `docs/upgrade/remove-node.md`.
@@ -32,6 +47,11 @@ Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and 
 
 ### Changed
 
+- Public routes now limit each client by class, with a default burst of 60 and one new request each second (ADR 0057). Signed vendor routes count failed checks only, and each process permits 64 simultaneous public requests ([Public routes](docs/build/public-routes.md)).
+- Auth limits and public limits divide their burst and rate across `SPINUP_API_REPLICAS`. Production Compose supplies the replica count, and the limits remain approximate counters in each process ([Division by replicas](docs/build/public-routes.md#division-by-replicas)).
+- Production variables belong in `[env]` of `deploy/environments/<env>.toml` for the API, worker, and migration service (ADR 0058). Each release records its `app.env` hash, and rollback restores the previous values ([Plain variables](docs/deploy/environments.md#plain-variables)).
+- A marked tenant permits reads, export, and cancellation, but refuses ordinary writes, new invitations, new connection grants, texts, number purchases, and model calls. A removing tenant loses session and API key access ([Tenant lifecycle](docs/build/tenant-lifecycle.md)).
+- Connected account cleanup now revokes and clears credentials before the final tenant cascade (ADR 0059). App rows can retain their connection references until that cascade ([The removal](docs/build/connected-accounts.md#the-removal)).
 - The monitoring module (`full` profile) has a new dashboard `Containers`, which spinup owns. It replaces the vendored cAdvisor dashboard (grafana.com 14282), which had no license. `spinup upgrade` adds the new file and removes the old file if you did not edit it. The `Containers` link of the console opens the new dashboard.
 - `SECURITY.md` names the private advisory form, the supported versions before the first release, and the scope.
 - The install docs lead with the build from source, because no release exists yet. The install script, the Homebrew cask, and `spinup self-update` work from the first release.
@@ -62,10 +82,35 @@ Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and 
 
 ### Fixed
 
+- Ended session tokens retain empty rows until cleanup, so a slow request cannot restore an ended session ([Sign-in security](docs/build/auth-security.md)).
 - `spinup dev`: an edit of an OpenAPI file now rebuilds the API. Before, Air did not watch `api/internal/gen`, so the API kept the old generated types until the next Go edit.
 - `spinup dev` on Windows: an edit of a query file now runs sqlc. Before, the watcher compared a Windows path with a slash path and ignored the edit.
 
 ### Added
+- Signed webhooks (ADR 0044). The `webhooks` module verifies signatures, stores events with duplicate protection, and runs handlers in jobs, with replay through `/admin/webhooks` and the app command ([Signed webhooks](docs/build/webhooks.md)).
+- The outbound client `kit/httpc` adds deadlines, response size limits, tracing, and explicit retry helpers (ADR 0045). Adapters can select a fake through `_API_BASE` outside production ([Outbound HTTP clients](docs/build/http-clients.md)).
+- The neutral voice interface has a Retell adapter, signed call events, and tool handlers during calls (ADRs 0046 and 0049). Voice uses app wiring rather than a module ([Voice agents](docs/build/voice.md)).
+- Vendor fakes cover voice, OAuth, texts, billing, and model calls. `spinup dev` starts `api/cmd/fakes/main.go` when present, and the fakes document their supported behavior ([Vendor fakes in dev](docs/build/vendor-fakes.md)).
+- Tenant jobs add `jobs.TenantArgs`, `RegisterTenant`, `FanOutTx`, and `PeriodicTenants` (ADR 0047). The worker checks the tenant before running its job ([Jobs for a tenant](docs/build/jobs.md#jobs-for-a-tenant)).
+- `spinup g job <name> --tenant` writes a tenant job: tenant arguments, a tenant handler, and `jobs.RegisterTenant` in `register_gen.go`. `--force` refuses to change the kind of an existing job ([generate job](docs/commands/generate-job.md)).
+- Custom pages can enter the sidebar through `spinup g page --nav` or a `spinup:nav` marker (ADR 0047). `spinup g nav` rebuilds the links ([generate nav](docs/commands/generate-nav.md)).
+- Encryption at rest binds small secrets to their table, column, tenant, and row through `kit/crypt` (ADR 0048). `DATA_KEYS`, `crypt status`, and `crypt rotate` support key rotation ([Encryption at rest](docs/build/encryption.md)).
+- The `connect` module adds tenant OAuth accounts, encrypted tokens, locked refresh, revocation, and `/settings/connections` (ADR 0049) ([Connected accounts](docs/build/connected-accounts.md)).
+- The `sms` module adds consent records, keyword replies, a Twilio adapter, and the app command `sms` (ADR 0050). A submission key permits at most one vendor send, and a lost answer leaves an unknown result ([Texts](docs/build/texts.md)).
+- Calendar schedules add hourly, daily, and weekly jobs, including a time zone for each tenant (ADR 0051). After downtime, only the last missed occurrence runs, within a limit of 23 hours ([Calendar schedules](docs/build/jobs.md#run-a-job-by-the-calendar)).
+- Billing adds a one-time setup item, keyed usage records, payment hooks through jobs, and a stronger Stripe fake (ADR 0052) ([Billing](docs/build/billing.md)).
+- The `llm` module adds an Anthropic adapter, token records, and a daily limit of 200,000 tokens for each tenant (ADR 0053). Each attempt reserves tokens first, and a lost answer retains its reservation as a charge ([Language models](docs/build/llm.md)).
+- Phone number orders add purchase keys, settlement, release, and routing for calls and texts on one number (ADR 0054). A recipe shows a resumable flow with steps ([Texts](docs/build/texts.md#buy-a-number-for-a-tenant), [Voice agents](docs/build/voice.md#one-number-for-calls-and-texts), and [A flow with steps](docs/build/multi-step-flows.md)).
+- Operators can search `/admin/tenants` and enter a tenant in read mode when audit is enabled (ADR 0055). Write mode needs another reason, and each entry, view, write, and exit has an audit record ([Operator entry](docs/build/operator-entry.md)).
+- Tenant removal adds a cancellable wait of 14 days, vendor cleanup hooks, data exports, and the app command `tenants` (ADR 0056). Exports expire after seven days by default ([Tenant lifecycle](docs/build/tenant-lifecycle.md)).
+- A durable delete list supports replay after restore, and `spinup backup deletions pull|push` copies it outside the VM. Removal exports the tenant audit trail before pruning it ([The delete list and restore](docs/build/tenant-lifecycle.md#the-delete-list-and-restore)).
+- The retention engine deletes or clears old rows in bounded batches, with app rules and daily scheduling (ADR 0056). The app command `retention` lists and runs the rules ([Retention](docs/build/retention.md)).
+- Workers export queue counts, the age of the oldest due job, and failures (ADR 0057). Monitoring adds `JobsQueueStalled` and `JobsQueueMetricsMissing` alerts ([Queue metrics](docs/build/jobs.md#queue-metrics)).
+- Tenant mail adds durable submission keys, recorded delivery receipts, and generated `Queue<Name>` methods (ADR 0059). Delivery can still repeat after a lost SMTP answer or a failed receipt commit ([Tenant mail](docs/mail.md#queue-tenant-mail)).
+- `spinup db dump` and `spinup db restore` accept `--database-url` for an explicit database through local PostgreSQL clients (ADR 0059) ([Database commands](docs/commands/db.md)).
+- `spinup deploy --dry-run --offline` validates release structure with supplied secret names and no VM connection (ADR 0059). This preview requires the local Compose CLI and does not establish deployment readiness ([Validate the release offline](docs/commands/deploy.md#validate-the-release-offline)).
+- The `pgdump` backend accepts `[backups] max_age`, and the independent prune timer removes expired dumps without creating a backup (ADR 0059). The age rule can remove the final dump, and other backends reject it ([Limit the age of dumps](docs/commands/backup.md#limit-the-age-of-dumps)).
+- Doctor adds `webhooks-wired`, `connect-wired`, `sms-wired`, `deploy-env`, and `remote-backup-retention`. These checks find missing wiring, invalid production variables, expired dumps, and problems with the prune schedule ([Doctor checks](docs/reference/doctor-checks.md)).
 - Embed mode holds the `auth`, `flags`, and `live` modules, and resource pages (ADR 0039). The Go binary serves the sign-in, register, account, and reset pages, the OIDC buttons, the flags admin page, and the live helper. The pages call the Go API from the browser. `spinup g resource` writes `+page.ts` and `form.ts` pages, and `spinup g page --server` writes `+page.ts`. Sign-out stops every live stream, then calls the API, and a failed sign-out keeps the session.
 - The kit option `auth.WithResetFragment`. The reset link of an embed app is `<origin>/reset/confirm#<token>`, so no log or `Referer` header holds the token. Node mode keeps `/reset/<token>`.
 - The browser load flag: `spinup g page --server` writes the load file of the mode (`+page.server.ts` in node mode, `+page.ts` in embed mode), also with `--role`.
@@ -151,6 +196,14 @@ Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and 
 
 ### Upgrade steps
 
+- Complete the tenancy steps above before applying later modules. The codemods `0009_tenancy` and `0010_tenancy_report` require the confirmed resource list ([Move to tenants](docs/upgrade/tenancy.md)).
+- Apply the kit migrations of the enabled modules before starting the new binary. Numbers 00019 to 00024 add webhooks, connections, texts, number orders, billing usage, and model usage.
+- Apply the later kit migrations for operator entry (00025), audit pruning (00026), tenant lifecycle (00027), and tenant live feeds (00028 and 00029). Tenant mail uses 00030, and the tenant removal index uses 00031.
+- Review each `Manual step:` report from `0011_tenant_mail_worker`, and preserve ordinary mail registration while legacy jobs remain ([Tenant mail upgrade](docs/upgrade/tenant-mail.md)).
+- Add the documented API and worker wiring for operator entry, tenant lifecycle, retention, and newly enabled modules. These programs are scaffold files ([Operator entry](docs/build/operator-entry.md#add-the-wiring-to-an-existing-app) and [Tenant lifecycle](docs/build/tenant-lifecycle.md#wire-an-existing-api)).
+- Set `DATA_KEYS` for encrypted secrets outside dev, and retain old keys while backups need them. Select `SMS_VENDOR_STORAGE` before sending texts, and set `LLM_MODEL` with the model credential ([Encryption](docs/build/encryption.md), [Texts](docs/build/texts.md), and [Language models](docs/build/llm.md)).
+- Apply the managed Compose changes before using `[env]`, and move any project `deploy/app.env` values into the environment settings or secrets. The deploy refuses that project file ([Plain variables](docs/deploy/environments.md#plain-variables)).
+- After upgrading an existing VM, repeat `spinup server bootstrap --env <env>` and `spinup backup schedule --env <env>` to install the prune timer. Bootstrap requires an administrator account with passwordless sudo ([Backups](docs/backups-pgdump.md)).
 - Upgrade to `0.1.0-alpha.419` or later in one step. Codemods `0002_validation_known_fields`, `0003_kit_migrations`, and `0004_kit_testkit` run during `spinup upgrade`. They add the known-field rules, move the pack migrations to `api/db/kit/`, and add `testkit.WithKitMigrations` to the generated tests.
 - After the upgrade, run `spinup db migrate up` before you start the new binary. The first run prints one `adopted  kit <file>` line for each kit migration that the database already applied. `spinup deploy` runs the migration for you.
 - If the upgrade stops with `is a renamed kit migration`, follow its `Try:` line once for each database.

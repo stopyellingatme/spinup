@@ -2,11 +2,16 @@ package deploy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stopyellingatme/spinup/internal/project"
+	"github.com/stopyellingatme/spinup/internal/remote"
 )
 
 func rollbackStepStart(x *fx) {
@@ -22,6 +27,13 @@ func TestRollbackSequence(t *testing.T) {
 			currentID := "20261015T090000Z-abcdef012345"
 			current := rollbackSnapshot{Release: Release{Release: currentID, Color: Green, MigrationVersion: "2"}, PreDeployBackupTime: testNow}
 			target := rollbackSnapshot{Release: Release{Release: testRelease, App: "todo", Env: "staging", GitSHA: testSHA, Color: Blue, MigrationVersion: "1", Images: []Image{{Service: "api", Ref: "todo-api:" + testRelease}}}}
+			probe := &rollbackEnvProbe{Runner: x.vm, root: t.TempDir()}
+			target.AppEnvSHA256 = probe.release(t, testRelease, "first-release")
+			current.AppEnvSHA256 = probe.release(t, currentID, "newest-release")
+			if target.AppEnvSHA256 == current.AppEnvSHA256 {
+				t.Fatal("the releases must have different app.env hashes")
+			}
+			x.d.Dial = func(context.Context, project.Env, bool) (remote.Runner, error) { return probe, nil }
 			entries := []ReleaseEntry{{Release: currentID}, {Release: testRelease}}
 			if explicit {
 				entries = append(entries[:1], ReleaseEntry{Release: "20261015T083000Z-111111111111"}, entries[1])
@@ -57,8 +69,13 @@ func TestRollbackSequence(t *testing.T) {
 			if explicit {
 				o.To = testRelease
 			}
-			if err := Rollback(context.Background(), o, x.d); err != nil {
-				t.Fatal(err)
+			rollbackErr := Rollback(context.Background(), o, x.d)
+			sum := sha256.Sum256(probe.data)
+			if probe.file != testRelDir+"/app.env" || hex.EncodeToString(sum[:]) != target.AppEnvSHA256 || !strings.Contains(string(probe.data), "EXAMPLE=first-release\n") {
+				t.Fatalf("the restored Compose start read %s with hash %x and content %q", probe.file, sum, probe.data)
+			}
+			if rollbackErr != nil {
+				t.Fatal(rollbackErr)
 			}
 			x.vm.AssertDone(t)
 			if !strings.Contains(x.errOut.String(), "--with-db-plan") || !strings.Contains(x.errOut.String(), testNow.Format(time.RFC3339)) {
@@ -73,6 +90,27 @@ func TestRollbackSequence(t *testing.T) {
 			var kept []ReleaseEntry
 			if err := json.Unmarshal(uploads[len(uploads)-1].Data, &kept); err != nil || kept[0].Release != testRelease || kept[1].Release != currentID {
 				t.Fatalf("history %v, %v", kept, err)
+			}
+
+			x.out.Reset()
+			x.o.JSON = true
+			x.expectUpstream(string(UpstreamFile(Blue)))
+			x.expectReadCurrent(string(x.upload(testRelDir + "/release.json")))
+			x.vm.Expect("sh", "-c", readRemoteFileScript, "spinup-read", testRoot+"/releases.json").Return(string(x.upload(testRoot+"/releases.json")), "", 0)
+			x.vm.Expect("sh", "-c", readRemoteFileScript, "spinup-read", testRoot+"/releases/"+currentID+"/release.json").Return(string(currentJSON), "", 0)
+			x.vm.Expect("sh", "-c").Return("", "", 3)
+			x.vm.Expect("sh", "-c").Return("", "", 0)
+			x.vm.ExpectClose().Return("", "", 0)
+			if err := Status(context.Background(), x.o, x.d); err != nil {
+				t.Fatal(err)
+			}
+			x.vm.AssertDone(t)
+			var report StatusReport
+			if err := json.Unmarshal(x.out.Bytes(), &report); err != nil {
+				t.Fatal(err)
+			}
+			if report.Current == nil || report.Current.Release != testRelease || report.Current.AppEnvSHA256 != target.AppEnvSHA256 {
+				t.Fatalf("status lost the restored app.env hash: %s", x.out.String())
 			}
 		})
 	}

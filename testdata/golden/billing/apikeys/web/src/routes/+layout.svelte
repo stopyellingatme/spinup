@@ -6,11 +6,13 @@
 	import AppSidebar from '#lib/components/app/app-sidebar.svelte';
 	import TopBar from '#lib/components/app/top-bar.svelte';
 	import UserMenu from '#lib/components/app/user-menu.svelte';
+	import OperatorBanner from '#lib/components/app/operator-banner.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { adminRole as apikeysAdminRole } from '#lib/apikeys.gen.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { nav } from '#lib/nav.gen.js';
+	import { lifecycleAdminRole, lifecycleRequest, removalBanner } from '#lib/tenant-lifecycle.js';
+	import { invalidateAll } from '$app/navigation';
 	import { session } from '#lib/session.svelte.js';
 	import { flushSessionCheck, recheckSession, watchSession } from '#lib/session-watch.js';
 	import type { LayoutProps } from './$types';
@@ -29,12 +31,29 @@
 	// verified. Signed-out visitors get no sidebar. The sign-in pages stay centered.
 	const verified = $derived(!session.changingUser && data.sessionError === null);
 	const shell = $derived(verified && data.user !== null);
-
-	// The links under Account in the user menu. Admins get more.
+	const removal = $derived(removalBanner(session.data.tenant_state, session.data.delete_after, data.user?.role ?? '', lifecycleAdminRole));
+	let cancelling = $state(false);
+	let removalError = $state('');
+	async function cancelRemoval() {
+		if (cancelling) return;
+		cancelling = true;
+		removalError = '';
+		try {
+			const result = await lifecycleRequest(globalThis.fetch, '/api/tenant/delete', 'DELETE');
+			if (!result.ok) { removalError = result.message; return; }
+			recheckSession();
+			await invalidateAll();
+		} catch {
+			removalError = 'The page could not refresh because the API failed.\nTry: reload the page.';
+		} finally { cancelling = false; }
+	}
+	// The links under Account in the user menu. An operator gets the admin links (ADR 0043 section 14.3).
 	const menuLinks = $derived.by(() => {
 		const links: { href: string; label: string }[] = [];
+		if (data.user?.operator) links.push({ href: '/admin/tenants', label: 'Tenants' });
+		if (data.user?.role === lifecycleAdminRole && !session.data.entry) links.push({ href: '/settings/data', label: 'Tenant data' });
 		links.push({ href: '/settings/api-keys', label: 'API keys' });
-		if (data.user?.role === apikeysAdminRole) links.push({ href: '/admin/apikeys', label: 'API plans' });
+		if (data.user?.operator) links.push({ href: '/admin/apikeys', label: 'API plans' });
 		links.push({ href: '/settings/billing', label: 'Billing' });
 		return links;
 	});
@@ -62,6 +81,16 @@
 				{/if}
 			{/snippet}
 		</TopBar>
+		{#if verified && session.data.entry}
+			<OperatorBanner />
+		{/if}
+		{#if verified && shell && removal}
+			<section aria-label="Tenant removal" class="bg-muted border-b px-4 py-3" role="status">
+				<p>{removal.text}</p>
+				{#if removal.cancel && !session.data.entry}<Button variant="outline" disabled={cancelling} onclick={cancelRemoval}>Cancel the removal</Button>{/if}
+				{#if removalError}<p role="alert" class="text-destructive whitespace-pre-line">{removalError}</p>{/if}
+			</section>
+		{/if}
 		<div class="flex flex-1">
 			{#if shell}
 				<aside class="bg-sidebar text-sidebar-foreground border-sidebar-border hidden w-60 shrink-0 border-r md:block">

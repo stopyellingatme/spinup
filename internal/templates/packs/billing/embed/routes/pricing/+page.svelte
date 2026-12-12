@@ -77,6 +77,8 @@
 							{#if price.usage_type === 'metered'}<p class="text-muted-foreground text-sm">The charge depends on your API key usage.</p>{/if}
 							{#if price.usage_type === 'metered' && plan.prices.some((other) => other.usage_type !== 'metered')}
 								<p class="text-muted-foreground text-sm">This charge is included when you subscribe to the plan.</p>
+							{:else if data.user && data.billing && !data.billing.can_manage}
+								<p class="text-muted-foreground text-sm">Ask an admin of the team to subscribe.</p>
 							{:else if data.user}
 								<div>
 									<Button type="button" disabled={submitting} onclick={() => subscribe(price.lookup_key)}>Subscribe to {plan.name}</Button>

@@ -1,6 +1,7 @@
 # build output
 /bin/
 /dist/
+/spinup
 *.test
 *.out
 coverage.*

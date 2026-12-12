@@ -3,6 +3,7 @@ Note:
   type: object
   required:
     - id
+    - tenant_id
     - title
     - api_token
     - created_at
@@ -11,6 +12,10 @@ Note:
     id:
       type: integer
       format: int64
+    tenant_id:
+      type: integer
+      format: int64
+      readOnly: true
     title:
       type: string
     api_token:

@@ -46,7 +46,7 @@ func Psql(ctx context.Context, o Options, runner run.Runner) error {
 	return nil
 }
 
-// Dump writes a pg_dump custom-format archive of the development database
+// Dump writes a pg_dump custom-format archive of the selected database
 // to file (DefaultDumpFile under the project root when file is empty). It
 // streams the output of pg_dump to a temporary file and renames it on success.
 func Dump(ctx context.Context, o Options, runner run.Runner, file string) error {
@@ -55,7 +55,8 @@ func Dump(ctx context.Context, o Options, runner run.Runner, file string) error 
 	if err != nil {
 		return err
 	}
-	if err := guardLocal(o, config, what, "db dump", false); err != nil {
+	target, err := selectDatabaseTarget(o, config, what, "db dump", false)
+	if err != nil {
 		return err
 	}
 	shown := file
@@ -64,8 +65,11 @@ func Dump(ctx context.Context, o Options, runner run.Runner, file string) error 
 		file = filepath.Join(root, filepath.FromSlash(DefaultDumpFile))
 	}
 	c := composeExec(root, false, "pg_dump", "-U", devUser, "-d", devDatabase, "-Fc")
+	if target != nil {
+		c = target.command(root, "pg_dump")
+	}
 	if o.DryRun {
-		return printCmd(o.Out, c, "> "+quotePath(shown))
+		return target.print(o.Out, c, "> "+quotePath(shown))
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return opError(what, err)
@@ -76,10 +80,10 @@ func Dump(ctx context.Context, o Options, runner run.Runner, file string) error 
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	c.Stdout, c.Stderr = tmp, o.ErrOut
-	_, runErr := runner.Run(ctx, c)
+	runErr := runDatabase(ctx, runner, c, target, what)
 	closeErr := tmp.Close()
 	if runErr != nil {
-		return opError(what, runErr)
+		return runErr
 	}
 	if closeErr != nil {
 		return opError(what, closeErr)
@@ -91,27 +95,35 @@ func Dump(ctx context.Context, o Options, runner run.Runner, file string) error 
 	return err
 }
 
-// Restore loads a pg_dump custom-format archive into the development
-// database with `pg_restore --clean --if-exists`. It has the guards of Reset.
+// Restore loads a pg_dump custom-format archive into the selected database.
+// An explicit target uses a single transaction. The default path uses Compose.
 func Restore(ctx context.Context, o Options, runner run.Runner, file string) error {
 	const what = "Cannot restore the database"
 	root, config, err := loadProject(o, what)
 	if err != nil {
 		return err
 	}
-	if err := guardLocal(o, config, what, "db restore", true); err != nil {
+	target, err := selectDatabaseTarget(o, config, what, "db restore", true)
+	if err != nil {
 		return err
 	}
 	info, err := os.Stat(file)
 	if err != nil || info.IsDir() {
 		return &ui.Error{What: what, Why: fmt.Sprintf("%s is not a dump file", file), Try: "spinup db dump, then spinup db restore " + DefaultDumpFile}
 	}
-	if err := confirmYes(o, what, "Replace the objects in the development database with "+file+"?", "spinup db restore "+file+" --yes"); err != nil {
+	description := "the development database"
+	if target != nil {
+		description = "the explicit database target"
+	}
+	if err := confirmYes(o, what, "Replace the objects in "+description+" with "+file+"?", "spinup db restore "+file+" --yes"); err != nil {
 		return err
 	}
 	c := composeExec(root, false, "pg_restore", "-U", devUser, "-d", devDatabase, "--clean", "--if-exists")
+	if target != nil {
+		c = target.command(root, "pg_restore")
+	}
 	if o.DryRun {
-		return printCmd(o.Out, c, "< "+quotePath(file))
+		return target.print(o.Out, c, "< "+quotePath(file))
 	}
 	f, err := os.Open(file)
 	if err != nil {
@@ -119,8 +131,8 @@ func Restore(ctx context.Context, o Options, runner run.Runner, file string) err
 	}
 	defer func() { _ = f.Close() }()
 	c.Stdin, c.Stdout, c.Stderr = f, o.Out, o.ErrOut
-	if _, err := runner.Run(ctx, c); err != nil {
-		return opError(what, err)
+	if err := runDatabase(ctx, runner, c, target, what); err != nil {
+		return err
 	}
 	_, err = fmt.Fprintf(o.Out, "Restored %s\n", file)
 	return err

@@ -36,6 +36,11 @@ $ ls api/db/kit
 00002_create_auth.sql
 00005_users_role.sql
 00007_users_auth_version.sql
+00012_tenants.sql
+00018_invitations.sql
+00025_operator_entries.sql
+00027_tenant_lifecycle.sql
+00031_tenants_delete_after_index.sql
 embed.go
 ```
 
@@ -115,6 +120,26 @@ The encoded path in `redirectTo` includes the query string.
 The login and register pages keep `redirectTo` when the user moves between them.
 To guard a page by role, read [Roles](build/roles.md).
 
+### Guard an admin page
+
+Each page under `/admin/` calls `requireOperator(user, url)` in its `load` function.
+It checks like `requireUser`. For a user without the operator mark, it shows the 403 error `Only an operator can open this page. Try: ask an operator of this app.`
+The pages `/admin/flags` and `/admin/apikeys` use it. Use it in each admin page that you add.
+
+<!-- doctest: skip -->
+```ts
+import { requireOperator } from '#lib/auth.js';
+import type { PageLoad } from './$types';
+
+export const load: PageLoad = async ({ parent, url }) => {
+	const { user } = await parent();
+	return { user: requireOperator(user, url) };
+};
+```
+
+The layout shows the admin links in the user menu only to an operator.
+The Go API checks the operator mark again on each admin call.
+
 ### Read the current user
 
 In a Go handler, call `auth.UserFrom(r.Context())`.
@@ -122,7 +147,9 @@ It returns the user with the fields `ID`, `Email`, and `Role`.
 
 In a Svelte page, the user comes from the `load` function above.
 The root load in the browser reads the user from `GET /api/session`.
-The user is then `data.user`, with the fields `id`, `email`, and `role`.
+The user is then `data.user`, with the fields `id`, `email`, `role`, `tenant_id`, and `operator`.
+`role` is the role of the user in the active tenant. `operator` is true for an operator of the app.
+The root load also gives `data.tenant`, the active tenant, and `data.tenants`, the tenants of the user with the role in each one.
 
 ### Send the user to a safe path
 
@@ -205,13 +232,13 @@ $ printf '%s' 'correct horse battery' | go run ./cmd/api user create --email ada
 created ada@example.com	manager
 ```
 
-The page [App binary commands](reference/app-commands.md#user) lists every action (`create`, `set-role`, `list`, and `backfill`) and the flag `--reason`.
+The page [App binary commands](reference/app-commands.md#user) lists every action and the flag `--reason`.
 It also shows how to run the command in the `api` container of a deployed app.
 These rules apply to the command:
 
 - The command checks `--role` against the declared roles. An unknown role fails with the list of declared roles and a `Try:` line.
 - `user set-role` fails when the change removes the last account with `admin_role`. Give the role to another account first.
-- `user list` marks an empty role as `<default_role> (default)`. If `default_role` equals `admin_role`, it prints `(none)`. It marks a role that the app no longer declares as `(undeclared)`.
+- `user list` prints one line for each membership of each account. It marks an empty role with `(default)`, and it marks a role that the app no longer declares with `(undeclared)`.
 - `user backfill` refuses to run when `default_role` equals `admin_role`. Run `user set-role` for each account instead.
 
 A role change applies to the next request with the same cookie.
@@ -271,7 +298,7 @@ $ bun --bun run test
 | `api/db/kit/00007_users_auth_version.sql` | seed | The `auth_version` column of `users` and the `user_id` column of `sessions`. See [Sign-in security](build/auth-security.md#sessions). |
 | `api/cmd/api/main.go` | scaffold | Your API main file. The module adds the auth middleware, the routes, and the `user` command. |
 | `api/internal/roles/roles.gen.go` | managed | The role set of the app. See [Roles](build/roles.md). |
-| `web/src/lib/auth.ts` | managed | The page guards `requireUser`, `requireRole`, and `requireGuest`, and the redirect check. |
+| `web/src/lib/auth.ts` | managed | The page guards `requireUser`, `requireRole`, `requireOperator`, and `requireGuest`, the tenant switch `switchTenant`, and the redirect check. |
 | `web/src/lib/session.svelte.ts`, `session-watch.ts`, `sign-out.ts` | managed | The browser session, the watch across tabs, and the sign-out. |
 | `web/src/lib/auth.test.ts`, `session-watch.test.ts`, `sign-out.test.ts` | managed | The vitest tests of the helpers. |
 | `web/src/routes/login/` | scaffold | The sign-in page. It posts JSON to the API. |
@@ -283,9 +310,11 @@ The API main file wires in the module with these lines:
 ```console
 $ grep authn api/cmd/api/main.go
 	authn, err := auth.New(pool,
+	tenantRoutes, err := teamRoutes(authn)
 		app.WithMiddleware(authn.Middleware()),
 		app.WithRoutes(authn.Routes),
 		app.WithCommand("user", auth.UserCommand(authn)),
+			tenantAdmin.AdminRoutes(tenantMux, authn)
 		app.WithShutdown(authn.Close),
 ```
 

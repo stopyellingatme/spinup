@@ -24,6 +24,7 @@ Mailpit  http://localhost:8025
 | API | The Go API. Open `/healthz` to check it. |
 | Mailpit | A fake mail inbox. Every mail your app sends in development lands here. |
 | Grafana | Logs, metrics, and traces. It appears only with `--lgtm`. |
+| Fakes | The vendor fakes of the app. It appears only when the app has `api/cmd/fakes/main.go`. |
 
 Press Ctrl-C to stop. Docker services keep running unless you add `--down`.
 
@@ -48,6 +49,7 @@ It skips the install with `--no-web`, or when `web/node_modules` exists.
 3. The API starts under a file watcher, so it rebuilds after a change to a Go file.
 4. The jobs worker starts, if the `jobs` module is on.
 5. The Vite dev server starts as the process `web` with `bun --bun vite dev`, if the app has a web app.
+6. The vendor fakes start as the process `fakes` with `go run ./cmd/fakes` in `api/`, if the app has `api/cmd/fakes/main.go`. They start before the API.
 
 Each process writes lines with its own prefix, such as `api` or `worker`. Add `--no-color` (or set `NO_COLOR`) to turn the prefix colors off.
 If a process crashes, the command restarts it. The wait grows up to five seconds.
@@ -144,6 +146,18 @@ The worker gets the same environment as the API, and its lines start with `worke
 After you change a Go or SQL file in `api/`, the command restarts the worker.
 Use `--no-worker` to run the worker yourself. See [Background jobs](../build/jobs.md).
 
+## Vendor fakes in dev
+
+If the app has `api/cmd/fakes/main.go`, the command runs it as the process `fakes`.
+The process listens on `127.0.0.1:8089`. If 8089 is in use, the command takes a free port.
+The command saves the port in `.spinup/dev.json` as `fakes`, and prints it on the `Fakes` line.
+
+The API, the worker, and the migration step get `SPINUP_DEV_FAKES=http://127.0.0.1:<port>`.
+A vendor adapter then calls its fake in dev with no vendor account.
+A Go change does not restart the fakes, so a fake keeps its objects while the API reloads.
+The command never sets `WEBHOOK_ORIGIN`. A value in your shell or in `.env` reaches the API unchanged.
+[Vendor fakes in dev](../build/vendor-fakes.md) explains how to write the program.
+
 ## How file watching works
 
 The watcher rebuilds the API after a Go or migration change.
@@ -187,4 +201,5 @@ The system checks each new executable file before it runs it.
 - [Your first app](../get-started/first-app.md) uses `dev` in a full walk-through.
 - [`doctor`](doctor.md) runs the same tool checks.
 - [Sidecar services](../services.md) and [Background jobs](../build/jobs.md) start with `dev`.
+- [Vendor fakes in dev](../build/vendor-fakes.md) start with `dev` too.
 - Flag reference: [`dev`](../site/commands/dev.md)

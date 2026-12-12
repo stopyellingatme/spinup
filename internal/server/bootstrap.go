@@ -228,7 +228,7 @@ done
 // backupSudoers permits only this app's backup units and fixed staging paths.
 func backupSudoers(app string) string {
 	commands := []string{"/usr/bin/systemctl daemon-reload"}
-	for _, kind := range []string{"full", "diff", "verify"} {
+	for _, kind := range []string{"full", "diff", "verify", "prune"} {
 		timer := "spinup-" + app + "-backup-" + kind + ".timer"
 		for _, action := range []string{"enable", "disable", "start", "stop"} {
 			commands = append(commands, "/usr/bin/systemctl "+action+" --now "+timer)
@@ -238,9 +238,9 @@ func backupSudoers(app string) string {
 			commands = append(commands, "/usr/bin/install -m 0644 /opt/"+app+"/backups/"+name+" /etc/systemd/system/"+name)
 		}
 	}
-	// backup schedule --remove deletes the six unit files with one rm, in this order.
+	// backup schedule --remove deletes the eight unit files with one rm, in this order.
 	remove := []string{"/usr/bin/rm -f"}
-	for _, kind := range []string{"full", "diff", "verify"} {
+	for _, kind := range []string{"full", "diff", "verify", "prune"} {
 		unit := "/etc/systemd/system/spinup-" + app + "-backup-" + kind
 		remove = append(remove, unit+".timer", unit+".service")
 	}

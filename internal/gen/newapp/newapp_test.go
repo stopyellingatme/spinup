@@ -637,3 +637,71 @@ func TestBunWebNextSteps(t *testing.T) {
 		t.Fatalf("next steps = %q", steps)
 	}
 }
+
+func TestExistingTargetChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(string) error
+		want  string
+	}{
+		{"backup exists", func(dir string) error {
+			if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("old"), 0600); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dir, "README.md.orig"), []byte("old"), 0600)
+		}, "README.md.orig"},
+		{"file is directory", func(dir string) error { return os.Mkdir(filepath.Join(dir, "README.md"), 0755) }, "README.md"},
+		{"file is symlink", func(dir string) error { return os.Symlink("missing", filepath.Join(dir, "README.md")) }, "README.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "app")
+			if err := os.Mkdir(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.setup(dir); err != nil {
+				t.Fatal(err)
+			}
+			o := Options{Name: "app", Dir: root, APIOnly: true, DryRun: true, Answers: map[string]any{"module": "example.com/app"}}
+			result, err := Generate(t.Context(), o, nil)
+			if err == nil {
+				var out bytes.Buffer
+				err = Apply(t.Context(), result, o, &run.Fake{}, ui.New(nil, &out, &out, ui.Options{}))
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Try:") {
+				t.Fatalf("error = %v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, "spinup.toml")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected write: %v", err)
+			}
+		})
+	}
+}
+
+func TestExistingTargetDryRun(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "app")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "README.md")
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o := Options{Name: "app", Dir: root, APIOnly: true, DryRun: true, Answers: map[string]any{"module": "example.com/app"}}
+	result, err := Generate(t.Context(), o, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Apply(t.Context(), result, o, &run.Fake{}, ui.New(nil, &out, &out, ui.Options{})); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "original" {
+		t.Fatalf("file = %q, %v", data, err)
+	}
+	if _, err := os.Lstat(path + ".orig"); !os.IsNotExist(err) {
+		t.Fatalf("backup exists: %v", err)
+	}
+}

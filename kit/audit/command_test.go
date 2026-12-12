@@ -48,6 +48,8 @@ func TestCommandUsage(t *testing.T) {
 		{"prune before", []string{"prune", "--reason", "r", "--yes"}, []string{"--before is required"}},
 		{"prune reason", []string{"prune", "--before", "2021-01-01", "--yes"}, []string{"--reason is required"}},
 		{"prune yes", []string{"prune", "--before", "2021-01-01", "--reason", "r"}, []string{"--yes is required"}},
+		{"list tenant", []string{"list", "--resource", "t", "--tenant", "-1"}, []string{"--tenant -1 is not a tenant ID"}},
+		{"list tenant word", []string{"list", "--resource", "t", "--tenant", "one"}, []string{"invalid value"}},
 		{"no pool", []string{"list", "--resource", "t"}, []string{"the database pool is nil", "DATABASE_URL"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -226,11 +228,11 @@ func TestCommandExport(t *testing.T) {
 		t.Errorf("summary = %q", errOut.String())
 	}
 	records, err := csv.NewReader(&out).ReadAll()
-	if err != nil || len(records) != all+1 || records[0][0] != "id" || records[0][13] != "changes" {
+	if err != nil || len(records) != all+1 || records[0][0] != "id" || records[0][6] != "tenant_id" || records[0][14] != "changes" {
 		t.Fatalf("csv: %d records, %v", len(records), err)
 	}
 	lastRow := records[len(records)-1]
-	if lastRow[2] != "export" || lastRow[3] != "things" || lastRow[6] != "system" || lastRow[11] != "bulk" || lastRow[13] != `{"n": `+strconv.Itoa(total)+`}` {
+	if lastRow[2] != "export" || lastRow[3] != "things" || lastRow[6] != "" || lastRow[7] != "system" || lastRow[12] != "bulk" || lastRow[14] != `{"n": `+strconv.Itoa(total)+`}` {
 		t.Errorf("last row = %q", lastRow)
 	}
 
@@ -291,5 +293,42 @@ func TestCommandExportFailureRemovesFile(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "exported") {
 		t.Errorf("a failed export printed a summary: %s", out.String())
+	}
+}
+
+// TestCommandListTenant covers audit list --tenant (ADR 0043 section 6.4).
+func TestCommandListTenant(t *testing.T) {
+	t.Parallel()
+	pool, _ := auditDB(t)
+	ctx := context.Background()
+	for i, tenant := range []int64{5, 6, 0} {
+		if err := audit.Record(ctx, pool, audit.Event{Action: "export", Table: "todos", RecordID: strconv.Itoa(i + 1), TenantID: tenant, Actor: ana}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(args ...string) []audit.Event {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if err := audit.RunCommand(ctx, pool, append([]string{"list", "--resource", "todos", "--action", "export", "--json"}, args...), &out, &errOut); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		var events []audit.Event
+		for sc := bufio.NewScanner(&out); sc.Scan(); {
+			var e audit.Event
+			if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+				t.Fatal(err)
+			}
+			events = append(events, e)
+		}
+		return events
+	}
+	if got := list("--tenant", "5"); len(got) != 1 || got[0].TenantID != 5 || got[0].RecordID != "1" {
+		t.Errorf("list --tenant 5 = %+v, want the one event of tenant 5", got)
+	}
+	if got := list("--tenant", "0"); len(got) != 3 {
+		t.Errorf("list --tenant 0 = %d events, want the 3 events of each tenant", len(got))
+	}
+	if got := list(); len(got) != 3 {
+		t.Errorf("list = %d events, want 3", len(got))
 	}
 }

@@ -10,6 +10,9 @@ has_toc: false
 Each page lists the flags of one command. For examples and how-to guides, see the [command guides](../../commands/index.md).
 
 - [`spinup backup`](backup.md) — Back up the production database (pgBackRest, pg_dump, or WAL-G)
+- [`spinup backup deletions`](backup-deletions.md) — Copy the tenant delete list between this machine and the VM
+- [`spinup backup deletions pull`](backup-deletions-pull.md) — Merge the VM delete list into the local copy
+- [`spinup backup deletions push`](backup-deletions-push.md) — Append missing tenant IDs to the VM delete list
 - [`spinup backup list`](backup-list.md) — List the backups in the repository
 - [`spinup backup now`](backup-now.md) — Take a backup now and print its label, size, and duration
 - [`spinup backup prune`](backup-prune.md) — Apply backup retention and list the remaining backups
@@ -32,14 +35,14 @@ Each page lists the flags of one command. For examples and how-to guides, see th
 - [`spinup console open`](console-open.md) — Open the console through local SSH tunnels
 - [`spinup db`](db.md) — Operate the application database
 - [`spinup db doctor`](db-doctor.md) — Check the PostgreSQL version and pending migrations
-- [`spinup db dump`](db-dump.md) — Dump the development database (default .spinup/dumps/app.dump)
+- [`spinup db dump`](db-dump.md) — Dump the development or explicit database (default .spinup/dumps/app.dump)
 - [`spinup db lint`](db-lint.md) — Check migrations for unsafe deploy changes
 - [`spinup db migrate`](db-migrate.md) — Run migrations through the application API
 - [`spinup db new`](db-new.md) — Create an empty SQL migration
 - [`spinup db psql`](db-psql.md) — Open psql on the development database
 - [`spinup db redo`](db-redo.md) — Roll back the last migration and apply it again
 - [`spinup db reset`](db-reset.md) — Recreate the development database and migrate up
-- [`spinup db restore`](db-restore.md) — Restore a dump into the development database
+- [`spinup db restore`](db-restore.md) — Restore a dump into the development or explicit database
 - [`spinup db seed`](db-seed.md) — Run the seed files in the development database
 - [`spinup db sqlc`](db-sqlc.md) — Generate the Go query code with sqlc
 - [`spinup db status`](db-status.md) — List applied and pending migrations
@@ -76,11 +79,13 @@ Each page lists the flags of one command. For examples and how-to guides, see th
 - [`spinup generate mcp`](generate-mcp.md) — Generate a typed MCP tool
 - [`spinup generate migration`](generate-migration.md) — Generate an empty SQL migration
 - [`spinup generate model`](generate-model.md) — Generate a table: migration, sqlc queries, and OpenAPI schemas
+- [`spinup generate nav`](generate-nav.md) — Rebuild sidebar navigation from resource pages and markers
 - [`spinup generate openapi`](generate-openapi.md) — Bundle OpenAPI files and generate Go types
 - [`spinup generate page`](generate-page.md) — Generate a SvelteKit page in web/src/routes
 - [`spinup generate resource`](generate-resource.md) — Generate a CRUD API resource: migration, queries, OpenAPI, handlers, and tests
 - [`spinup generate roles`](generate-roles.md) — Generate the app role set
 - [`spinup generate service`](generate-service.md) — Add a sidecar service
+- [`spinup generate tenancy`](generate-tenancy.md) — Propose the tenant scope of each app table
 - [`spinup infra`](infra.md) — Provision Hetzner Cloud infrastructure with OpenTofu
 - [`spinup infra apply`](infra-apply.md) — Apply infrastructure changes and update the environment host
 - [`spinup infra destroy`](infra-destroy.md) — Destroy the environment infrastructure

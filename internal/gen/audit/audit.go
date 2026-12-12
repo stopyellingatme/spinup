@@ -134,10 +134,7 @@ func planMigration(spec resource.Spec, table, keys string) (vfs.File, error) {
 	if err := resource.CheckAuditMigration(spec.Root, name); err != nil {
 		return vfs.File{}, err
 	}
-	owner := ""
-	if spec.Owned {
-		owner = "user_id"
-	}
+	owner := spec.Audit.Owner
 	if table == "users" || table == "user_identities" {
 		owner = ""
 	}

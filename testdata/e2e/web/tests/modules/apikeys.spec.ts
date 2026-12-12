@@ -74,12 +74,12 @@ test('a new token shows once, stays out of the address and the storage, and work
 	});
 	expect(stored).not.toContain(token);
 	await expect(keyRow(page, 'Build server')).toHaveCount(1);
-	await expect(page.getByText(/^1 of \d+ keys\./)).toBeVisible();
+	await expect(page.getByText(/^1 of \d+ keys of this tenant\./)).toBeVisible();
 
 	// The token works. The request context of the test has no session cookie.
 	const res = await request.get(`${apiURL}/api/session`, { headers: { Authorization: `Bearer ${token}` } });
 	expect(res.status()).toBe(200);
-	expect(((await res.json()) as { user: { email: string } }).user.email).toBe(email);
+	expect(((await res.json()) as { user: { email: string } }).user.email).toBe('');
 
 	// A reload starts a new component: the token card is gone, the key stays in the list.
 	await page.reload();
@@ -114,8 +114,8 @@ test('the expiry is optional, a number of days sets a date, and a bad value send
 	let sent = await request;
 	expect(sent.postDataJSON()).toEqual({ name: 'No expiry', scope: 'read' });
 	expect((await sent.response())?.status()).toBe(201);
-	// The columns: Name, Scope, Key, Created, Last used, Expires.
-	await expect(keyRow(page, 'No expiry').getByRole('cell').nth(5)).toHaveText('does not expire');
+	// The columns: Name, Scope, Role, Made by, Key, Created, Last used, Expires.
+	await expect(keyRow(page, 'No expiry').getByRole('cell').nth(7)).toHaveText('does not expire');
 
 	// 30 days: the body holds the number, and the key has an expiry date.
 	request = page.waitForRequest((r) => isKeyCreate(r.method(), r.url()));
@@ -123,7 +123,7 @@ test('the expiry is optional, a number of days sets a date, and a bad value send
 	sent = await request;
 	expect(sent.postDataJSON()).toEqual({ name: 'Thirty days', scope: 'read', expires_in_days: 30 });
 	expect((await sent.response())?.status()).toBe(201);
-	await expect(keyRow(page, 'Thirty days').getByRole('cell').nth(5)).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/);
+	await expect(keyRow(page, 'Thirty days').getByRole('cell').nth(7)).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/);
 
 	// A bad value sends no request. The expiry input has type="number" with min, max, and step, and
 	// the form has no novalidate: the browser keeps text such as abc out of the input, and its own
@@ -146,7 +146,7 @@ test('the expiry is optional, a number of days sets a date, and a bad value send
 	await expect(days).toHaveAttribute('aria-invalid', 'true');
 	await expect(days.locator('..').getByText('Use a whole number from 1 to 365.')).toBeVisible();
 	await expect(keyRow(page, 'Bad expiry')).toHaveCount(0);
-	await expect(page.getByText(/^2 of \d+ keys\./)).toBeVisible();
+	await expect(page.getByText(/^2 of \d+ keys of this tenant\./)).toBeVisible();
 	expect(creates).toEqual([]);
 });
 
@@ -168,20 +168,20 @@ test('a revoked key leaves the list and stops working', async ({ page, request }
 	expect((await request.get(`${apiURL}/api/session`, auth)).status()).toBe(401);
 });
 
-test('only the admin opens the plans page, and the admin sets the plan of an account', async ({ browser, page }) => {
+test('only an operator opens the plans page, and the operator sets the plan of an account', async ({ browser, page }) => {
 	expect(adminEmail, 'run.sh sets E2E_ADMIN_EMAIL in the module fixture').not.toBe('');
 	const target = uniqueEmail('keys-plan');
 	const other = await browser.newContext();
 	const visitor = await other.newPage();
 	await register(visitor, target);
-	// A user with the default role gets the access error, and the guard runs before the admin read.
+	// A user without the operator mark gets the access error. The guard runs before the admin read.
 	const reads: string[] = [];
 	visitor.on('request', (r) => {
 		if (new URL(r.url()).pathname === '/api/admin/apikeys') reads.push(r.method());
 	});
 	await visitor.goto('/admin/apikeys');
 	await expect(visitor.getByRole('heading', { name: 'Access denied' })).toBeVisible();
-	await expect(visitor.getByText(messages.roleDenied)).toBeVisible();
+	await expect(visitor.getByText(messages.operatorDenied)).toBeVisible();
 	expect(reads).toEqual([]);
 	await other.close();
 
@@ -189,11 +189,12 @@ test('only the admin opens the plans page, and the admin sets the plan of an acc
 	await page.goto('/admin/apikeys');
 	await expect(page.getByRole('heading', { name: 'API plans', level: 1 })).toBeVisible();
 	const form = page.locator('form').filter({ has: page.getByRole('button', { name: 'Save plan' }) });
-	await form.getByLabel('Email address').fill(target);
+	const tenantValue = await form.locator('#plan-tenant option', { hasText: target }).getAttribute('value');
+	await form.getByLabel('Tenant').selectOption(tenantValue ?? '');
 	await form.getByLabel('Plan').selectOption('pro');
 	await form.getByRole('button', { name: 'Save plan' }).click();
 	await expect(page.getByText('Plan saved.')).toBeVisible();
 	// The account list shows the account with its new plan.
-	const account = page.getByText(target, { exact: true }).locator('..');
+	const account = page.locator('span.font-medium', { hasText: target }).locator('..');
 	await expect(account).toContainText('Plan pro');
 });

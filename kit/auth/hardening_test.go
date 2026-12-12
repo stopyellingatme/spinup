@@ -449,31 +449,30 @@ func TestSessionUserOneQuery(t *testing.T) {
 	if n := counter.n.Load(); n != 1 {
 		t.Fatalf("queries for an authenticated request = %d, want 1", n)
 	}
-	// A session from before migration 00007 has no user_id. It still works.
+	// A session from before migration 00007 has no user_id. It ends after the
+	// one session query (ADR 0043 section 4.3).
 	if _, err := f.pool.Exec(t.Context(), `UPDATE sessions SET user_id = NULL`); err != nil {
 		t.Fatal(err)
 	}
 	counter.n.Store(0)
-	if rec := f.do(t, request{method: http.MethodGet, path: "/api/private", cookie: cookie}); rec.Code != http.StatusOK {
+	if rec := f.do(t, request{method: http.MethodGet, path: "/api/private", cookie: cookie}); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("legacy session: %d %s", rec.Code, rec.Body)
 	}
 	if n := counter.n.Load(); n != 2 {
-		t.Fatalf("queries for a legacy session = %d, want 2", n)
-	}
-	// A legacy session after a version change ends.
-	if _, err := f.pool.Exec(t.Context(), `UPDATE users SET auth_version = auth_version + 1`); err != nil {
-		t.Fatal(err)
-	}
-	if rec := f.do(t, request{method: http.MethodGet, path: "/api/private", cookie: cookie}); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("legacy session after a version change: %d", rec.Code)
+		t.Fatalf("queries for a legacy session = %d, want the read and the delete", n)
 	}
 }
 
 func TestSchemaHint(t *testing.T) {
 	t.Parallel()
-	err := schemaHint(&pgconn.PgError{Code: "42703", Message: `column s.user_id does not exist`})
-	if !strings.Contains(err.Error(), "00007_users_auth_version.sql") || !strings.Contains(err.Error(), "\nTry: run spinup db migrate up") {
-		t.Fatalf("hint: %v", err)
+	for _, pgErr := range []*pgconn.PgError{
+		{Code: "42703", Message: `column s.user_id does not exist`},
+		{Code: "42P01", Message: `relation "memberships" does not exist`},
+	} {
+		err := schemaHint(pgErr)
+		if !strings.Contains(err.Error(), "00007_users_auth_version.sql") || !strings.Contains(err.Error(), "00012_tenants.sql") || !strings.Contains(err.Error(), "\nTry: run spinup db migrate up") {
+			t.Fatalf("hint: %v", err)
+		}
 	}
 	other := errors.New("other")
 	if got := schemaHint(other); got == nil || got.Error() != "other" || schemaHint(nil) != nil {

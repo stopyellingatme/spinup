@@ -11,12 +11,14 @@ import (
 )
 
 // userColumns qualifies columns only for queries without joins.
-const userColumns = "id, email, role"
+const userColumns = "id, email, operator"
 
 // userColumnsU avoids ambiguous email columns in identity joins.
-const userColumnsU = "u.id, u.email, u.role"
+const userColumnsU = "u.id, u.email, u.operator"
 
 // effectiveRole maps a stored role without granting implicit administrator access.
+// The bearer path uses it for the role of a key. The session path resolves the
+// role of a membership with memberRole.
 func (a *Auth) effectiveRole(role string) string {
 	if role == "" && a.roles.Default != a.roles.Admin {
 		return a.roles.Default
@@ -24,38 +26,22 @@ func (a *Auth) effectiveRole(role string) string {
 	return role
 }
 
-// userByID returns the user with id. found is false when no such user exists.
-func (a *Auth) userByID(ctx context.Context, id int64) (user User, found bool, err error) {
-	user, _, found, err = a.userVersionByID(ctx, id)
-	return user, found, err
-}
-
-// userVersionByID returns the user with id and its auth version. found is false
-// when no such user exists.
-func (a *Auth) userVersionByID(ctx context.Context, id int64) (user User, version int64, found bool, err error) {
-	err = a.pool.QueryRow(ctx, `SELECT `+userColumns+`, auth_version FROM users WHERE id = $1`, id).Scan(&user.ID, &user.Email, &user.Role, &version)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return User{}, 0, false, nil
-	}
-	user.Role = a.effectiveRole(user.Role)
-	return user, version, err == nil, schemaHint(err)
-}
-
 // credentialsByEmail returns the user, its auth version, and the password hash for email.
 // An account without a password (OIDC only) is not found, so the password login gives
 // the same generic error. A login stores the version in its session: a password reset
-// after this read increments the version, so that session stops working.
+// after this read increments the version, so that session stops working. The role
+// of the user comes from its membership when the session starts.
 func (a *Auth) credentialsByEmail(ctx context.Context, email string) (user User, version int64, hash string, found bool, err error) {
-	err = a.pool.QueryRow(ctx, `SELECT `+userColumns+`, auth_version, password_hash FROM users WHERE email = $1 AND password_hash IS NOT NULL`, email).Scan(&user.ID, &user.Email, &user.Role, &version, &hash)
+	err = a.pool.QueryRow(ctx, `SELECT `+userColumns+`, auth_version, password_hash FROM users WHERE email = $1 AND password_hash IS NOT NULL`, email).Scan(&user.ID, &user.Email, &user.Operator, &version, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, 0, "", false, nil
 	}
-	user.Role = a.effectiveRole(user.Role)
 	return user, version, hash, err == nil, schemaHint(err)
 }
 
-// createUser applies the registration mode and inserts a user. It also returns
-// the auth version of the new user. created is false when the email is taken.
+// createUser applies the registration mode and inserts a user with its personal
+// tenant (ADR 0043 section 4.6). It also returns the auth version of the new
+// user. created is false when the email is taken.
 func (a *Auth) createUser(ctx context.Context, email, hash string) (user User, version int64, created bool, err error) {
 	tx, err := a.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
@@ -69,19 +55,24 @@ func (a *Auth) createUser(ctx context.Context, email, hash string) (user User, v
 	if err := a.rowEvent(ctx, tx, Event{Name: EventRegister, User: User{Email: email, Role: role}}); err != nil {
 		return User{}, 0, false, err
 	}
+	// The role lives in the membership of the personal tenant. Kit auth no longer
+	// reads or writes users.role (ADR 0043 section 4.14).
 	err = tx.QueryRow(ctx,
-		`INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id, email, role, auth_version`,
-		email, hash, role).Scan(&user.ID, &user.Email, &user.Role, &version)
+		`INSERT INTO users (email, password_hash) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING RETURNING id, email, auth_version`,
+		email, hash).Scan(&user.ID, &user.Email, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, 0, false, nil
 	}
 	if err != nil {
 		return User{}, 0, false, schemaHint(err)
 	}
+	user.Role = role
+	if user.TenantID, err = createPersonalTenant(ctx, tx, user.ID, user.Email, role); err != nil {
+		return User{}, 0, false, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return User{}, 0, false, err
 	}
-	user.Role = a.effectiveRole(user.Role)
 	return user, version, true, nil
 }
 

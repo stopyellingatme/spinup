@@ -46,6 +46,9 @@ func (m *Mailers) WorkerCommand(pool *pgxpool.Pool) func(context.Context, []stri
 			return err
 		}
 		m.Register(w)
+		if err := m.RegisterTenant(w, pool); err != nil {
+			return err
+		}
 		if err := w.Start(ctx); err != nil {
 			return err
 		}

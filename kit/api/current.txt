@@ -5,11 +5,20 @@ kit/apidocs field Options.Spec fs.FS
 kit/apidocs field Options.Title string
 kit/apidocs func Mount(*http.ServeMux, Options)
 kit/apidocs type Options struct
+kit/app const DefaultPublicMaxBody = 1 << 20
 kit/app const DrainTimeout = 5 * time.Second
+kit/app field PublicLimit.Burst int
+kit/app field PublicLimit.Every time.Duration
+kit/app field PublicLimit.FailuresOnly bool
+kit/app field PublicLimit.Off bool
 kit/app field SPAOptions.AssetDir string
 kit/app field SPAOptions.ImmutablePrefix string
+kit/app func CountPublicFailure(*http.Request) bool
 kit/app func Main(*App)
 kit/app func New(...Option) *App
+kit/app func NoPublicRateLimit() PublicOption
+kit/app func PublicMaxBody(int64) PublicOption
+kit/app func PublicRateLimit(string) PublicOption
 kit/app func WithAPIDocs(fs.FS) Option
 kit/app func WithAddr(string) Option
 kit/app func WithCommand(string, func(ctx context.Context, args []string) error) Option
@@ -20,6 +29,10 @@ kit/app func WithLogger(*slog.Logger) Option
 kit/app func WithMiddleware(...httpx.Middleware) Option
 kit/app func WithMigrationStatus(func(context.Context) ([]devtools.Migration, error)) Option
 kit/app func WithName(string) Option
+kit/app func WithPublicLimit(string, PublicLimit) Option
+kit/app func WithPublicMaxInFlight(int) Option
+kit/app func WithPublicRoute(string, http.Handler, ...PublicOption) Option
+kit/app func WithPublicTrustedProxies(...string) Option
 kit/app func WithReadiness(string, func(ctx context.Context) error) Option
 kit/app func WithRequestTimeout(time.Duration) Option
 kit/app func WithRequestTimeoutExempt(func(*http.Request) bool) Option
@@ -28,10 +41,13 @@ kit/app func WithSPA(fs.FS) Option
 kit/app func WithSPAOptions(fs.FS, SPAOptions) Option
 kit/app func WithShutdown(func(ctx context.Context) error) Option
 kit/app func WithVersion(string) Option
+kit/app func WritePublicRateLimited(http.ResponseWriter, *http.Request)
 kit/app ptrmethod App.Handler() http.Handler
 kit/app ptrmethod App.Run(context.Context, []string) error
 kit/app type App struct
 kit/app type Option func(*App)
+kit/app type PublicLimit struct
+kit/app type PublicOption func(*publicRoute)
 kit/app type SPAOptions struct
 kit/audit const DefaultLimit = 50
 kit/audit const KindOperator = "operator"
@@ -60,6 +76,7 @@ kit/audit field Event.OccurredAt time.Time
 kit/audit field Event.OwnerID int64
 kit/audit field Event.RecordID string
 kit/audit field Event.Table string
+kit/audit field Event.TenantID int64
 kit/audit field Filter.Action string
 kit/audit field Filter.ActorEmail string
 kit/audit field Filter.BeforeID int64
@@ -69,15 +86,19 @@ kit/audit field Filter.OwnerID int64
 kit/audit field Filter.RecordID string
 kit/audit field Filter.Since time.Time
 kit/audit field Filter.Table string
+kit/audit field Filter.TenantID int64
 kit/audit field Filter.Unattributed bool
 kit/audit field Filter.Until time.Time
 kit/audit func ActorFrom(context.Context) (Actor, bool)
+kit/audit func AdminHandler(*pgxpool.Pool) http.Handler
 kit/audit func Bind(context.Context, Execer) error
 kit/audit func Command(*pgxpool.Pool) func(ctx context.Context, args []string) error
+kit/audit func ExportTenant(context.Context, Querier, int64, io.Writer) (int64, error)
 kit/audit func InTx(context.Context, *pgxpool.Pool, func(pgx.Tx) error) error
 kit/audit func List(context.Context, Querier, Filter) ([]Event, error)
 kit/audit func Operator() Actor
 kit/audit func Prune(context.Context, *pgxpool.Pool, time.Time, string) (int64, error)
+kit/audit func PruneTenant(context.Context, *pgxpool.Pool, int64, string) (int64, error)
 kit/audit func Record(context.Context, Execer, Event) error
 kit/audit func System(string, string) Actor
 kit/audit func WithActor(context.Context, Actor) context.Context
@@ -100,28 +121,54 @@ kit/auth const DefaultHashWait = 2 * time.Second
 kit/auth const DefaultLifetime = 7 * 24 * time.Hour
 kit/auth const DefaultLockoutThreshold = 5
 kit/auth const DefaultLockoutWindow = 15 * time.Minute
+kit/auth const EventInvitationAccept = "invitation_accepted"
+kit/auth const EventInvitationSend = "invitation_sent"
 kit/auth const EventLockout = "lockout"
+kit/auth const EventMemberAdd = "member_added"
+kit/auth const EventMemberRemove = "member_removed"
+kit/auth const EventMemberRoleChange = "member_role_changed"
+kit/auth const EventOperatorClear = "operator_cleared"
+kit/auth const EventOperatorSet = "operator_set"
 kit/auth const EventPasswordRehash = "password_rehash"
 kit/auth const EventPasswordReset = "password_reset"
 kit/auth const EventRegister = "register"
 kit/auth const EventRoleChange = "role_change"
 kit/auth const EventSignIn = "sign_in"
 kit/auth const EventSignOut = "sign_out"
+kit/auth const EventTenantSwitch = "tenant_switched"
 kit/auth const EventUserCreate = "user_create"
+kit/auth const InvitationLifetime = 7 * 24 * time.Hour
 kit/auth const MaxPasswordLength = 512
 kit/auth const MinPasswordLength = 12
 kit/auth const RegistrationClosed RegistrationMode = "closed"
 kit/auth const RegistrationFirstUser RegistrationMode = "first-user"
 kit/auth const RegistrationOpen RegistrationMode = "open"
 kit/auth const ResetLifetime = time.Hour
+kit/auth field Entry.ExpiresAt time.Time
+kit/auth field Entry.ID int64
+kit/auth field Entry.OperatorID int64
+kit/auth field Entry.TenantID int64
+kit/auth field Entry.WriteUntil time.Time
 kit/auth field Event.Actor string
+kit/auth field Event.Cause string
+kit/auth field Event.EntryID int64
+kit/auth field Event.HTTPMethod string
 kit/auth field Event.Method string
 kit/auth field Event.Name string
+kit/auth field Event.Path string
 kit/auth field Event.Reason string
+kit/auth field Event.TenantID int64
+kit/auth field Event.Until time.Time
 kit/auth field Event.User User
+kit/auth field InvitationData.InviterEmail string
+kit/auth field InvitationData.Role string
+kit/auth field InvitationData.TenantName string
+kit/auth field InvitationData.URL string
 kit/auth field Limit.Burst int
 kit/auth field Limit.Every time.Duration
 kit/auth field Limit.Off bool
+kit/auth field Membership.Role string
+kit/auth field Membership.embed Tenant
 kit/auth field RateLimits.Clients int
 kit/auth field RateLimits.Login Limit
 kit/auth field RateLimits.OIDCCallback Limit
@@ -132,20 +179,32 @@ kit/auth field ResetData.URL string
 kit/auth field Roles.Admin string
 kit/auth field Roles.Default string
 kit/auth field Roles.Names []string
+kit/auth field Tenant.ID int64
+kit/auth field Tenant.Name string
+kit/auth field Tenant.Personal bool
 kit/auth field User.Email string
 kit/auth field User.ID int64
+kit/auth field User.Operator bool
 kit/auth field User.Role string
+kit/auth field User.TenantID int64
+kit/auth func ContextWithEntry(context.Context, Entry) context.Context
 kit/auth func DefaultRoles() Roles
+kit/auth func EntryFrom(context.Context) (Entry, bool)
 kit/auth func New(*pgxpool.Pool, ...Option) (*Auth, error)
 kit/auth func ParseRegistration(string) (RegistrationMode, error)
+kit/auth func RefuseInEntry(http.Handler) http.Handler
 kit/auth func Required(http.Handler) http.Handler
+kit/auth func TenantFrom(context.Context) (int64, bool)
 kit/auth func UserCommand(*Auth) func(ctx context.Context, args []string) error
 kit/auth func UserFrom(context.Context) (User, bool)
 kit/auth func WithActorContext(func(ctx context.Context, u User) context.Context) Option
 kit/auth func WithBearer(Bearer) Option
+kit/auth func WithEntry() Option
 kit/auth func WithEvents(EventSink) Option
 kit/auth func WithHashLimits(int, int, time.Duration) Option
 kit/auth func WithIdleTimeout(time.Duration) Option
+kit/auth func WithInviteTemplates(fs.FS) TeamOption
+kit/auth func WithInviteURL(string) TeamOption
 kit/auth func WithLifetime(time.Duration) Option
 kit/auth func WithLockout(int, time.Duration) Option
 kit/auth func WithLogger(*slog.Logger) Option
@@ -158,45 +217,80 @@ kit/auth func WithResetTemplates(fs.FS) ResetOption
 kit/auth func WithResetURL(string) ResetOption
 kit/auth func WithRoles(Roles) Option
 kit/auth func WithSecureCookie(bool) Option
+kit/auth func WithTeamFrom(string) TeamOption
+kit/auth func WithTeamMailer(mail.Mailer) TeamOption
 kit/auth func WithTrustedOrigins(...string) Option
 kit/auth func WithTrustedProxies(...string) Option
 kit/auth func WithUser(context.Context, User) context.Context
 kit/auth imethod Bearer.AuthenticateBearer(context.Context, string) (context.Context, User, error)
 kit/auth imethod Execer.Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+kit/auth method Entry.Write(time.Time) bool
+kit/auth method Roles.AtMost(string, string) bool
+kit/auth method Roles.Rank(string) int
 kit/auth method Roles.Valid(string) bool
 kit/auth method Roles.Validate() error
 kit/auth method User.HasRole(...string) bool
+kit/auth ptrmethod Auth.AddMember(context.Context, int64, string, string) error
 kit/auth ptrmethod Auth.BackfillRoles(context.Context) (int64, error)
 kit/auth ptrmethod Auth.Close(context.Context) error
 kit/auth ptrmethod Auth.CreateUser(context.Context, string, string, string) (User, error)
 kit/auth ptrmethod Auth.ListUsers(context.Context) ([]User, error)
+kit/auth ptrmethod Auth.Memberships(context.Context, int64) ([]Membership, error)
 kit/auth ptrmethod Auth.Middleware() httpx.Middleware
+kit/auth ptrmethod Auth.Recheck(context.Context, *http.Request) error
+kit/auth ptrmethod Auth.RemoveMember(context.Context, int64, string) error
+kit/auth ptrmethod Auth.RequireOperator(http.Handler) http.Handler
 kit/auth ptrmethod Auth.RequireRole(...string) func(http.Handler) http.Handler
 kit/auth ptrmethod Auth.RequireUser(http.Handler) http.Handler
 kit/auth ptrmethod Auth.ResetRoutes(*http.ServeMux, ...ResetOption) error
 kit/auth ptrmethod Auth.Roles() Roles
 kit/auth ptrmethod Auth.Routes(*http.ServeMux)
+kit/auth ptrmethod Auth.SetMemberRole(context.Context, int64, string, string) error
+kit/auth ptrmethod Auth.SetOperator(context.Context, string, bool) error
 kit/auth ptrmethod Auth.SetRole(context.Context, string, string) error
+kit/auth ptrmethod Auth.TeamRoutes(*http.ServeMux, ...TeamOption) error
 kit/auth type Auth struct
 kit/auth type Bearer interface
+kit/auth type Entry struct
 kit/auth type Event struct
 kit/auth type EventSink func(ctx context.Context, q Execer, e Event) error
 kit/auth type Execer interface
+kit/auth type InvitationData struct
 kit/auth type Limit struct
+kit/auth type Membership struct
 kit/auth type Option func(*options)
 kit/auth type RateLimits struct
 kit/auth type RegistrationMode string
 kit/auth type ResetData struct
 kit/auth type ResetOption func(*resetOptions)
 kit/auth type Roles struct
+kit/auth type TeamOption func(*teamOptions)
+kit/auth type Tenant struct
 kit/auth type User struct
+kit/auth var ErrAlreadyMember error
 kit/auth var ErrBearerInvalid = errors.New("auth: invalid bearer token")
 kit/auth var ErrLastAdmin error
+kit/auth var ErrManyMemberships error
+kit/auth var ErrNotMember error
+kit/auth var ErrPersonalMember error
+kit/auth var ErrSessionChanged = errors.New("auth: the session changed")
 kit/auth var ErrUnknownRole error
 kit/auth var ErrUserNotFound error
+kit/auth var MarkedTenantWritePaths = []string{…}
+kit/auth/authtest field Fixture.AdminA auth.User
+kit/auth/authtest field Fixture.AdminB auth.User
+kit/auth/authtest field Fixture.MemberA auth.User
+kit/auth/authtest field Fixture.TenantA int64
+kit/auth/authtest field Fixture.TenantB int64
+kit/auth/authtest func AddMember(testing.TB, *pgxpool.Pool, int64, int64, string)
 kit/auth/authtest func As(http.Handler, int64) http.Handler
+kit/auth/authtest func AsEntry(testing.TB, *Fixture, auth.User, int64, bool) *http.Cookie
+kit/auth/authtest func AsMember(http.Handler, int64, int64, string) http.Handler
+kit/auth/authtest func AsOperator(http.Handler, int64, int64) http.Handler
 kit/auth/authtest func AsRole(http.Handler, int64, string) http.Handler
 kit/auth/authtest func AsUser(http.Handler, auth.User) http.Handler
+kit/auth/authtest func TwoTenants(testing.TB, *pgxpool.Pool, auth.Roles) Fixture
+kit/auth/authtest type Fixture struct
 kit/backup const Path = "/_deploy/backup"
 kit/backup field Response.Error string
 kit/backup field Response.LastBackupAgeSeconds *float64
@@ -218,6 +312,49 @@ kit/config func LoadFrom(any, func(string) (string, bool), func(string) ([]byte,
 kit/config func LoadFromPrefix(any, string, func(string) (string, bool), func(string) ([]byte, error)) error
 kit/config method Base.Behavior(int) bool
 kit/config type Base struct
+kit/crypt field Columns.Owner string
+kit/crypt field Columns.Pool *pgxpool.Pool
+kit/crypt field Columns.Row string
+kit/crypt field Columns.Sealed []string
+kit/crypt field Columns.Table string
+kit/crypt field Columns.Tenant string
+kit/crypt field Context.Column string
+kit/crypt field Context.Row string
+kit/crypt field Context.Table string
+kit/crypt field Context.TenantID int64
+kit/crypt field Env.Keys string
+kit/crypt func Command(*Keyring, ...Rotator) func(ctx context.Context, args []string) error
+kit/crypt func KeyID(string) (string, error)
+kit/crypt func Load(config.Base, Env) (*Keyring, error)
+kit/crypt func Parse(string) (*Keyring, error)
+kit/crypt imethod Rotator.Count(context.Context) (map[string]int64, error)
+kit/crypt imethod Rotator.Name() string
+kit/crypt imethod Rotator.Rotate(context.Context, *Keyring) (int64, int64, error)
+kit/crypt method Columns.Count(context.Context) (map[string]int64, error)
+kit/crypt method Columns.Name() string
+kit/crypt method Columns.Rotate(context.Context, *Keyring) (int64, int64, error)
+kit/crypt method Env.Format(fmt.State, rune)
+kit/crypt method Env.GoString() string
+kit/crypt method Env.LogValue() slog.Value
+kit/crypt method Env.MarshalJSON() ([]byte, error)
+kit/crypt method Env.String() string
+kit/crypt method Keyring.Format(fmt.State, rune)
+kit/crypt ptrmethod Keyring.GoString() string
+kit/crypt ptrmethod Keyring.IDs() []string
+kit/crypt ptrmethod Keyring.LogValue() slog.Value
+kit/crypt ptrmethod Keyring.Open(Context, string) ([]byte, error)
+kit/crypt ptrmethod Keyring.Primary() string
+kit/crypt ptrmethod Keyring.Reseal(Context, string) (string, bool, error)
+kit/crypt ptrmethod Keyring.Seal(Context, []byte) (string, error)
+kit/crypt ptrmethod Keyring.String() string
+kit/crypt type Columns struct
+kit/crypt type Context struct
+kit/crypt type Env struct
+kit/crypt type Keyring struct
+kit/crypt type Rotator interface
+kit/crypt var ErrNoKeys = errors.New("crypt: no data key is set")
+kit/crypt var ErrOpen = errors.New("crypt: the value does not open")
+kit/crypt var ErrUnknownKey = errors.New("crypt: the key of the value is not in the keyring")
 kit/db const DefaultAppName = "spinup-app"
 kit/db const DefaultLockTimeout = 5 * time.Second
 kit/db const DefaultMaxConns = 20
@@ -233,6 +370,7 @@ kit/db func InTx(context.Context, *pgxpool.Pool, func(pgx.Tx) error) error
 kit/db func MigrateCommand(fs.FS, ...MigrateOption) func(ctx context.Context, args []string) error
 kit/db func NewMigrator(string, fs.FS, ...MigrateOption) (*Migrator, error)
 kit/db func Open(context.Context, string, ...Option) (*pgxpool.Pool, error)
+kit/db func TenantActive(context.Context, pgx.Tx, int64) error
 kit/db func WithAppName(string) Option
 kit/db func WithDatabaseURL(string) MigrateOption
 kit/db func WithHook(Hook) MigrateOption
@@ -265,6 +403,7 @@ kit/db type MigrateOption func(*migrateConfig)
 kit/db type MigrationStatus struct
 kit/db type Migrator struct
 kit/db type Option func(*openConfig)
+kit/db var ErrTenantNotActive = errors.New("db: the tenant is not active")
 kit/deployx field Info.GitSHA string
 kit/deployx field Info.MigrationVersion string
 kit/deployx field Info.StartedAt time.Time
@@ -277,6 +416,42 @@ kit/deployx func New(Options) http.Handler
 kit/deployx type Info struct
 kit/deployx type Options struct
 kit/deprecation func Warn(*slog.Logger, string, string) bool
+kit/httpc field Backoff.Base time.Duration
+kit/httpc field Backoff.Max time.Duration
+kit/httpc field Backoff.Rand func() float64
+kit/httpc field Options.BaseURL string
+kit/httpc field Options.Header http.Header
+kit/httpc field Options.MaxResponseBytes int64
+kit/httpc field Options.Name string
+kit/httpc field Options.Timeout time.Duration
+kit/httpc field Options.Transport http.RoundTripper
+kit/httpc field Request.Body []byte
+kit/httpc field Request.Header http.Header
+kit/httpc field Request.Method string
+kit/httpc field Request.Path string
+kit/httpc field Request.Query url.Values
+kit/httpc field Response.Body []byte
+kit/httpc field Response.Header http.Header
+kit/httpc field Response.Status int
+kit/httpc field StatusError.Body []byte
+kit/httpc field StatusError.Header http.Header
+kit/httpc field StatusError.Status int
+kit/httpc func APIBase(string, string, string, string) (string, error)
+kit/httpc func New(Options) (*Client, error)
+kit/httpc func Retry(context.Context, int, Backoff, func(ctx context.Context, attempt int) (again bool, err error)) error
+kit/httpc func RetryAfter(http.Header, time.Time) (time.Duration, bool)
+kit/httpc func Sleep(context.Context, time.Duration) error
+kit/httpc method Backoff.Wait(int) time.Duration
+kit/httpc ptrmethod Client.Do(context.Context, Request) (*Response, error)
+kit/httpc ptrmethod Client.JSON(context.Context, string, string, any, any) error
+kit/httpc ptrmethod StatusError.Error() string
+kit/httpc type Backoff struct
+kit/httpc type Client struct
+kit/httpc type Options struct
+kit/httpc type Request struct
+kit/httpc type Response struct
+kit/httpc type StatusError struct
+kit/httpc var ErrResponseTooLarge = errors.New("httpc: the response body is over the limit")
 kit/httpx field BodyRules.Known []string
 kit/httpx field BodyRules.Required []string
 kit/httpx field Error.Problem Problem
@@ -311,6 +486,7 @@ kit/httpx type Error struct
 kit/httpx type FieldError struct
 kit/httpx type Middleware func(http.Handler) http.Handler
 kit/httpx type Problem struct
+kit/jobs const CatchUpLimit = 23 * time.Hour
 kit/jobs const DefaultJobTimeout = river.JobTimeoutDefault
 kit/jobs const DefaultMaxPayloadBytes = 1024 * 1024
 kit/jobs const DefaultQueue = river.QueueDefault
@@ -318,17 +494,32 @@ kit/jobs const DefaultQueueWorkers = 10
 kit/jobs field Job.Args T
 kit/jobs field Job.Attempt int
 kit/jobs field Job.ID int64
+kit/jobs field TenantZone.TenantID int64
+kit/jobs field TenantZone.Zone string
+kit/jobs func AllTenants(context.Context, pgx.Tx) ([]int64, error)
+kit/jobs func AllTenantsIn(string) TenantZoneSource
+kit/jobs func AnyTenantState() TenantOption
+kit/jobs func CalendarJob[T Args](*Worker, Calendar, func(occurrence time.Time) T, ...InsertOption)
+kit/jobs func CalendarTenants[T TenantArgs](*Worker, Calendar, TenantZoneSource, func(tenantID int64, occurrence time.Time) T, ...InsertOption)
 kit/jobs func Cancel(error) error
+kit/jobs func Daily(int, int) Calendar
+kit/jobs func Hourly(int) Calendar
 kit/jobs func MaxAttempts(int) InsertOption
 kit/jobs func MigrateCommand(...MigrateOption) func(ctx context.Context, args []string) error
 kit/jobs func MigrationHook(...MigrateOption) db.Hook
 kit/jobs func New(*pgxpool.Pool, ...Option) (*Client, error)
 kit/jobs func NewWorker(*pgxpool.Pool, ...Option) (*Worker, error)
+kit/jobs func PeriodicTenantsOnStart[T TenantArgs](*Worker, time.Duration, TenantSource, func(tenantID int64) T, ...InsertOption)
+kit/jobs func PeriodicTenants[T TenantArgs](*Worker, time.Duration, TenantSource, func(tenantID int64) T, ...InsertOption)
 kit/jobs func Priority(int) InsertOption
 kit/jobs func Queue(string) InsertOption
+kit/jobs func RegisterTenant[T TenantArgs](*Worker, func(ctx context.Context, tenantID int64, job Job[T]) error, ...TenantOption)
 kit/jobs func Register[T Args](*Worker, func(ctx context.Context, job Job[T]) error)
 kit/jobs func RunAt(time.Time) InsertOption
+kit/jobs func Snooze(time.Duration) error
 kit/jobs func UniqueByArgs() InsertOption
+kit/jobs func Weekly(time.Weekday, int, int) Calendar
+kit/jobs func WithClock(func() time.Time) Option
 kit/jobs func WithJobTimeout(time.Duration) Option
 kit/jobs func WithLogger(*slog.Logger) Option
 kit/jobs func WithMaxAttempts(int) Option
@@ -338,22 +529,38 @@ kit/jobs func WithMigrateOutput(io.Writer) MigrateOption
 kit/jobs func WithPollInterval(time.Duration) Option
 kit/jobs func WithQueue(string, int) Option
 kit/jobs imethod Args.Kind() string
+kit/jobs imethod TenantArgs.Tenant() int64
+kit/jobs imethod TenantArgs.embed Args
 kit/jobs imethod Timeouter.Timeout() time.Duration
+kit/jobs method Calendar.In(*time.Location) Calendar
+kit/jobs method Calendar.Next(time.Time) time.Time
+kit/jobs method Calendar.Prev(time.Time) time.Time
+kit/jobs ptrmethod Client.DeleteTenantJobs(context.Context, pgx.Tx, int64, int64) (int, error)
+kit/jobs ptrmethod Client.FanOutTx(context.Context, pgx.Tx, TenantSource, func(tenantID int64) TenantArgs, ...InsertOption) (int, error)
 kit/jobs ptrmethod Client.Insert(context.Context, Args, ...InsertOption) (int64, error)
 kit/jobs ptrmethod Client.InsertTx(context.Context, pgx.Tx, Args, ...InsertOption) (int64, error)
+kit/jobs ptrmethod Worker.InsertDue(context.Context) (int, error)
 kit/jobs ptrmethod Worker.Kinds() []string
 kit/jobs ptrmethod Worker.Periodic(time.Duration, Args)
 kit/jobs ptrmethod Worker.PeriodicOnStart(time.Duration, Args)
 kit/jobs ptrmethod Worker.Start(context.Context) error
 kit/jobs ptrmethod Worker.Stop(context.Context) error
 kit/jobs type Args interface
+kit/jobs type Calendar struct
 kit/jobs type Client struct
 kit/jobs type InsertOption func(*river.InsertOpts)
 kit/jobs type Job[T Args] struct
 kit/jobs type MigrateOption func(*migrateConfig)
 kit/jobs type Option func(*config)
+kit/jobs type TenantArgs interface
+kit/jobs type TenantOption func(*tenantConfig)
+kit/jobs type TenantSource func(ctx context.Context, tx pgx.Tx) ([]int64, error)
+kit/jobs type TenantZone struct
+kit/jobs type TenantZoneSource func(ctx context.Context, tx pgx.Tx) ([]TenantZone, error)
 kit/jobs type Timeouter interface
 kit/jobs type Worker struct
+kit/jobs var ErrNoTenant = errors.New("jobs: the job arguments hold no tenant")
+kit/jobs var ErrTenantJobRunning = errors.New("jobs: a job of the tenant is running")
 kit/logx field Options.AddSource bool
 kit/logx field Options.Format string
 kit/logx field Options.Level slog.Leveler
@@ -385,6 +592,10 @@ kit/mail type Config struct
 kit/mail type Log struct
 kit/mail type Mailer interface
 kit/mail type Message struct
+kit/mail/queue func New(*pgxpool.Pool) (*Queue, error)
+kit/mail/queue ptrmethod Queue.Enqueue(context.Context, int64, string, mail.Message) error
+kit/mail/queue ptrmethod Queue.Register(*jobs.Worker, mail.Mailer)
+kit/mail/queue type Queue struct
 kit/pdf const MaxBytes = 20 << 20
 kit/pdf func Serve(http.ResponseWriter, *http.Response, error, string) error
 kit/secrets func Load(string) (string, error)
@@ -404,10 +615,17 @@ kit/telemetry func Tracer(string) trace.Tracer
 kit/telemetry type Options struct
 kit/testkit const ImageEnv = "SPINUP_TEST_PG_IMAGE"
 kit/testkit const PostgresImage = "postgres:18.6-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336"
+kit/testkit func AssertTenantRemoved(testing.TB, *pgxpool.Pool, int64, TenantRows)
+kit/testkit func AssertTenantSchema(testing.TB, *pgxpool.Pool, ...TenantSchemaOption)
 kit/testkit func DB(testing.TB) *pgxpool.Pool
 kit/testkit func DBWithMigrations(testing.TB, fs.FS, ...DBOption) *pgxpool.Pool
 kit/testkit func DecodeJSON[T any](testing.TB, *httptest.ResponseRecorder) T
 kit/testkit func Do(testing.TB, http.Handler, string, string, io.Reader) *httptest.ResponseRecorder
+kit/testkit func SharedTables(...string) TenantSchemaOption
+kit/testkit func SkipTablesOf(fs.FS) TenantSchemaOption
+kit/testkit func SnapshotTenant(testing.TB, *pgxpool.Pool, int64) TenantRows
 kit/testkit func URL(testing.TB, *pgxpool.Pool) string
 kit/testkit func WithKitMigrations(fs.FS) DBOption
 kit/testkit type DBOption func(*dbConfig)
+kit/testkit type TenantRows struct
+kit/testkit type TenantSchemaOption func(*tenantSchema)

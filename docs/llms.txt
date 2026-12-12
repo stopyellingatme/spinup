@@ -28,11 +28,13 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 
 - [The web app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/web.md): `spinup new` creates a SvelteKit 3 app in `web/`, unless you pass `--api-only`.
 - [Accounts and sign-in](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/auth.md): The `auth` module adds user accounts to your app.
-- [Roles](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/roles.md): Each user has one role, such as `manager` or `staff`.
+- [Roles](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/roles.md): A role is a property of a membership.
 - [Sign-in security](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/auth-security.md): The `auth` module is safe by default.
 - [Sign in with an identity provider](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/oidc.md): OpenID Connect (OIDC) lets users sign in with Google, Keycloak, or another provider.
 - [Mail](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/mail.md): The `mail` module sends email from your app.
+- [Teams](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/teams.md): The `teams` module adds the team pages to the web app: the members of a tenant, their roles, the invitations, and a tenant switcher.
 - [Background jobs](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/jobs.md): A background job is work that your API starts but does not wait for.
+- [Operator entry](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/operator-entry.md): An operator can find a tenant and inspect its pages through a browser session.
 - [Sidecar services](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/services.md): A sidecar service is a small program in its own container, next to your Go API.
 - [PDF reports](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/pdf-reports.md): You write a report as an HTML page with print CSS.
 - [Audit trail](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/audit.md): The audit trail answers "who changed this, and when?".
@@ -47,6 +49,18 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [Billing with Stripe](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/billing.md): The `billing` module sells subscriptions with Stripe.
 - [Live data](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/live.md): The `live` module sends each committed change of a table to the open pages, with no reload.
 - [Agent guidance](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/agents.md): Each new app has files that tell an AI coding agent how to work in it.
+- [Outbound HTTP clients](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/http-clients.md): Use `kit/httpc` to call an outside service with a deadline, tracing, and a limit on the response body.
+- [Signed webhooks](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/webhooks.md): A vendor sends an event to your app with a signed HTTP request.
+- [Voice agents](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/voice.md): A voice vendor answers a phone call, speaks with the caller, and reports each call to the app with signed events.
+- [Vendor fakes in dev](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/vendor-fakes.md): A vendor fake is an in-memory copy of the API of a vendor.
+- [Encryption at rest](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/encryption.md): Use `kit/crypt` to keep a small secret in a database column, such as an OAuth token of a tenant.
+- [Connected accounts](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/connected-accounts.md): The `connect` module lets an admin of a team connect an outside account of the team with OAuth 2.0.
+- [Texts](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/texts.md): The `sms` module lets your app send a text to a person and read the replies of that person.
+- [A flow with steps](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/multi-step-flows.md): A flow with steps is a task that a person finishes in order, such as the setup of a new workspace.
+- [Language models](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/llm.md): The `llm` module lets your app get one short text from a language model, for one tenant.
+- [Tenant lifecycle](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/tenant-lifecycle.md): The lifecycle needs both `auth` and `jobs`.
+- [Retention](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/retention.md): The package `kit/x/retention` removes old rows in bounded batches.
+- [Public routes](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/build/public-routes.md): Use `app.WithPublicRoute` for an endpoint that needs no session.
 
 ## Deploy
 
@@ -68,11 +82,13 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 ## Upgrade
 
 - [Remove Node](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/upgrade/remove-node.md): spinup no longer uses Node.js or pnpm.
+- [Move to tenants](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/upgrade/tenancy.md): spinup apps keep the data of each customer in a tenant.
+- [Tenant mail upgrade](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/upgrade/tenant-mail.md): Register the worker for tenant mail while preserving existing mail calls.
 
 ## Command guides
 
 - [backup restore — recover data](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/backup-restore.md): Three commands protect you after a backup exists.
-- [backup schedule — back up on a timer](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/backup-schedule.md): `spinup backup schedule` installs three systemd timers on the VM: a full backup, a differential backup, and a verification.
+- [backup schedule — back up on a timer](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/backup-schedule.md): `spinup backup schedule` installs four systemd timers on the VM.
 - [backup — back up the database](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/backup.md): `spinup backup` takes, lists, checks, and removes backups of the production database.
 - [build — build the API and images](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/build.md): `spinup build` compiles the Go API into one binary.
 - [cache — manage template versions](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/cache.md): `spinup cache` manages the template versions that `upgrade`, `diff`, and `module add` need.
@@ -101,11 +117,13 @@ Each link points to a Markdown page. Read "Get started" first. The section "Opti
 - [generate live — add a live feed](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-live.md): `spinup g live <resource>` adds a live feed to an existing resource.
 - [generate mailer — add an email template](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-mailer.md): `spinup g mailer <name> [field:type...]` adds one email to your app.
 - [generate mcp — add a typed MCP tool](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-mcp.md): `spinup g mcp tool <name>` adds one typed tool to the MCP server of your app.
+- [generate nav — rebuild sidebar links](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-nav.md): `spinup g nav` rebuilds the sidebar links from resource pages and marked pages.
 - [generate openapi — rebuild the Go server code](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-openapi.md): The OpenAPI files in `api/openapi/` describe your API.
 - [generate page — add a web page](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-page.md): `spinup g page` adds a SvelteKit page to the web app in `web/src/routes/`.
 - [generate resource — add a CRUD API](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-resource.md): `spinup g resource` turns one line into a working REST API for a database table.
 - [generate roles — define who can do what](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-roles.md): Roles tell your app which signed-in users may use which parts of it.
 - [generate service — add a sidecar service](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-service.md): A sidecar service is a small program in its own container, next to your Go API.
+- [generate tenancy — complete the resource list](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate-tenancy.md): `spinup g tenancy` writes or completes `spinup.resources.toml` from the app migrations.
 - [generate — add code to your app](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/generate.md): `spinup generate` (alias `spinup g`) writes new code into your app: a CRUD API, a page, a background job, a mailer, and more.
 - [infra — create the server with OpenTofu](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/infra.md): `spinup infra` runs OpenTofu for the `tofu` module.
 - [maintenance pg-upgrade — minor and major](https://raw.githubusercontent.com/stopyellingatme/spinup/main/docs/commands/maintenance-pg.md): These two commands upgrade the production database through SSH.

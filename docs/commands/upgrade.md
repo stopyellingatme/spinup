@@ -159,9 +159,11 @@ An upgrade does these things in the worktree, in this order:
 2. It applies the template changes to the files, then runs the codemods that belong after them.
 3. It runs `go mod tidy`, which can need the network for modules that are not cached.
 4. If the app has `web/package.json`, it runs `bun install --lockfile-only` in `web/` to refresh the lockfile. If `web/package.json` has a conflict, it skips this. Run `bun install` after you fix the conflict.
-5. It runs `go fix ./...` in `api/` and commits those changes on their own.
+5. If the OpenAPI bundle differs from its sources, it regenerates the bundle and Go types. If the app has a web app, it also regenerates the TypeScript client. The step commits changes as `spinup upgrade: g openapi`. If a tool cannot start, it prints `Skipped` and continues. If a tool fails, fix the cause in the worktree. Run `spinup upgrade --continue --yes` to repeat the step. If the upgrade stops during this step, `--continue` runs the tools again, also when the bundle is current. The step does not write through a symbolic link at `api/openapi/bundle.gen.yaml`. Replace the link with a regular file.
 6. If the app has `api/sqlc.yaml` and a query, it runs `sqlc generate` in `api/`, as `spinup db sqlc` does. New kit migrations can change the schema, so the old query code can be stale. The step commits changed output on its own. If sqlc fails, fix the cause in the worktree and run `spinup upgrade --continue --yes`. That command runs the step again.
-7. It checks the result: `go build`, `go vet`, and `go test` in `api/`, then every local doctor check.
+7. It runs `go fix ./...` in `api/` and commits those changes on their own. `go fix` type-checks the code, so it runs after the generated output is fresh.
+8. After the lock commit, it runs steps 5 and 6 again. A later codemod can change a source file.
+9. It checks the result: `go build`, `go vet`, and `go test` in `api/`, then every local doctor check.
 
 If a check fails, the commits stay in the worktree.
 Fix the code there and run `spinup upgrade --continue --yes` to check again.

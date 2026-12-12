@@ -4,14 +4,14 @@ import (
  "context"
  "errors"
  "fmt"
-[[- if has "billing" .modules ]]
+[[- if or (has "billing" .modules) (has "connect" .modules) (has "sms" .modules) ]]
  "log/slog"
 [[- end ]]
  "net/http"
  "os"
  "os/signal"
  "syscall"
-[[- if or (has "flags" .modules) (has "apikeys" .modules) ]]
+[[- if or (has "flags" .modules) (has "apikeys" .modules) (has "live" .modules) ]]
  "time"[[ "\n" ]]
 [[- end ]]
 [[- if has "flags" .modules ]]
@@ -36,6 +36,23 @@ import (
  kitbilling "github.com/stopyellingatme/spinup/kit/x/billing"
  "github.com/stopyellingatme/spinup/kit/x/billing/stripe"
 [[- end ]]
+[[- if has "webhooks" .modules ]]
+ appwebhooks "[[ .module ]]/api/internal/webhooks"
+ kitwebhooks "github.com/stopyellingatme/spinup/kit/x/webhooks"
+[[- end ]]
+[[- if has "sms" .modules ]]
+ appsms "[[ .module ]]/api/internal/sms"
+ kitsms "github.com/stopyellingatme/spinup/kit/x/sms"
+ "github.com/stopyellingatme/spinup/kit/x/sms/twilio"
+[[- end ]]
+[[- if has "connect" .modules ]]
+ appconnect "[[ .module ]]/api/internal/connect"
+ "github.com/stopyellingatme/spinup/kit/crypt"
+ kitconnect "github.com/stopyellingatme/spinup/kit/x/connect"
+[[- end ]]
+[[- if has "llm" .modules ]]
+ appllm "[[ .module ]]/api/internal/llm"
+[[- end ]]
 
 [[ if has "auth" .modules ]] kitmigrations "[[ .module ]]/api/db/kit"
 [[ end ]] "[[ .module ]]/api/db/migrations"
@@ -55,6 +72,10 @@ import (
 [[- if has "auth" .modules ]]
  "[[ .module ]]/api/internal/roles"
  "github.com/stopyellingatme/spinup/kit/auth"
+ "github.com/stopyellingatme/spinup/kit/x/tenants"
+[[- if has "jobs" .modules ]]
+ "github.com/stopyellingatme/spinup/kit/x/retention"
+[[- end ]]
 [[- end ]]
  "github.com/stopyellingatme/spinup/kit/config"
  "github.com/stopyellingatme/spinup/kit/db"
@@ -111,7 +132,12 @@ func run() (err error) {
  if err := config.Load(&apikeysEnv); err != nil {
   return err
  }
- keyStore, err := apikeys.NewStore(pool, appapikeys.Config[[ if has "billing" .modules ]], apikeys.WithSessionOnly(kitbilling.SessionPrefix)[[ end ]][[ if has "mcp" .modules ]], apikeys.WithRPCPath(kitmcp.Path)[[ end ]])
+ keyStore, err := apikeys.NewStore(pool, appapikeys.Config,
+  apikeys.WithSessionOnly("/api/admin/tenants", "/api/admin/entry/"[[ if has "jobs" .modules ]], "/api/tenant/delete", "/api/tenant/exports"[[ end ]][[ if has "billing" .modules ]], kitbilling.SessionPrefix[[ end ]][[ if has "connect" .modules ]], kitconnect.SessionPrefix[[ end ]]),
+[[- if has "mcp" .modules ]]
+  apikeys.WithRPCPath(kitmcp.Path),
+[[- end ]]
+ )
  if err != nil {
   return err
  }
@@ -132,6 +158,7 @@ func run() (err error) {
 [[- end ]]
 [[- if has "audit" .modules ]]
   auth.WithEvents(authsink.New(pool)),
+  auth.WithEntry(),
   auth.WithActorContext(authsink.ActorContext),
 [[- end ]]
   auth.WithRegistration(auth.RegistrationMode(os.Getenv("AUTH_REGISTRATION"))),
@@ -145,6 +172,8 @@ func run() (err error) {
  resetRoutes, err := passwordResetRoutes(authn, mailers, web.PublicOrigin)
  if err != nil { return err }
 [[- end ]]
+ tenantRoutes, err := teamRoutes(authn[[ if and (has "mail" .modules) (has "teams" .modules) ]], mailers, web.PublicOrigin[[ end ]])
+ if err != nil { return err }
 [[- end ]]
 [[- if has "flags" .modules ]]
  var flagsEnv struct {
@@ -171,6 +200,7 @@ func run() (err error) {
   return err
  }
  liveHub, err := kitlive.New(pool,
+  kitlive.WithStreamCheck(authn.Recheck, 15*time.Second),
   kitlive.WithMaxStreams(liveEnv.MaxStreams),
   kitlive.WithMaxStreamsPerUser(liveEnv.MaxStreamsPerUser),
  )
@@ -203,7 +233,6 @@ func run() (err error) {
  if err != nil { return err }
  billingSvc, err := kitbilling.New(pool, appbilling.Config, stripeClient,
   kitbilling.WithJobs(jobsClient),
-  kitbilling.WithRoles(roles.Set),
   kitbilling.WithPublicOrigin(web.PublicOrigin),
   kitbilling.WithWebhookSecrets(billingEnv.WebhookSecret),
   kitbilling.WithLogger(slog.Default()),
@@ -212,6 +241,149 @@ func run() (err error) {
 [[- end ]]
  )
  if err != nil { return err }
+ // The handlers of the app for billing events (ADR 0052 part 4). The worker calls it too.
+ appbilling.Hooks(billingSvc)
+[[- end ]]
+[[- if has "webhooks" .modules ]]
+ // The webhooks module verifies each vendor request, stores the event one
+ // time, and queues its job (ADR 0044). The worker runs the bindings.
+ var hooksEnv kitwebhooks.Env
+ if err := config.Load(&hooksEnv); err != nil { return err }
+ // Only the server and the command webhooks need the external origin of the vendors.
+ // A migration and each other command run with no valid origin (ADR 0044 section 8).
+ hooksOptions, err := hooksEnv.Options(cfg, web.PublicOrigin)
+ if err != nil && (len(os.Args) < 2 || os.Args[1] == "webhooks") { return err }
+[[- if not (has "billing" .modules) ]]
+ jobsClient, err := jobs.New(pool)
+ if err != nil { return err }
+[[- end ]]
+ // A module that adds a vendor source appends its binding to this list (ADR 0050 section 11.3).
+ hookBindings := appwebhooks.Bindings()
+[[- if has "sms" .modules ]]
+ // The texts module sends the texts of a tenant and keeps the consent ledger
+ // (ADR 0050). With no credential the app still starts: no text goes out, and
+ // no reply arrives.
+ var twilioEnv twilio.Env
+ if err := config.Load(&twilioEnv); err != nil { return err }
+ var smsEnv kitsms.Env
+ if err := config.Load(&smsEnv); err != nil { return err }
+ smsOptions, err := smsEnv.Options()
+ if err != nil { return err }
+ var smsSender kitsms.Sender
+ smsProvider, err := twilio.New(cfg, twilioEnv)
+ switch {
+ case errors.Is(err, kitsms.ErrNotConfigured):
+  slog.Warn("sms: TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are not set, so no text goes out and no reply arrives. Try: set both variables, then restart the API and the worker. Read [[ docurl "build/texts.md" ]]")
+ case err != nil:
+  return err
+ default:
+  smsSender = smsProvider
+  smsOptions = append(smsOptions, kitsms.WithReceiver(smsProvider))
+  // The number side of the adapter lets the app buy a number for a tenant (ADR 0054).
+  smsOptions = append(smsOptions, kitsms.WithNumbers(smsProvider))
+ }
+ smsSvc, err := kitsms.New(pool, smsSender, append(smsOptions, kitsms.WithLogger(slog.Default()))...)
+ if err != nil { return err }
+ if smsSender != nil {
+  // The worker adds the same binding (ADR 0044 section 4.7).
+  smsBinding, err := smsSvc.Binding(appsms.HandleInbound)
+  if err != nil { return err }
+  hookBindings = append(hookBindings, smsBinding)
+ }
+[[- end ]]
+ hooks, err := kitwebhooks.New(pool, hookBindings, append(hooksOptions, kitwebhooks.WithJobs(jobsClient))...)
+ if err != nil { return err }
+[[- if has "sms" .modules ]]
+ if smsSender != nil {
+  // A bought number sends its replies to the receiver of the texts. The
+  // address is the line that webhooks urls prints (ADR 0054 section 9.3).
+  smsURL, err := hooks.URL("twilio_sms")
+  if err == nil {
+   err = smsSvc.UseInboundURL(smsURL)
+  }
+  if err != nil {
+   slog.Warn("sms: the address for the replies to a bought number is not known, so BuyNumber refuses each purchase. Try: set WEBHOOK_ORIGIN to the external origin of the API, then restart the API and the worker. Read [[ docurl "build/texts.md" ]]", "error", err)
+  }
+ }
+[[- end ]]
+[[- end ]]
+[[- if has "connect" .modules ]]
+ // The connect module keeps the tokens of outside accounts, sealed with the
+ // data keys (ADR 0049). With no key outside dev the app still starts, and the
+ // connect routes answer 503 (ADR 0048 section 6.2).
+ var cryptEnv crypt.Env
+ if err := config.Load(&cryptEnv); err != nil { return err }
+ keys, err := crypt.Load(cfg, cryptEnv)
+ if errors.Is(err, crypt.ErrNoKeys) {
+  slog.Warn("crypt: DATA_KEYS is not set, so no secret can be sealed and the connect routes answer 503. Try: set DATA_KEYS with spinup secrets (openssl rand -base64 32 prints a key), then restart the API.")
+ } else if err != nil {
+  return err
+ }
+ // Declare the providers in api/internal/connect/connect.go.
+ connectProviders, err := appconnect.Providers(cfg)
+ if err != nil { return err }
+ connectSvc, err := kitconnect.New(pool, keys, connectProviders,
+  kitconnect.WithPublicOrigin(web.PublicOrigin),
+  kitconnect.WithRoles(roles.Set),
+  kitconnect.WithLogger(slog.Default()),
+[[- if has "audit" .modules ]]
+  kitconnect.WithAudit(),
+[[- end ]]
+ )
+ if err != nil { return err }
+[[- end ]]
+[[- if has "llm" .modules ]]
+ // The language model client of the app (ADR 0053). With no key the API
+ // still starts, and each model call returns ErrNotConfigured.
+ llmSvc, err := appllm.New(pool, cfg)
+ if err != nil { return err }
+ _ = llmSvc // Pass this service to the handlers of the app that call a model.
+[[- end ]]
+[[- if has "auth" .modules ]]
+ tenantAdmin, err := tenants.New(pool,
+[[- if has "audit" .modules ]]
+  tenants.WithEntry(),
+  tenants.WithAudit(),
+[[- end ]]
+[[- if has "billing" .modules ]]
+[[- if has "jobs" .modules ]]
+  tenants.WithMarkCheck(func(ctx context.Context, q tenants.Querier, tenantID int64) error {
+   return billingSvc.DeleteCheck(ctx, q, tenantID)
+  }),
+[[- end ]]
+  tenants.WithPlans(func(ctx context.Context, q tenants.Querier, ids []int64) (map[int64]string, error) {
+   return billingSvc.TenantPlans(ctx, q, ids)
+  }),
+[[- end ]]
+ )
+ if err != nil { return err }
+[[- if has "jobs" .modules ]]
+[[- if has "billing" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "billing.customer", Order: 100, Run: billingSvc.RemoveTenant})
+[[- end ]]
+[[- if has "connect" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "connect.accounts", Order: 200, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := connectSvc.RemoveTenantStrict(ctx, tenantID)
+  return err
+ }})
+[[- end ]]
+[[- if has "sms" .modules ]]
+ tenantAdmin.AddHook(tenants.Hook{Name: "sms.numbers", Order: 400, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := smsSvc.ReleaseTenantNumbers(ctx, tenantID)
+  return err
+ }})
+ tenantAdmin.AddHook(tenants.Hook{Name: "sms.vendor", Order: 410, Run: func(ctx context.Context, tenantID int64) error {
+  _, err := smsSvc.PurgeTenant(ctx, tenantID)
+  return err
+ }})
+[[- end ]]
+ reg := retention.New(pool, retention.WithMarker(func(ctx context.Context, tenantID int64, reason string) error {
+  _, err := tenantAdmin.Mark(ctx, tenantID, reason, reason)
+  if errors.Is(err, tenants.ErrNotActive) { return nil }
+  return err
+ }))
+ tenantAdmin.Retention(reg)
+[[- end ]]
 [[- end ]]
  a := app.New(
   app.WithName([[ quote .app_name ]]),
@@ -235,6 +407,20 @@ func run() (err error) {
 [[- if has "mail" .modules ]]
   app.WithRoutes(resetRoutes),
 [[- end ]]
+  app.WithRoutes(tenantRoutes),
+[[- if has "jobs" .modules ]]
+  app.WithRoutes(tenantAdmin.Routes(authn)),
+  app.WithRoutes(func(mux *http.ServeMux) { tenantAdmin.AdminRoutes(mux, authn) }),
+  app.WithCommand("tenants", tenantAdmin.Command()),
+  app.WithCommand("retention", reg.Command()),
+[[- else ]]
+  app.WithRoutes(func(mux *http.ServeMux) {
+   // With no worker, expose only the operator list.
+   tenantMux := http.NewServeMux()
+   tenantAdmin.AdminRoutes(tenantMux, authn)
+   mux.Handle("GET /api/admin/tenants", tenantMux)
+  }),
+[[- end ]]
 [[- end ]]
 [[- if has "flags" .modules ]]
   app.WithRoutes(flagStore.Routes(authn)),
@@ -257,6 +443,20 @@ func run() (err error) {
   app.WithRoutes(billingSvc.Routes(authn)),
   app.WithCommand("billing", billingSvc.Command()),
 [[- end ]]
+[[- if has "webhooks" .modules ]]
+  // A vendor route has no session and no API key check. The module checks the signature.
+  app.WithPublicRoute(kitwebhooks.Pattern, hooks, app.PublicMaxBody(hooks.MaxBody()), app.PublicRateLimit("webhook")),
+  app.WithRoutes(hooks.Routes(authn)),
+  app.WithCommand("webhooks", hooks.Command()),
+[[- end ]]
+[[- if has "sms" .modules ]]
+  app.WithCommand("sms", smsSvc.Command()),
+[[- end ]]
+[[- if has "connect" .modules ]]
+  // The connect routes need a session. Never mount them with app.WithPublicRoute.
+  app.WithRoutes(connectSvc.Routes(authn)),
+  app.WithCommand("crypt", crypt.Command(keys, connectSvc.Rotator())),
+[[- end ]]
 [[- if has "mcp" .modules ]]
   app.WithRoutes(mcpServer.Routes(web.PublicOrigin)),
   app.WithCommand("mcp", mcpServer.Command()),
@@ -268,6 +468,9 @@ func run() (err error) {
 [[- end ]]
 [[- if has "audit" .modules ]]
   app.WithCommand("audit", audit.Command(pool)),
+  app.WithRoutes(func(mux *http.ServeMux) {
+   mux.Handle("GET /api/admin/audit", authn.RequireOperator(audit.AdminHandler(pool)))
+  }),
 [[- end ]]
   app.WithReadiness("db", pool.Ping),
   app.WithCommand("migrate", db.MigrateCommand(migrations.FS, db.WithDatabaseURL(cfg.DatabaseURL)[[ if has "auth" .modules ]], db.WithKitMigrations(kitmigrations.FS)[[ end ]][[ if has "jobs" .modules ]], db.WithHook(jobs.MigrationHook())[[ end ]])),

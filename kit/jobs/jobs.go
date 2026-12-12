@@ -51,7 +51,20 @@ type config struct {
 	pollInterval    time.Duration
 	maxPayloadBytes int
 	jobTimeout      time.Duration
+	// clock is the clock of the calendar schedules (see WithClock). Nil is time.Now.
+	clock func() time.Time
 }
+
+// The retention times of River. A finished job row is the guard against a
+// second insert of a calendar occurrence, so these times are a part of the
+// contract of the package (ADR 0051 section 4.7). They are the defaults of
+// River 0.49.0, and no option changes them. CatchUpLimit plus one hour must
+// not be more than the smallest of them.
+const (
+	completedJobRetention = 24 * time.Hour
+	cancelledJobRetention = 24 * time.Hour
+	discardedJobRetention = 7 * 24 * time.Hour
+)
 
 // WithMaxPayloadBytes limits encoded JSON arguments for inserts and worker attempts.
 // Nonpositive values use DefaultMaxPayloadBytes. Configure the client and worker alike.
@@ -116,12 +129,18 @@ func newConfig(opts []Option) config {
 
 func (c config) river() *river.Config {
 	rc := &river.Config{
-		Logger:            c.logger,
-		MaxAttempts:       c.maxAttempts,
-		FetchPollInterval: c.pollInterval,
+		Logger:                      c.logger,
+		MaxAttempts:                 c.maxAttempts,
+		FetchPollInterval:           c.pollInterval,
+		CompletedJobRetentionPeriod: completedJobRetention,
+		CancelledJobRetentionPeriod: cancelledJobRetention,
+		DiscardedJobRetentionPeriod: discardedJobRetention,
 		Plugins: []rivertype.Plugin{
 			river.HookInsertBeginFunc(func(_ context.Context, params *rivertype.JobInsertParams) error {
-				return checkPayloadSize("insert a job", params.EncodedArgs, c.maxPayloadBytes)
+				if err := checkPayloadSize("insert a job", params.EncodedArgs, c.maxPayloadBytes); err != nil {
+					return err
+				}
+				return setTenantMetadata(params)
 			}),
 			river.HookWorkBeginFunc(func(_ context.Context, job *rivertype.JobRow) error {
 				// River calls this hook before it decodes the stored arguments.
@@ -218,13 +237,15 @@ func insertOpts(opts []InsertOption) *river.InsertOpts {
 	return o
 }
 
-// Insert adds a job and returns its ID.
+// Insert adds a job and returns its ID. It refuses [TenantArgs] whose tenant
+// ID is not positive with an error that wraps [ErrNoTenant].
 func (c *Client) Insert(ctx context.Context, args Args, opts ...InsertOption) (int64, error) {
 	return insert(ctx, c.river, nil, args, opts)
 }
 
 // InsertTx adds a job in the transaction tx and returns its ID. The job is
-// visible to workers only after tx commits.
+// visible to workers only after tx commits. It refuses [TenantArgs] whose
+// tenant ID is not positive with an error that wraps [ErrNoTenant].
 func (c *Client) InsertTx(ctx context.Context, tx pgx.Tx, args Args, opts ...InsertOption) (int64, error) {
 	if tx == nil {
 		return 0, &userError{what: "jobs: insert a job", why: "the transaction is nil", try: "pass the pgx.Tx from pool.Begin, or call Insert"}
@@ -235,6 +256,9 @@ func (c *Client) InsertTx(ctx context.Context, tx pgx.Tx, args Args, opts ...Ins
 func insert(ctx context.Context, rc *river.Client[pgx.Tx], tx pgx.Tx, args Args, opts []InsertOption) (int64, error) {
 	if args == nil {
 		return 0, &userError{what: "jobs: insert a job", why: "the args are nil", try: "pass a job args value, such as SendDigestArgs{}"}
+	}
+	if err := checkTenant(args); err != nil {
+		return 0, err
 	}
 	do := func() (*rivertype.JobInsertResult, error) { return rc.Insert(ctx, args, insertOpts(opts)) }
 	if tx != nil {

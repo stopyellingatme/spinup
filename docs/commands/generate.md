@@ -35,11 +35,13 @@ Run `spinup g <kind> --help` for the arguments and flags of one generator.
 | Add one plain HTTP handler | `spinup g handler ping` | [Resources](generate-resource.md#add-a-plain-handler) |
 | Add an empty SQL migration | `spinup g migration add_index` | [Resources](generate-resource.md#add-an-empty-migration) |
 | Add a page to the web app | `spinup g page about` | [Pages](generate-page.md) |
+| Rebuild the sidebar links | `spinup g nav` | [Navigation](generate-nav.md) |
 | Add shadcn-svelte components | `spinup g component dialog` | [Components](generate-component.md) |
 | Rebuild the TypeScript API client | `spinup g client` | [API client](generate-client.md) |
 | Bundle OpenAPI files and rebuild the Go server code | `spinup g openapi` | [OpenAPI](generate-openapi.md) |
 | Add a background job | `spinup g job send_digest` | [Jobs](generate-job.md) |
 | Add an email template and sender | `spinup g mailer welcome name:string` | [Mailers](generate-mailer.md) |
+| Complete the resource list | `spinup g tenancy` | [Tenancy](generate-tenancy.md) |
 | Regenerate the role constants | `spinup g roles` | [Roles](generate-roles.md) |
 | Add an audit trail to a table | `spinup g audit task` | [Audit](generate-audit.md) |
 | Add a live feed to a resource | `spinup g live task` | [Live feeds](generate-live.md) |

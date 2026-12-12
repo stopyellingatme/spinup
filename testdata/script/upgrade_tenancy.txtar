@@ -1,0 +1,515 @@
+# The upgrade across the tenancy move (ADR 0043 sections 15.7 and 15.11). The app has every
+# module that spinup new accepts and the files of the frozen app from before tenants
+# (testdata/corpus/tenancy/old): the tenant resource note (--audit --live --mcp, a reference
+# to project), the tenant resource project, the shared resource announcement, and a
+# handwritten table. A billing plan has the key role, which has no effect after the move. An
+# earlier app migration already has the index notes_user_id_idx that the move needs.
+[!exec:go] skip 'go is missing'
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+mkversion $TENANCY_BEFORE
+mkversion $TENANCY_SINCE
+env SPINUP_TEMPLATES_DIR=$WORK/templates
+exec spinup new old --module example.com/old --modules apikeys,audit,auth,backups,billing,ci,deploy,flags,jobs,live,mail,mcp,monitoring,secrets,teams,tofu --non-interactive
+cd old
+exec go run ../legacy.go $SPINUP_REPO/testdata/corpus/tenancy/old $TENANCY_BEFORE
+cp ../imports.sql api/db/migrations/00015_create_imports.sql
+cp ../notes_index.sql api/db/migrations/00016_notes_by_maker.sql
+exec sh -c 'cat ../billing.toml >> spinup.toml'
+exec git add -A
+exec git commit -q -m 'app before tenants'
+
+# The first run finds no resource list. The plan and the run stop in the preview, write
+# nothing, and make no worktree (ADR 0043 section 15.3).
+! exec spinup upgrade --plan --offline --to $TENANCY_SINCE
+stderr 'cannot move the app to tenants: spinup\.resources\.toml is missing\.'
+stderr 'Try: run spinup g tenancy, check the scope of each table, set confirmed = true, commit the file, then run spinup upgrade again\.'
+! exec spinup upgrade --yes --offline --to $TENANCY_SINCE
+stderr 'cannot move the app to tenants: spinup\.resources\.toml is missing\.'
+exec git status --porcelain
+! stdout .
+! exists .spinup/upgrade
+
+# spinup g tenancy proposes a scope for each table of the app space.
+exec spinup g tenancy
+stdout 'Next: set confirmed = true and commit the file'
+grep '^confirmed = false$' spinup.resources.toml
+grep 'name = "announcements"\nscope = "shared"\nreason = "generated with --shared"\ngenerated = true' spinup.resources.toml
+grep 'name = "imports"\nscope = "manual"\nreason = "no tenant_id or user_id column"\ngenerated = false' spinup.resources.toml
+grep 'name = "notes"\nscope = "tenant"\ngenerated = true' spinup.resources.toml
+grep 'name = "projects"\nscope = "tenant"\ngenerated = true' spinup.resources.toml
+exec git add -A
+exec git commit -q -m 'resource list'
+
+# Copies of the app for the cases below: a list that is not confirmed, a table that keeps
+# the scope manual, a handwritten query with no tenant predicate, and an edited query file.
+exec git clone -q . ../unconfirmed
+exec git clone -q . ../manual
+exec git clone -q . ../verify
+exec git clone -q . ../edited
+exec go run ../confirm.go shared
+exec git commit -q -am 'confirm the resource list'
+
+# A list that is not confirmed stops the upgrade.
+cd ../unconfirmed
+! exec spinup upgrade --yes --offline --to $TENANCY_SINCE
+stderr 'cannot move the app to tenants: the resource list is not confirmed\.'
+stderr 'Try: check the scope of each table in spinup\.resources\.toml, set confirmed = true, commit the file, then run spinup upgrade again\.'
+! exists .spinup/upgrade
+
+# The second run moves the app. imports has the scope shared with a reason.
+cd ../old
+exec spinup upgrade --yes --no-verify --offline --to $TENANCY_SINCE
+stdout 'Migration 0009_tenancy: api/db/migrations/000\d\d_tenancy\.sql: add the tenant column and the tenant key to notes, projects'
+stdout 'Migration 0009_tenancy: api/internal/handlers/notes_tenant_test\.go: add the tenant isolation test of notes'
+stdout 'Migration 0009_tenancy: api/internal/handlers/announcements\.go: replace the file with the shared form of announcements'
+stdout 'Migration 0009_tenancy: api/openapi/schemas/audit_event\.yaml: add tenant_id to the audit event schema'
+! stdout 'Migration 0009_tenancy: .*Manual step'
+# The preview hides the manual steps of 0010_tenancy_report. Its Apply prints them after the
+# merge: the stop, the operators with the admin role of spinup.toml, the audit backfill, and
+# the plan with the key role. No file has edits, and no table has the scope manual.
+! stdout 'Migration 0010_tenancy_report: .*Manual step'
+stdout '^Manual step: stop the app for the deploy of this release: .* \(see docs/upgrade/tenancy\.md, "maintenance stop"\)$'
+stdout '^Manual step: name the operators: .* SELECT email FROM users WHERE role = ''manager'' ORDER BY email; Then run go run \./cmd/api user set-operator --email <email> in api/ .* \(see docs/upgrade/tenancy\.md, "operators"\)$'
+stdout '^Manual step: if migrate up prints "audit: the tenant backfill of old events was skipped", run these three statements .*ALTER TABLE audit_events DISABLE TRIGGER audit_events_immutable; UPDATE audit_events AS e SET tenant_id = t\.id FROM tenants AS t WHERE e\.tenant_id IS NULL AND e\.owner_id IS NOT NULL AND t\.personal_user_id = e\.owner_id; ALTER TABLE audit_events ENABLE TRIGGER audit_events_immutable; \(see docs/upgrade/tenancy\.md, "audit backfill"\)$'
+stdout '^Manual step: remove the key role from the plan team in spinup\.toml: .* \(see docs/upgrade/tenancy\.md, "billing"\)$'
+! stdout 'Manual step: remove the key role from the plan free'
+! stdout 'Manual step: move .* to tenants by hand'
+stdout 'git merge spinup/upgrade-'
+exec git log --format=%s spinup/upgrade-$TENANCY_SINCE
+stdout '^spinup upgrade: g openapi$'
+cd .spinup/upgrade/$TENANCY_SINCE
+# The number is one above each kit migration of the new template version (ADR 0043 section 15.4).
+exec sh -c 'ls api/db/migrations/*_tenancy.sql'
+migration TENANCY tenancy
+grep 'ALTER TABLE notes ADD COLUMN tenant_id bigint REFERENCES tenants\(id\) ON DELETE CASCADE;' $TENANCY
+grep 'ALTER TABLE notes ADD CONSTRAINT notes_project_id_fkey FOREIGN KEY \(project_id, tenant_id\) REFERENCES projects \(id, tenant_id\);' $TENANCY
+! grep 'imports|announcements' $TENANCY
+# The migration makes no second notes_user_id_idx, and its Down part keeps the index.
+! grep 'notes_user_id_idx' $TENANCY
+grep 'CREATE INDEX projects_user_id_idx ON projects \(user_id\);' $TENANCY
+grep 'tenant_id = ' api/db/queries/notes.sql
+grep '    tenant_id:\n      type: integer\n      format: int64' api/openapi/schemas/audit_event.yaml
+exists api/internal/handlers/notes_tenant_test.go api/internal/handlers/projects_tenant_test.go api/internal/handlers/tenant_schema_test.go
+exec sh -c 'cd api && go build ./... && go vet ./...'
+exec sh -c 'spinup doctor --json > doctor.json || test "$?" -eq 1'
+grep '"id": "tenant-filter",\n\s+"status": "ok"' doctor.json
+grep '"id": "tenant-schema",\n\s+"status": "ok"' doctor.json
+rm doctor.json
+
+# The data (only with a database): the Up parts in the order of a deploy. The rows of the
+# old form move to the personal tenant of their maker, and the backfill writes no audit event.
+# Each of the two users has an API key with a plan, a flag override, and the billing rows.
+# The kit tables of ADR 0043 section 3.5 keep user_id, which is no longer a key.
+[env:DATABASE_URL] exec go run $WORK/sql.go up kit:1-11 app:1-18
+[env:DATABASE_URL] exec psql $DATABASE_URL -X -q -v ON_ERROR_STOP=1 -1 -f $WORK/rows.sql
+[env:DATABASE_URL] exec go run $WORK/sql.go up kit:12-99
+[env:DATABASE_URL] exec psql $DATABASE_URL -X -q -v ON_ERROR_STOP=1 -c 'CREATE TABLE tenancy_check AS SELECT count(*) AS events FROM audit_events'
+[env:DATABASE_URL] exec go run $WORK/sql.go up $TENANCY
+[env:DATABASE_URL] exec psql $DATABASE_URL -X -At -v ON_ERROR_STOP=1 -f $WORK/check.sql
+[env:DATABASE_URL] stdout '^notes 6 0$'
+[env:DATABASE_URL] stdout '^projects 2 0$'
+[env:DATABASE_URL] stdout '^events true$'
+[env:DATABASE_URL] stdout '^index notes_tenant_id_id_idx$'
+[env:DATABASE_URL] stdout '^index notes_user_id_idx$'
+[env:DATABASE_URL] ! stdout 'notes_user_id_id_idx'
+[env:DATABASE_URL] stdout '^keys 2 0 manager,staff$'
+[env:DATABASE_URL] stdout '^api_key_plans 2 0$'
+[env:DATABASE_URL] stdout '^billing_customers 2 0$'
+[env:DATABASE_URL] stdout '^billing_entitlements 2 0$'
+[env:DATABASE_URL] stdout '^billing_subscriptions 2 0$'
+[env:DATABASE_URL] stdout '^billing_usage_reports 2 0$'
+[env:DATABASE_URL] stdout '^nullable 5$'
+[env:DATABASE_URL] stdout '^flag users 2 0$'
+[env:DATABASE_URL] stdout '^flag tenants 0$'
+[env:DATABASE_URL] stdout '^members 2 0$'
+[env:DATABASE_URL] stdout '^operators 0$'
+# A note of one tenant cannot name a project of the other tenant.
+[env:DATABASE_URL] ! exec psql $DATABASE_URL -X -q -v ON_ERROR_STOP=1 -f $WORK/cross.sql
+[env:DATABASE_URL] stderr 'violates foreign key constraint "notes_project_id_fkey"'
+# The Down part passes while each row is in the personal tenant of its maker.
+[env:DATABASE_URL] exec go run $WORK/sql.go down $TENANCY
+[env:DATABASE_URL] exec psql $DATABASE_URL -X -At -v ON_ERROR_STOP=1 -f $WORK/column.sql
+[env:DATABASE_URL] stdout '^0$'
+[env:DATABASE_URL] exec psql $DATABASE_URL -X -At -v ON_ERROR_STOP=1 -f $WORK/maker.sql
+[env:DATABASE_URL] stdout '^maker index 1$'
+# The Down part refuses when a note is in the tenant of another user, and changes nothing.
+[env:DATABASE_URL] exec go run $WORK/sql.go up $TENANCY
+[env:DATABASE_URL] exec psql $DATABASE_URL -X -q -v ON_ERROR_STOP=1 -f $WORK/move.sql
+[env:DATABASE_URL] ! exec go run $WORK/sql.go down $TENANCY
+[env:DATABASE_URL] stderr 'cannot move notes back: a row belongs to a tenant that is not the personal tenant of its maker\. Try: restore the backup from before the upgrade \(docs/upgrade/tenancy\.md\)\.'
+[env:DATABASE_URL] exec psql $DATABASE_URL -X -At -v ON_ERROR_STOP=1 -f $WORK/column.sql
+[env:DATABASE_URL] stdout '^1$'
+[env:DATABASE_URL] exec sh -c 'cd api && go test -count=1 ./...'
+
+# The operators (ADR 0043 section 15.8). The statement of the report lists the account that
+# held the admin role before the move. After the move the admin role opens no admin route:
+# only the account that user set-operator marks gets GET /api/admin/flags.
+[env:DATABASE_URL] exec psql $DATABASE_URL -X -At -v ON_ERROR_STOP=1 -c 'SELECT email FROM users WHERE role = ''manager'' ORDER BY email;'
+[env:DATABASE_URL] stdout '^a@example\.com$'
+[env:DATABASE_URL] ! stdout 'b@example\.com'
+[env:DATABASE_URL] [exec:curl] exec sh -c 'cd api && go build -o $WORK/old-api ./cmd/api'
+[env:DATABASE_URL] [exec:curl] cd api
+[env:DATABASE_URL] [exec:curl] stdin $WORK/password.txt
+[env:DATABASE_URL] [exec:curl] exec $WORK/old-api user create --email ops@example.com --role manager --password-stdin
+[env:DATABASE_URL] [exec:curl] stdin $WORK/password.txt
+[env:DATABASE_URL] [exec:curl] exec $WORK/old-api user create --email lead@example.com --role manager --password-stdin
+[env:DATABASE_URL] [exec:curl] exec go run ./cmd/api user set-operator --email ops@example.com
+[env:DATABASE_URL] [exec:curl] stdout '^operator on ops@example\.com$'
+[env:DATABASE_URL] [exec:curl] env PORT=38463
+[env:DATABASE_URL] [exec:curl] exec $WORK/old-api &server&
+[env:DATABASE_URL] [exec:curl] exec curl -sS --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors -o /dev/null -w '%{http_code}' http://127.0.0.1:38463/healthz
+[env:DATABASE_URL] [exec:curl] stdout '^200$'
+[env:DATABASE_URL] [exec:curl] exec curl -sS -o /dev/null -c ops.jar -H 'Content-Type: application/json' -d '{"email":"ops@example.com","password":"tenancy password 1"}' http://127.0.0.1:38463/api/auth/login
+[env:DATABASE_URL] [exec:curl] exec curl -sS -o /dev/null -c lead.jar -H 'Content-Type: application/json' -d '{"email":"lead@example.com","password":"tenancy password 1"}' http://127.0.0.1:38463/api/auth/login
+[env:DATABASE_URL] [exec:curl] exec curl -sS -o flags.json -w '%{http_code}' -b ops.jar http://127.0.0.1:38463/api/admin/flags
+[env:DATABASE_URL] [exec:curl] stdout '^200$'
+[env:DATABASE_URL] [exec:curl] grep '"key":"beta"' flags.json
+[env:DATABASE_URL] [exec:curl] exec curl -sS -o /dev/null -w '%{http_code}' -b lead.jar http://127.0.0.1:38463/api/admin/flags
+[env:DATABASE_URL] [exec:curl] stdout '^403$'
+[env:DATABASE_URL] [exec:curl] kill server
+[env:DATABASE_URL] [exec:curl] cd ..
+
+# A table that keeps the scope manual (ADR 0043 section 7.2): the upgrade leaves it as it is.
+# tenant-schema warns, and the generated schema test fails for it. An edited OpenAPI file of
+# notes keeps its bytes, and the report names it after the merge. The edit does not touch the
+# Go build, so the upgrade runs to the end.
+cd $WORK/manual
+exec go run ../confirm.go manual
+exec go run ../edit.go api/openapi/paths/notes.yaml 'summary: List notes' 'summary: List the notes'
+exec git commit -q -am 'confirm the resource list and edit an OpenAPI file'
+exec spinup upgrade --yes --no-verify --offline --to $TENANCY_SINCE
+stdout 'Migration 0009_tenancy: spinup\.resources\.toml: Manual step: the table imports has the scope manual'
+stdout '^Manual step: move the table imports to tenants by hand, then set its scope in spinup\.resources\.toml \(see docs/upgrade/tenancy\.md, "manual tables"\)$'
+stdout 'Migration 0009_tenancy: api/openapi/paths/notes\.yaml: Manual step: api/openapi/paths/notes\.yaml differs from the file that spinup wrote'
+stdout '^Manual step: move api/openapi/paths/notes\.yaml to tenants by hand: the file has edits, so the upgrade did not replace it \(see docs/upgrade/tenancy\.md, "edited files"\)$'
+! stdout 'Manual step: move api/db/queries/notes\.sql'
+cd .spinup/upgrade/$TENANCY_SINCE
+exec sh -c 'spinup doctor --json > doctor.json || test "$?" -eq 1'
+grep '"id": "tenant-schema",\n\s+"status": "warn",\n\s+"message": "imports has the manual scope' doctor.json
+rm doctor.json
+[env:DATABASE_URL] ! exec sh -c 'cd api && go test -count=1 ./internal/handlers/ -run TestTenantSchema'
+[env:DATABASE_URL] stdout 'table imports has no column tenant_id'
+
+# An edited query file (ADR 0043 section 15.6): one statement of the notes queries changes
+# before the upgrade. The codemod leaves the file byte for byte and replaces the handler. The
+# handler does not compile against the old queries, so the upgrade stops at go fix, before the
+# report. The worktree keeps the edited file, and the doctor check tenant-filter fails on each
+# statement of the file.
+cd $WORK/edited
+exec go run ../confirm.go shared
+exec go run ../edit.go api/db/queries/notes.sql 'ORDER BY id' 'ORDER BY id DESC'
+cp api/db/queries/notes.sql $WORK/notes.edited.sql
+exec git commit -q -am 'confirm the resource list and edit a query'
+! exec spinup upgrade --yes --no-verify --offline --to $TENANCY_SINCE
+stdout 'Migration 0009_tenancy: api/db/queries/notes\.sql: Manual step: api/db/queries/notes\.sql differs from the file that spinup wrote'
+! stdout 'Manual step: move api/db/queries/projects\.sql'
+stderr 'upgrade GoFix failed'
+stderr 'Try: correct the failure in the upgrade worktree and run spinup upgrade --continue'
+cd .spinup/upgrade/$TENANCY_SINCE
+cmp api/db/queries/notes.sql $WORK/notes.edited.sql
+grep 'tenant_id = ' api/db/queries/projects.sql
+exec sh -c 'spinup doctor --json > doctor.json || test "$?" -eq 1'
+grep '"id": "tenant-filter",\n\s+"status": "fail"' doctor.json
+grep 'api/db/queries/notes\.sql: ListNotes: notes has no tenant predicate' doctor.json
+grep 'api/db/queries/notes\.sql: CountNotes: notes has no tenant predicate' doctor.json
+grep 'api/db/queries/notes\.sql: GetNote: notes has no tenant predicate' doctor.json
+grep 'api/db/queries/notes\.sql: CreateNote: notes insert has no tenant_id column' doctor.json
+grep 'api/db/queries/notes\.sql: UpdateNote: notes has no tenant predicate' doctor.json
+grep 'api/db/queries/notes\.sql: DeleteNote: notes has no tenant predicate' doctor.json
+! grep 'api/db/queries/projects\.sql: ' doctor.json
+rm doctor.json
+
+# The verification (ADR 0043 sections 8.1 and 15.6): a handwritten query on a tenant table
+# with no tenant predicate stops the upgrade on doctor tenant-filter. The build, vet, and
+# test steps of the verification need a database.
+[!env:DATABASE_URL] stop
+cd $WORK/verify
+exec go run ../confirm.go shared
+cp $WORK/reports.sql api/db/queries/reports.sql
+exec git add -A
+exec git commit -q -m 'confirm the resource list and add a report query'
+! exec spinup upgrade --yes --offline --to $TENANCY_SINCE
+stderr 'upgrade verification failed'
+stderr 'doctor tenant-filter: api/db/queries/reports\.sql: NotesOfUser: notes has no tenant predicate'
+
+-- legacy.go --
+package main
+
+import (
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// main puts the frozen files of an app from before tenants into the app in the current
+// directory: each file of the corpus (os.Args[1]) and its lock entry. The lock gets the
+// template version os.Args[2]. The app has no resource list yet.
+func main() {
+	corpus, version := os.Args[1], os.Args[2]
+	read := func(path string) map[string]any {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			panic(err)
+		}
+		var lock map[string]any
+		if err := json.Unmarshal(data, &lock); err != nil {
+			panic(err)
+		}
+		return lock
+	}
+	lock, old := read("spinup.lock"), read(filepath.Join(corpus, "spinup.lock"))
+	lock["template_version"] = version
+	files, oldFiles := lock["files"].(map[string]any), old["files"].(map[string]any)
+	err := filepath.WalkDir(corpus, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(corpus, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "spinup.lock" {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(rel, data, 0o644); err != nil {
+			return err
+		}
+		if entry, ok := oldFiles[rel]; ok {
+			files[rel] = entry
+		}
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	if err := os.Remove("spinup.resources.toml"); err != nil && !os.IsNotExist(err) {
+		panic(err)
+	}
+	data, err := json.MarshalIndent(lock, "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile("spinup.lock", append(data, '\n'), 0o644); err != nil {
+		panic(err)
+	}
+}
+-- confirm.go --
+package main
+
+import (
+	"os"
+	"strings"
+)
+
+// main confirms the resource list. With the argument shared it gives the table imports the
+// scope shared with a reason. With manual it keeps the scope of imports.
+func main() {
+	data, err := os.ReadFile("spinup.resources.toml")
+	if err != nil {
+		panic(err)
+	}
+	text := strings.Replace(string(data), "confirmed = false", "confirmed = true", 1)
+	if os.Args[1] == "shared" {
+		old := "name = \"imports\"\nscope = \"manual\"\nreason = \"no tenant_id or user_id column\""
+		if !strings.Contains(text, old) {
+			panic("the list has no manual entry for imports")
+		}
+		text = strings.Replace(text, old, "name = \"imports\"\nscope = \"shared\"\nreason = \"the import log of the operators\"", 1)
+	}
+	if err := os.WriteFile("spinup.resources.toml", []byte(text), 0o644); err != nil {
+		panic(err)
+	}
+}
+-- sql.go --
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// main runs the Up part or the Down part (os.Args[1]) of goose migration files with psql,
+// each file in one transaction unless it declares NO TRANSACTION.
+// An argument kit:<low>-<high> or app:<low>-<high> names the
+// files of api/db/kit or api/db/migrations with a number in that range, in number order.
+// Another argument is a file.
+func main() {
+	var files []string
+	for _, arg := range os.Args[2:] {
+		space, numbers, ok := strings.Cut(arg, ":")
+		if !ok {
+			files = append(files, arg)
+			continue
+		}
+		dir := map[string]string{"kit": "api/db/kit", "app": "api/db/migrations"}[space]
+		low, high, _ := strings.Cut(numbers, "-")
+		lo, _ := strconv.Atoi(low)
+		hi, _ := strconv.Atoi(high)
+		matches, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+		if err != nil {
+			panic(err)
+		}
+		for _, match := range matches {
+			n, err := strconv.Atoi(filepath.Base(match)[:5])
+			if err == nil && n >= lo && n <= hi {
+				files = append(files, match)
+			}
+		}
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			panic(err)
+		}
+		up, down, _ := strings.Cut(string(data), "-- +goose Down")
+		body := up
+		if os.Args[1] == "down" {
+			body = down
+		}
+		args := []string{os.Getenv("DATABASE_URL"), "-X", "-q", "-o", os.DevNull, "-v", "ON_ERROR_STOP=1"}
+		if !strings.Contains(up, "-- +goose NO TRANSACTION") {
+			args = append(args, "-1")
+		}
+		args = append(args, "-f", "-")
+		cmd := exec.Command("psql", args...)
+		cmd.Stdin = strings.NewReader(body)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintf(os.Stderr, "%s %s: %v\n", os.Args[1], file, err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s %s\n", os.Args[1], file)
+	}
+}
+-- edit.go --
+package main
+
+import (
+	"os"
+	"strings"
+)
+
+// main replaces the one copy of os.Args[2] in the file os.Args[1] with os.Args[3].
+func main() {
+	data, err := os.ReadFile(os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+	if strings.Count(string(data), os.Args[2]) != 1 {
+		panic("the file must hold one copy of the old text")
+	}
+	text := strings.Replace(string(data), os.Args[2], os.Args[3], 1)
+	if err := os.WriteFile(os.Args[1], []byte(text), 0o644); err != nil {
+		panic(err)
+	}
+}
+-- billing.toml --
+
+# A plan with the key role. The key has no effect after the tenancy move (ADR 0043 section 12.5).
+# A plan role must not be the admin role or the default role.
+[auth]
+roles = ["manager", "staff", "pro"]
+
+[billing]
+default_plan = "free"
+
+[[billing.plans]]
+name = "free"
+
+[[billing.plans]]
+name = "team"
+prices = ["team_monthly"]
+role = "pro"
+-- password.txt --
+tenancy password 1
+-- imports.sql --
+-- +goose Up
+CREATE TABLE imports (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- +goose Down
+DROP TABLE imports;
+-- notes_index.sql --
+-- +goose Up
+CREATE INDEX notes_user_id_idx ON notes (user_id);
+
+-- +goose Down
+DROP INDEX notes_user_id_idx;
+-- maker.sql --
+SELECT 'maker index ' || count(*) FROM pg_indexes WHERE indexname = 'notes_user_id_idx';
+-- reports.sql --
+-- name: NotesOfUser :many
+SELECT id, title FROM notes WHERE user_id = $1 ORDER BY id;
+-- rows.sql --
+-- Two users of the old form, each with one project and three notes. The rows go through
+-- the tables, so the audit triggers run.
+INSERT INTO users (email, password_hash) VALUES ('a@example.com', 'x'), ('b@example.com', 'x');
+INSERT INTO projects (user_id, name) SELECT id, 'project of ' || email FROM users;
+INSERT INTO notes (user_id, project_id, title, body)
+SELECT p.user_id, p.id, 'note ' || n, 'body' FROM projects AS p, generate_series(1, 3) AS n;
+-- User a held the admin role before the move. Each user has an API key with a plan, a flag
+-- override, and the billing rows of the old form.
+UPDATE users SET role = CASE email WHEN 'a@example.com' THEN 'manager' ELSE 'staff' END;
+INSERT INTO api_keys (user_id, name, scope, token_hash, display)
+SELECT id, 'key of ' || email, 'read', sha256(convert_to(email, 'UTF8')), 'k' || id FROM users;
+INSERT INTO api_key_plans (user_id, plan) SELECT id, 'free' FROM users;
+INSERT INTO feature_flags (key) VALUES ('beta');
+INSERT INTO feature_flag_users (flag_key, user_id, enabled) SELECT 'beta', id, true FROM users;
+INSERT INTO billing_customers (user_id, customer_id) SELECT id, 'cus_' || id FROM users;
+INSERT INTO billing_subscriptions (id, user_id, customer_id, status) SELECT 'sub_' || id, id, 'cus_' || id, 'active' FROM users;
+INSERT INTO billing_entitlements (user_id, plan) SELECT id, 'free' FROM users;
+INSERT INTO billing_usage_reports (user_id, day, reported) SELECT id, DATE '2026-01-01', 3 FROM users;
+-- check.sql --
+SELECT 'notes ' || count(*) || ' ' || count(*) FILTER (WHERE t.id IS DISTINCT FROM r.tenant_id)
+FROM notes AS r LEFT JOIN tenants AS t ON t.personal_user_id = r.user_id;
+SELECT 'projects ' || count(*) || ' ' || count(*) FILTER (WHERE t.id IS DISTINCT FROM r.tenant_id)
+FROM projects AS r LEFT JOIN tenants AS t ON t.personal_user_id = r.user_id;
+SELECT 'events ' || ((SELECT count(*) FROM audit_events) = (SELECT events FROM tenancy_check));
+SELECT 'index ' || indexname FROM pg_indexes WHERE tablename = 'notes' ORDER BY indexname;
+SELECT 'keys ' || count(*) || ' ' || count(*) FILTER (WHERE t.id IS DISTINCT FROM k.tenant_id) || ' ' || string_agg(k.role, ',' ORDER BY u.email)
+FROM api_keys AS k JOIN users AS u ON u.id = k.user_id LEFT JOIN tenants AS t ON t.personal_user_id = k.user_id;
+SELECT r.name || ' ' || count(*) || ' ' || count(*) FILTER (WHERE r.user_id IS NULL OR t.id IS DISTINCT FROM r.tenant_id)
+FROM (SELECT 'api_key_plans' AS name, user_id, tenant_id FROM api_key_plans
+      UNION ALL SELECT 'billing_customers', user_id, tenant_id FROM billing_customers
+      UNION ALL SELECT 'billing_subscriptions', user_id, tenant_id FROM billing_subscriptions
+      UNION ALL SELECT 'billing_entitlements', user_id, tenant_id FROM billing_entitlements
+      UNION ALL SELECT 'billing_usage_reports', user_id, tenant_id FROM billing_usage_reports) AS r
+LEFT JOIN tenants AS t ON t.personal_user_id = r.user_id GROUP BY r.name ORDER BY r.name;
+SELECT 'nullable ' || count(*) FROM information_schema.columns
+WHERE column_name = 'user_id' AND is_nullable = 'YES'
+  AND table_name IN ('api_key_plans', 'billing_customers', 'billing_subscriptions', 'billing_entitlements', 'billing_usage_reports');
+SELECT 'flag users ' || count(*) || ' ' || count(*) FILTER (WHERE NOT enabled) FROM feature_flag_users;
+SELECT 'flag tenants ' || count(*) FROM feature_flag_tenants;
+SELECT 'members ' || count(*) || ' ' || count(*) FILTER (WHERE t.personal_user_id IS DISTINCT FROM m.user_id)
+FROM memberships AS m JOIN tenants AS t ON t.id = m.tenant_id;
+SELECT 'operators ' || count(*) FILTER (WHERE operator) FROM users;
+-- cross.sql --
+INSERT INTO notes (tenant_id, user_id, project_id, title, body)
+SELECT ta.id, ua.id, pb.id, 'cross', 'body'
+FROM users AS ua JOIN tenants AS ta ON ta.personal_user_id = ua.id,
+     users AS ub JOIN projects AS pb ON pb.user_id = ub.id
+WHERE ua.email = 'a@example.com' AND ub.email = 'b@example.com';
+-- column.sql --
+SELECT count(*) FROM information_schema.columns WHERE table_name = 'notes' AND column_name = 'tenant_id';
+-- move.sql --
+-- Move the first note of user a, with a project of user b, to the tenant of user b.
+UPDATE notes SET tenant_id = pb.tenant_id, project_id = pb.id
+FROM users AS ub JOIN projects AS pb ON pb.user_id = ub.id
+WHERE ub.email = 'b@example.com'
+  AND notes.id = (SELECT min(n.id) FROM notes AS n JOIN users AS ua ON ua.id = n.user_id WHERE ua.email = 'a@example.com');

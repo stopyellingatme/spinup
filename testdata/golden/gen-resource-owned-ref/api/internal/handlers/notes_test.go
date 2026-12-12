@@ -14,8 +14,10 @@ import (
 	"example.com/todo/api/db/migrations"
 	"example.com/todo/api/internal/gen"
 	"example.com/todo/api/internal/handlers"
+	"example.com/todo/api/internal/roles"
 	"example.com/todo/api/internal/routes"
 	"github.com/stopyellingatme/spinup/kit/app"
+	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/auth/authtest"
 	"github.com/stopyellingatme/spinup/kit/httpx"
 	"github.com/stopyellingatme/spinup/kit/testkit"
@@ -27,26 +29,20 @@ func TestNotesCRUD(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{DB: pool})
 	})).Handler()
-	var userA int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-a@example.com', 'test-hash-a') RETURNING id`).Scan(&userA); err != nil {
-		t.Fatalf("insert user A: %v", err)
-	}
-	var userB int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, password_hash) VALUES ('owner-b@example.com', 'test-hash-b') RETURNING id`).Scan(&userB); err != nil {
-		t.Fatalf("insert user B: %v", err)
-	}
-	other := authtest.As(handler, userB)
-	handler = authtest.As(handler, userA)
+	fixture := authtest.TwoTenants(t, pool, roles.Set)
+	userA, userB := fixture.AdminA, fixture.AdminB
+	other := authtest.AsUser(handler, userB)
+	handler = authtest.AsUser(handler, userA)
 
 	// Rows that the notes refer to.
 	var projectID int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO projects (user_id, name) VALUES ($1, 'sample') RETURNING id`, userA).Scan(&projectID); err != nil {
+	if err := pool.QueryRow(t.Context(), `INSERT INTO projects (tenant_id, user_id, name) VALUES ($1, $2, 'sample') RETURNING id`, userA.TenantID, userA.ID).Scan(&projectID); err != nil {
 		t.Fatalf("insert a row into projects: %v", err)
 	}
 
-	// Rows of user B. Owner keys need rows of the same user.
+	// Rows of tenant B. A tenant reference needs a row of the same tenant.
 	var otherProjectID int64
-	if err := pool.QueryRow(t.Context(), `INSERT INTO projects (user_id, name) VALUES ($1, 'sample') RETURNING id`, userB).Scan(&otherProjectID); err != nil {
+	if err := pool.QueryRow(t.Context(), `INSERT INTO projects (tenant_id, user_id, name) VALUES ($1, $2, 'sample') RETURNING id`, userB.TenantID, userB.ID).Scan(&otherProjectID); err != nil {
 		t.Fatalf("insert a row into projects: %v", err)
 	}
 
@@ -75,20 +71,20 @@ func TestNotesCRUD(t *testing.T) {
 		t.Fatalf("other user list: got %+v, want empty", otherList)
 	}
 
-	// User B cannot refer to rows of user A. Such a row gets the same answer
+	// Tenant B cannot refer to rows of tenant A. Such a row gets the same answer
 	// as a row that does not exist, so the answer does not show that it exists.
 	rec = testkit.Do(t, other, http.MethodPost, "/api/notes", strings.NewReader(fmt.Sprintf(`{"title": "title 1", "project_id": %d, "parent_id": null}`, otherProjectID)))
 	if rec.Code != http.StatusCreated {
-		t.Fatalf("other user create: status %d: %s", rec.Code, rec.Body)
+		t.Fatalf("other tenant create: status %d: %s", rec.Code, rec.Body)
 	}
 	otherPath := fmt.Sprintf("/api/notes/%d", testkit.DecodeJSON[gen.Note](t, rec).Id)
 	for _, tc := range []struct{ name, method, path, body, field string }{
-		{"create with project_id of user A", http.MethodPost, "/api/notes", fmt.Sprintf(`{"title": "title 1", "project_id": %d, "parent_id": null}`, projectID), "project_id"},
+		{"create with project_id of tenant A", http.MethodPost, "/api/notes", fmt.Sprintf(`{"title": "title 1", "project_id": %d, "parent_id": null}`, projectID), "project_id"},
 		{"create with a missing project_id", http.MethodPost, "/api/notes", fmt.Sprintf(`{"title": "title 1", "project_id": %d, "parent_id": null}`, int64(-1)), "project_id"},
-		{"update with project_id of user A", http.MethodPut, otherPath, fmt.Sprintf(`{"title": "title 2", "project_id": %d, "parent_id": null}`, projectID), "project_id"},
-		{"create with parent_id of user A", http.MethodPost, "/api/notes", fmt.Sprintf(`{"title": "title 1", "project_id": %d, "parent_id": %d}`, otherProjectID, created.Id), "parent_id"},
+		{"update with project_id of tenant A", http.MethodPut, otherPath, fmt.Sprintf(`{"title": "title 2", "project_id": %d, "parent_id": null}`, projectID), "project_id"},
+		{"create with parent_id of tenant A", http.MethodPost, "/api/notes", fmt.Sprintf(`{"title": "title 1", "project_id": %d, "parent_id": %d}`, otherProjectID, created.Id), "parent_id"},
 		{"create with a missing parent_id", http.MethodPost, "/api/notes", fmt.Sprintf(`{"title": "title 1", "project_id": %d, "parent_id": %d}`, otherProjectID, int64(-1)), "parent_id"},
-		{"update with parent_id of user A", http.MethodPut, otherPath, fmt.Sprintf(`{"title": "title 2", "project_id": %d, "parent_id": %d}`, otherProjectID, created.Id), "parent_id"},
+		{"update with parent_id of tenant A", http.MethodPut, otherPath, fmt.Sprintf(`{"title": "title 2", "project_id": %d, "parent_id": %d}`, otherProjectID, created.Id), "parent_id"},
 	} {
 		rec := testkit.Do(t, other, tc.method, tc.path, strings.NewReader(tc.body))
 		if rec.Code != http.StatusUnprocessableEntity {
@@ -144,9 +140,9 @@ func TestNotesCRUD(t *testing.T) {
 		t.Fatalf("get after delete: status %d, want %d\n%s", rec.Code, http.StatusNotFound, rec.Body)
 	}
 
-	// User A can still delete the rows that the notes referred to.
+	// Tenant A can still delete the rows that the notes referred to.
 	if tag, err := pool.Exec(t.Context(), `DELETE FROM projects WHERE id = $1`, projectID); err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("delete the projects row of user A: %v", err)
+		t.Fatalf("delete the projects row of tenant A: %v", err)
 	}
 }
 
@@ -156,7 +152,7 @@ func TestNotesRejectsBadInput(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.As(handler, 1)
+	handler = authtest.AsUser(handler, auth.User{ID: 1, TenantID: 1})
 	tests := []struct {
 		name, method, path, body string
 		status                   int
@@ -199,7 +195,7 @@ func TestNotesRequiresFields(t *testing.T) {
 	handler := app.New(app.WithRoutes(func(mux *http.ServeMux) {
 		routes.Register(mux, routes.Deps{})
 	})).Handler()
-	handler = authtest.As(handler, 1)
+	handler = authtest.AsUser(handler, auth.User{ID: 1, TenantID: 1})
 	tests := []struct {
 		name, body string
 		want       []httpx.FieldError

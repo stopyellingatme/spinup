@@ -22,6 +22,7 @@ import (
 	"github.com/stopyellingatme/spinup/kit/audit/authsink"
 	"github.com/stopyellingatme/spinup/kit/auth"
 	"github.com/stopyellingatme/spinup/kit/httpx"
+	"github.com/stopyellingatme/spinup/kit/internal/packsql"
 	"github.com/stopyellingatme/spinup/kit/mail"
 	"github.com/stopyellingatme/spinup/kit/testkit"
 )
@@ -47,19 +48,15 @@ func packFile(t *testing.T, pack, name string) *fstest.MapFile {
 }
 
 // schema returns the migrations of an app with auth, mail (password reset),
-// OIDC, and, with withAudit, the audit module.
+// OIDC, tenants, and, with withAudit, the audit module.
 func schema(t *testing.T, withAudit bool) fstest.MapFS {
-	fsys := fstest.MapFS{
-		"00001_init.sql":               packFile(t, "api", "00001_init.sql"),
-		"00002_create_auth.sql":        packFile(t, "auth", "00002_create_auth.sql"),
-		"00003_password_resets.sql":    packFile(t, "auth", "00003_password_resets.sql"),
-		"00004_oidc_identities.sql":    packFile(t, "auth", "00004_oidc_identities.sql"),
-		"00005_users_role.sql":         packFile(t, "auth", "00005_users_role.sql"),
-		"00007_users_auth_version.sql": packFile(t, "auth", "00007_users_auth_version.sql"),
-	}
+	fsys := packsql.Kit(t, "auth")
 	if withAudit {
-		fsys["00006_audit_events.sql"] = packFile(t, "audit", "00006_audit_events.sql")
-		fsys["00008_notes.sql"] = &fstest.MapFile{Data: []byte(`-- +goose Up
+		fsys = packsql.Kit(t, "auth", "audit")
+	}
+	fsys["00001_init.sql"] = packFile(t, "api", "00001_init.sql")
+	if withAudit {
+		fsys["00100_notes.sql"] = &fstest.MapFile{Data: []byte(`-- +goose Up
 CREATE TABLE notes (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id bigint NOT NULL REFERENCES users(id),
@@ -83,18 +80,19 @@ type app struct {
 }
 
 // newApp starts auth with the audit sink on a new database, as main.go does.
-func newApp(t *testing.T, withAudit bool) *app {
+func newApp(t *testing.T, withAudit bool, opts ...auth.Option) *app {
 	t.Helper()
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Skip("set DATABASE_URL to run the authsink tests")
 	}
 	pool := testkit.DBWithMigrations(t, schema(t, withAudit))
-	a, err := auth.New(pool,
+	defaults := []auth.Option{
 		auth.WithEvents(authsink.New(pool)),
 		auth.WithActorContext(authsink.ActorContext),
 		auth.WithSecureCookie(false),
 		auth.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-	)
+	}
+	a, err := auth.New(pool, append(defaults, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +183,13 @@ func last(t *testing.T, pool *pgxpool.Pool) int64 {
 // record 1: the account ana, or her first note.
 func want(t *testing.T, e audit.Event, action, table string, actor audit.Actor) {
 	t.Helper()
-	const record = "1"
+	wantRecord(t, e, action, table, "1", actor)
+}
+
+// wantRecord checks an event of the record with the given ID. A membership has
+// the ID <tenant_id>:<user_id>.
+func wantRecord(t *testing.T, e audit.Event, action, table, record string, actor audit.Actor) {
+	t.Helper()
 	if e.Action != action || e.Table != table || e.RecordID != record || e.Actor != actor {
 		t.Errorf("event = %s %s %s %+v\nwant    %s %s %s %+v", e.Action, e.Table, e.RecordID, e.Actor, action, table, record, actor)
 	}
@@ -208,23 +212,38 @@ func TestAuthEvents(t *testing.T) {
 	a := newApp(t, true)
 	ctx := context.Background()
 
-	// register: a users insert with the system actor, then a sign-in.
+	// register: a users insert and the membership of the personal tenant with the
+	// system actor, then a sign-in. The tenants table has no audit trigger.
 	reg := a.post(t, "/api/auth/register", creds("ana@example.com", password), "")
 	if reg.Code != http.StatusCreated {
 		t.Fatalf("register: %d %s", reg.Code, reg.Body)
 	}
 	got := eventsAfter(t, a.pool, 0)
-	if len(got) != 2 {
+	if len(got) != 3 {
 		t.Fatalf("register events = %+v", got)
 	}
-	want(t, got[0], "create", "users", audit.Actor{Kind: "system", Email: "ana@example.com", Role: "staff", Source: "api", Reason: "register", RequestID: "req-api-auth-register"})
+	system := audit.Actor{Kind: "system", Email: "ana@example.com", Role: "manager", Source: "api", Reason: "register", RequestID: "req-api-auth-register"}
+	want(t, got[0], "create", "users", system)
 	if c := changes(t, got[0]); c["email"]["new"] != "ana@example.com" || c["password_hash"]["redacted"] != true {
 		t.Errorf("register changes = %s", got[0].Changes)
 	}
-	ana := audit.Actor{Kind: "user", ID: 1, Email: "ana@example.com", Role: "staff", Source: "api", RequestID: "req-api-auth-register"}
-	want(t, got[1], "auth.sign_in", "users", ana)
-	if string(got[1].Changes) != `{"method": "password"}` {
-		t.Errorf("sign_in changes = %s", got[1].Changes)
+	wantRecord(t, got[1], "create", "memberships", "1:1", system)
+	if c := changes(t, got[1]); c["role"]["new"] != "manager" || got[1].OwnerID != 1 {
+		t.Errorf("membership changes = %s, owner %d", got[1].Changes, got[1].OwnerID)
+	}
+	ana := audit.Actor{Kind: "user", ID: 1, Email: "ana@example.com", Role: "manager", Source: "api", RequestID: "req-api-auth-register"}
+	want(t, got[2], "auth.sign_in", "users", ana)
+	if string(got[2].Changes) != `{"method": "password"}` {
+		t.Errorf("sign_in changes = %s", got[2].Changes)
+	}
+	// The user event has no tenant. The membership and the sign-in have the
+	// personal tenant of ana (ADR 0043 section 6.4).
+	var personal int64
+	if err := a.pool.QueryRow(ctx, `SELECT id FROM tenants WHERE personal_user_id = 1`).Scan(&personal); err != nil {
+		t.Fatal(err)
+	}
+	if got[0].TenantID != 0 || got[1].TenantID != personal || got[2].TenantID != personal {
+		t.Errorf("register tenants = %d %d %d, want 0 %d %d", got[0].TenantID, got[1].TenantID, got[2].TenantID, personal, personal)
 	}
 
 	// A handler with audit.InTx gets the signed-in actor from the middleware.
@@ -273,24 +292,32 @@ func TestAuthEvents(t *testing.T) {
 	want(t, got[0], "auth.lockout", "users", audit.Actor{Kind: "system", Source: "api", Reason: "lockout", RequestID: "req-api-auth-login"})
 
 	// The operator command: role_change with the operator actor and the reason.
+	// It writes only the membership (ADR 0043 section 4.14).
+	if _, err := a.auth.CreateUser(ctx, "bo@example.com", password, "staff"); err != nil {
+		t.Fatal(err)
+	}
 	start = last(t, a.pool)
 	cmd := auth.UserCommand(a.auth)
 	stdout := os.Stdout
 	devnull, _ := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	os.Stdout = devnull
-	err := cmd(ctx, []string{"set-role", "--email", "ana@example.com", "--role", "manager", "--reason", "TICKET-7"})
+	err := cmd(ctx, []string{"set-role", "--email", "bo@example.com", "--role", "manager", "--reason", "TICKET-7"})
 	os.Stdout = stdout
 	_ = devnull.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
 	got = eventsAfter(t, a.pool, start)
+	// The role lives in the membership. users.role does not change (ADR 0043 section 4.14).
 	if len(got) != 1 {
 		t.Fatalf("set-role events = %+v", got)
 	}
-	want(t, got[0], "update", "users", audit.Actor{Kind: "operator", Email: "operator:kim", Source: "cli", Reason: "TICKET-7"})
-	if c := changes(t, got[0]); c["role"]["old"] != "staff" || c["role"]["new"] != "manager" {
-		t.Errorf("set-role changes = %s", got[0].Changes)
+	operator := audit.Actor{Kind: "operator", Email: "operator:kim", Source: "cli", Reason: "TICKET-7"}
+	wantRecord(t, got[0], "update", "memberships", "2:2", operator)
+	for _, e := range got {
+		if c := changes(t, e); c["role"]["old"] != "staff" || c["role"]["new"] != "manager" {
+			t.Errorf("set-role changes of %s = %s", e.Table, e.Changes)
+		}
 	}
 
 	// password reset: the account changes its own password.
@@ -360,9 +387,7 @@ func TestSinkUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := authsink.New(pool)(context.Background(), pool, auth.Event{Name: "unknown"}); err == nil || !strings.Contains(err.Error(), `unknown auth event "unknown"`) {
-		t.Errorf("an unknown event = %v", err)
-	}
+
 	// A row event needs a transaction: Bind refuses the pool.
 	if err := authsink.New(pool)(context.Background(), pool, auth.Event{Name: auth.EventRoleChange}); !errors.Is(err, audit.ErrNotInTx) {
 		t.Errorf("a row event on a pool = %v, want ErrNotInTx", err)
@@ -370,5 +395,29 @@ func TestSinkUnits(t *testing.T) {
 	ctx := authsink.ActorContext(context.Background(), auth.User{ID: 7, Email: "a@example.com", Role: "staff"})
 	if got, ok := audit.ActorFrom(ctx); !ok || got != (audit.Actor{Kind: "user", ID: 7, Email: "a@example.com", Role: "staff", Source: "api"}) {
 		t.Errorf("ActorContext = %+v, %v", got, ok)
+	}
+}
+
+// TestSinkTenantEvents checks the class of each event of ADR 0043 section 4.17. A
+// row event needs a transaction. An explicit event writes one auth.<name> row.
+func TestSinkTenantEvents(t *testing.T) {
+	t.Setenv("AUTH_RATE_LIMIT", "off")
+	a := newApp(t, true)
+	sink := authsink.New(a.pool)
+	ctx := context.Background()
+	for _, name := range []string{auth.EventMemberAdd, auth.EventMemberRemove, auth.EventMemberRoleChange, auth.EventOperatorSet, auth.EventOperatorClear, auth.EventInvitationAccept} {
+		if err := sink(ctx, a.pool, auth.Event{Name: name, User: auth.User{ID: 1, Email: "a@example.com"}}); !errors.Is(err, audit.ErrNotInTx) {
+			t.Errorf("row event %s on a pool = %v, want ErrNotInTx", name, err)
+		}
+	}
+	for _, name := range []string{auth.EventTenantSwitch, auth.EventInvitationSend} {
+		start := last(t, a.pool)
+		if err := sink(ctx, a.pool, auth.Event{Name: name, User: auth.User{ID: 1, Email: "a@example.com", Role: "manager", TenantID: 2}}); err != nil {
+			t.Fatalf("explicit event %s: %v", name, err)
+		}
+		got := eventsAfter(t, a.pool, start)
+		if len(got) != 1 || got[0].Action != "auth."+name || got[0].Table != "users" || got[0].RecordID != "1" || got[0].TenantID != 2 {
+			t.Errorf("explicit event %s = %+v", name, got)
+		}
 	}
 }

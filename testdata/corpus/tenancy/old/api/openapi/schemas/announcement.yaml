@@ -1,0 +1,40 @@
+# Schemas of the announcement resource. spinup bundles them into api/openapi/bundle.gen.yaml.
+Announcement:
+  type: object
+  required:
+    - id
+    - title
+    - created_at
+    - updated_at
+  properties:
+    id:
+      type: integer
+      format: int64
+    title:
+      type: string
+    created_at:
+      type: string
+      format: date-time
+    updated_at:
+      type: string
+      format: date-time
+AnnouncementInput:
+  type: object
+  required:
+    - title
+  properties:
+    title:
+      type: string
+AnnouncementList:
+  type: object
+  required:
+    - items
+    - total
+  properties:
+    items:
+      type: array
+      items:
+        $ref: "#/components/schemas/Announcement"
+    total:
+      type: integer
+      format: int64

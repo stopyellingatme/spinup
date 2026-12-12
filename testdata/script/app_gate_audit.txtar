@@ -12,8 +12,10 @@ exists api/db/kit/00006_audit_events.sql
 # The resource has a trigger in its create migration, a History endpoint, and writes in audit.InTx.
 # api_token is redacted by name. The web pages need no post-step here, so the gate skips them.
 exec spinup g resource work_order title:string status:string api_token:string --role manager,staff --history-role manager --api-only
-exists api/db/migrations/00008_create_work_orders.sql
-grep 'audit_row_change' api/db/migrations/00008_create_work_orders.sql
+# App migrations follow the kit migrations, so the script names them without a number.
+migration WORK_ORDERS create_work_orders
+exists $WORK_ORDERS
+grep 'audit_row_change' $WORK_ORDERS
 grep 'audit.InTx' api/internal/handlers/work_orders.go
 exists api/internal/handlers/work_orders_history.go
 
@@ -28,7 +30,7 @@ cd ..
 exec spinup db migrate up
 exec spinup db migrate status
 stdout 'kit 00006_audit_events\.sql'
-stdout '00008_create_work_orders\.sql'
+stdout '[0-9]+_create_work_orders\.sql'
 ! stdout '^pending'
 
 # The operator command of the app binary creates an account. The users trigger records it.
@@ -77,8 +79,10 @@ cd ..
 insert-only-password-1
 
 -- insert-work-order.sql --
-INSERT INTO work_orders (user_id, title, status, api_token)
-SELECT id, 'Replace pump', 'open', 'secret-token-value' FROM users ORDER BY id LIMIT 1;
+-- work_orders is a tenant table (ADR 0043 section 5): the row goes to the personal tenant of ada.
+INSERT INTO work_orders (tenant_id, user_id, title, status, api_token)
+SELECT t.id, u.id, 'Replace pump', 'open', 'secret-token-value'
+FROM users AS u JOIN tenants AS t ON t.personal_user_id = u.id ORDER BY u.id LIMIT 1;
 
 -- update-work-order.sql --
 BEGIN;

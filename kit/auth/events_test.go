@@ -84,7 +84,7 @@ func TestEventsOfTheHandlers(t *testing.T) {
 
 	cookie := f.register(t, "ana@example.com")
 	calls := rec.take()
-	if names(calls) != "register,sign_in" || !calls[0].inTx || calls[0].User.Email != "ana@example.com" || calls[0].User.Role != "staff" || calls[0].User.ID != 0 {
+	if names(calls) != "register,sign_in" || !calls[0].inTx || calls[0].User.Email != "ana@example.com" || calls[0].User.Role != "manager" || calls[0].User.ID != 0 {
 		t.Fatalf("register calls = %+v", calls)
 	}
 	if !calls[1].onPool || calls[1].Method != "password" || calls[1].User.ID == 0 {
@@ -174,7 +174,7 @@ func TestEventsFailClosedForRowChanges(t *testing.T) {
 		t.Fatalf("SetRole with a failing sink = %v", err)
 	}
 	var role string
-	if err := f.pool.QueryRow(t.Context(), `SELECT role FROM users WHERE email = 'cook@example.com'`).Scan(&role); err != nil || role != "staff" {
+	if err := f.pool.QueryRow(t.Context(), `SELECT m.role FROM memberships AS m JOIN users AS u ON u.id = m.user_id WHERE u.email = 'cook@example.com'`).Scan(&role); err != nil || role != "staff" {
 		t.Fatalf("role = %q, %v; the role change did not roll back", role, err)
 	}
 	if _, err := f.auth.CreateUser(t.Context(), "new@example.com", goodPassword, "staff"); err == nil {
@@ -250,7 +250,8 @@ func TestUserCommandOperator(t *testing.T) {
 	run([]string{"create", "--email", "boss@example.com", "--role", "manager", "--password-stdin", "--reason", "first manager"}, goodPassword+"\n")
 	run([]string{"create", "--email", "cook@example.com", "--role", "staff", "--password-stdin"}, goodPassword+"\n")
 	run([]string{"set-role", "--email", "cook@example.com", "--role", "manager", "--reason", "TICKET-7"}, "")
-	run([]string{"set-role", "--email", "cook@example.com", "--role", "staff"}, "")
+	// The cook is the one member of its personal tenant: a demotion is refused.
+	run([]string{"set-role", "--email", "boss@example.com", "--role", "manager"}, "")
 	if _, err := f.pool.Exec(t.Context(), `INSERT INTO users (email, password_hash, role) VALUES ('legacy@example.com', 'h', '')`); err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +267,26 @@ func TestUserCommandOperator(t *testing.T) {
 	}
 	if calls[2].User.Email != "cook@example.com" || calls[2].User.Role != "staff" || calls[2].User.ID == 0 {
 		t.Errorf("role_change user = %+v, want the account before the change", calls[2].User)
+	}
+	// The member and operator actions give their events with the operator.
+	team := f.newTeam(t, "team")
+	run([]string{"set-operator", "--email", "boss@example.com", "--reason", "on call"}, "")
+	run([]string{"add-member", "--email", "boss@example.com", "--tenant", itoa(team), "--role", "manager"}, "")
+	run([]string{"add-member", "--email", "cook@example.com", "--tenant", itoa(team), "--role", "staff"}, "")
+	run([]string{"set-role", "--email", "cook@example.com", "--tenant", itoa(team), "--role", "manager", "--reason", "TICKET-8"}, "")
+	run([]string{"remove-member", "--email", "cook@example.com", "--tenant", itoa(team), "--reason", "left"}, "")
+	run([]string{"set-operator", "--email", "boss@example.com", "--off"}, "")
+	calls = rec.take()
+	if names(calls) != "operator_set,member_added,member_added,member_role_changed,member_removed,operator_cleared" {
+		t.Fatalf("calls = %s", names(calls))
+	}
+	for i, want := range []string{"on call", "", "", "TICKET-8", "left", ""} {
+		if calls[i].Actor != "operator:kim" || calls[i].Reason != want || !calls[i].inTx || calls[i].User.TenantID == 0 {
+			t.Errorf("call %d = %+v, want the actor operator:kim, the reason %q, and a tenant", i, calls[i], want)
+		}
+		if i > 0 && i < 5 && calls[i].User.TenantID != team {
+			t.Errorf("call %d tenant = %d, want %d", i, calls[i].User.TenantID, team)
+		}
 	}
 	// Without the command, CreateUser gives no operator.
 	if _, err := f.auth.CreateUser(t.Context(), "code@example.com", goodPassword, "staff"); err != nil {
@@ -320,7 +341,7 @@ func TestEventsPasswordReset(t *testing.T) {
 		t.Fatalf("confirm: %d %s", r.Code, r.Body)
 	}
 	calls := rec.take()
-	if names(calls) != "password_reset" || !calls[0].inTx || calls[0].User.Email != "reset@example.com" || calls[0].User.ID == 0 || calls[0].User.Role != "staff" {
+	if names(calls) != "password_reset" || !calls[0].inTx || calls[0].User.Email != "reset@example.com" || calls[0].User.ID == 0 || calls[0].User.Role != "manager" {
 		t.Fatalf("calls = %+v", calls)
 	}
 }

@@ -4,6 +4,11 @@ exec spinup new demo --modules auth,live --module example.com/demo --no-git --no
 cd demo
 exec spinup g resource Note body:text --live
 exists api/internal/live/notes.go
+exists api/db/kit/00011_live.sql api/db/kit/00016_live_tenant.sql
+# The feed and the handlers use the key of the active tenant (ADR 0043 section 11.1).
+grep 'return kitlive.TenantKey\(notesFeed, user.TenantID\), nil' api/internal/live/notes.go
+grep 'if !ok \|\| user.TenantID == 0 \{' api/internal/live/notes.go
+grep 'live.Publish\(ctx, tx, live.TenantKey\("notes", user.TenantID\)' api/internal/handlers/notes.go
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "live-wired",\s+"status": "ok"'
 exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
@@ -19,6 +24,14 @@ stdout 'Try: add app.WithDrain\(liveHub.Drain\), \(see docs/build/live.md\)'
 exec sh -c 'spinup doctor --quick --json || test "$?" -eq 1'
 stdout '(?s)"id": "live-wired",\s+"status": "warn"'
 cp main.orig api/cmd/api/main.go
+
+# Delete the tenant migration. The check warns and names the file.
+cp api/db/kit/00016_live_tenant.sql tenant.orig
+rm api/db/kit/00016_live_tenant.sql
+exec sh -c 'spinup doctor --quick || test "$?" -eq 1'
+stdout 'warn\tlive-wired\tapi/db/kit/00016_live_tenant.sql is missing\.'
+stdout 'Try: run spinup upgrade, or spinup module add live, to restore api/db/kit/00016_live_tenant.sql'
+cp tenant.orig api/db/kit/00016_live_tenant.sql
 
 # Replace the Publish calls with a comment. The check warns about the feed.
 exec sh -c 'sed "s#return live.Publish(.*#return nil // no publish#" api/internal/handlers/notes.go > notes.tmp && mv notes.tmp api/internal/handlers/notes.go'

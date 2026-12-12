@@ -77,6 +77,10 @@ func TestScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tenancyVersions, err := tenancyEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Find bun once, in the test process, for [bun] and nonode (ADR 0039 section 12.11.2).
 	bun := findScriptBun(t)
 	cmds := map[string]func(ts *testscript.TestScript, neg bool, args []string){
@@ -96,6 +100,9 @@ func TestScripts(t *testing.T) {
 		},
 		// stripefake runs the in-memory Stripe fake of the kit (ADR 0032 §5). See the package doc.
 		"stripefake": stripeFakeCmd,
+		// migration <VAR> <name> sets VAR to the path of the one app migration
+		// with that name (ADR 0043 section 3.9).
+		"migration": migrationCmd,
 		"mkversion": func(ts *testscript.TestScript, neg bool, args []string) {
 			if neg || len(args) < 1 || len(args) > 2 {
 				ts.Fatalf("usage: mkversion <version> [overlay-dir]")
@@ -156,6 +163,10 @@ func TestScripts(t *testing.T) {
 			env.Setenv("SPINUP_REPO", root)
 			// REMOVE_NODE_SINCE and REMOVE_NODE_BEFORE frame the window of 0007 and 0008.
 			for key, value := range removeNode {
+				env.Setenv(key, value)
+			}
+			// TENANCY_SINCE and TENANCY_BEFORE frame the window of 0009_tenancy (ADR 0043).
+			for key, value := range tenancyVersions {
 				env.Setenv(key, value)
 			}
 			// Each script gets its own spies of testutil.WriteSpies, and a final check of
@@ -248,6 +259,76 @@ func bunCondition(bun scriptBun) (bool, error) {
 		return false, fmt.Errorf("condition [bun]: no bun %s or later was found in SPINUP_BUN, PATH, or $HOME/.spinup-ci/bin, and CI is set\nTry: run scripts/ci/install-tools.sh bun", floor)
 	}
 	return false, nil
+}
+
+// migrationCmd is the script command migration <VAR> <name>.
+func migrationCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 2 {
+		ts.Fatalf("usage: migration <VAR> <name>")
+	}
+	rel, err := migrationPath(ts.MkAbs("."), args[1])
+	if err != nil {
+		ts.Fatalf("migration: %v", err)
+	}
+	ts.Setenv(args[0], rel)
+}
+
+// migrationPath returns the path api/db/migrations/<number>_<name>.sql of the one
+// app migration under dir with that name. The number is all digits.
+func migrationPath(dir, name string) (string, error) {
+	const migrations = "api/db/migrations"
+	entries, err := os.ReadDir(filepath.Join(dir, migrations))
+	if err != nil {
+		return "", fmt.Errorf("cannot read %s: %w\nTry: run the command in the root of a generated app", migrations, err)
+	}
+	var found []string
+	for _, e := range entries {
+		number, rest, ok := strings.Cut(e.Name(), "_")
+		if !ok || e.IsDir() || rest != name+".sql" || number == "" || strings.Trim(number, "0123456789") != "" {
+			continue
+		}
+		found = append(found, migrations+"/"+e.Name())
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("no file in %s has the name %q\nTry: check the name of the migration, without its number and .sql", migrations, name)
+	case 1:
+		return found[0], nil
+	default:
+		return "", fmt.Errorf("%d files in %s have the name %q: %s\nTry: give each migration its own name", len(found), migrations, name, strings.Join(found, ", "))
+	}
+}
+
+func TestMigrationPath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	migrations := filepath.Join(dir, "api", "db", "migrations")
+	if err := os.MkdirAll(migrations, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"00001_init.sql", "00013_create_notes.sql", "00014_notes.sql", "00015_twice.sql", "00016_twice.sql", "x1_odd.sql"} {
+		if err := os.WriteFile(filepath.Join(migrations, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ name, want, err string }{
+		{"create_notes", "api/db/migrations/00013_create_notes.sql", ""},
+		{"notes", "api/db/migrations/00014_notes.sql", ""},
+		{"missing", "", "no file"},
+		{"odd", "", "no file"},
+		{"twice", "", "2 files"},
+	} {
+		got, err := migrationPath(dir, tc.name)
+		if tc.err == "" && (err != nil || got != tc.want) {
+			t.Errorf("migrationPath(%q) = %q, %v, want %q", tc.name, got, err, tc.want)
+		}
+		if tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "\nTry:")) {
+			t.Errorf("migrationPath(%q) error = %v, want %q and a Try line", tc.name, err, tc.err)
+		}
+	}
+	if _, err := migrationPath(t.TempDir(), "notes"); err == nil || !strings.Contains(err.Error(), "\nTry:") {
+		t.Errorf("migrationPath with no directory = %v", err)
+	}
 }
 
 // bunCmds returns the script commands bunwarm, nonode, and nonode-check (ADR 0039 section

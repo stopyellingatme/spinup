@@ -1,7 +1,7 @@
 # spinup module add billing on an app with auth and jobs (ADR 0032 §18).
 # The migration lives in api/db/kit, so it clashes with no app migration (ADR 0028).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/bun
+exec chmod +x tools/go tools/bun tools/bunx
 env PATH=$WORK/tools:$PATH
 
 exec spinup new retrofit --modules auth,jobs,deploy --module example.com/retrofit --non-interactive
@@ -19,6 +19,9 @@ exec spinup module add billing --yes --non-interactive
 stdout 'git merge spinup/module-billing'
 stdout 'Next: declare plans in spinup.toml'
 stdout 'Next: run spinup g billing\.'
+stdout 'Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing\.'
+stdout 'appbilling.Hooks\(billingSvc\)'
+stdout 'api/internal/billing/hooks.go'
 stdout 'billingSvc, err := kitbilling.New\(pool, appbilling.Config, stripeClient,'
 stdout 'app.WithRoutes\(billingSvc.Routes\(authn\)\),'
 stdout 'app.WithCommand\("billing", billingSvc.Command\(\)\),'
@@ -28,6 +31,8 @@ stdout 'stripe listen --forward-to localhost:5173/api/billing/webhook'
 stdout 'billing-drift and billing-wired'
 exists .spinup/upgrade/0.0.0-dev/api/db/kit/00010_billing.sql
 exists .spinup/upgrade/0.0.0-dev/api/internal/billing/billing.gen.go
+exists .spinup/upgrade/0.0.0-dev/api/internal/billing/hooks.go
+exists .spinup/upgrade/0.0.0-dev/api/db/kit/00023_billing_usage.sql
 exists .spinup/upgrade/0.0.0-dev/web/src/lib/billing.gen.ts
 exists .spinup/upgrade/0.0.0-dev/web/src/routes/pricing/+page.svelte
 exists .spinup/upgrade/0.0.0-dev/web/src/routes/settings/billing/+page.svelte
@@ -42,6 +47,13 @@ exec diff $WORK/before.txt $WORK/after.txt
 exec git status --porcelain
 ! stdout .
 
+# After the merge, each program holds the call of the hooks one time, with no edit by hand.
+exec git merge spinup/module-billing
+exists api/internal/billing/hooks.go
+exists api/db/kit/00023_billing_usage.sql
+exec sh -c 'test "$(grep -c "appbilling.Hooks(billingSvc)" api/cmd/api/main.go)" -eq 1'
+exec sh -c 'test "$(grep -c "appbilling.Hooks(billingSvc)" api/cmd/worker/main.go)" -eq 1'
+
 -- tools/go --
 #!/bin/sh
 case "$*" in
@@ -51,5 +63,8 @@ esac
 exit 0
 
 -- tools/bun --
+#!/bin/sh
+exit 0
+-- tools/bunx --
 #!/bin/sh
 exit 0

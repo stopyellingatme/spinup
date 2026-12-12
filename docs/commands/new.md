@@ -75,7 +75,24 @@ $ spinup new todo --api-only --module example.com/todo --no-git --non-interactiv
 ```
 
 If you leave out `--module`, the command uses `example.com/<name>` and prints a warning.
-The target directory must not exist, or it must be empty.
+
+
+## Use an existing directory
+
+The target can contain `.git`, `.gitignore`, `README.md`, `LICENSE`, and `docs`.
+The command refuses any other top-level entry.
+If a generated file already exists, the command moves the existing file to a `.orig` path.
+The command refuses a conflict if that backup path exists.
+Files in `docs` stay unchanged unless the plan writes them.
+An existing Git repository keeps its branch and commits.
+The generated files remain uncommitted.
+Use `--dry-run` to check the target without changes.
+
+```console
+$ mkdir -p started/existing/docs
+$ spinup new existing --dir started --api-only --module example.com/existing --no-git --non-interactive
+...
+```
 
 ## Common recipes
 
@@ -235,6 +252,22 @@ $ bun --bun run build
 
 [The web app](../web.md) explains the layout and how the web app talks to the API.
 
+## Teams
+
+With `auth` in `--modules`, the API gets the member routes and the invitation routes in `api/cmd/api/teams.go`.
+Add `teams` to `--modules` to get the team pages in the web app.
+There is no flag `--teams`.
+
+```console
+$ spinup new crew --module example.com/crew --modules auth,mail,teams --no-git --non-interactive
+...
+$ ls crew/api/cmd/api/teams.go crew/api/db/kit/00018_invitations.sql
+crew/api/cmd/api/teams.go
+crew/api/db/kit/00018_invitations.sql
+```
+
+[Teams](../build/teams.md) explains the routes, the invitations, and the session.
+
 ## Use a local kit checkout
 
 This section is for people who work on spinup itself.
@@ -250,7 +283,7 @@ $ SPINUP_KIT_REPLACE=$HOME/code/spinup/kit spinup new todo --api-only --module e
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `cannot create app ... target directory is not empty` | The directory already holds files. | Pick another name, or empty the directory. |
+| `cannot create app ... disallowed entries` | The target contains entries outside the allow-list. | Remove those entries, or choose another directory. |
 | The command asks for a flag and stops. | There is no terminal, and an answer is missing. | Add the flag that the error names, or add `--non-interactive`. |
 | `unknown module "nope"` | A name in `--modules` does not exist. | Run `spinup module list`, or use the names in the error. |
 | A Git warning at the end. | Git is missing or has no identity. | Set `user.name` and `user.email`, then commit by hand. |

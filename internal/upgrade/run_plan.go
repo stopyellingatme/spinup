@@ -12,10 +12,12 @@ import (
 	"slices"
 	"strings"
 
+	livegen "github.com/stopyellingatme/spinup/internal/gen/live"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/migrate"
 	"github.com/stopyellingatme/spinup/internal/project"
 	"github.com/stopyellingatme/spinup/internal/templates"
+	"github.com/stopyellingatme/spinup/internal/tenancy"
 )
 
 // PlanReport contains the plans for the complete version chain.
@@ -206,21 +208,29 @@ func (r *Runner) preview(ctx context.Context, lock *manifest.Lock, versions []st
 // addPlanGeneratorPaths includes generator inputs that need not appear in the lock.
 func addPlanGeneratorPaths(source string, paths map[string]bool) error {
 	paths[project.ConfigFile] = true
+	// The codemod 0009_tenancy reads the resource list, and the resource generator reads the
+	// modules of the lock (ADR 0043 section 15.3).
+	paths[tenancy.ListPath] = true
+	paths[project.LockFile] = true
 	root, err := os.OpenRoot(source)
 	if err != nil {
 		return fmt.Errorf("open generator inputs for planning: %w\nTry: check the project permissions", err)
 	}
 	defer root.Close()
-	entries, err := fs.ReadDir(root.FS(), "api/internal/mcp")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("inspect MCP inputs for planning: %w\nTry: check permissions on api/internal/mcp", err)
-	}
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".go") {
-			paths["api/internal/mcp/"+entry.Name()] = true
+	// The MCP tools and the live feeds of the app need no lock entry, but their markers
+	// decide tools_gen.go and feeds_gen.go.
+	for _, dir := range []string{"api/internal/mcp", livegen.Dir} {
+		entries, err := fs.ReadDir(root.FS(), dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect generator inputs for planning: %w\nTry: check permissions on %s", err, dir)
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".go") {
+				paths[dir+"/"+entry.Name()] = true
+			}
 		}
 	}
 	return nil
@@ -351,7 +361,9 @@ func (r *Runner) previewMigrations(c *migrate.Ctx, stage migrate.Stage) error {
 	for _, m := range pending {
 		changes, planErr := m.Plan(c)
 		for _, change := range changes {
-			if r.skipManualSteps && m.ID == migrate.RemoveNodeReportID && strings.HasPrefix(change.Desc, "Manual step: ") {
+			// The Apply step of a report codemod prints its manual steps after the merge.
+			report := m.ID == migrate.RemoveNodeReportID || m.ID == migrate.TenancyReportID
+			if r.skipManualSteps && report && strings.HasPrefix(change.Desc, "Manual step: ") {
 				continue
 			}
 			if _, err := fmt.Fprintf(r.Out, "Migration %s: %s: %s\n", m.ID, change.Path, change.Desc); err != nil {

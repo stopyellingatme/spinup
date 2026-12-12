@@ -27,10 +27,14 @@ func userWithBucket(t *testing.T, key string, pred func(int) bool) int64 {
 
 func TestResolvePrecedence(t *testing.T) {
 	const key = "new_checkout"
-	member := Subject{UserID: 7, Role: "staff"}
+	const tenant = 900
+	member := Subject{UserID: 7, TenantID: tenant, Role: "staff"}
+	operator := Subject{UserID: 8, TenantID: tenant + 1, Role: "staff", Operator: true}
 	low := userWithBucket(t, key, func(b int) bool { return b < 30 })
 	high := userWithBucket(t, key, func(b int) bool { return b >= 30 })
+	snap := func(r Rule) *Snapshot { return NewSnapshot(testDeclared, map[string]Rule{key: r}, time.Time{}) }
 
+	// One row for each step of ADR 0043 section 10.3, in order. The first step that matches decides.
 	tests := []struct {
 		name  string
 		snap  *Snapshot
@@ -39,27 +43,42 @@ func TestResolvePrecedence(t *testing.T) {
 		value bool
 		why   Reason
 	}{
-		{"undeclared key", NewSnapshot(testDeclared, map[string]Rule{"other": {Enabled: true}}, time.Time{}), "other", member, false, ReasonError},
-		{"nil snapshot", nil, key, member, false, ReasonError},
-		{"no rule gives default off", NewSnapshot(testDeclared, nil, time.Time{}), key, member, false, ReasonDefault},
-		{"no rule gives default on", NewSnapshot(testDeclared, nil, time.Time{}), "dark_mode", member, true, ReasonDefault},
-		{"step 1 user on", NewSnapshot(testDeclared, map[string]Rule{key: {Users: map[int64]bool{7: true}}}, time.Time{}), key, member, true, ReasonTargetingMatch},
-		{"step 1 user off beats global on", NewSnapshot(testDeclared, map[string]Rule{key: {Enabled: true, Users: map[int64]bool{7: false}}}, time.Time{}), key, member, false, ReasonTargetingMatch},
-		{"step 1 user off beats role", NewSnapshot(testDeclared, map[string]Rule{key: {Roles: []string{"staff"}, Users: map[int64]bool{7: false}}}, time.Time{}), key, member, false, ReasonTargetingMatch},
-		{"step 2 global on", NewSnapshot(testDeclared, map[string]Rule{key: {Enabled: true}}, time.Time{}), key, member, true, ReasonStatic},
-		{"step 2 global on beats default", NewSnapshot(testDeclared, map[string]Rule{"dark_mode": {Enabled: true}}, time.Time{}), "dark_mode", member, true, ReasonStatic},
-		{"step 3 role", NewSnapshot(testDeclared, map[string]Rule{key: {Roles: []string{"staff", "manager"}}}, time.Time{}), key, member, true, ReasonTargetingMatch},
-		{"step 3 other role", NewSnapshot(testDeclared, map[string]Rule{key: {Roles: []string{"manager"}}}, time.Time{}), key, member, false, ReasonStatic},
-		{"step 3 empty role matches nothing", NewSnapshot(testDeclared, map[string]Rule{key: {Roles: []string{"manager"}}}, time.Time{}), key, Subject{UserID: 7}, false, ReasonStatic},
-		{"step 4 split in", NewSnapshot(testDeclared, map[string]Rule{key: {Percentage: 30}}, time.Time{}), key, Subject{UserID: low}, true, ReasonSplit},
-		{"step 4 split out", NewSnapshot(testDeclared, map[string]Rule{key: {Percentage: 30}}, time.Time{}), key, Subject{UserID: high}, false, ReasonStatic},
-		{"step 4 hundred percent", NewSnapshot(testDeclared, map[string]Rule{key: {Percentage: 100}}, time.Time{}), key, Subject{UserID: high}, true, ReasonSplit},
-		{"step 5 off", NewSnapshot(testDeclared, map[string]Rule{key: {}}, time.Time{}), key, member, false, ReasonStatic},
-		{"step 5 stored off beats default on", NewSnapshot(testDeclared, map[string]Rule{"dark_mode": {}}, time.Time{}), "dark_mode", member, false, ReasonStatic},
-		{"anonymous skips user rule", NewSnapshot(testDeclared, map[string]Rule{key: {Users: map[int64]bool{0: true}}}, time.Time{}), key, Subject{Anonymous: true}, false, ReasonStatic},
-		{"anonymous skips role", NewSnapshot(testDeclared, map[string]Rule{key: {Roles: []string{"staff"}}}, time.Time{}), key, Subject{Role: "staff", Anonymous: true}, false, ReasonStatic},
-		{"anonymous skips split", NewSnapshot(testDeclared, map[string]Rule{key: {Percentage: 100}}, time.Time{}), key, Subject{Anonymous: true}, false, ReasonStatic},
-		{"anonymous gets global on", NewSnapshot(testDeclared, map[string]Rule{key: {Enabled: true, Users: map[int64]bool{0: false}}}, time.Time{}), key, Subject{Anonymous: true}, true, ReasonStatic},
+		{"step 1 undeclared key", NewSnapshot(testDeclared, map[string]Rule{"other": {Enabled: true}}, time.Time{}), "other", member, false, ReasonError},
+		{"step 1 nil snapshot", nil, key, member, false, ReasonError},
+		{"step 1 unknown key gives the default off", NewSnapshot(testDeclared, nil, time.Time{}), key, member, false, ReasonDefault},
+		{"step 1 unknown key gives the default on", NewSnapshot(testDeclared, nil, time.Time{}), "dark_mode", member, true, ReasonDefault},
+		{"step 2 user on", snap(Rule{Users: map[int64]bool{7: true}}), key, member, true, ReasonTargetingMatch},
+		{"step 2 user off beats tenant on", snap(Rule{Users: map[int64]bool{7: false}, Tenants: map[int64]bool{tenant: true}}), key, member, false, ReasonTargetingMatch},
+		{"step 2 user off beats global on", snap(Rule{Enabled: true, Users: map[int64]bool{7: false}}), key, member, false, ReasonTargetingMatch},
+		{"step 2 user off beats operators", snap(Rule{Operators: true, Users: map[int64]bool{8: false}}), key, operator, false, ReasonTargetingMatch},
+		{"step 2 user off beats role", snap(Rule{Roles: []string{"staff"}, Users: map[int64]bool{7: false}}), key, member, false, ReasonTargetingMatch},
+		{"step 3 tenant on", snap(Rule{Tenants: map[int64]bool{tenant: true}}), key, member, true, ReasonTargetingMatch},
+		{"step 3 tenant off beats global on", snap(Rule{Enabled: true, Tenants: map[int64]bool{tenant: false}}), key, member, false, ReasonTargetingMatch},
+		{"step 3 tenant off beats role", snap(Rule{Roles: []string{"staff"}, Tenants: map[int64]bool{tenant: false}}), key, member, false, ReasonTargetingMatch},
+		{"step 3 tenant off beats percentage", snap(Rule{Percentage: 100, Tenants: map[int64]bool{tenant: false}}), key, member, false, ReasonTargetingMatch},
+		{"step 3 other tenant", snap(Rule{Tenants: map[int64]bool{tenant + 5: true}}), key, member, false, ReasonStatic},
+		{"step 3 no tenant matches no tenant rule", snap(Rule{Tenants: map[int64]bool{0: true}}), key, Subject{UserID: 7}, false, ReasonStatic},
+		{"step 4 global on", snap(Rule{Enabled: true}), key, member, true, ReasonStatic},
+		{"step 4 global on beats default", NewSnapshot(testDeclared, map[string]Rule{"dark_mode": {Enabled: true}}, time.Time{}), "dark_mode", member, true, ReasonStatic},
+		{"step 5 operator", snap(Rule{Operators: true}), key, operator, true, ReasonTargetingMatch},
+		{"step 5 member is no operator", snap(Rule{Operators: true}), key, member, false, ReasonStatic},
+		{"step 5 rule off", snap(Rule{}), key, operator, false, ReasonStatic},
+		{"step 5 anonymous operator mark", snap(Rule{Operators: true}), key, Subject{Operator: true, Anonymous: true}, false, ReasonStatic},
+		{"step 6 role", snap(Rule{Roles: []string{"staff", "manager"}}), key, member, true, ReasonTargetingMatch},
+		{"step 6 role of the subject", snap(Rule{Roles: []string{"manager"}}), key, Subject{UserID: 7, TenantID: tenant, Role: "manager"}, true, ReasonTargetingMatch},
+		{"step 6 other role", snap(Rule{Roles: []string{"manager"}}), key, member, false, ReasonStatic},
+		{"step 6 empty role matches nothing", snap(Rule{Roles: []string{"manager"}}), key, Subject{UserID: 7}, false, ReasonStatic},
+		{"step 7 split in", snap(Rule{Percentage: 30}), key, Subject{UserID: low, TenantID: tenant}, true, ReasonSplit},
+		{"step 7 split out", snap(Rule{Percentage: 30}), key, Subject{UserID: high, TenantID: tenant}, false, ReasonStatic},
+		{"step 7 bucket ignores the tenant", snap(Rule{Percentage: 30}), key, Subject{UserID: low, TenantID: tenant + 9}, true, ReasonSplit},
+		{"step 7 hundred percent", snap(Rule{Percentage: 100}), key, Subject{UserID: high}, true, ReasonSplit},
+		{"step 8 off", snap(Rule{}), key, member, false, ReasonStatic},
+		{"step 8 stored off beats default on", NewSnapshot(testDeclared, map[string]Rule{"dark_mode": {}}, time.Time{}), "dark_mode", member, false, ReasonStatic},
+		{"anonymous skips user rule", snap(Rule{Users: map[int64]bool{0: true}}), key, Subject{Anonymous: true}, false, ReasonStatic},
+		{"anonymous skips tenant rule", snap(Rule{Tenants: map[int64]bool{0: true}}), key, Subject{Anonymous: true}, false, ReasonStatic},
+		{"anonymous skips role", snap(Rule{Roles: []string{"staff"}}), key, Subject{Role: "staff", Anonymous: true}, false, ReasonStatic},
+		{"anonymous skips split", snap(Rule{Percentage: 100}), key, Subject{Anonymous: true}, false, ReasonStatic},
+		{"anonymous gets global on", snap(Rule{Enabled: true, Users: map[int64]bool{0: false}, Tenants: map[int64]bool{0: false}}), key, Subject{Anonymous: true}, true, ReasonStatic},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

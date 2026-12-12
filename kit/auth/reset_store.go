@@ -34,11 +34,10 @@ func (a *Auth) consumeReset(ctx context.Context, digest []byte, hash string) (in
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	// Lock the user before the token. Different tokens of one user serialize here.
 	var user User
-	if err := tx.QueryRow(ctx, `SELECT u.id,u.email,u.role FROM users u JOIN password_resets p ON p.user_id = u.id WHERE p.token_hash = $1 FOR UPDATE OF u`, digest).Scan(&user.ID, &user.Email, &user.Role); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT u.id,u.email FROM users u JOIN password_resets p ON p.user_id = u.id WHERE p.token_hash = $1 FOR UPDATE OF u`, digest).Scan(&user.ID, &user.Email); err != nil {
 		return 0, err
 	}
 	id, email := user.ID, user.Email
-	user.Role = a.effectiveRole(user.Role)
 	var expires time.Time
 	var used *time.Time
 	if err := tx.QueryRow(ctx, `SELECT expires_at,used_at FROM password_resets WHERE token_hash = $1 FOR UPDATE`, digest).Scan(&expires, &used); err != nil {
@@ -47,6 +46,10 @@ func (a *Auth) consumeReset(ctx context.Context, digest []byte, hash string) (in
 	now := a.now()
 	if used != nil || !now.Before(expires) {
 		return 0, errResetNotFound
+	}
+	// The event holds the tenant and the role of the first membership.
+	if user, err = a.firstMembership(ctx, tx, user); err != nil {
+		return 0, err
 	}
 	if err := a.rowEvent(ctx, tx, Event{Name: EventPasswordReset, User: user}); err != nil {
 		return 0, err

@@ -7,9 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/pflag"
+	exec "github.com/stopyellingatme/spinup/internal/exec"
 	"github.com/stopyellingatme/spinup/internal/gen"
 	"github.com/stopyellingatme/spinup/internal/gen/job"
 	"github.com/stopyellingatme/spinup/internal/gen/registry"
+	genrun "github.com/stopyellingatme/spinup/internal/gen/run"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 )
 
@@ -254,5 +257,248 @@ func TestLazyTemplatesRender(t *testing.T) {
 	}
 	if len(out.Plan.Files) != 3 {
 		t.Fatalf("got %d generated files, want 3", len(out.Plan.Files))
+	}
+}
+
+func TestPlanRegistersHandlerKinds(t *testing.T) {
+	t.Parallel()
+	const plain = `type AlphaArgs struct{}
+func (AlphaArgs) Kind() string { return "alpha" }
+func Alpha(d Deps) func(context.Context, jobs.Job[AlphaArgs]) error { return nil }
+`
+	const tenant = `type ZetaArgs struct{}
+func (ZetaArgs) Kind() string { return "zeta" }
+func Zeta(d Deps) func(context.Context, int64, jobs.Job[ZetaArgs]) error { return nil }
+`
+	const self = `type sweepArgs struct{}
+func (sweepArgs) Kind() string { return "sweep" }
+func sweep(d Deps) func(context.Context, int64, jobs.Job[sweepArgs]) error { return nil }
+`
+	for _, tc := range []struct{ name, source, schedule, want string }{
+		{"tenant", tenant, "", "\tjobs.RegisterTenant(w, Zeta(d))\n"},
+		{"mixed", tenant + plain, "", "\tjobs.Register(w, Alpha(d))\n\tjobs.Register(w, NewJob(d))\n\tjobs.RegisterTenant(w, Zeta(d))\n"},
+		{"self plain", plain + self, "jobs.Register(w, sweep(d))", "\tjobs.Register(w, Alpha(d))\n\tjobs.Register(w, NewJob(d))\n"},
+		{"self tenant", plain + self, "jobs.RegisterTenant(w, sweep(d))", "\tjobs.Register(w, Alpha(d))\n\tjobs.Register(w, NewJob(d))\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "api", "internal", "jobs")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "handlers.go"), []byte("package jobs\n"+tc.source), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.schedule != "" {
+				if err := os.WriteFile(filepath.Join(dir, "schedule.go"), []byte("package jobs\nfunc schedule(w *jobs.Worker, d Deps) { "+tc.schedule+" }\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := generator(t).Run(t.Context(), gen.Input{Root: root, Lock: lock("jobs"), Args: []string{"new_job"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range out.Plan.Files {
+				if f.Path != job.RegisterFile {
+					continue
+				}
+				got := string(f.Data)
+				if !strings.Contains(got, tc.want) || strings.Contains(got, "sweep(d)") {
+					t.Fatalf("register source:\n%s\nwant lines:\n%s", got, tc.want)
+				}
+				return
+			}
+			t.Fatal("register source missing")
+		})
+	}
+}
+
+func TestForceRegistersAppliedJob(t *testing.T) {
+	t.Parallel()
+	const tenant = `package jobs
+
+type PingArgs struct { TenantID int64 }
+func (PingArgs) Kind() string { return "ping" }
+func (a PingArgs) Tenant() int64 { return a.TenantID }
+func Ping(d Deps) func(context.Context, int64, jobs.Job[PingArgs]) error { return nil }
+`
+	const global = `package jobs
+
+type PingArgs struct { Value string }
+func (PingArgs) Kind() string { return "ping" }
+func Ping(d Deps) func(context.Context, jobs.Job[PingArgs]) error { return nil }
+`
+	for _, tc := range []struct {
+		name, source string
+		tenant       bool
+	}{
+		{"new", "", false},
+		{"new_tenant", "", true},
+		{"tenant", tenant, true},
+		{"global", global, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			registration := "jobs.Register(w, Ping(d))"
+			signature := "func Ping(d Deps) func(ctx context.Context, job jobs.Job[PingArgs]) error"
+			if tc.tenant {
+				registration = "jobs.RegisterTenant(w, Ping(d))"
+				signature = "func Ping(d Deps) func(ctx context.Context, tenantID int64, job jobs.Job[PingArgs]) error"
+			}
+			root := t.TempDir()
+			dir := filepath.Join(root, filepath.FromSlash(job.Dir))
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			jobPath := filepath.Join(dir, "ping.go")
+			if tc.source != "" {
+				if err := os.WriteFile(jobPath, []byte(tc.source), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			appLock := manifest.New()
+			appLock.Packs = []string{"base", "api", "jobs"}
+			appLock.Answers["module"] = "example.com/app"
+			if err := appLock.Save(filepath.Join(root, "spinup.lock")); err != nil {
+				t.Fatal(err)
+			}
+			g := generator(t)
+			original := g.Run
+			var plannedJob string
+			g.Run = func(ctx context.Context, in gen.Input) (*gen.Output, error) {
+				out, err := original(ctx, in)
+				if err != nil {
+					return nil, err
+				}
+				var register string
+				for _, file := range out.Plan.Files {
+					if file.Path == job.RegisterFile {
+						register = string(file.Data)
+					}
+					if file.Path == job.Dir+"/ping_test.go" && tc.tenant {
+						for _, want := range []string{"TenantID: 1", "work(context.Background(), job.Args.TenantID, job)"} {
+							if !strings.Contains(string(file.Data), want) {
+								t.Errorf("test scaffold misses %q:\n%s", want, file.Data)
+							}
+						}
+					}
+					if file.Path == job.Dir+"/ping.go" {
+						if tc.tenant && (!strings.Contains(string(file.Data), "Tenant() int64") || !strings.Contains(string(file.Data), "`json:\"tenant_id\"`")) {
+							t.Errorf("tenant scaffold misses tenant arguments:\n%s", file.Data)
+						}
+						plannedJob = string(file.Data)
+					}
+				}
+				if strings.Count(register, registration) != 1 {
+					t.Errorf("planned registration =\n%s\nwant %s", register, registration)
+				}
+				return out, nil
+			}
+			flags := pflag.NewFlagSet("job", pflag.ContinueOnError)
+			flags.Bool("force", false, "overwrite files with different content")
+			g.Flags(flags)
+			args := []string{"--force"}
+			if tc.tenant {
+				args = append(args, "--tenant")
+			}
+			if err := flags.Parse(args); err != nil {
+				t.Fatal(err)
+			}
+			fake := &exec.Fake{}
+			fake.Expect("gofmt", "-w", filepath.Join("internal", "jobs", "ping.go"), filepath.Join("internal", "jobs", "ping_test.go"), filepath.Join("internal", "jobs", "register_gen.go")).Return("", "", 0)
+			_, err := genrun.Run(t.Context(), g, []string{"ping"}, flags, genrun.Options{Root: root, Force: true, Runner: fake})
+			if err != nil {
+				t.Fatal(err)
+			}
+			applied, err := os.ReadFile(jobPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(applied) != plannedJob || !strings.Contains(string(applied), signature) {
+				t.Errorf("applied job differs from the requested scaffold:\n%s", applied)
+			}
+			register, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(job.RegisterFile)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(string(register), registration) != 1 {
+				t.Errorf("applied registration =\n%s\nwant %s", register, registration)
+			}
+		})
+	}
+}
+
+func TestTenantFlag(t *testing.T) {
+	g := generator(t)
+	if g.Flags == nil {
+		t.Fatal("job generator has no --tenant flag")
+	}
+	flags := pflag.NewFlagSet("job", pflag.ContinueOnError)
+	g.Flags(flags)
+	if tenant, err := flags.GetBool("tenant"); err != nil || tenant {
+		t.Fatalf("tenant default = %v, %v, want false", tenant, err)
+	}
+	if err := flags.Parse([]string{"--tenant"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestForceRefusesJobKindChange(t *testing.T) {
+	t.Parallel()
+	for _, existingTenant := range []bool{false, true} {
+		t.Run(map[bool]string{false: "global_to_tenant", true: "tenant_to_global"}[existingTenant], func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := filepath.Join(root, filepath.FromSlash(job.Dir))
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			parameter := ""
+			hint := "Try: spinup g job ping --force"
+			if existingTenant {
+				parameter = "int64, "
+				hint = "Try: spinup g job ping --tenant --force"
+			}
+			source := "package jobs\ntype PingArgs struct{}\nfunc (PingArgs) Kind() string { return \"ping\" }\nfunc Ping(d Deps) func(context.Context, " + parameter + "jobs.Job[PingArgs]) error { return nil }\n"
+			before := map[string]string{"ping.go": source, "ping_test.go": "package jobs\n// Keep this test.\n", "register_gen.go": "package jobs\n// Keep this registration.\n"}
+			for name, data := range before {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			appLock := manifest.New()
+			appLock.Packs = []string{"base", "api", "jobs"}
+			appLock.Answers["module"] = "example.com/app"
+			lockPath := filepath.Join(root, "spinup.lock")
+			if err := appLock.Save(lockPath); err != nil {
+				t.Fatal(err)
+			}
+			lockBefore, err := os.ReadFile(lockPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flags := pflag.NewFlagSet("job", pflag.ContinueOnError)
+			flags.Bool("force", true, "overwrite files with different content")
+			g := generator(t)
+			g.Flags(flags)
+			if !existingTenant {
+				if err := flags.Parse([]string{"--tenant"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = genrun.Run(t.Context(), generator(t), []string{"ping"}, flags, genrun.Options{Root: root, Force: true, Runner: &exec.Fake{}})
+			if err == nil || !strings.Contains(err.Error(), "cannot generate job") || !strings.Contains(err.Error(), "handler") || !strings.HasSuffix(err.Error(), hint) {
+				t.Errorf("kind change error = %v, want refusal with %q", err, hint)
+			}
+			for name, want := range before {
+				got, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil || string(got) != want {
+					t.Errorf("%s changed before refusal: %s, %v", name, got, err)
+				}
+			}
+			if got, err := os.ReadFile(lockPath); err != nil || string(got) != string(lockBefore) {
+				t.Errorf("spinup.lock changed before refusal: %v", err)
+			}
+		})
 	}
 }

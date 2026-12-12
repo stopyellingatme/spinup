@@ -1,6 +1,6 @@
 // Managed by spinup: `spinup upgrade` keeps this file current.
 // The tests of lib/apikeys.ts: the answers of the key endpoints, the requests of the six calls,
-// the create input, and the pending key of each form. No helper writes to the console.
+// the create input with its role, and the pending key of each form. No helper writes to the console.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { createSchema } from '../routes/settings/api-keys/schema';
 import {
@@ -29,6 +29,9 @@ const key = {
 	id: 7,
 	name: 'ci',
 	scope: 'read',
+	role: 'staff',
+	maker_email: 'ada@example.com',
+	mine: true,
 	display: 'key_abc',
 	created_at: '2026-11-27T10:00:00Z',
 	last_used_at: null,
@@ -83,6 +86,18 @@ describe('createKey', () => {
 		expect(sent.map((s) => s.body)).toEqual([
 			'{"name":"ci","scope":"write","expires_in_days":30}',
 			'{"name":"ci","scope":"write"}'
+		]);
+	});
+
+	it('sends the role only when it is set', async () => {
+		const { fetch, sent } = fake(() => json(201, { key, token: secret }));
+		await createKey(fetch, { name: 'ci', scope: 'read', role: 'staff' });
+		await createKey(fetch, { name: 'ci', scope: 'read', role: '' });
+		await createKey(fetch, { name: 'ci', scope: 'read', role: undefined });
+		expect(sent.map((s) => s.body)).toEqual([
+			'{"name":"ci","scope":"read","role":"staff"}',
+			'{"name":"ci","scope":"read"}',
+			'{"name":"ci","scope":"read"}'
 		]);
 	});
 
@@ -157,14 +172,14 @@ describe('requests', () => {
 		await createKey(fetch, { name: 'ci', scope: 'read' });
 		await revokeKey(fetch, 7);
 		await listAccounts(fetch);
-		await setPlan(fetch, 'ada+ops@example.com', 'pro');
+		await setPlan(fetch, 12, 'pro');
 		await adminRevokeKey(fetch, 9);
 		expect(sent.map((s) => [s.method, s.url])).toEqual([
 			['GET', '/api/me/keys'],
 			['POST', '/api/me/keys'],
 			['DELETE', '/api/me/keys/7'],
 			['GET', '/api/admin/apikeys'],
-			['PUT', '/api/admin/apikeys/users/ada%2Bops%40example.com/plan'],
+			['PUT', '/api/admin/apikeys/tenants/12/plan'],
 			['DELETE', '/api/admin/apikeys/keys/9']
 		]);
 		expect(sent[4].body).toBe('{"plan":"pro"}');
@@ -184,14 +199,16 @@ describe('requests', () => {
 				today: 0,
 				keys: null,
 				usage: null,
+				assignable_roles: null,
 				default_plan: 'free',
 				plans: null,
-				accounts: [{ user_id: 1, email: 'ada@example.com', role: 'staff', plan: 'free', today: 0, keys: null }]
+				accounts: [{ tenant_id: 12, name: 'Ada', plan: 'free', today: 0, keys: null }]
 			})
 		);
 		const keys = await listKeys(fetch);
 		expect(keys.ok && keys.data.keys).toEqual([]);
 		expect(keys.ok && keys.data.usage).toEqual([]);
+		expect(keys.ok && keys.data.assignable_roles).toEqual([]);
 		const accounts = await listAccounts(fetch);
 		expect(accounts.ok && accounts.data.plans).toEqual([]);
 		expect(accounts.ok && accounts.data.accounts[0].keys).toEqual([]);
@@ -209,6 +226,13 @@ describe('rawCreateInput', () => {
 		expect(rawCreateInput('ci', 'write', '30')).toEqual({ name: 'ci', scope: 'write', expires_in_days: 30 });
 		const parsed = createSchema.safeParse(rawCreateInput('ci', 'write', '30'));
 		expect(parsed.success && parsed.data).toEqual({ name: 'ci', scope: 'write', expires_in_days: 30 });
+	});
+
+	it('leaves an empty role out, and keeps a chosen role', () => {
+		expect('role' in rawCreateInput('ci', 'read', '', '  ')).toBe(false);
+		expect(rawCreateInput('ci', 'read', '', 'staff')).toEqual({ name: 'ci', scope: 'read', role: 'staff' });
+		const parsed = createSchema.safeParse(rawCreateInput('ci', 'read', '', 'staff'));
+		expect(parsed.success && parsed.data).toEqual({ name: 'ci', scope: 'read', role: 'staff' });
 	});
 
 	it('gives NaN for a text expiry, and the schema rejects it', () => {
@@ -233,8 +257,8 @@ describe('pendingKey', () => {
 		expect(pendingKey('revoke', 7)).not.toBe(pendingKey('adminRevoke', 7));
 	});
 
-	it('gives the plan writes of one account one key', () => {
-		expect(pendingKey('plan', ' Ada@Example.com ')).toBe(pendingKey('plan', 'ada@example.com'));
-		expect(pendingKey('plan', 'ada@example.com')).not.toBe(pendingKey('plan', 'bob@example.com'));
+	it('gives the plan writes of one tenant one key', () => {
+		expect(pendingKey('plan', 12)).toBe(pendingKey('plan', '12'));
+		expect(pendingKey('plan', 12)).not.toBe(pendingKey('plan', 13));
 	});
 });

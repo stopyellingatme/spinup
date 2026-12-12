@@ -6,6 +6,7 @@ exec spinup g mcp tool lookup_order --write
 exists api/internal/mcp/lookup_order.go api/internal/mcp/tools_gen.go
 grep '// spinup:mcp-tool registerLookupOrder' api/internal/mcp/lookup_order.go
 grep 'ReadOnly: +false' api/internal/mcp/lookup_order.go
+grep 'user.TenantID == 0' api/internal/mcp/lookup_order.go
 grep 'registerLookupOrder\(s, d\)' api/internal/mcp/tools_gen.go
 ! exec spinup g mcp tool lookup_order --write
 stderr 'Try: pass --force'

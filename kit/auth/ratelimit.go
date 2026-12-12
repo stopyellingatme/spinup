@@ -2,17 +2,13 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +18,7 @@ import (
 
 	"github.com/stopyellingatme/spinup/kit/config"
 	"github.com/stopyellingatme/spinup/kit/httpx"
+	"github.com/stopyellingatme/spinup/kit/internal/ratelimit"
 )
 
 // Limit is one rate limit for one kind of request: Burst requests at once, then
@@ -39,7 +36,9 @@ type Limit struct {
 //	Login         burst 20,  every 3s    POST /api/auth/login
 //	Register      burst 20,  every 20s   POST /api/auth/register
 //	ResetRequest  burst 10,  every 30s   POST /api/auth/reset/request
-//	ResetConfirm  burst 10,  every 30s   POST /api/auth/reset/confirm
+//	ResetConfirm  burst 10,  every 30s   POST /api/auth/reset/confirm, and the
+//	                                     invitation routes POST /api/auth/invitations/lookup
+//	                                     and POST /api/auth/invitations/accept
 //	OIDCCallback  burst 100, every 1s    GET /api/auth/oidc/{provider}/callback
 //
 // Clients is the number of client entries that the API keeps in memory, for all
@@ -91,13 +90,15 @@ var classes = [numClasses]classInfo{
 	classOIDCCallback: {"oidc_callback", "OIDC_CALLBACK", "sign-in attempts", Limit{100, time.Second, false}, Limit{200, 50 * time.Millisecond, false}},
 }
 
-// The limited routes. Routes, ResetRoutes, and the middleware read these names, so the
+// The limited routes. Routes, ResetRoutes, TeamRoutes, and the middleware read these names, so the
 // patterns of the mux and the check cannot drift apart.
 const (
 	pathRegister     = "/api/auth/register"
 	pathLogin        = "/api/auth/login"
 	pathResetRequest = "/api/auth/reset/request"
 	pathResetConfirm = "/api/auth/reset/confirm"
+	pathInviteLookup = "/api/auth/invitations/lookup"
+	pathInviteAccept = "/api/auth/invitations/accept"
 
 	patternOIDCCallback = "GET /api/auth/oidc/{provider}/callback"
 )
@@ -113,6 +114,9 @@ var limitedRoutes = [...]struct {
 	{classLogin, false, routeSegments(pathLogin)},
 	{classResetRequest, false, routeSegments(pathResetRequest)},
 	{classResetConfirm, false, routeSegments(pathResetConfirm)},
+	// The two public invitation routes check a token, as the reset confirm does (ADR 0043 section 13.6).
+	{classResetConfirm, false, routeSegments(pathInviteLookup)},
+	{classResetConfirm, false, routeSegments(pathInviteAccept)},
 	{classOIDCCallback, true, routeSegments(strings.TrimPrefix(patternOIDCCallback, "GET "))},
 }
 
@@ -188,80 +192,39 @@ func unescapeSegment(seg string) string {
 	return u
 }
 
-// rule is the GCRA form of a Limit. All fields are nanoseconds.
-type rule struct {
-	t    int64 // the emission interval (Every)
-	tau  int64 // the tolerance: (Burst-1) * Every
-	full int64 // Burst * Every
-	off  bool
-}
-
-func newRule(burst int, every time.Duration, off bool) rule {
-	t := int64(every)
-	return rule{t: t, tau: int64(burst-1) * t, full: int64(burst) * t, off: off}
-}
-
-// limitKey names one bucket. level 0 is the address (IPv4) or the /64 (IPv6),
-// level 1 is the /48 of an IPv6 address, and level 2 is the shared bucket of
-// the infrastructure.
-type limitKey struct {
-	addr  netip.Addr
-	class limitClass
-	level uint8
-}
-
-const (
-	levelHost  = 0
-	levelWide  = 1
-	levelInfra = 2
-
-	// wideFactor is the budget of a /48 bucket as a multiple of a /64 bucket.
-	wideFactor = 8
-	// evictSample is the number of entries that an eviction reads.
-	evictSample = 16
-	// sweepChunk is the number of entries that a sweep reads before it lets
-	// other requests take the lock.
-	sweepChunk = 4096
-
-	defaultClients = 65536
-	minClients     = 1024
-	maxClients     = 4194304
-
-	maxBurst = 10000
-	minEvery = time.Millisecond
-	maxEvery = 24 * time.Hour
-	maxSpan  = 7 * 24 * time.Hour
-)
-
-// limiter holds one GCRA state (the theoretical arrival time) per bucket. The
-// table never holds more than max entries.
+// limiter keeps the auth metrics beside the shared buckets.
 type limiter struct {
-	mu  sync.Mutex
-	tat map[limitKey]int64
-	max int
-
-	host  [numClasses]rule
-	wide  [numClasses]rule
-	infra [numClasses]rule
-
+	*ratelimit.Limiter
 	rejected [numClasses]atomic.Int64
 	counter  metric.Int64Counter
 }
 
-func newLimiter(rates [numClasses]Limit, clients, procs int) *limiter {
-	l := &limiter{tat: make(map[limitKey]int64), max: clients}
-	for c := range numClasses {
-		r := rates[c]
-		l.host[c] = newRule(r.Burst, r.Every, r.Off)
-		// The /48 bucket has 8 times the budget of the /64 bucket.
-		l.wide[c] = newRule(r.Burst*wideFactor, r.Every/wideFactor, r.Off)
+type limiterConfig struct {
+	clients  int
+	replicas int
+}
+
+const (
+	defaultClients = ratelimit.DefaultClients
+	minClients     = ratelimit.MinClients
+	maxClients     = ratelimit.MaxClients
+	maxBurst       = ratelimit.MaxBurst
+	minEvery       = ratelimit.MinEvery
+	maxEvery       = ratelimit.MaxEvery
+	maxSpan        = ratelimit.MaxSpan
+)
+
+func newLimiter(rates [numClasses]Limit, cfg limiterConfig, procs int) *limiter {
+	limits := make([]ratelimit.ClassLimit, numClasses)
+	for c, r := range rates {
 		inf := classes[c].infra
 		if inf.Every == 0 {
-			// About twice the hash capacity of the machine: one hash takes 0.16 CPU-seconds.
+			// One hash takes about 0.16 CPU-seconds.
 			inf.Every = max(minEvery, 320*time.Millisecond/time.Duration(max(1, procs)))
 		}
-		l.infra[c] = newRule(inf.Burst, inf.Every, r.Off)
+		limits[c] = ratelimit.ClassLimit{Limit: ratelimit.Limit(r), Infrastructure: ratelimit.Limit(inf)}
 	}
+	l := &limiter{Limiter: ratelimit.New(limits, cfg.clients, cfg.replicas)}
 	if counter, err := otel.Meter("github.com/stopyellingatme/spinup/kit/auth").Int64Counter("auth.rate_limited",
 		metric.WithDescription("Auth requests that the per-client rate limit refused.")); err == nil {
 		l.counter = counter
@@ -269,153 +232,14 @@ func newLimiter(rates [numClasses]Limit, clients, procs int) *limiter {
 	return l
 }
 
-// taken records the buckets that one request took a token from, so that a
-// request which the hash queue refuses can give the token back.
-type taken struct {
-	keys [2]limitKey
-	step [2]int64
-	n    int
-	done atomic.Bool
-}
-
-// take reports whether one request of class c is allowed. When it is not, wait
-// is the time to the next token, and no bucket changes. An IPv6 client takes a
-// token from its /64 bucket and from its /48 bucket, in one lock.
-func (l *limiter) take(c limitClass, who client, now time.Time) (tk *taken, wait time.Duration, ok bool) {
-	var keys [2]limitKey
-	var rules [2]rule
-	n := 1
-	switch {
-	case who.kind == kindInfra:
-		keys[0], rules[0] = limitKey{class: c, level: levelInfra}, l.infra[c]
-	case who.addr.Is4():
-		keys[0], rules[0] = limitKey{addr: who.addr, class: c, level: levelHost}, l.host[c]
-	default:
-		keys[0], rules[0] = limitKey{addr: maskAddr(who.addr, 64), class: c, level: levelHost}, l.host[c]
-		keys[1], rules[1] = limitKey{addr: maskAddr(who.addr, 48), class: c, level: levelWide}, l.wide[c]
-		n = 2
-	}
-	if rules[0].off {
-		return nil, 0, true
-	}
-	ns := now.UnixNano()
-	var next [2]int64
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	ok = true
-	for i := range n {
-		tat := max(l.tat[keys[i]], ns)
-		// A clock that stepped back cannot lock a key for longer than one full bucket.
-		tat = min(tat, ns+rules[i].full)
-		if tat-ns > rules[i].tau {
-			ok = false
-			wait = max(wait, time.Duration(tat-ns-rules[i].tau))
-			continue
-		}
-		next[i] = tat + rules[i].t
-	}
-	if !ok {
-		l.rejected[c].Add(1)
-		return nil, wait, false
-	}
-	tk = &taken{keys: keys, n: n}
-	for i := range n {
-		tk.step[i] = rules[i].t
-		l.putLocked(keys[i], next[i], ns)
-	}
-	return tk, 0, true
-}
-
-func (l *limiter) putLocked(k limitKey, tat, now int64) {
-	if _, found := l.tat[k]; !found && len(l.tat) >= l.max {
-		l.evictLocked(now)
-	}
-	l.tat[k] = tat
-}
-
-// evictLocked frees one place. It reads a sample of entries. An entry whose bucket is
-// full (tat <= now) equals no entry, so it goes first. Without one, the entry
-// with the smallest tat goes, because it has the shortest penalty left.
-func (l *limiter) evictLocked(now int64) {
-	var victim limitKey
-	least := int64(math.MaxInt64)
-	n := 0
-	for k, tat := range l.tat {
-		if tat <= now {
-			delete(l.tat, k)
-			return
-		}
-		if tat < least {
-			victim, least = k, tat
-		}
-		if n++; n >= evictSample {
-			break
-		}
-	}
-	delete(l.tat, victim)
-}
-
-// refund gives back the tokens of a request.
-func (l *limiter) refund(tk *taken, now time.Time) {
-	if tk == nil || !tk.done.CompareAndSwap(false, true) {
-		return
-	}
-	ns := now.UnixNano()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for i := range tk.n {
-		tat, found := l.tat[tk.keys[i]]
-		if !found {
-			continue
-		}
-		if tat -= tk.step[i]; tat <= ns {
-			delete(l.tat, tk.keys[i])
-		} else {
-			l.tat[tk.keys[i]] = tat
-		}
-	}
-}
-
-// sweep deletes the entries whose bucket is full. It lets other requests take the
-// lock after each chunk of entries.
-func (l *limiter) sweep(now time.Time) (removed int) {
-	ns := now.UnixNano()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	n := 0
-	for k, tat := range l.tat {
-		if tat <= ns {
-			delete(l.tat, k)
-			removed++
-		}
-		if n++; n%sweepChunk == 0 {
-			l.mu.Unlock()
-			runtime.Gosched()
-			l.mu.Lock()
-		}
-	}
-	return removed
-}
-
-func (l *limiter) size() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.tat)
-}
-
-// maskAddr returns the first bits of an IPv6 address, with the other bits zero.
-func maskAddr(a netip.Addr, bits int) netip.Addr {
-	p, err := a.Prefix(bits)
-	if err != nil {
-		return a
-	}
-	return p.Addr()
-}
+// sweep preserves the cleanup call of Auth.
+func (l *limiter) sweep(now time.Time) int { return l.Sweep(now) }
 
 // rateSettings are the environment variables of the rate limit. The kit reads
 // them with config.LoadFrom and a lookup function, like the OIDC settings. It
 // does not read a .env file.
 type rateSettings struct {
+	Replicas     int
 	Switch       string `env:"AUTH_RATE_LIMIT"`
 	Login        string `env:"AUTH_RATE_LIMIT_LOGIN"`
 	Register     string `env:"AUTH_RATE_LIMIT_REGISTER"`
@@ -454,6 +278,11 @@ func loadRateSettings(lookup func(string) (string, bool)) (rateSettings, error) 
 	if err := config.LoadFrom(&s, lookup, os.ReadFile); err != nil {
 		return s, fmt.Errorf("auth: cannot start: %w", err)
 	}
+	replicas, err := ratelimit.ParseReplicas(lookup)
+	if err != nil {
+		return s, fmt.Errorf("auth: cannot start: %w", err)
+	}
+	s.Replicas = replicas
 	return s, nil
 }
 
@@ -472,62 +301,22 @@ func parseSwitch(s string) (off bool, err error) {
 	return false, envError("AUTH_RATE_LIMIT", s, "use on or off", "set AUTH_RATE_LIMIT=off to turn the rate limit off, or remove it to use the default")
 }
 
-// parseLimitSpec reads "off" or "burst=<n>,every=<duration>". Each key is optional.
-func parseLimitSpec(s string) (Limit, error) {
-	var l Limit
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return l, nil
-	}
-	if strings.EqualFold(s, "off") {
-		return Limit{Off: true}, nil
-	}
-	for part := range strings.SplitSeq(s, ",") {
-		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
-		key, value = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value)
-		switch {
-		case !ok:
-			return l, errors.New("use off or burst=<n>,every=<duration>")
-		case key == "burst" && l.Burst == 0:
-			n, err := strconv.Atoi(value)
-			if err != nil {
-				return l, errors.New("burst must be a whole number")
-			}
-			l.Burst = n
-			if n < 1 || n > maxBurst {
-				return l, fmt.Errorf("burst must be 1 to %d", maxBurst)
-			}
-		case key == "every" && l.Every == 0:
-			d, err := time.ParseDuration(value)
-			if err != nil {
-				return l, errors.New("every must be a duration such as 3s")
-			}
-			l.Every = d
-			if d < minEvery || d > maxEvery {
-				return l, fmt.Errorf("every must be %s to %s", minEvery, maxEvery)
-			}
-		default:
-			return l, fmt.Errorf("the key %q is unknown or repeated", key)
-		}
-	}
-	return l, nil
-}
-
 // resolveRates merges the defaults, the environment, and the code option, in that
 // order of precedence: the option wins over the environment, and the environment wins
 // over the default.
-func resolveRates(opt RateLimits, s rateSettings) (rates [numClasses]Limit, clients int, err error) {
+func resolveRates(opt RateLimits, s rateSettings) (rates [numClasses]Limit, cfg limiterConfig, err error) {
 	allOff, err := parseSwitch(s.Switch)
 	if err != nil {
-		return rates, 0, err
+		return rates, limiterConfig{}, err
 	}
 	for c := range numClasses {
 		info := classes[c]
 		l := info.def
 		name, raw := s.spec(c)
-		fromEnv, err := parseLimitSpec(raw)
+		parsed, err := ratelimit.ParseSpec(raw)
+		fromEnv := Limit(parsed)
 		if err != nil {
-			return rates, 0, envError(name, raw, err.Error(), fmt.Sprintf("set %s=burst=%d,every=%s, or remove it to use the default", name, info.def.Burst, info.def.Every))
+			return rates, limiterConfig{}, envError(name, raw, err.Error(), fmt.Sprintf("set %s=burst=%d,every=%s, or remove it to use the default", name, info.def.Burst, info.def.Every))
 		}
 		l = overlay(l, fromEnv)
 		if allOff {
@@ -535,31 +324,31 @@ func resolveRates(opt RateLimits, s rateSettings) (rates [numClasses]Limit, clie
 		}
 		o := opt.limit(c)
 		if o.Burst < 0 || o.Every < 0 {
-			return rates, 0, fmt.Errorf("auth: cannot start: the %s limit has a negative burst or interval\nTry: pass a positive Burst and Every to auth.WithRateLimits", info.name)
+			return rates, limiterConfig{}, fmt.Errorf("auth: cannot start: the %s limit has a negative burst or interval\nTry: pass a positive Burst and Every to auth.WithRateLimits", info.name)
 		}
 		l = overlay(l, o)
 		if !l.Off {
 			if l.Burst < 1 || l.Burst > maxBurst || l.Every < minEvery || l.Every > maxEvery || time.Duration(l.Burst)*l.Every > maxSpan {
-				return rates, 0, fmt.Errorf("auth: cannot start: the %s limit burst=%d,every=%s is not valid: burst must be 1 to %d, every must be %s to %s, and burst times every at most %s\nTry: correct %s or the values of auth.WithRateLimits",
+				return rates, limiterConfig{}, fmt.Errorf("auth: cannot start: the %s limit burst=%d,every=%s is not valid: burst must be 1 to %d, every must be %s to %s, and burst times every at most %s\nTry: correct %s or the values of auth.WithRateLimits",
 					info.name, l.Burst, l.Every, maxBurst, minEvery, maxEvery, maxSpan, name)
 			}
 		}
 		rates[c] = l
 	}
-	clients = defaultClients
+	clients := defaultClients
 	if s.Clients != 0 {
 		clients = s.Clients
 		if clients < minClients || clients > maxClients {
-			return rates, 0, envError("AUTH_RATE_LIMIT_CLIENTS", strconv.Itoa(clients), fmt.Sprintf("use %d to %d", minClients, maxClients), "set AUTH_RATE_LIMIT_CLIENTS=65536, or remove it to use the default")
+			return rates, limiterConfig{}, envError("AUTH_RATE_LIMIT_CLIENTS", strconv.Itoa(clients), fmt.Sprintf("use %d to %d", minClients, maxClients), "set AUTH_RATE_LIMIT_CLIENTS=65536, or remove it to use the default")
 		}
 	}
 	if opt.Clients != 0 {
 		clients = opt.Clients
 		if clients < minClients || clients > maxClients {
-			return rates, 0, fmt.Errorf("auth: cannot start: RateLimits.Clients %d is out of range\nTry: use %d to %d in auth.WithRateLimits", clients, minClients, maxClients)
+			return rates, limiterConfig{}, fmt.Errorf("auth: cannot start: RateLimits.Clients %d is out of range\nTry: use %d to %d in auth.WithRateLimits", clients, minClients, maxClients)
 		}
 	}
-	return rates, clients, nil
+	return rates, limiterConfig{clients: clients, replicas: s.Replicas}, nil
 }
 
 // overlay applies the fields that over sets. A non-zero Burst or Every turns the
@@ -588,16 +377,17 @@ func (a *Auth) allow(w http.ResponseWriter, r *http.Request) (*http.Request, boo
 	if !ok {
 		return r, true
 	}
-	who := a.proxies.resolve(r)
-	if who.kind == kindExempt {
+	who := a.proxies.Resolve(r)
+	if who.Kind == ratelimit.KindExempt {
 		return r, true
 	}
-	if who.kind == kindInfra {
+	if who.Kind == ratelimit.KindInfra {
 		a.warnInfrastructure(r)
 	}
 	now := a.now()
-	tk, wait, ok := a.limits.take(c, who, now)
+	tk, wait, ok := a.limits.Take(int(c), who, now)
 	if !ok {
+		a.limits.rejected[c].Add(1)
 		a.tooMany(w, r, c, wait)
 		return r, false
 	}
@@ -613,8 +403,8 @@ func (a *Auth) refundLimit(r *http.Request) {
 	if a.limits == nil {
 		return
 	}
-	if tk, ok := r.Context().Value(limitContextKey).(*taken); ok {
-		a.limits.refund(tk, a.now())
+	if tk, ok := r.Context().Value(limitContextKey).(*ratelimit.Taken); ok {
+		a.limits.Refund(tk, a.now())
 	}
 }
 

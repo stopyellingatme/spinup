@@ -82,10 +82,13 @@ func (f *routeFixture) register(email, role string) string {
 	if w.Code != http.StatusCreated {
 		f.t.Fatalf("register %s: %d %s", email, w.Code, w.Body)
 	}
-	if role != "" {
-		if _, err := f.pool.Exec(f.t.Context(), `UPDATE users SET role=$2 WHERE email=$1`, email, role); err != nil {
-			f.t.Fatal(err)
-		}
+	// A new account is the admin of its personal tenant (ADR 0043 section 4.6).
+	// With no role, these tests start from the default role.
+	if role == "" {
+		role = "staff"
+	}
+	if _, err := f.pool.Exec(f.t.Context(), `WITH u AS (UPDATE users SET role=$2 WHERE email=$1 RETURNING id) UPDATE memberships SET role=$2 WHERE user_id=(SELECT id FROM u)`, email, role); err != nil {
+		f.t.Fatal(err)
 	}
 	for _, c := range w.Result().Cookies() {
 		if c.Name == auth.CookieName {
@@ -128,9 +131,29 @@ func fieldsOf(t *testing.T, w *httptest.ResponseRecorder) string {
 	return strings.Join(names, ",")
 }
 
+// tenantOf returns the personal tenant of the account with email.
+func (f *routeFixture) tenantOf(email string) int64 {
+	f.t.Helper()
+	var id int64
+	if err := f.pool.QueryRow(f.t.Context(), `SELECT t.id FROM tenants t JOIN users u ON u.id=t.personal_user_id WHERE u.email=$1`, email).Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
+// operator gives the operator mark to the account with email.
+func (f *routeFixture) operator(email string) {
+	f.t.Helper()
+	if _, err := f.pool.Exec(f.t.Context(), `UPDATE users SET operator = true WHERE email = $1`, email); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func TestRoutesGuards(t *testing.T) {
 	f := newRouteFixture(t, testConfig())
 	user := f.register("guard@example.com", "")
+	// The admin role does not open the admin routes: they need the operator mark (ADR 0043 section 4.8).
+	manager := f.register("manager@example.com", "manager")
 	for _, tc := range []struct {
 		method, path, body string
 	}{
@@ -138,12 +161,17 @@ func TestRoutesGuards(t *testing.T) {
 		{"POST", "/api/me/keys", `{"name":"a","scope":"read"}`},
 		{"DELETE", "/api/me/keys/1", ""},
 		{"GET", "/api/admin/apikeys", ""},
-		{"PUT", "/api/admin/apikeys/users/guard@example.com/plan", `{"plan":"free"}`},
+		{"PUT", "/api/admin/apikeys/tenants/1/plan", `{"plan":"free"}`},
 		{"DELETE", "/api/admin/apikeys/keys/1", ""},
 	} {
 		expect(t, f.do(call{method: tc.method, path: tc.path, body: tc.body}), 401)
 		if strings.HasPrefix(tc.path, "/api/admin/") {
 			expect(t, f.do(call{method: tc.method, path: tc.path, body: tc.body, cookie: user}), 403)
+			w := f.do(call{method: tc.method, path: tc.path, body: tc.body, cookie: manager})
+			expect(t, w, 403)
+			if !strings.Contains(w.Body.String(), "operator") {
+				t.Errorf("%s %s as a manager: %s, want the operator detail", tc.method, tc.path, w.Body)
+			}
 		}
 	}
 }
@@ -250,7 +278,8 @@ func TestRoutesAdmin(t *testing.T) {
 	cfg := testConfig()
 	cfg.Plans["pro"] = Plan{PerMinute: 600, PerDay: 100000}
 	f := newRouteFixture(t, cfg)
-	admin := f.register("boss@example.com", "manager")
+	admin := f.register("boss@example.com", "staff")
+	f.operator("boss@example.com")
 	user := f.register("member@example.com", "")
 	w := f.do(call{method: "POST", path: "/api/me/keys", body: `{"name":"member key","scope":"read"}`, cookie: user})
 	expect(t, w, 201)
@@ -266,19 +295,27 @@ func TestRoutesAdmin(t *testing.T) {
 	if len(plans) != 2 || plans[0].(map[string]any)["name"] != "free" || plans[1].(map[string]any)["name"] != "pro" || plans[1].(map[string]any)["per_day"] != float64(100000) {
 		t.Errorf("plans = %v", got["plans"])
 	}
+	// One account for each tenant, with the tenant ID and the tenant name.
+	tenant := f.tenantOf("member@example.com")
 	accounts, _ := got["accounts"].([]any)
-	if len(accounts) != 1 {
+	if len(accounts) != 2 {
 		t.Fatalf("accounts = %v", got["accounts"])
 	}
-	acc := accounts[0].(map[string]any)
-	if acc["email"] != "member@example.com" || acc["plan"] != "free" || len(acc["keys"].([]any)) != 1 {
+	acc := accounts[1].(map[string]any)
+	if acc["tenant_id"] != float64(tenant) || acc["name"] != "member@example.com" || acc["plan"] != "free" || len(acc["keys"].([]any)) != 1 {
 		t.Errorf("account = %v", acc)
 	}
+	if _, ok := acc["email"]; ok {
+		t.Errorf("the account has an email: %v", acc)
+	}
+	if acc := accounts[0].(map[string]any); acc["name"] != "boss@example.com" || len(acc["keys"].([]any)) != 0 {
+		t.Errorf("account of the operator = %v", acc)
+	}
 
-	path := "/api/admin/apikeys/users/member@example.com/plan"
+	path := "/api/admin/apikeys/tenants/" + strconv.FormatInt(tenant, 10) + "/plan"
 	w = f.do(call{method: "PUT", path: path, body: `{"plan":"pro"}`, cookie: admin})
 	expect(t, w, 200)
-	if acc := decode(t, w); acc["email"] != "member@example.com" || acc["plan"] != "pro" {
+	if acc := decode(t, w); acc["tenant_id"] != float64(tenant) || acc["plan"] != "pro" {
 		t.Errorf("plan answer = %v", acc)
 	}
 	w = f.do(call{method: "GET", path: "/api/me/keys", cookie: user})
@@ -286,8 +323,10 @@ func TestRoutesAdmin(t *testing.T) {
 	if plan := decode(t, w)["plan"].(map[string]any); plan["name"] != "pro" {
 		t.Errorf("plan = %v", plan)
 	}
-	// A mixed-case email and an escaped address find the same user.
-	expect(t, f.do(call{method: "PUT", path: "/api/admin/apikeys/users/Member%40Example.com/plan", body: `{"plan":"free"}`, cookie: admin}), 200)
+	// The route of the email is gone.
+	if w := f.do(call{method: "PUT", path: "/api/admin/apikeys/users/member@example.com/plan", body: `{"plan":"free"}`, cookie: admin}); w.Code != 404 {
+		t.Errorf("the route of the email: %d %s", w.Code, w.Body)
+	}
 
 	w = f.do(call{method: "PUT", path: path, body: `{"plan":"gold"}`, cookie: admin})
 	expect(t, w, 422)
@@ -297,7 +336,9 @@ func TestRoutesAdmin(t *testing.T) {
 	expect(t, f.do(call{method: "PUT", path: path, body: `{"plan":"pro"}`, contentType: "text/plain", cookie: admin}), 415)
 	w = f.do(call{method: "PUT", path: path, body: `{}`, cookie: admin})
 	expect(t, w, 422)
-	expect(t, f.do(call{method: "PUT", path: "/api/admin/apikeys/users/nobody@example.com/plan", body: `{"plan":"pro"}`, cookie: admin}), 404)
+	expect(t, f.do(call{method: "PUT", path: "/api/admin/apikeys/tenants/999999/plan", body: `{"plan":"pro"}`, cookie: admin}), 404)
+	expect(t, f.do(call{method: "PUT", path: "/api/admin/apikeys/tenants/nope/plan", body: `{"plan":"pro"}`, cookie: admin}), 404)
+	expect(t, f.do(call{method: "PUT", path: "/api/admin/apikeys/tenants/0/plan", body: `{"plan":"pro"}`, cookie: admin}), 404)
 
 	expect(t, f.do(call{method: "DELETE", path: "/api/admin/apikeys/keys/nope", cookie: admin}), 404)
 	expect(t, f.do(call{method: "DELETE", path: "/api/admin/apikeys/keys/999999", cookie: admin}), 404)
@@ -305,6 +346,16 @@ func TestRoutesAdmin(t *testing.T) {
 	expect(t, f.do(call{method: "DELETE", path: "/api/admin/apikeys/keys/" + keyID, cookie: admin}), 404)
 	if keys := decode(t, f.do(call{method: "GET", path: "/api/me/keys", cookie: user}))["keys"].([]any); len(keys) != 0 {
 		t.Errorf("keys after the admin revoke = %v", keys)
+	}
+	// A key of an operator does not open the admin routes.
+	w = f.do(call{method: "POST", path: "/api/me/keys", body: `{"name":"boss key","scope":"write"}`, cookie: admin})
+	expect(t, w, 201)
+	bossKey := decode(t, w)["token"].(string)
+	for _, c := range []call{{method: "GET", path: "/api/admin/apikeys"}, {method: "DELETE", path: "/api/admin/apikeys/keys/" + keyID}} {
+		c.bearer = bossKey
+		if w := f.do(c); w.Code != 403 {
+			t.Errorf("%s %s with the key of an operator: %d %s", c.method, c.path, w.Code, w.Body)
+		}
 	}
 }
 
@@ -317,8 +368,12 @@ func TestRoutesBearerEndToEnd(t *testing.T) {
 	token := created["token"].(string)
 	id := strconv.FormatInt(int64(created["key"].(map[string]any)["id"].(float64)), 10)
 
+	// The key is the principal: the session has the tenant and the role of the
+	// key, and no email of the user (ADR 0043 sections 4.11 and 9.4). The name of
+	// the personal tenant is the email, and the body holds the tenant of the key.
 	w = f.do(call{method: "GET", path: "/api/session", bearer: token})
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "bearer@example.com") {
+	tenant := strconv.FormatInt(f.tenantOf("bearer@example.com"), 10)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"tenant_id":`+tenant) || !strings.Contains(w.Body.String(), `"role":"staff"`) || !strings.Contains(w.Body.String(), `"email":""`) {
 		t.Fatalf("session with a key: %d %s", w.Code, w.Body)
 	}
 	// A key cannot manage keys or call admin routes.

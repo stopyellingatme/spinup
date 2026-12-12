@@ -14,7 +14,7 @@ $ spinup new todo --api-only --module example.com/todo --no-git --non-interactiv
 ...
 $ cd todo
 $ spinup module list
-NAME        STATE  REQUIRES      DESCRIPTION
+NAME        STATE  REQUIRES            DESCRIPTION
 ...
 $ spinup module add jobs --dry-run --yes --non-interactive
 ...
@@ -41,8 +41,13 @@ Add `--json` for a structured list.
 | `audit` | A history of who changed which record | [Audit trail](../audit.md) |
 | `apikeys` | Bearer API keys for each user, with plans and quotas | [API keys and plans](../build/api-keys.md) |
 | `flags` | Feature flags for a feature, a role, a user, or a percentage of users | [Feature flags](../build/flags.md) |
+| `webhooks` | Signed vendor webhooks: a public route, an event store, a job for each event, and an operator page | [Signed webhooks](../build/webhooks.md) |
+| `connect` | Outside accounts of a team, connected with OAuth, with sealed tokens and a settings page | [Connected accounts](../build/connected-accounts.md) |
+| `sms` | Texts of a tenant: a send at most one time, a consent ledger, the replies of a person, and a Twilio adapter | [Texts](../build/texts.md) |
+| `llm` | One text from a language model for a tenant, with a use record, a daily token limit, and an Anthropic adapter | [Language models](../build/llm.md) |
 | `jobs` | Background jobs with a worker process | [Background jobs](../build/jobs.md) |
 | `mail` | Email templates and SMTP delivery | [Mail](../mail.md) |
+| `teams` | Team pages: members, roles, invitations, and a tenant switcher | [Teams](../build/teams.md) |
 | `secrets` | Encrypted secrets for each environment | [Secrets](../deploy/secrets.md) |
 | `monitoring` | Grafana, Prometheus, and Loki next to the app | [Monitoring](../monitoring.md) |
 | `backups` | Scheduled PostgreSQL backups (pg_dump, WAL-G, or pgBackRest) | [Backups with pg_dump](../backups-pgdump.md) |
@@ -81,7 +86,7 @@ If you pass a flag for a module that is already on, the command fails with `it d
 The web app and the Go module are core parts of every app, so they are never "added".
 These flags are listed in `module add --help`, but they only work in `spinup new`:
 `--api-client`, `--shadcn-registry`, and `--module`.
-Every web app can add every web module: `auth`, `flags`, `live`, `apikeys`, `billing`, `audit`, and `mcp`.
+Every web app can add every web module: `auth`, `flags`, `live`, `apikeys`, `billing`, `audit`, `mcp`, and `teams`.
 Each module renders browser pages, and the Go binary serves them.
 An old locked template version without these browser pages stops the command with `Try: run spinup upgrade`.
 See [The web app](../web.md#modules-with-browser-pages) for the pages of each module.
@@ -215,6 +220,104 @@ The migration goes in `api/db/kit/`, so it does not clash with your own migratio
 The command prints `Next:` lines with the code to paste into `api/cmd/api/main.go` and the web files.
 Then run `spinup db migrate up`, declare plans in `spinup.toml`, and run `spinup g apikeys`.
 [API keys and plans](../build/api-keys.md) shows each edit.
+
+## Add the webhooks module to an existing app
+
+`webhooks` needs `auth` and `jobs`. The command adds them for you when they are off.
+Upgrade the app first, so that the locked template version holds the pack.
+
+<!-- doctest: skip -->
+```console
+$ spinup upgrade --yes
+$ spinup module add webhooks --yes --non-interactive
+...
+Next: git merge spinup/module-webhooks
+...
+Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing. ...
+```
+
+The branch holds the kit migration, `api/internal/webhooks/webhooks.go`, and the page `/admin/webhooks`.
+It also brings the wiring into `api/cmd/api/main.go` and `api/cmd/worker/main.go`, with the rule of an upgrade:
+
+- If you did not edit the file, spinup writes it again from the template, with the wiring.
+- If you edited the file, spinup does a three-way merge. A clean merge adds the wiring next to your edits.
+- If the merge cannot join the two sides, the command stops with a conflict. Fix it as in [If files conflict](#if-files-conflict).
+
+After the merge, review the two `main.go` files. Check that each line of the wiring is present one time.
+The `Next:` lines of the command show each line. They come at the end of the output, after the `git merge` line.
+Add only a line that is missing, for example after a conflict.
+Then run `spinup db migrate up` and `spinup doctor`. The check `webhooks-wired` proves the wiring.
+[Signed webhooks](../build/webhooks.md#add-webhooks-to-an-existing-app) shows each step.
+
+## Add the connect module to an existing app
+
+`connect` needs `auth`. The command adds it for you when it is off.
+Upgrade the app first, so that the locked template version holds the pack.
+
+<!-- doctest: skip -->
+```console
+$ spinup upgrade --yes
+$ spinup module add connect --yes --non-interactive
+...
+Next: git merge spinup/module-connect
+...
+Next: after the merge, check api/cmd/api/main.go, and add only what is missing. ...
+```
+
+The branch holds the kit migration, `api/internal/connect/connect.go`, and the page `/settings/connections`.
+It also brings the wiring into `api/cmd/api/main.go`, with the rule of an upgrade, as for the webhooks module above.
+The worker gets no wiring.
+
+After the merge, review `api/cmd/api/main.go`. Check that each line of the wiring is present one time.
+Add only a line that is missing, for example after a conflict.
+Set `DATA_KEYS` outside dev, then run `spinup db migrate up` and `spinup doctor`. The check `connect-wired` proves the wiring.
+[Connected accounts](../build/connected-accounts.md#add-connected-accounts-to-an-existing-app) shows each step.
+
+## Add the sms module to an existing app
+
+`sms` needs `auth`, `jobs`, and `webhooks`. Add the webhooks module first, and merge its branch.
+Upgrade the app first, so that the locked template version holds the pack.
+
+<!-- doctest: skip -->
+```console
+$ spinup upgrade --yes
+$ spinup module add sms --yes --non-interactive
+...
+Next: git merge spinup/module-sms
+...
+Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing. ...
+```
+
+The branch holds the kit migration and `api/internal/sms/sms.go`. The module has no page.
+It also brings the wiring into both `main.go` files, with the rule of an upgrade, as for the webhooks module above.
+
+After the merge, review both `main.go` files. Check that each line of the wiring is present one time.
+Add only a line that is missing, for example after a conflict.
+Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `SMS_VENDOR_STORAGE`, then run `spinup db migrate up` and `spinup doctor`. The check `sms-wired` proves the wiring.
+[Texts](../build/texts.md#add-texts-to-an-existing-app) shows each step.
+
+## Add the llm module to an existing app
+
+`llm` needs `auth` and `jobs`.
+Upgrade the app first, so that the locked template version holds the pack.
+
+<!-- doctest: skip -->
+```console
+$ spinup upgrade --yes
+$ spinup module add llm --yes --non-interactive
+...
+Next: git merge spinup/module-llm
+...
+Next: after the merge, check api/cmd/api/main.go and api/cmd/worker/main.go, and add only what is missing. ...
+```
+
+The branch holds the kit migration and `api/internal/llm/llm.go`. The module has no page and no doctor check.
+It also brings the wiring into both `main.go` files, with the rule of an upgrade, as for the webhooks module above.
+
+After the merge, review both `main.go` files. Check that each line of the wiring is present one time.
+Add only a line that is missing, for example after a conflict.
+Set `LLM_API_KEY` and `LLM_MODEL`, then run `spinup db migrate up`.
+[Language models](../build/llm.md#add-language-models-to-an-existing-app) shows each step.
 
 ## Troubleshooting
 

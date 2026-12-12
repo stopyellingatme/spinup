@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	livegen "github.com/stopyellingatme/spinup/internal/gen/live"
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/merge"
 	"github.com/stopyellingatme/spinup/internal/templates"
@@ -103,6 +104,15 @@ func BuildPlan(ctx context.Context, in PlanInput) (*Plan, error) {
 	}
 	defer root.Close()
 	p := &Plan{From: in.Lock.TemplateVersion, To: in.New.Version}
+	liveOwned, err := liveFeedsOwned(in.Root, newPacks)
+	if err != nil {
+		return nil, err
+	}
+	// A generator renders these files from the inputs of the app. The live generator owns
+	// feeds_gen.go only when the app declares a feed.
+	regenerated := func(name string) bool {
+		return regeneratedPath(name, newPacks) && (name != livegen.GeneratedPath || liveOwned)
+	}
 	names := make(map[string]bool)
 	for name := range in.Lock.Files {
 		names[name] = true
@@ -177,10 +187,10 @@ func BuildPlan(ctx context.Context, in PlanInput) (*Plan, error) {
 			d.Action, d.Reason = ActionKeep, "tombstone"
 		case tracked && !disk.exists && !rendered:
 			d.Action = ActionDelete
-		case tracked && entry.Class == manifest.Scaffold && regeneratedPath(name, newPacks):
+		case tracked && entry.Class == manifest.Scaffold && regenerated(name):
 			d.Class, d.Template, d.Mode = entry.Class, entry.Template, disk.mode
 			d.Action, d.Reason = ActionKeep, generatedEjectedReason
-		case tracked && entry.Class == manifest.Managed && regeneratedPath(name, newPacks):
+		case tracked && entry.Class == manifest.Managed && regenerated(name):
 			// Configuration and tool sources determine these files, rather than pack defaults.
 			// The apply step regenerates them after the configuration merge.
 			d.Class, d.Template = entry.Class, entry.Template

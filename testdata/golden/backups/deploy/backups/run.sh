@@ -6,6 +6,7 @@ app='todo'
 base="/opt/$app/backups"
 metrics="$base/metrics/backup.prom"
 retention=''
+max_age_seconds='0'
 backend=pgbackrest
 if [ -f "$base/backend" ]; then backend=$(cat "$base/backend"); fi
 case "$backend" in pgbackrest|pgdump|walg) ;; *) echo 'Unknown backup backend' >&2; exit 1 ;; esac
@@ -13,14 +14,14 @@ if [ -z "$retention" ]; then
     if [ "$backend" = pgdump ]; then retention=7; else retention=4; fi
 fi
 kind=${1-}
-case "$kind" in full|diff|verify) ;; *) echo 'Usage: run.sh full|diff|verify' >&2; exit 1 ;; esac
+case "$kind" in full|diff|verify|prune) ;; *) printf '%s\n' 'Backup operation failed because the operation is invalid' 'Try: run run.sh full|diff|verify|prune' >&2; exit 1 ;; esac
 umask 077
 mkdir -p "$base"
-# Serialize scheduled backups and verification for this app.
+# Serialize scheduled backups, verification, and retention for this app.
 exec 9>"$base/run.lock"
 flock 9
 # The current release contains the base project's Compose files and environment.
-cd "/opt/$app/current"
+if [ "$kind" != prune ] || [ "$backend" != pgdump ]; then cd "/opt/$app/current"; fi
 COMPOSE_FILE=compose.edge.yml
 if [ "$backend" = pgbackrest ] && [ -f compose.backups.yml ]; then COMPOSE_FILE="$COMPOSE_FILE:compose.backups.yml"; fi
 if [ "$backend" = walg ]; then COMPOSE_FILE="$COMPOSE_FILE:compose.backups-walg.yml"; fi
@@ -33,6 +34,61 @@ pgbackrest() {
 walg() {
     compose sh -c 'set -eu; for f in /run/secrets/WALG_* /run/secrets/AWS_*; do [ -f "$f" ] || continue; value=$(cat "$f"); export "${f##*/}=$value"; done; : "${WALG_S3_PREFIX:?WALG_S3_PREFIX is required}" "${WALG_LIBSODIUM_KEY:?WALG_LIBSODIUM_KEY is required}"; exec wal-g "$@"' wal-g "$@"
 }
+
+pgdump_prune() {
+    # Bootstrap installs Python. Keep validation and removal under the runner lock.
+    python3 - "$base/pgdump" "$retention" "$max_age_seconds" "$started" <<'PGDUMP_PRUNE'
+import datetime, os, re, stat, sys
+
+def prune():
+    directory, count, age, now = sys.argv[1:]
+    if not re.fullmatch(r"[0-9]+", count) or int(count) < 1:
+        raise ValueError("retention must be a positive integer")
+    if not re.fullmatch(r"[0-9]+", age):
+        raise ValueError("maximum age must be integer seconds")
+    count, age, now = int(count), int(age), int(now)
+    if os.path.realpath(directory) != directory:
+        raise ValueError("dump directory resolves to another path")
+    if not os.path.lexists(directory):
+        return
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        dumps = []
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.endswith(".dump"):
+                    continue
+                if not re.fullmatch(r"[0-9]{8}T[0-9]{6}ZF\.dump", name):
+                    raise ValueError("invalid dump label: " + name)
+                created = datetime.datetime.strptime(name, "%Y%m%dT%H%M%SZF.dump").replace(tzinfo=datetime.timezone.utc).timestamp()
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("dump path is not a regular file: " + name)
+                dumps.append((name, created, info))
+        # Match CLI ordering. Age expiry uses labels, and count alone uses mtime.
+        dumps.sort(key=lambda dump: (dump[1] if age else int(dump[2].st_mtime), dump[0]))
+        expired = [dump for i, dump in enumerate(dumps)
+                   if i < len(dumps) - count or (age and dump[1] <= now - age)]
+        # Validate every candidate before deleting any file. Do not follow links.
+        for name, _, original in expired:
+            current = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (original.st_dev, original.st_ino):
+                raise ValueError("dump path changed during expiry: " + name)
+        for name, _, _ in expired:
+            os.unlink(name, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+try:
+    prune()
+except (OSError, ValueError) as error:
+    print("Prune pgdump backups failed: " + str(error), file=sys.stderr)
+    print("Try: inspect the dump directory and the retention settings, then run prune again", file=sys.stderr)
+    sys.exit(1)
+PGDUMP_PRUNE
+}
+
 walg_verify() (
     set -eu
     label=$(walg backup-list --json --detail | python3 -c 'import json,re,sys; b=max(json.load(sys.stdin),key=lambda b:(b.get("finish_time") or b["time"],b["backup_name"])); n=b["backup_name"]; assert re.fullmatch(r"base_[0-9A-F]{24}(_D_[0-9A-F]{24})?",n); print(n)') || exit 1
@@ -117,6 +173,14 @@ write_metrics() (
 )
 
 started=$(date +%s)
+if [ "$kind" = prune ]; then
+    case "$backend" in
+        pgdump) pgdump_prune ;;
+        pgbackrest) pgbackrest "--repo1-retention-full=$retention" expire ;;
+        walg) walg delete retain FULL "$retention" --confirm ;;
+    esac
+    exit 0
+fi
 ok=1
 if [ "$kind" = verify ]; then
     if [ "$backend" = pgbackrest ]; then
@@ -161,9 +225,7 @@ else
     chmod 0600 "$dump_tmp"
     mv "$dump_tmp" "$base/pgdump/$label.dump"
     size=$(wc -c < "$base/pgdump/$label.dump" | tr -d ' ')
-    # UTC labels sort from oldest to newest. Never include incomplete dumps.
-    set -- "$base"/pgdump/*.dump
-    while [ "$#" -gt "$retention" ]; do rm -f "$1"; shift; done
+    pgdump_prune
 fi
 finished=$(date +%s)
 elapsed=$((finished - started))

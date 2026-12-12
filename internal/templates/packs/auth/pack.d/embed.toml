@@ -12,6 +12,31 @@ source = "embed/routes/login/+page.ts"
 class = "scaffold"
 
 [[files]]
+path = "web/src/lib/operator-entry.ts"
+source = "embed/lib/operator-entry.ts"
+class = "managed"
+
+[[files]]
+path = "web/src/lib/operator-entry.test.ts"
+source = "embed/lib/operator-entry.test.ts"
+class = "managed"
+
+[[files]]
+path = "web/src/lib/components/app/operator-banner.svelte"
+source = "embed/components/app/operator-banner.svelte"
+class = "managed"
+
+[[files]]
+path = "web/src/routes/admin/tenants/+page.ts"
+source = "embed/routes/admin/tenants/+page.ts"
+class = "scaffold"
+
+[[files]]
+path = "web/src/routes/admin/tenants/+page.svelte"
+source = "embed/routes/admin/tenants/+page.svelte.tmpl"
+class = "scaffold"
+
+[[files]]
 path = "web/src/routes/register/+page.ts"
 source = "embed/routes/register/+page.ts"
 class = "scaffold"
@@ -41,3 +66,33 @@ class = "scaffold"
 path = "web/src/routes/account/+page.svelte"
 source = "embed/routes/account/+page.svelte"
 class = "scaffold"
+
+[[files]]
+path = "web/src/lib/tenant-lifecycle.ts"
+source = "embed/lib/tenant-lifecycle.ts"
+class = "scaffold"
+when = "modules contains 'jobs'"
+
+[[files]]
+path = "web/src/lib/tenant-lifecycle.test.ts"
+source = "embed/lib/tenant-lifecycle.test.ts"
+class = "scaffold"
+when = "modules contains 'jobs'"
+
+[[files]]
+path = "web/src/routes/settings/data/+page.ts"
+source = "embed/routes/settings/data/+page.ts"
+class = "scaffold"
+when = "modules contains 'jobs'"
+
+[[files]]
+path = "web/src/routes/settings/data/+page.svelte"
+source = "embed/routes/settings/data/+page.svelte"
+class = "scaffold"
+when = "modules contains 'jobs'"
+
+[[files]]
+path = "web/src/routes/admin/tenants/lifecycle-actions.svelte"
+source = "embed/routes/admin/tenants/lifecycle-actions.svelte"
+class = "scaffold"
+when = "modules contains 'jobs'"

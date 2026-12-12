@@ -5,7 +5,8 @@ parent: Command guides
 
 # backup schedule: back up on a timer
 
-`spinup backup schedule` installs three systemd timers on the VM: a full backup, a differential backup, and a verification.
+`spinup backup schedule` installs four systemd timers on the VM.
+They create full and differential backups, verify backups, and prune backups.
 Run it once after your first deploy, and the VM backs itself up without your help.
 
 ```sh
@@ -56,7 +57,7 @@ $ spinup backup schedule --env production
 ```
 
 The command checks each calendar on the VM with `systemd-analyze calendar`, then uploads the script and the units, enables the timers, and prints their schedule.
-Run it again after you change a calendar, the backend, the retention, or the deploy user.
+Run it again after you change a calendar, the backend, the retention, `max_age`, or the deploy user.
 
 Check the timers on the VM:
 
@@ -88,19 +89,58 @@ systemd uses the VM timezone unless the calendar names one.
 The default differential schedule skips Sunday, when the full backup runs.
 After you edit a value, run `spinup backup schedule --env production --plan`, then run the command again to install it.
 
-Each timer runs a missed backup when the VM starts again, and it adds a random delay of up to five minutes.
+The full, differential, and verify timers run a missed occurrence after startup.
+They add a random delay of up to five minutes.
 Each service runs with `Nice=10` and idle I/O, so a backup does not slow the app.
+
+## Adopt the prune timer after an upgrade
+
+Repeat these commands for an existing VM:
+
+```sh
+spinup server bootstrap --env production
+spinup backup schedule --env production
+```
+
+Bootstrap connects as a user with passwordless sudo. The `deploy` user does not have general sudo. So for the bootstrap run, set `user` of the environment to an administrator account with passwordless sudo. Then set `user` back to `deploy` and install the schedule.
+
+Bootstrap installs the new sudo rule for the prune timer. An existing VM needs bootstrap again to receive this rule.
+The managed backup files merge during the upgrade. No codemod is required.
+
+The prune timer uses `Persistent=true`, `RandomizedDelaySec=0`, and `AccuracySec=1min`.
+It runs daily at 00:00 UTC and five minutes after startup.
+It shares the runner lock with backups. It does not need a new backup to apply retention.
+
+For `pgdump`, pruning removes dumps outside the count or at or before the `max_age` cutoff.
+Age expiry can remove the final dump. An omitted or empty `max_age` leaves only the count rule.
+The other backends retain their count policies. The default backend remains `pgbackrest`.
+Only `pgdump` supports `max_age`.
+
+Use `max_age = "672h"` for 28 days.
+A healthy daily prune leaves margin below a 30-day requirement.
+A stopped VM or scheduler can exceed this interval.
+Separate copies, exports, snapshots, and storage versions need separate expiry policies.
+See [Limit the age of dumps](backup.md#limit-the-age-of-dumps).
+
+Run `spinup doctor --remote --env production` to inspect the inventory and the prune schedule.
+With `max_age` enabled, `remote-backup-retention` reports expired dumps and schedule failures. It performs no deletion.
 
 ## Remove the schedule
 
-`--remove` disables the timers and deletes the services and units.
-It keeps your backups, the metrics, and the script. You can run it again with no harm.
+`--remove` stops and disables each timer before it deletes any unit file.
+It checks each timer with unprivileged `systemctl show --property=ActiveState --value`.
+If a disable command fails, removal stops and keeps every unit file.
+It also keeps every unit file if a timer still runs or its state cannot be confirmed.
+The error names the timer and ends with a `Try:` line.
+
+It keeps your backups, the metrics, and the script.
+If a timer is absent, its disable command can fail. Removal then keeps every remaining unit file.
 `--remove --plan` shows the steps first.
 
 ```console
 $ spinup backup schedule --env production --remove --plan
-sudo -n systemctl disable --now spinup-todo-backup-full.timer spinup-todo-backup-diff.timer spinup-todo-backup-verify.timer
-remove /etc/systemd/system/spinup-todo-backup-{full,diff,verify}.{service,timer}
+sudo -n systemctl disable --now spinup-todo-backup-full.timer spinup-todo-backup-diff.timer spinup-todo-backup-verify.timer spinup-todo-backup-prune.timer
+remove /etc/systemd/system/spinup-todo-backup-{full,diff,verify,prune}.{service,timer}
 sudo -n systemctl daemon-reload
 ```
 
@@ -115,7 +155,7 @@ $ spinup backup schedule --env production --remove
 
 | File on the VM | Purpose |
 | --- | --- |
-| `/etc/systemd/system/spinup-<app>-backup-{full,diff,verify}.{service,timer}` | The three timers and their services. They run as the `user` of the environment (default `deploy`). |
+| `/etc/systemd/system/spinup-<app>-backup-{full,diff,verify,prune}.{service,timer}` | The four timers and their services. They run as the `user` of the environment (default `deploy`). |
 | `/opt/<app>/backups/run.sh` | The script that each timer runs. It does not need the spinup binary. |
 | `/opt/<app>/backups/backend` | The backend name that the script reads. |
 
@@ -125,6 +165,7 @@ $ spinup backup schedule --env production --remove
 | --- | --- | --- |
 | `full` | A full backup | Sunday 03:00 |
 | `diff` | A differential backup (pgBackRest and WAL-G). With `pgdump`, every run is a full dump. | Monday to Saturday 03:00 |
+| `prune` | Applies retention without creating a backup. | Daily 00:00 UTC and five minutes after startup |
 | `verify` | pgBackRest: `pgbackrest verify` of the repository. `pgdump`: lists the contents of the newest dump with `pg_restore`. WAL-G: restores the newest backup into a throwaway container. | Saturday 04:00 |
 
 With pgBackRest and `pgdump`, the scheduled verify finds repository and dump errors but does not restore a database.
@@ -133,7 +174,8 @@ For a full restore test with a measured restore time, run [`backup verify`](back
 Two runs never overlap. A second run waits until the first one ends.
 The default retention is four full backups for pgBackRest and seven dumps for `pgdump`.
 The `pgdump` backend keeps its dumps in `/opt/<app>/backups/pgdump`.
-The script writes backup metrics for each run. See [Monitoring](../monitoring.md#backup-metrics).
+A prune does not advance the metrics for successful backups.
+The other actions write their backup metrics. See [Monitoring](../monitoring.md#backup-metrics).
 
 ## Troubleshooting
 

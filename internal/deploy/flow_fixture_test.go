@@ -233,9 +233,9 @@ func (x *fx) expectUploadRelease(live string) {
 
 func (x *fx) releasePaths() []string {
 	if x.svc {
-		return []string{".env", "Caddyfile", "Dockerfile.postgres", "compose.edge.yml", "compose.override.yml", ServicesComposeFile, "compose.yml", "postgres/postgresql.conf"}
+		return []string{".env", "Caddyfile", "Dockerfile.postgres", "app.env", "compose.edge.yml", "compose.override.yml", ServicesComposeFile, "compose.yml", "postgres/postgresql.conf"}
 	}
-	return []string{".env", "Caddyfile", "Dockerfile.postgres", "compose.edge.yml", "compose.override.yml", "compose.yml", "postgres/postgresql.conf"}
+	return []string{".env", "Caddyfile", "Dockerfile.postgres", "app.env", "compose.edge.yml", "compose.override.yml", "compose.yml", "postgres/postgresql.conf"}
 }
 
 // expectEdge scripts the configuration sync and the base project start.

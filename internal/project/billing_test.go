@@ -83,7 +83,7 @@ func TestBillingParseAndRender(t *testing.T) {
 	goSrc := string(RenderBillingFile(d))
 	for _, want := range []string{
 		`PlanFree = "free"`, `PlanPro  = "pro"`, `FeatureExport = "export"`, `TrialDays:    14`, `AutomaticTax: true`,
-		`{Name: "pro", Prices: []string{"pro_monthly", "pro_yearly"}, Features: []string{"basic", "export"}, APIKeysPlan: "pro", Role: "pro", Meter: "api_calls"}`,
+		`{Name: "pro", Prices: []string{"pro_monthly", "pro_yearly"}, Features: []string{"basic", "export"}, APIKeysPlan: "pro", Meter: "api_calls"}`,
 	} {
 		if !strings.Contains(goSrc, want) {
 			t.Errorf("Go render lacks %q:\n%s", want, goSrc)
@@ -160,6 +160,136 @@ func TestBillingUnknownFields(t *testing.T) {
 	} {
 		if _, err := Parse([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Parse(%q) = %v, want %q", doc, err, want)
+		}
+	}
+}
+
+// TestBillingSetupPriceAndMeters checks the rules of ADR 0052 section 7.1 for
+// the keys setup_price and meters.
+func TestBillingSetupPriceAndMeters(t *testing.T) {
+	ctx := BillingContext{APIKeys: true, APIKeyPlans: []string{"free", "pro"}, Roles: AuthRoles{Names: []string{"owner", "member"}, Admin: "owner", Default: "member"}}
+	noKeys := BillingContext{Roles: ctx.Roles}
+	free := BillingPlan{Name: "free"}
+	pro := func(change func(*BillingPlan)) BillingPlan {
+		p := BillingPlan{Name: "pro", Prices: []string{"pro_monthly"}}
+		change(&p)
+		return p
+	}
+	team := BillingPlan{Name: "team", Prices: []string{"team_monthly"}}
+	decl := func(plans ...BillingPlan) BillingDecl { return BillingDecl{DefaultPlan: "free", Plans: plans} }
+	withMeters := func(d BillingDecl, meters ...string) BillingDecl { d.Meters = meters; return d }
+	many := make([]string, 17)
+	for i := range many {
+		many[i] = "meter_" + strings.Repeat("x", i+1)
+	}
+	for name, tc := range map[string]struct {
+		d    BillingDecl
+		ctx  BillingContext
+		want string
+	}{
+		"setup bad pattern":      {decl(free, pro(func(p *BillingPlan) { p.SetupPrice = "a b" })), ctx, `the setup_price lookup key "a b" does not match`},
+		"setup own price":        {decl(free, pro(func(p *BillingPlan) { p.SetupPrice = "pro_monthly" })), ctx, `the setup_price "pro_monthly" is also a price of plan "pro"`},
+		"setup other price":      {decl(free, pro(func(p *BillingPlan) { p.SetupPrice = "team_monthly" }), team), ctx, `the setup_price "team_monthly" is also a price of plan "team"`},
+		"setup on default":       {decl(BillingPlan{Name: "free", SetupPrice: "free_setup"}), ctx, "is the default plan, so it must have no setup_price"},
+		"meters too many":        {withMeters(decl(free), many...), ctx, "meters has 17 names, and the limit is 16"},
+		"meters repeat":          {withMeters(decl(free), "report_pages", "report_pages"), ctx, `meters lists "report_pages" more than once`},
+		"meters bad pattern":     {withMeters(decl(free), "Report"), ctx, `meters: the name "Report" does not match`},
+		"meters is a plan meter": {withMeters(decl(free, pro(func(p *BillingPlan) { p.Meter = "api_calls" })), "api_calls"), ctx, `meters: "api_calls" is also the meter of plan "pro"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := tc.d.Validate(tc.ctx)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Try: correct [billing]") {
+				t.Fatalf("err = %v, want %q and a Try line", err, tc.want)
+			}
+		})
+	}
+	for name, tc := range map[string]struct {
+		d   BillingDecl
+		ctx BillingContext
+	}{
+		"two plans with one setup price": {decl(free, pro(func(p *BillingPlan) { p.SetupPrice = "setup_fee" }), BillingPlan{Name: "team", Prices: []string{"team_monthly"}, SetupPrice: "setup_fee"}), ctx},
+		"meters with no apikeys module":  {withMeters(decl(free, pro(func(*BillingPlan) {})), "report_pages", "exports"), noKeys},
+		"16 meters":                      {withMeters(decl(free), many[:16]...), ctx},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := tc.d.Validate(tc.ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestBillingUnknownFieldsNameTheNewKeys(t *testing.T) {
+	head := "[app]\nname = \"shop\"\nmodule = \"example.com/shop\"\n"
+	for doc, want := range map[string]string{
+		head + "[billing]\ncolor = \"blue\"\n":                       "(allowed: default_plan, trial_days, automatic_tax, allow_promotion_codes, meters, plans)",
+		head + "[[billing.plans]]\nname = \"free\"\ncolor = \"x\"\n": "(allowed: name, prices, features, apikeys_plan, role, meter, setup_price)",
+	} {
+		_, err := Parse([]byte(doc))
+		if err == nil || !strings.Contains(err.Error(), `unknown key "color"`) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Try:") {
+			t.Errorf("Parse(%q) = %v, want %q", doc, err, want)
+		}
+	}
+	doc := head + "[billing]\nmeters = [\"report_pages\"]\n[[billing.plans]]\nname = \"free\"\n[[billing.plans]]\nname = \"pro\"\nprices = [\"pro_monthly\"]\nsetup_price = \"pro_setup\"\n"
+	c, err := Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.BillingConfig()
+	if strings.Join(d.Meters, ",") != "report_pages" || d.Plans[1].SetupPrice != "pro_setup" {
+		t.Fatalf("decl = %#v", d)
+	}
+}
+
+// billingRenderToday is the render of billingTOML before ADR 0052. A table
+// with no new key keeps it byte for byte (section 7.4).
+const billingRenderToday = `// Code generated by spinup. DO NOT EDIT.
+
+package billing
+
+import kitbilling "github.com/stopyellingatme/spinup/kit/x/billing"
+
+// The plan names of [billing] in spinup.toml, lowest rank first.
+const (
+	PlanFree = "free"
+	PlanPro  = "pro"
+)
+
+// The feature names of [billing] in spinup.toml. Pass them to Require and Has.
+const (
+	FeatureBasic  = "basic"
+	FeatureExport = "export"
+)
+
+// Config is the [billing] table of spinup.toml. Change the table and run spinup g billing.
+var Config = kitbilling.Config{
+	DefaultPlan:  "free",
+	TrialDays:    14,
+	AutomaticTax: true,
+	Plans: []kitbilling.Plan{
+		{Name: "free", Features: []string{"basic"}, APIKeysPlan: "free"},
+		{Name: "pro", Prices: []string{"pro_monthly", "pro_yearly"}, Features: []string{"basic", "export"}, APIKeysPlan: "pro", Meter: "api_calls"},
+	},
+}
+`
+
+func TestBillingRenderNewKeys(t *testing.T) {
+	c := parseBilling(t, billingTOML)
+	if got := string(RenderBillingFile(c.BillingConfig())); got != billingRenderToday {
+		t.Fatalf("a table with no new key changed its render:\n%s", got)
+	}
+	doc := strings.Replace(billingTOML, "automatic_tax = true\n", "automatic_tax = true\nmeters = [\"report_pages\", \"exports\"]\n", 1) + "setup_price = \"pro_setup\"\n"
+	c = parseBilling(t, doc)
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := string(RenderBillingFile(c.BillingConfig()))
+	for _, want := range []string{
+		`Meters:       []string{"report_pages", "exports"},`,
+		`{Name: "pro", Prices: []string{"pro_monthly", "pro_yearly"}, Features: []string{"basic", "export"}, APIKeysPlan: "pro", Meter: "api_calls", SetupPrice: "pro_setup"}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("render lacks %q:\n%s", want, got)
 		}
 	}
 }

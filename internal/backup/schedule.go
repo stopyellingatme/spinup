@@ -80,7 +80,7 @@ func Schedule(ctx context.Context, o ScheduleOptions) error {
 	timers := scheduleTimers(config.App.Name)
 	if o.Plan {
 		if o.Remove {
-			_, err = fmt.Fprintf(out, "sudo -n systemctl disable --now %s\nremove /etc/systemd/system/spinup-%s-backup-{full,diff,verify}.{service,timer}\nsudo -n systemctl daemon-reload\n", strings.Join(timers, " "), config.App.Name)
+			_, err = fmt.Fprintf(out, "sudo -n systemctl disable --now %s\nremove /etc/systemd/system/spinup-%s-backup-{full,diff,verify,prune}.{service,timer}\nsudo -n systemctl daemon-reload\n", strings.Join(timers, " "), config.App.Name)
 			return err
 		}
 		for _, f := range files {
@@ -131,7 +131,7 @@ func Schedule(ctx context.Context, o ScheduleOptions) error {
 		if err != nil {
 			hint := "re-run spinup server bootstrap for this environment"
 			if o.Remove && argv[0] == "rm" {
-				hint = "re-run spinup server bootstrap for this environment, which permits rm -f of these six unit files"
+				hint = "re-run spinup server bootstrap for this environment, which permits rm -f of these eight unit files"
 			}
 			return fmt.Errorf("check backup schedule sudo access (%s): %w\nTry: %s", strings.Join(argv, " "), err, hint)
 		}
@@ -145,7 +145,25 @@ func Schedule(ctx context.Context, o ScheduleOptions) error {
 		return nil
 	}
 	if o.Remove {
-		return run(append([]string{"sh", "-ec", scheduleRemoveScript, "spinup-remove", "/etc/systemd/system"}, timers...)...)
+		remove := []string{"sudo", "-n", "rm", "-f"}
+		for _, timer := range timers {
+			if err = run("sudo", "-n", "systemctl", "disable", "--now", timer); err != nil {
+				return err
+			}
+			result, err := r.Run(ctx, remote.Cmd{Argv: []string{"systemctl", "show", "--property=ActiveState", "--value", timer}, Stderr: errOut})
+			if err != nil {
+				return fmt.Errorf("check backup timer %s after disable: %w\nTry: inspect this timer on the VM, then repeat backup schedule --remove", timer, err)
+			}
+			state := strings.TrimSpace(string(result.Stdout))
+			if state != "inactive" && state != "failed" {
+				return fmt.Errorf("remove backup schedule: timer %s reports ActiveState=%q after disable\nTry: stop this timer on the VM, then repeat backup schedule --remove", timer, state)
+			}
+			remove = append(remove, "/etc/systemd/system/"+timer, "/etc/systemd/system/"+strings.TrimSuffix(timer, ".timer")+".service")
+		}
+		if err = run(remove...); err != nil {
+			return err
+		}
+		return run("sudo", "-n", "systemctl", "daemon-reload")
 	}
 	base := "/opt/" + config.App.Name + "/backups"
 	if err = ensureMetricsDir(ctx, r, config.App.Name); err != nil {
@@ -206,13 +224,17 @@ func Schedule(ctx context.Context, o ScheduleOptions) error {
 
 func scheduleTimers(app string) []string {
 	timers := []string{}
-	for _, kind := range []string{"full", "diff", "verify"} {
+	for _, kind := range []string{"full", "diff", "verify", "prune"} {
 		timers = append(timers, "spinup-"+app+"-backup-"+kind+".timer")
 	}
 	return timers
 }
 
 func scheduleFiles(c *project.Config, env project.Env) ([]vfs.File, error) {
+	maxAge, err := c.BackupMaxAge()
+	if err != nil {
+		return nil, err
+	}
 	user := env.User
 	if user == "" {
 		user = "deploy"
@@ -249,7 +271,7 @@ func scheduleFiles(c *project.Config, env project.Env) ([]vfs.File, error) {
 		}
 	}
 	pack.Files = selected
-	plan, err := render.Render(render.Input{Packs: []*templates.Pack{pack}, Answers: map[string]any{"backup_retention": fmt.Sprint(retention), "app_name": c.App.Name, "deploy_user": user, "schedule_full": c.Backups.ScheduleFull, "schedule_diff": c.Backups.ScheduleDiff, "schedule_verify": c.Backups.ScheduleVerify}})
+	plan, err := render.Render(render.Input{Packs: []*templates.Pack{pack}, Answers: map[string]any{"backup_retention": fmt.Sprint(retention), "backup_max_age_seconds": fmt.Sprint(int64(maxAge.Seconds())), "app_name": c.App.Name, "deploy_user": user, "schedule_full": c.Backups.ScheduleFull, "schedule_diff": c.Backups.ScheduleDiff, "schedule_verify": c.Backups.ScheduleVerify}})
 	if err != nil {
 		return nil, err
 	}
@@ -278,24 +300,6 @@ func schedulePrivileges(app string, remove bool) [][]string {
 	}
 	return commands
 }
-
-// Missing timers are harmless. Cleanup and reload still run after a disable error.
-const scheduleRemoveScript = `dir=$1
-shift
-failed=0
-for timer do
-    if ! sudo -n systemctl disable --now "$timer"; then
-        state=$(systemctl show --property=LoadState --value "$timer") || :
-        [ "$state" = not-found ] || failed=1
-    fi
-done
-for timer do
-    set -- "$@" "$dir/$timer" "$dir/${timer%.timer}.service"
-    shift
-done
-sudo -n rm -f "$@" || failed=1
-sudo -n systemctl daemon-reload || failed=1
-exit "$failed"`
 
 func sudoWithoutPassword(listing string) bool {
 	allowed := false

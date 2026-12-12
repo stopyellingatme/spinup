@@ -16,6 +16,7 @@ spinup backup now --env production
 $ spinup backup --help
 ...
 Available Commands:
+  deletions   Copy the tenant delete list between this machine and the VM
   list        List the backups in the repository
   now         Take a backup now and print its label, size, and duration
   prune       Apply backup retention and list the remaining backups
@@ -48,7 +49,7 @@ spinup backup list --env production -C ~/code/todo
 ## Choose a backend
 
 The `backend` key in `spinup.toml` selects how spinup stores the backups.
-The default is `pgbackrest`. The commands on this page work the same way for every backend.
+The default is `pgbackrest`. The commands on this page support every backend. The age policy supports `pgdump` only.
 
 | Backend | Good for | Point-in-time restore | Guide |
 | --- | --- | --- | --- |
@@ -199,6 +200,45 @@ retention = "8"
 
 To apply a new retention now, run `spinup backup prune`. See [backup restore](backup-restore.md#remove-old-backups).
 
+## Limit the age of dumps
+
+For `pgdump`, combine a count with a maximum age:
+
+```toml
+[backups]
+backend = "pgdump"
+retention = "7"
+max_age = "672h"
+```
+
+`retention` counts dumps. `max_age` accepts a Go duration from `1h` through `87600h`.
+An omitted or empty `max_age` disables age expiry.
+Pruning removes dumps outside the newest count or at or before the age cutoff.
+The UTC label supplies the creation time. Copying a file or changing its modification time does not renew its age.
+The age rule can remove the final dump and leave an empty directory.
+
+The default backend remains `pgbackrest`. Both `pgbackrest` and `walg` reject a non-empty `max_age`.
+Select `pgdump` for this policy. It has no point-in-time restore.
+
+The `672h` example means 28 days.
+A healthy daily prune leaves a scheduling margin below a 30-day requirement.
+A stopped VM or scheduler can exceed that interval.
+The policy covers only `/opt/<app>/backups/pgdump/`.
+Separate copies, exports, snapshots, and storage versions need their own expiry policy.
+
+After an upgrade, repeat bootstrap before installing the schedule:
+
+```sh
+spinup server bootstrap --env production
+spinup backup schedule --env production
+```
+
+Bootstrap connects as a user with passwordless sudo. The `deploy` user does not have general sudo. So for the bootstrap run, set `user` of the environment to an administrator account with passwordless sudo. Then set `user` back to `deploy` and install the schedule.
+
+An existing VM receives the new sudo rule for the prune timer only when bootstrap runs again.
+The independent prune runs without a new backup. See [backup schedule](backup-schedule.md).
+Preview removals with `spinup backup prune --env production --plan`.
+
 ## Back up before each deploy
 
 `spinup deploy` takes a `diff` backup in `hooks`, before `upload` pushes the secrets and before migrations run.
@@ -230,6 +270,48 @@ ALTER TABLE todos ADD COLUMN note text;
 If a pending migration has no marker, the deploy fails with a `Try:` line.
 Deploy without `--skip-backup`, or add the marker to a migration that keeps all data.
 
+## Keep a copy of the delete list
+
+`spinup backup deletions` copies the tenant delete list between your machine and the VM.
+These commands need `--env`. They do not need the `backups` module.
+They never prompt, including without a terminal.
+
+<!-- doctest: skip -->
+```sh
+spinup backup deletions pull --env production
+spinup backup deletions push --env production
+```
+
+`spinup backup deletions pull` merges both lists into `~/.config/spinup/deletions/<app>-<env>.jsonl`, with mode 0600.
+It keeps one record for each tenant ID, with the earliest removal time.
+It sorts the records by removal time, then tenant ID.
+It syncs a temporary file before it renames that file over the local copy.
+
+`spinup backup deletions push` appends local IDs that the VM list does not contain.
+The VM list is `/opt/<app>/deletions/tenants.jsonl`.
+The command syncs the append. It never replaces the VM file.
+Both commands take the deploy lock before they read either file.
+They hold the lock until the sync ends and release it after success or failure.
+A competing pull, push, deploy, or in-place restore exits with code 5 while the lock remains held.
+Both commands validate both files before any write.
+An invalid record stops the command with its file and line number.
+
+| Flag | Meaning | Example |
+| --- | --- | --- |
+| `--env` | Select the VM environment. Required. | `--env production` |
+| `--file` | Select another local copy for pull or push. | `--file ./deletions.jsonl` |
+
+A successful deploy runs `pull` after the release under its existing deploy lock.
+If the pull fails, the deploy prints a warning and succeeds.
+Run `spinup backup deletions pull --env production` to retry the copy.
+
+After you replace a lost VM, run `push` before an in-place restore.
+A lost VM disk can lose removals made after the last pull.
+The list does not remove data from vendors, logs, or app files.
+Keep backups for less time than your promise for tenant removal.
+`remote-backup-retention` checks the configured age policy for `pgdump`.
+It does not compare that policy with your promise for tenant removal.
+
 ## Check that backups run
 
 The backup alerts do not call your app. They read a metrics file that `backup now`, the scheduled timers, and `backup verify` write on the VM.
@@ -241,6 +323,10 @@ If Docker created the metrics directory as root, `backup now` repairs its owners
 The repair uses the local Postgres image and needs no `sudo` permission.
 
 To see the age of the newest backup now, read the `last backup` line of `backup status`.
+The `remote-backup-age` check keeps its existing metric and freshness thresholds.
+The `remote-backup-retention` check inspects every retained dump when `max_age` is enabled.
+It fails on expired dumps or unreadable inventory. It warns about an absent, disabled, or failed prune schedule.
+The check performs no deletion. See [Doctor checks](../reference/doctor-checks.md#remote-checks).
 
 ## Troubleshooting
 

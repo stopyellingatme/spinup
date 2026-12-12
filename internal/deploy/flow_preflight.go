@@ -2,8 +2,11 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -47,6 +50,7 @@ type local struct {
 	secrets    map[string]string
 	sidecars   []services.Service // the [[services]] of spinup.toml (ADR 0022 §2)
 	backups    bool               // the backups module uses pgBackRest
+	auth       bool               // the auth module needs the delete list
 	jobs       bool               // the jobs module is on: compose.services.yml also feeds the worker
 	otel       bool               // the monitoring module is on with a profile other than none
 	files      []releaseFile
@@ -89,8 +93,12 @@ func preflight(ctx context.Context, o Options, d Deps, out io.Writer, confirm bo
 	if env.Host == "" {
 		return nil, preflightError(fmt.Sprintf("environment %q has no host", env.Name), "set host in [env."+env.Name+"] of spinup.toml")
 	}
+	if err := checkProjectAppEnv(root, env.Name); err != nil {
+		return nil, err
+	}
 	l := &local{root: root, app: config.App.Name, env: env, behavior: config.EffectiveBehaviorVersion(), sidecars: config.Services}
 	l.jobs = slices.Contains(config.Modules, "jobs")
+	l.auth = slices.Contains(config.Modules, "auth")
 	l.backups = usesPGBackRest(config)
 	// The same rule as the OTel block of the api service in deploy/compose.yml.
 	l.otel = slices.Contains(config.Modules, "monitoring") && config.Monitoring.Profile != "none"
@@ -148,14 +156,10 @@ func preflight(ctx context.Context, o Options, d Deps, out io.Writer, confirm bo
 	}
 
 	if l.envFile, err = LoadEnvFile(root, env.Name); err != nil {
-		return nil, preflightError(stripTry(err.Error()), "create deploy/environments/"+env.Name+".toml")
+		return nil, err
 	}
-	if l.files, err = deployFiles(root); err != nil {
-		return nil, preflightError(stripTry(err.Error()), "restore the deploy pack files with spinup restore")
-	}
-	if slices.ContainsFunc(l.sidecars, func(s services.Service) bool { return s.IsPublic() }) &&
-		slices.ContainsFunc(l.files, func(file releaseFile) bool { return file.Path == PublicRoutesFile }) {
-		return nil, preflightError("deploy/"+PublicRoutesFile+" is managed for public services", "rename your file in deploy/Caddyfile.d")
+	if err := loadReleaseSources(l); err != nil {
+		return nil, err
 	}
 	if l.migrations, err = migrations(root); err != nil {
 		return nil, preflightError(stripTry(err.Error()), "check api/db/migrations")
@@ -163,6 +167,9 @@ func preflight(ctx context.Context, o Options, d Deps, out io.Writer, confirm bo
 
 	if l.secrets, err = d.Decrypt(ctx, root, env.Name); err != nil {
 		return nil, preflightError("the secrets of "+env.Name+" cannot be decrypted: "+stripTry(err.Error()), "run spinup secrets init --env "+env.Name+", or check the key in ~/.config/spinup/keys")
+	}
+	if err := ValidateEnv(env.Name, l.envFile.Env, l.secrets); err != nil {
+		return nil, err
 	}
 	for _, name := range requiredFor(l.monitoring) {
 		if _, ok := l.secrets[name]; !ok {
@@ -300,4 +307,34 @@ func secretNames(values map[string]string) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+func checkProjectAppEnv(root, env string) error {
+	if _, err := os.Lstat(filepath.Join(root, "deploy", "app.env")); err == nil {
+		return preflightError("deploy/app.env exists. spinup writes this file from [env] of deploy/environments/"+env+".toml, so its values would be lost",
+			"move each value into [env] (or into spinup secrets for a secret), then delete deploy/app.env")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return preflightError("cannot check deploy/app.env: "+err.Error(), "check the permissions of deploy/app.env and its directory")
+	}
+	return nil
+}
+
+// loadReleaseSources applies the same source checks to remote and offline deploys.
+func loadReleaseSources(l *local) error {
+	var err error
+	if l.files, err = deployFiles(l.root); err != nil {
+		return preflightError(stripTry(err.Error()), "restore the deploy pack files with spinup restore")
+	}
+	for _, file := range l.files {
+		if file.Path == "compose.yml" {
+			if err := CheckAppEnvCompose(file.Data, l.envFile.Env); err != nil {
+				return err
+			}
+		}
+	}
+	if slices.ContainsFunc(l.sidecars, func(s services.Service) bool { return s.IsPublic() }) &&
+		slices.ContainsFunc(l.files, func(file releaseFile) bool { return file.Path == PublicRoutesFile }) {
+		return preflightError("deploy/"+PublicRoutesFile+" is managed for public services", "rename your file in deploy/Caddyfile.d")
+	}
+	return nil
 }

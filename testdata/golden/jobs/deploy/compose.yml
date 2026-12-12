@@ -32,7 +32,9 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    env_file: [app.env]
     environment:
+      SPINUP_API_REPLICAS: ${API_REPLICAS:-1}
       SPINUP_ENV: production
       SPINUP_BEHAVIOR_VERSION: ${SPINUP_BEHAVIOR_VERSION:-1}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?spinup deploy sets PUBLIC_ORIGIN}
@@ -71,6 +73,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    env_file: [app.env]
     environment:
       SPINUP_ENV: production
       SPINUP_BEHAVIOR_VERSION: ${SPINUP_BEHAVIOR_VERSION:-1}
@@ -99,6 +102,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    env_file: [app.env]
     environment:
       SPINUP_ENV: production
       SPINUP_BEHAVIOR_VERSION: ${SPINUP_BEHAVIOR_VERSION:-1}

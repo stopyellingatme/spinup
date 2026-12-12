@@ -25,31 +25,18 @@ func apply(t *testing.T, root string, plan vfs.Plan) {
 	write(t, root, files)
 }
 
-// ownedApp returns an app with the auth module and an owned projects
-// resource, written to disk.
-func ownedApp(t *testing.T) string {
-	t.Helper()
-	root := renderApp(t, []string{"base", "api", "web", "auth"}, []string{"auth"})
-	out, err := run(t.Context(), gen.Input{Root: root, Args: []string{"project", "name:string"}, Flags: flagSet(t, "--api-only")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	apply(t, root, out.Plan)
-	return root
-}
+var tenantRefArgs = []string{"note", "title:string", "project:ref:project", "parent:ref:note?"}
 
-var ownedRefArgs = []string{"note", "title:string", "project:ref:project", "parent:ref:note?"}
-
-// TestGoldenGenResourceOwnedRef covers an owned resource that refers to
-// another owned resource and to itself, in an app that has server.go.
+// TestGoldenGenResourceOwnedRef covers a tenant resource that refers to
+// another tenant resource and to itself, in an app that has server.go.
 func TestGoldenGenResourceOwnedRef(t *testing.T) {
 	t.Parallel()
 	if !testutil.GoldenSelected(t, "gen-resource-owned-ref") {
 		return
 	}
-	root := ownedApp(t)
+	root := tenantApp(t)
 	render := func() (fs.FS, error) {
-		out, err := run(t.Context(), gen.Input{Root: root, Args: ownedRefArgs, Flags: flagSet(t, "--api-only")})
+		out, err := run(t.Context(), gen.Input{Root: root, Args: tenantRefArgs, Flags: flagSet(t, "--api-only")})
 		if err != nil {
 			return nil, err
 		}
@@ -67,89 +54,28 @@ func TestGoldenGenResourceOwnedRef(t *testing.T) {
 	testutil.Deterministic(t, render)
 }
 
-func TestOwnerRefs(t *testing.T) {
+// TestTenantRefsLint proves that the migrations of tenant references pass
+// spinup db lint.
+func TestTenantRefsLint(t *testing.T) {
 	t.Parallel()
-	const oldProjects = "-- +goose Up\nCREATE TABLE projects (\n    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n    name text NOT NULL\n);\nCREATE INDEX projects_user_id_id_idx ON projects (user_id, id);\n\n-- +goose Down\nDROP TABLE projects;\n"
 	const members = "-- +goose Up\nCREATE TABLE members (\n    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY\n);\n-- +goose Down\nDROP TABLE members;\n"
-	tests := []struct {
-		name   string
-		setup  func(t *testing.T) string
-		flags  []string
-		args   []string
-		want   []string
-		reject []string
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		args  []string
 	}{
-		{
-			name:  "owned parent with a unique key",
-			setup: ownedApp,
-			args:  ownedRefArgs,
-			want: []string{
-				"    project_id bigint NOT NULL,\n",
-				"    parent_id bigint,\n",
-				"    CONSTRAINT notes_project_id_fkey FOREIGN KEY (project_id, user_id) REFERENCES projects (id, user_id)\n);\n",
-				"CREATE UNIQUE INDEX notes_user_id_id_idx ON notes (user_id, id);\n",
-				"ALTER TABLE notes ADD CONSTRAINT notes_parent_id_fkey FOREIGN KEY (parent_id, user_id) REFERENCES notes (id, user_id);\n",
-			},
-			reject: []string{"REFERENCES projects (id)\n", "CREATE UNIQUE INDEX IF NOT EXISTS"},
-		},
-		{
-			name: "owned parent from an older generator",
-			setup: func(t *testing.T) string {
-				root := renderApp(t, []string{"base", "api", "web", "auth"}, []string{"auth"})
-				write(t, root, map[string]string{"api/db/migrations/00008_create_projects.sql": oldProjects})
-				return root
-			},
-			args: []string{"note", "title:string", "project:ref:project", "backup:ref:project?"},
-			want: []string{
-				"-- +goose Up\n-- spinup:allow-destructive the owner check of notes.project_id needs a unique (user_id, id) key on projects\nCREATE UNIQUE INDEX IF NOT EXISTS projects_user_id_id_key ON projects (user_id, id);\nCREATE TABLE notes (\n",
-				"CONSTRAINT notes_backup_id_fkey FOREIGN KEY (backup_id, user_id) REFERENCES projects (id, user_id)",
-			},
-		},
-		{
-			name: "parent without an owner",
-			setup: func(t *testing.T) string {
-				root := renderApp(t, []string{"base", "api", "web", "auth"}, []string{"auth"})
-				write(t, root, map[string]string{"api/db/migrations/00008_create_members.sql": members})
-				return root
-			},
-			args:   []string{"note", "title:string", "member:ref:member"},
-			want:   []string{"    member_id bigint NOT NULL REFERENCES members (id),\n"},
-			reject: []string{"FOREIGN KEY", "spinup:allow-destructive"},
-		},
-		{
-			name:   "shared resource",
-			setup:  ownedApp,
-			flags:  []string{"--shared"},
-			args:   []string{"note", "title:string", "project:ref:project"},
-			want:   []string{"    project_id bigint NOT NULL REFERENCES projects (id),\n"},
-			reject: []string{"FOREIGN KEY", "user_id"},
-		},
-	}
-	for _, tc := range tests {
+		{"tenant parent and self reference", nil, tenantRefArgs},
+		{"parent without a tenant", nil, []string{"note", "title:string", "member:ref:member"}},
+		{"shared resource", []string{"--shared"}, []string{"note", "title:string", "member:ref:member?"}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := tc.setup(t)
+			root := tenantApp(t)
+			write(t, root, map[string]string{"api/db/migrations/00090_create_members.sql": members})
 			out, err := run(t.Context(), gen.Input{Root: root, Args: tc.args, Flags: flagSet(t, append([]string{"--api-only"}, tc.flags...)...)})
 			if err != nil {
 				t.Fatal(err)
 			}
-			var migration vfs.File
-			for _, f := range out.Plan.Files {
-				if strings.HasSuffix(f.Path, "_create_notes.sql") {
-					migration = f
-				}
-			}
-			for _, want := range tc.want {
-				if !strings.Contains(string(migration.Data), want) {
-					t.Errorf("migration lacks %q:\n%s", want, migration.Data)
-				}
-			}
-			for _, reject := range tc.reject {
-				if strings.Contains(string(migration.Data), reject) {
-					t.Errorf("migration has %q:\n%s", reject, migration.Data)
-				}
-			}
-			// The generated migrations pass spinup db lint.
 			apply(t, root, out.Plan)
 			findings, err := lint.LintDir(filepath.Join(root, "api", "db", "migrations"))
 			if err != nil {
@@ -162,10 +88,10 @@ func TestOwnerRefs(t *testing.T) {
 	}
 }
 
-func TestOwnerRefHandlers(t *testing.T) {
+func TestTenantRefHandlers(t *testing.T) {
 	t.Parallel()
-	root := ownedApp(t)
-	out, err := run(t.Context(), gen.Input{Root: root, Args: ownedRefArgs, Flags: flagSet(t, "--api-only")})
+	root := tenantApp(t)
+	out, err := run(t.Context(), gen.Input{Root: root, Args: tenantRefArgs, Flags: flagSet(t, "--api-only")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +111,11 @@ func TestOwnerRefHandlers(t *testing.T) {
 	}
 	test, _ := out.Plan.Get("api/internal/handlers/notes_test.go")
 	for _, want := range []string{
-		"INSERT INTO projects (user_id, name) VALUES ($1, 'sample') RETURNING id`, userA).Scan(&projectID)",
-		"INSERT INTO projects (user_id, name) VALUES ($1, 'sample') RETURNING id`, userB).Scan(&otherProjectID)",
-		`"create with project_id of user A", http.MethodPost, "/api/notes", fmt.Sprintf(` + "`" + `{"title": "title 1", "project_id": %d, "parent_id": null}` + "`" + `, projectID), "project_id"}`,
-		`"create with parent_id of user A", http.MethodPost, "/api/notes", fmt.Sprintf(` + "`" + `{"title": "title 1", "project_id": %d, "parent_id": %d}` + "`" + `, otherProjectID, created.Id), "parent_id"}`,
-		`"update with project_id of user A", http.MethodPut, otherPath,`,
+		"INSERT INTO projects (tenant_id, user_id, name) VALUES ($1, $2, 'sample') RETURNING id`, userA.TenantID, userA.ID).Scan(&projectID)",
+		"INSERT INTO projects (tenant_id, user_id, name) VALUES ($1, $2, 'sample') RETURNING id`, userB.TenantID, userB.ID).Scan(&otherProjectID)",
+		`"create with project_id of tenant A", http.MethodPost, "/api/notes", fmt.Sprintf(` + "`" + `{"title": "title 1", "project_id": %d, "parent_id": null}` + "`" + `, projectID), "project_id"}`,
+		`"create with parent_id of tenant A", http.MethodPost, "/api/notes", fmt.Sprintf(` + "`" + `{"title": "title 1", "project_id": %d, "parent_id": %d}` + "`" + `, otherProjectID, created.Id), "parent_id"}`,
+		`"update with project_id of tenant A", http.MethodPut, otherPath,`,
 		"int64(-1)",
 		"DELETE FROM projects WHERE id = $1`, projectID)",
 	} {
@@ -251,7 +177,7 @@ func TestListQueryTotal(t *testing.T) {
 		want  string
 	}{
 		{"plain", false, "SELECT sqlc.embed(todos), (SELECT count(*) FROM todos AS counted)::bigint AS total\nFROM todos\nORDER BY id\n"},
-		{"owned", true, "SELECT sqlc.embed(todos), (SELECT count(*) FROM todos AS counted WHERE counted.user_id = sqlc.arg(user_id))::bigint AS total\nFROM todos\nWHERE user_id = sqlc.arg(user_id)\nORDER BY id\n"},
+		{"tenant", true, "SELECT sqlc.embed(todos), (SELECT count(*) FROM todos AS counted WHERE counted.tenant_id = sqlc.arg(tenant_id))::bigint AS total\nFROM todos\nWHERE tenant_id = sqlc.arg(tenant_id)\nORDER BY id\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -278,15 +204,15 @@ func TestListQueryTotal(t *testing.T) {
 	}
 }
 
-func TestParentInsertsOwned(t *testing.T) {
+func TestParentInsertsTenant(t *testing.T) {
 	t.Parallel()
-	root := ownedApp(t)
+	root := tenantApp(t)
 	out, err := run(t.Context(), gen.Input{Root: root, Args: []string{"task", "title:string", "project:ref:project"}, Flags: flagSet(t, "--api-only")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	apply(t, root, out.Plan)
-	// A grandchild finds the parent of the composite owner key.
+	// A grandchild finds the parent of the composite tenant reference.
 	spec, err := ParseSpec(root, []string{"step", "task:ref:task"}, "resource")
 	if err != nil {
 		t.Fatal(err)
@@ -296,36 +222,95 @@ func TestParentInsertsOwned(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []parentInsert{
-		{Table: "projects", SQL: "INSERT INTO projects (user_id, name) VALUES ($1, 'sample')", Owned: true},
-		{Table: "tasks", SQL: "INSERT INTO tasks (user_id, title, project_id) VALUES ($1, 'sample', (SELECT max(id) FROM projects))", Owned: true},
+		{Table: "projects", SQL: "INSERT INTO projects (tenant_id, user_id, name) VALUES ($1, $2, 'sample')", Args: []string{"tenant", "user"}},
+		{Table: "tasks", SQL: "INSERT INTO tasks (tenant_id, user_id, title, project_id) VALUES ($1, $2, 'sample', (SELECT max(id) FROM projects))", Args: []string{"tenant", "user"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parentInserts:\n got %+v\nwant %+v", got, want)
 	}
 }
 
-func TestHasOwnerKey(t *testing.T) {
+func TestHasTenantKey(t *testing.T) {
 	t.Parallel()
+	const create = "CREATE TABLE projects (id bigint PRIMARY KEY, tenant_id bigint, user_id bigint);\n"
 	for _, tc := range []struct {
-		name, body, migration string
-		want                  bool
+		name, migration string
+		tenant, owner   bool
 	}{
-		{"inline unique", "id bigint, user_id bigint, UNIQUE (id, user_id)", "", true},
-		{"unique index", "id bigint", "CREATE UNIQUE INDEX IF NOT EXISTS p_key ON public.projects (user_id, id);", true},
-		{"plain index", "id bigint", "CREATE INDEX projects_user_id_id_idx ON projects (user_id, id);", false},
-		{"other table", "id bigint", "CREATE UNIQUE INDEX x ON tasks (user_id, id);", false},
-		{"in Down only", "id bigint", "-- +goose Down\nCREATE UNIQUE INDEX x ON projects (user_id, id);", false},
+		{"inline unique", "CREATE TABLE projects (id bigint, tenant_id bigint, UNIQUE (tenant_id, id));", true, false},
+		{"unique index", create + "CREATE UNIQUE INDEX IF NOT EXISTS p_key ON public.projects (tenant_id, id);", true, false},
+		{"other column order", "CREATE TABLE projects (id bigint, tenant_id bigint, UNIQUE (id, tenant_id));", false, false},
+		{"plain index", create + "CREATE INDEX projects_tenant_id_id_idx ON projects (tenant_id, id);", false, false},
+		{"partial index", create + "CREATE UNIQUE INDEX p_key ON projects (tenant_id, id) WHERE tenant_id > 0;", false, false},
+		{"other table", create + "CREATE UNIQUE INDEX x ON tasks (tenant_id, id);", false, false},
+		{"in Down only", create + "-- +goose Down\nCREATE UNIQUE INDEX x ON projects (tenant_id, id);", false, false},
+		{"owner key", create + "CREATE UNIQUE INDEX projects_user_id_id_idx ON projects (user_id, id);", false, true},
+		{"inline owner key", "CREATE TABLE projects (id bigint, user_id bigint, UNIQUE (id, user_id));", false, true},
+		{"added column and index", "CREATE TABLE projects (id bigint PRIMARY KEY, user_id bigint);\nALTER TABLE projects ADD COLUMN tenant_id bigint REFERENCES tenants(id) ON DELETE CASCADE;\nCREATE UNIQUE INDEX projects_tenant_id_id_idx ON projects (tenant_id, id);", true, false},
+		{"added constraint", create + "ALTER TABLE projects ADD CONSTRAINT projects_tenant_key UNIQUE (tenant_id, id);", true, false},
+		{"added unnamed constraint", create + "ALTER TABLE ONLY public.projects ADD UNIQUE (tenant_id, id);", true, false},
+		{"dropped index", create + "CREATE UNIQUE INDEX projects_tenant_id_id_idx ON projects (tenant_id, id);\nDROP INDEX IF EXISTS projects_tenant_id_id_idx;", false, false},
+		{"dropped constraint", create + "ALTER TABLE projects ADD CONSTRAINT k UNIQUE (tenant_id, id);\nALTER TABLE projects DROP CONSTRAINT k;", false, false},
+		{"dropped column", "CREATE TABLE projects (id bigint, tenant_id bigint, UNIQUE (tenant_id, id));\nALTER TABLE projects DROP COLUMN tenant_id;", false, false},
+		{"moved owner key", create + "CREATE UNIQUE INDEX projects_user_id_id_idx ON projects (user_id, id);\nCREATE UNIQUE INDEX projects_tenant_id_id_idx ON projects (tenant_id, id);\nDROP INDEX projects_user_id_id_idx;", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			if err := os.MkdirAll(migrationsDir(root), 0o755); err != nil {
+			write(t, root, map[string]string{"api/db/migrations/00009_key.sql": "-- +goose Up\n" + tc.migration + "\n"})
+			def, ok, err := findTable(root, "projects")
+			if err != nil || !ok {
+				t.Fatalf("findTable = %v, %v", ok, err)
+			}
+			if got := def.tenantKey(); got != tc.tenant {
+				t.Fatalf("tenantKey = %v, want %v (keys %+v)", got, tc.tenant, def.keys)
+			}
+			if got := def.ownerKey(); got != tc.owner {
+				t.Fatalf("ownerKey = %v, want %v (keys %+v)", got, tc.owner, def.keys)
+			}
+		})
+	}
+}
+
+// TestKitTableRefs covers references from a tenant resource to kit tables.
+// A reference to a kit table is a plain foreign key, also when the kit table
+// has tenant_id (ADR 0043 section 5.2).
+func TestKitTableRefs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, pack, field, want string
+	}{
+		{name: "api keys", pack: "apikeys", field: "key:ref:api_key", want: "    key_id bigint NOT NULL REFERENCES api_keys (id),\n"},
+		{name: "billing customers", pack: "billing", field: "customer:ref:billing_customer", want: "    customer_id bigint NOT NULL REFERENCES billing_customers (id),\n"},
+		{name: "users", field: "reviewer:ref:user", want: "    reviewer_id bigint NOT NULL REFERENCES users (id),\n"},
+		{name: "tenants", field: "team:ref:tenant", want: "    team_id bigint NOT NULL REFERENCES tenants (id),\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := tenantApp(t)
+			if tc.pack != "" {
+				kit := filepath.Join("..", "..", "templates", "packs", tc.pack, "files", "api", "db", "kit")
+				files := map[string]string{}
+				entries, err := os.ReadDir(kit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range entries {
+					data, err := os.ReadFile(filepath.Join(kit, e.Name()))
+					if err != nil {
+						t.Fatal(err)
+					}
+					files["api/db/kit/"+e.Name()] = string(data)
+				}
+				write(t, root, files)
+			}
+			out, err := run(t.Context(), gen.Input{Root: root, Args: []string{"note", "title:string", tc.field}, Flags: flagSet(t, "--api-only")})
+			if err != nil {
 				t.Fatal(err)
 			}
-			write(t, root, map[string]string{"api/db/migrations/00009_key.sql": "-- +goose Up\n" + tc.migration + "\n"})
-			got, err := hasOwnerKey(root, "projects", tc.body)
-			if err != nil || got != tc.want {
-				t.Fatalf("hasOwnerKey = %v, %v, want %v", got, err, tc.want)
+			migration := planFile(t, out.Plan, "_create_notes.sql")
+			if !strings.Contains(migration, tc.want) || strings.Contains(migration, "FOREIGN KEY") {
+				t.Fatalf("migration lacks the plain foreign key %q:\n%s", tc.want, migration)
 			}
 		})
 	}

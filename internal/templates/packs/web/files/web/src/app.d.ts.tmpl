@@ -5,12 +5,37 @@ declare global {
 	const __PUBLIC_ORIGIN__: string;
 
 	namespace App {
+[[- if has "auth" .modules ]]
+		/** The signed-in user, as `GET /api/session` returns it. */
+		interface User {
+			id: number;
+			email: string;
+			/** The role of the membership in the active tenant. */
+			role: string;
+			/** The active tenant of the session. */
+			tenant_id: number;
+			/** True for an operator of this app. Only an operator opens a page under /admin/. */
+			operator: boolean;
+		}
+		/** A tenant, as `GET /api/session` returns it. */
+		interface Tenant {
+			id: number;
+			name: string;
+			/** True when the tenant is the personal tenant of the user. */
+			personal: boolean;
+		}
+		/** A membership of the user: a tenant and the role of the user in it. */
+		interface TenantChoice extends Tenant {
+			role: string;
+		}
+[[- else ]]
 		/** The signed-in user, as `GET /api/session` returns it. */
 		interface User {
 			id: number;
 			email: string;
 			role: string;
 		}
+[[- end ]]
 		interface Locals {
 			user: User | null;
 [[- if has "flags" .modules ]]

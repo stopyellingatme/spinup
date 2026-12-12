@@ -60,19 +60,35 @@ func TestEmbedSession(t *testing.T) {
 					"session.changingUser",
 					"data.sessionError === null",
 					"onclick={recheckSession}",
-					"import { adminRole } from '#lib/flags.gen.js';",
-					"href: '/admin/flags'",
+					// Only an operator gets the admin link (ADR 0043 section 14.3).
+					"if (data.user?.operator) links.push({ href: '/admin/flags', label: 'Feature flags' });",
 					"<title>todo</title>",
 				},
 				"web/src/routes/+page.ts":                     {"await parent()", "requireVerified();\n\tif (user && home !== '/') redirect(303, home);"},
 				"web/src/lib/components/app/user-menu.svelte": {"void signOut()", "disabled={session.signingOut}", "links = []"},
-				"web/src/lib/session.svelte.ts":               {"loadFlags(fetch)", "if (unverified !== null) error(503, unverified);"},
+				"web/src/lib/session.svelte.ts": {
+					"loadFlags(fetch)",
+					"if (unverified !== null) error(503, unverified);",
+					// The session data holds the active tenant and the memberships (ADR 0043 section 14.1).
+					"export type SessionData = {\n\tuser: App.User | null;\n\ttenant: App.Tenant | null;\n\ttenants: App.TenantChoice[];\n\tflags: Record<string, boolean>;\n\tentry: OperatorEntry | null;\n};",
+					// A change of the tenant or of the operator mark is a change of identity (ADR 0043 section 11.4).
+					"a.id === b.id &&\n\t\ta.role === b.role &&\n\t\ta.email === b.email &&\n\t\ta.tenant_id === b.tenant_id &&\n\t\ta.operator === b.operator",
+				},
 				// A guard decides only on a verified session (ADR 0039, section 10.10).
-				"web/src/lib/auth.ts": {"requireVerified();\n\tif (!user) redirect(303, loginHref(url));", "requireVerified();\n\tif (user) redirect(303, home);"},
+				"web/src/lib/auth.ts": {
+					"requireVerified();\n\tif (!user) redirect(303, loginHref(url));",
+					"requireVerified();\n\tif (user) redirect(303, home);",
+					"export function requireOperator(user: App.User | null, url: URL): App.User {",
+					"'Only an operator can open this page. Try: ask an operator of this app.'",
+					"export async function switchTenant(fetch: typeof globalThis.fetch, tenantID: number): Promise<SwitchResult> {",
+					"JSON.stringify({ tenant_id: tenantID })",
+				},
+				"web/src/app.d.ts": {"tenant_id: number;", "operator: boolean;", "interface Tenant {", "interface TenantChoice extends Tenant {"},
 			},
 			lacks: contains{
-				"web/src/routes/+layout.svelte":               {"apikeys", "billing"},
-				"web/src/lib/components/app/user-menu.svelte": {"/logout", "requestSubmit"},
+				"web/src/routes/+layout.svelte":               {"apikeys", "billing", "adminRole", "data.user.role", "TenantSwitcher", "followInviteVisit", "#lib/team.js"},
+				"web/src/routes/+layout.ts":                   {"#lib/team.js"},
+				"web/src/lib/components/app/user-menu.svelte": {"/logout", "requestSubmit", "TenantSwitcher"},
 			},
 		},
 		{
@@ -83,8 +99,8 @@ func TestEmbedSession(t *testing.T) {
 			absent:  removedServerFiles,
 			has: contains{
 				"web/src/routes/+layout.ts":     {"depends(SESSION_DEP, FLAGS_DEP);", "await readSession(fetch)"},
-				"web/src/routes/+layout.svelte": {"onMount(watchSession);", "<UserMenu email={data.user.email} />"},
-				"web/src/lib/session.svelte.ts": {"flags: {} };"},
+				"web/src/routes/+layout.svelte": {"onMount(watchSession);", "<UserMenu email={data.user.email} links={menuLinks} />"},
+				"web/src/lib/session.svelte.ts": {"flags: {} });"},
 			},
 			lacks: contains{
 				"web/src/routes/+layout.svelte": {"adminRole", "/admin/flags"},
@@ -131,6 +147,16 @@ func TestEmbedSession(t *testing.T) {
 			}
 		})
 	}
+
+	// Without auth, app.d.ts keeps the bytes of the web golden tree: no tenant and no operator mark.
+	t.Run("no auth types", func(t *testing.T) {
+		t.Parallel()
+		tree := testutil.RenderPack(t, []string{"base", "api", "web"}, map[string]any{"app_name": "todo", "module": "example.com/todo", "modules": "ci"})
+		const name = "web/src/app.d.ts"
+		if got, want := embedFile(t, tree, name), shellEmbedGolden(t, "web", name); got != want {
+			t.Errorf("%s differs from the web golden tree:\n%s", name, got)
+		}
+	})
 
 	// Without auth, the layouts keep the bytes of the plain single-page app: the plain root load,
 	// and the layout of the web golden tree.

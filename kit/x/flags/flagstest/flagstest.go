@@ -24,16 +24,30 @@ func Context(ctx context.Context, values map[string]bool) context.Context {
 	return ContextAs(ctx, values, flags.Subject{Anonymous: true})
 }
 
-// ContextAs is Context with a signed-in subject.
+// ContextAs is Context with a signed-in subject. A test sets each field of
+// the subject: the user, the tenant, the role, and the operator mark.
 //
 // It panics when a key breaks the key rules of flags.Declared.Validate,
 // because that is a fault in the test.
 func ContextAs(ctx context.Context, values map[string]bool, s flags.Subject) context.Context {
-	declared := make(flags.Declared, len(values))
 	rules := make(map[string]flags.Rule, len(values))
 	for key, on := range values {
-		declared[key] = flags.Decl{Description: "test flag " + key}
 		rules[key] = flags.Rule{Enabled: on}
+	}
+	return ContextRules(ctx, rules, s)
+}
+
+// ContextRules returns ctx with a scope whose snapshot holds rules, and the
+// subject s. A test sets each field of the subject and each part of a rule, for
+// example a tenant override or the operator rule (ADR 0043 section 10).
+// Each key of rules is declared with the default off.
+//
+// It panics when a key breaks the key rules of flags.Declared.Validate,
+// because that is a fault in the test.
+func ContextRules(ctx context.Context, rules map[string]flags.Rule, s flags.Subject) context.Context {
+	declared := make(flags.Declared, len(rules))
+	for key := range rules {
+		declared[key] = flags.Decl{Description: "test flag " + key}
 	}
 	f, err := flags.New(flags.WithDeclared(declared))
 	if err != nil {

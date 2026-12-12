@@ -25,6 +25,10 @@ type AuditSpec struct {
 	Redact []string
 	// HistoryRoles limits history to these declared roles.
 	HistoryRoles []string
+	// Owner is the column that the trigger records as the owner of an
+	// event: user_id when the table has an integer column user_id, or "".
+	// ExistingAuditSpec sets it.
+	Owner string
 }
 
 var sensitiveColumn = regexp.MustCompile(`(?i)(password|passwd|secret|token|api_?key|hash|credential)`)
@@ -194,11 +198,14 @@ func ExistingAuditSpec(root, target string, flags *pflag.FlagSet) (Spec, bool, e
 		}
 	}
 
-	spec.Owned, ok = tableOwner(def)
+	owner, ok := tableOwner(def)
 	if !ok {
 		return Spec{}, false, fmt.Errorf("cannot audit %s because user_id is not an integer owner column\nTry: attach its triggers in a handwritten migration", table)
 	}
-
+	// A table with the column tenant_id is a tenant table: its History
+	// reads the events of the active tenant. The History of each other
+	// table needs an operator (ADR 0043 sections 5.10 and 5.11).
+	spec.Owned = def.hasColumn("tenant_id")
 	spec.Shared = !spec.Owned
 	config, err := loadResourceConfig(root)
 	if err != nil {
@@ -220,6 +227,9 @@ func ExistingAuditSpec(root, target string, flags *pflag.FlagSet) (Spec, bool, e
 	}
 	if !spec.Audit.On {
 		return Spec{}, false, fmt.Errorf("cannot audit the table because the audit module is missing\nTry: spinup module add audit")
+	}
+	if owner {
+		spec.Audit.Owner = "user_id"
 	}
 	return spec, isResource, nil
 }

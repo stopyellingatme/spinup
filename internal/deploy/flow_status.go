@@ -14,12 +14,13 @@ import (
 
 // StatusReport is the output of spinup deploy status.
 type StatusReport struct {
-	Env         string    `json:"env"`
-	Host        string    `json:"host"`
-	Live        string    `json:"live_color"`
-	Current     *Release  `json:"current"`
-	Lock        *LockInfo `json:"lock"`
-	LockExpired bool      `json:"lock_expired"`
+	AppEnvChanged bool      `json:"app_env_changed"`
+	Env           string    `json:"env"`
+	Host          string    `json:"host"`
+	Live          string    `json:"live_color"`
+	Current       *Release  `json:"current"`
+	Lock          *LockInfo `json:"lock"`
+	LockExpired   bool      `json:"lock_expired"`
 	// Journal holds the entries of the last deploy in deploy.state.
 	Journal []Entry `json:"journal"`
 	// Next is the step that deploy --resume would run, or "" when the last deploy is complete.
@@ -80,6 +81,22 @@ func Status(ctx context.Context, o Options, d Deps) error {
 	if report.Current, err = readRelease(ctx, vm, app, ""); err != nil {
 		return err
 	}
+	if report.Current != nil && report.Current.AppEnvSHA256 != "" {
+		history, err := ReadReleases(ctx, vm, app)
+		if err != nil {
+			return err
+		}
+		for i, entry := range history {
+			if entry.Release == report.Current.Release && i+1 < len(history) {
+				previous, err := readRelease(ctx, vm, app, history[i+1].Release)
+				if err != nil {
+					return err
+				}
+				report.AppEnvChanged = previous != nil && previous.AppEnvSHA256 != report.Current.AppEnvSHA256
+				break
+			}
+		}
+	}
 	if report.Lock, err = ReadLock(ctx, vm, app); err != nil {
 		return err
 	}
@@ -117,6 +134,9 @@ func writeStatus(o Options, r StatusReport) {
 	} else {
 		c := r.Current
 		fmt.Fprintf(w, "Current release: %s (%s color, commit %s, by %s at %s)\n", c.Release, c.Color, short(c.GitSHA), c.User, c.CreatedAt.UTC().Format(time.RFC3339))
+	}
+	if r.AppEnvChanged {
+		fmt.Fprintln(w, "app.env changed")
 	}
 	if r.Live == "" {
 		fmt.Fprintln(w, "Live color: none")

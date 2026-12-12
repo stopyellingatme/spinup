@@ -23,7 +23,7 @@ ok	live-wired	live wiring is present
 ```
 
 Run `spinup db migrate up` after you enable the module. The migration adds the tables `live_feeds` and `live_outbox`.
-Open `/notes` in two browsers with the same account. A note that you add in one browser shows in the other.
+Open `/notes` in two browsers with the same account, or with two members of one tenant. A note that you add in one browser shows in the other.
 
 ## Enable the module
 
@@ -42,6 +42,7 @@ The module adds these files:
 | Path | Class | What it holds |
 | --- | --- | --- |
 | `api/db/kit/00011_live.sql` | seed | The tables `live_feeds` and `live_outbox`, and the trigger that sends a notification. |
+| `api/db/kit/00016_live_tenant.sql` | seed | Deletes each feed of the old user scope. See [Tenant feeds](#tenant-feeds). |
 | `api/internal/live/live.go` | scaffold | `Deps` and `Routes`, which register every feed. |
 | `api/internal/live/feeds_gen.go` | managed | `registerGenerated`, which calls the feeds that have a marker. |
 | `web/src/lib/live.core.ts` | managed | The stream client. It has no Svelte import. |
@@ -78,12 +79,13 @@ app.WithShutdown(liveHub.Close),
 ```
 
 The doctor check `live-wired` finds a missing line. It names the line and shows it in the `Try:` line.
-It also warns about a feed that `feeds_gen.go` does not register, and about a feed with no `Publish` call.
+It also warns about a missing kit migration, about a feed that `feeds_gen.go` does not register, and about a feed with no `Publish` call.
 
 ## How it works
 
 A feed is a named list of rows, such as `notes`.
-A feed of an owned resource has one key for each user, such as `notes:42`. A shared resource has one key, `notes`.
+A feed of a tenant resource has one key for each tenant, such as `notes:42`. A shared resource has one key, `notes`.
+See [Tenant feeds](#tenant-feeds).
 Each feed has two routes. Both are under `/api/`, so Caddy and the Vite proxy send them to the Go API.
 
 | Route | What it answers |
@@ -136,7 +138,7 @@ The server also sends a `: ping` comment every 15 seconds when the stream has no
 It also changes three generated files of the resource:
 
 - The handlers `Create`, `Update`, and `Delete` run their query in a transaction and call `live.Publish` as the last step.
-- The handler test counts the rows in `live_outbox` for two users.
+- The handler test counts the rows in `live_outbox` for two tenants.
 - The list page `web/src/routes/<plural>/+page.svelte` calls `liveRefresh('<plural>')`.
 
 The generated `Create` handler looks like this:
@@ -149,7 +151,7 @@ err = db.InTx(ctx, s.DB, func(tx pgx.Tx) error {
 		return err
 	}
 	item = noteFromStore(row)
-	return live.Publish(ctx, tx, live.OwnedKey("notes", user.ID), live.Upsert(strconv.FormatInt(row.ID, 10), item))
+	return live.Publish(ctx, tx, live.TenantKey("notes", user.TenantID), live.Upsert(strconv.FormatInt(row.ID, 10), item))
 })
 ```
 
@@ -159,7 +161,41 @@ A resource with an audit trail uses `audit.InTx` in place of `db.InTx`.
 
 Call `Publish` last in the transaction.
 `Publish` locks the row of the feed in `live_feeds` until the transaction ends. So two writes to one feed commit one after the other, and the sequence has no gap.
-An owned resource has one feed for each user, so the wait is rare. A shared feed on a table with many writes is a bottleneck.
+A tenant resource has one feed for each tenant, so the wait is rare. A shared feed on a table with many writes is a bottleneck.
+
+## Tenant feeds
+
+A generated feed of a tenant resource uses `kitlive.TenantKey` with the active tenant of the session (ADR 0043).
+The wire form is the name, a colon, and the tenant ID, such as `notes:5`.
+All members of tenant 5 read the feed `notes:5`. A patch of tenant 5 never reaches a stream of another tenant.
+
+```go
+key := func(r *http.Request) (kitlive.Key, error) {
+	user, ok := auth.UserFrom(r.Context())
+	if !ok || user.TenantID == 0 {
+		return "", kitlive.ErrUnauthorized
+	}
+	return kitlive.TenantKey(notesFeed, user.TenantID), nil
+}
+```
+
+A user with no active tenant gets 401. The handlers publish with the same key: `live.TenantKey("notes", user.TenantID)`.
+
+One feed name has one scope. Do not use `OwnedKey` and `TenantKey` with the same feed name.
+The two keys have the same wire form, so user 5 and tenant 5 would share one feed. The generators never mix them.
+For a feed of one user, edit the feed and the handlers by hand to use `kitlive.OwnedKey` with `user.ID`, and give the feed its own name.
+
+The kit migration `00016_live_tenant.sql` deletes each feed with a scope, such as `notes:5`, and the cascade deletes its patches.
+Before the tenant model, `notes:5` was the feed of user 5. Now it is the feed of tenant 5. So the migration keeps the old patches of a user from the members of a tenant.
+The next `Publish` makes the feed again with a larger epoch. A client with an old cursor gets `sync` with the reason `epoch`, and it loads a new snapshot.
+A shared feed, such as `notes`, stays. The `Down` part of the migration does nothing: the deleted rows cannot come back.
+
+### A tenant switch in the browser
+
+The browser helper needs no change for tenants. The session layer of the web app compares the active tenant and the operator flag of each session read.
+When the tenant switcher changes the tenant, or when either value changes in another tab, the session layer ends the session of the page.
+Each stream of the tab stops, and the document loads again. Then the helper opens the streams of the new tenant.
+So a tenant switch in one tab ends the streams of every tab of that session at its next session read.
 
 ## Refresh a page
 
@@ -274,6 +310,7 @@ A loader that has its own smaller limit calls `kitlive.MarkMore(ctx)` when it le
 
 Keep the marker `// spinup:live-feed <feed> register<Name>Feed` on the line before the function.
 The generators read it to write `feeds_gen.go`. After you add a feed file, run `spinup g live <resource> --force` for any resource, or add the call to `feeds_gen.go`.
+`spinup upgrade` and `spinup module add` also read the markers, and write `feeds_gen.go` again with each feed.
 
 Then publish each write in its transaction, with the same key:
 
@@ -297,7 +334,11 @@ Each connect counts as one request of the API key plan.
 
 The check runs when the stream opens. A role change, a revoked key, or a sign-out takes effect at the next connect.
 A stream ends with `bye` (reason `age`) after 12 to 15 minutes, so a revoked session reads for 15 minutes at most.
-The server does not check each patch again. A patch goes only to the streams of its key, and the key of an owned feed holds the user ID.
+The server does not check each patch again. A patch goes only to the streams of its key, and the key of a tenant feed holds the tenant ID.
+
+The server checks the user and builds the key of the tenant when the stream connects. It does not watch a membership while the stream is open.
+So a member that an admin removes from a tenant can read the live changes of that tenant for 15 minutes at most.
+This is the same limit as for a revoked session.
 
 The stream answers these errors before it starts. Each body is `application/problem+json`, with a `Try:` line.
 
@@ -392,7 +433,7 @@ The backup guides name this step: [Backups with pg_dump](../backups-pgdump.md) a
 ## Not done
 
 - A write outside the handlers publishes nothing. This covers `psql`, a SQL migration, and a job that does not call `Publish`.
-- The server does not check access again for each patch. A role change takes effect at the next connect.
+- The server does not check access again for each patch. A role change or a removed membership takes effect at the next connect.
 - The stream stops at sign-out and the page refreshes by scoped invalidation. See [The web app](#the-web-app).
 - The module has no WebSocket and no presence. SSE sends from the server to the client only.
 - The routes are not in the OpenAPI document, and the generated client has no operation for them.

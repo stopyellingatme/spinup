@@ -3,6 +3,7 @@ Todo:
   type: object
   required:
     - id
+    - tenant_id
     - title
     - done
     - due
@@ -13,6 +14,10 @@ Todo:
     id:
       type: integer
       format: int64
+    tenant_id:
+      type: integer
+      format: int64
+      readOnly: true
     title:
       type: string
     done:

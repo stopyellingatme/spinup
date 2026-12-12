@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -32,6 +33,28 @@ const (
 	EventLockout = "lockout"
 )
 
+// The names of the tenant events (ADR 0043 section 4.17). Event.User is the
+// subject account, and Event.User.TenantID is the tenant of the membership or
+// of the invitation.
+const (
+	// EventTenantSwitch is a change of the active tenant of a session.
+	EventTenantSwitch = "tenant_switched"
+	// EventMemberAdd is a new membership.
+	EventMemberAdd = "member_added"
+	// EventMemberRemove is the end of a membership.
+	EventMemberRemove = "member_removed"
+	// EventMemberRoleChange is a change of the role of a membership.
+	EventMemberRoleChange = "member_role_changed"
+	// EventOperatorSet gives the operator mark to an account.
+	EventOperatorSet = "operator_set"
+	// EventOperatorClear takes the operator mark from an account.
+	EventOperatorClear = "operator_cleared"
+	// EventInvitationSend is a new invitation into a tenant.
+	EventInvitationSend = "invitation_sent"
+	// EventInvitationAccept is an accepted invitation.
+	EventInvitationAccept = "invitation_accepted"
+)
+
 // Event is an account event that auth gives to the EventSink.
 type Event struct {
 	// Name is one of the Event* names, such as EventSignIn.
@@ -44,6 +67,17 @@ type Event struct {
 	Method string
 	// Reason is free text, such as the --reason flag of the operator command.
 	Reason string
+	// TenantID overrides the tenant of User when nonzero.
+	TenantID int64
+	// EntryID identifies the operator entry.
+	EntryID int64
+	// HTTPMethod and Path identify the request without its query.
+	HTTPMethod string
+	Path       string
+	// Until is the end of the entry or write mode.
+	Until time.Time
+	// Cause explains the end of the entry.
+	Cause string
 }
 
 // Execer runs a statement. A *pgxpool.Pool, a *pgx.Conn, and a pgx.Tx satisfy it.
@@ -52,11 +86,16 @@ type Execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// EventSink receives the account events. For a row change of users (register,
-// user_create, role_change, password_reset, password_rehash), auth calls it inside
-// the transaction of the change with that transaction as q, and an error rolls the
-// change back. For sign_in, sign_out, and lockout, auth calls it after the effect
-// with the pool as q, and logs an error without a stop.
+// EventSink receives the account events. For a row change of users or
+// memberships (register, user_create, role_change, password_reset,
+// password_rehash, member_added, member_removed, member_role_changed,
+// operator_set, operator_cleared, invitation_accepted), auth calls it inside the
+// transaction of the change with that transaction as q, and an error rolls the
+// change back. For sign_in, sign_out, lockout, tenant_switched, and
+// invitation_sent, auth calls it after the effect with the pool as q, and logs
+// an error without a stop.
+// Entry changes call the sink in their transaction. A view or write event
+// precedes its handler. A sink error stops the request.
 type EventSink func(ctx context.Context, q Execer, e Event) error
 
 // WithEvents sets the sink of the account events. Without it, auth records no

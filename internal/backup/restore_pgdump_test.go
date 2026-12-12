@@ -33,6 +33,7 @@ host = "203.0.113.10"
 user = "deploy"
 `,
 		"deploy/environments/staging.toml": "",
+		"spinup.lock":                      `{ "schema": 2, "packs": ["base", "api", "deploy", "backups"] }`,
 	} {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {

@@ -1,7 +1,9 @@
 package live
 
 import (
+	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,5 +60,26 @@ func TestStreamAgeJitter(t *testing.T) {
 		if d := streamAge(time.Minute); d < 48*time.Second || d > time.Minute {
 			t.Fatalf("age %s is outside 80 to 100 percent of 1m", d)
 		}
+	}
+}
+
+func TestStreamCheckOption(t *testing.T) {
+	check := func(context.Context, *http.Request) error { return nil }
+	for _, every := range []time.Duration{0, 100 * time.Millisecond} {
+		h, err := New(lazyPool(t), WithStreamCheck(check, every))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := every
+		if want == 0 {
+			want = 15 * time.Second
+		}
+		if h.opts.streamCheck == nil || h.opts.streamCheckEvery != want {
+			t.Fatalf("stream check interval = %s, want %s", h.opts.streamCheckEvery, want)
+		}
+	}
+	_, err := New(lazyPool(t), WithStreamCheck(check, -time.Second))
+	if err == nil || !strings.Contains(err.Error(), "Try:") {
+		t.Fatalf("negative interval = %v", err)
 	}
 }

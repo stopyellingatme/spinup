@@ -60,23 +60,28 @@ A module is an optional pack that you turn on. Run `spinup module list` to see t
 
 ```console
 $ spinup module list
-NAME        STATE  REQUIRES      DESCRIPTION
-apikeys     off    auth          API keys: Bearer tokens for each user, with read or write scope and plan quotas for each minute and each day.
-audit       off    auth          An audit trail: database triggers record who changed a record, and when, with a History page and an operator command.
-auth        off    web           Accounts with kit auth: register, log in, log out, and PostgreSQL sessions, with login pages.
-backups     off    deploy        Continuous PostgreSQL backups with pgBackRest: full, differential, and WAL to encrypted S3-compatible storage.
-billing     off    auth,jobs     Subscriptions, feature gates, and API key usage with Stripe Checkout and the Customer Portal.
-ci          on     -             Build, test, deploy, verify backups, and propose upgrades with GitHub Actions.
-console     on     deploy        Operator overview of one deployed app.
-deploy      on     api           Production Compose for blue/green deploys, Caddy, a Postgres image with pgBackRest, cloud-init, and environments.
-flags       off    auth          Feature flags: declared in spinup.toml, targeted by role, user, or percentage, and changed at runtime with an app command or an admin page.
-jobs        off    api           Background jobs on River: a worker process and River migrations in the migrate step.
-live        off    auth          Live data feeds over server-sent events, with a snapshot, numbered patches, and resume.
-mail        off    api           Typed email templates, SMTP delivery, Mailpit, and optional River retries.
-mcp         off    auth,apikeys  A stateless Model Context Protocol server for typed API tools.
-monitoring  off    deploy        Production monitoring next to the app: Alloy, Prometheus, Loki, and Grafana (lite), plus Tempo and exporters (full).
-secrets     off    api           Encrypted secrets for each environment with sops and age.
-tofu        off    deploy        OpenTofu infrastructure for a Hetzner Cloud VM.
+NAME        STATE  REQUIRES            DESCRIPTION
+apikeys     off    auth                API keys: Bearer tokens for each user, with read or write scope and plan quotas for each minute and each day.
+audit       off    auth                An audit trail: database triggers record who changed a record, and when, with a History page and an operator command.
+auth        off    web                 Accounts with kit auth: register, log in, log out, and PostgreSQL sessions, with login pages.
+backups     off    deploy              Continuous PostgreSQL backups with pgBackRest: full, differential, and WAL to encrypted S3-compatible storage.
+billing     off    auth,jobs           Subscriptions, feature gates, and API key usage with Stripe Checkout and the Customer Portal.
+ci          on     -                   Build, test, deploy, verify backups, and propose upgrades with GitHub Actions.
+connect     off    auth                Connected accounts: an admin of a team connects an outside account with OAuth, and the kit keeps and refreshes its tokens, sealed with the data keys.
+console     on     deploy              Operator overview of one deployed app.
+deploy      on     api                 Production Compose for blue/green deploys, Caddy, a Postgres image with pgBackRest, cloud-init, and environments.
+flags       off    auth                Feature flags: declared in spinup.toml, targeted by role, user, or percentage, and changed at runtime with an app command or an admin page.
+jobs        off    api                 Background jobs on River: a worker process and River migrations in the migrate step.
+live        off    auth                Live data feeds over server-sent events, with a snapshot, numbered patches, and resume.
+llm         off    auth,jobs           A language model client: one text completion for a tenant, with a use record, a daily token limit for each tenant, and an Anthropic adapter.
+mail        off    api                 Typed email templates, SMTP delivery, Mailpit, and optional River retries.
+mcp         off    auth,apikeys        A stateless Model Context Protocol server for typed API tools.
+monitoring  off    deploy              Production monitoring next to the app: Alloy, Prometheus, Loki, and Grafana (lite), plus Tempo and exporters (full).
+secrets     off    api                 Encrypted secrets for each environment with sops and age.
+sms         off    auth,jobs,webhooks  Texts: send one text of a tenant at most one time, with an append-only consent ledger, the replies of a person through the webhooks module, and a Twilio adapter.
+teams       off    auth                Team pages in the web app: members, roles, invitations, and a tenant switcher.
+tofu        off    deploy              OpenTofu infrastructure for a Hetzner Cloud VM.
+webhooks    off    auth,jobs           Signed vendor webhooks: a public route, an event store that keeps each event one time, a job for each event, and an operator page.
 ```
 
 | Module | What it gives you | Guide |
@@ -87,6 +92,10 @@ tofu        off    deploy        OpenTofu infrastructure for a Hetzner Cloud VM.
 | `live` | Live data feeds for pages and clients | [Live data](build/live.md) |
 | `jobs` | Background jobs and a worker process | [Background jobs](build/jobs.md) |
 | `billing` | Stripe subscriptions, feature gates, and metered API calls | [Billing with Stripe](build/billing.md) |
+| `webhooks` | Signed vendor webhooks with an event store, a job for each event, and an operator page | [Signed webhooks](build/webhooks.md) |
+| `connect` | Outside accounts of a team, connected with OAuth, with tokens that the kit seals and refreshes | [Connected accounts](build/connected-accounts.md) |
+| `sms` | Texts of a tenant, sent at most one time, with a consent ledger and the replies of a person | [Texts](build/texts.md) |
+| `llm` | One text from a language model for a tenant, with a use record and a daily token limit | [Language models](build/llm.md) |
 | `mail` | Typed emails and a development inbox | [Mail](mail.md) |
 | `ci` | GitHub Actions workflows | [Generated CI](ci.md) |
 | `console` | An operator overview through SSH | [Operator console](console.md) |

@@ -3,11 +3,15 @@ package resource
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/stopyellingatme/spinup/internal/manifest"
 	"github.com/stopyellingatme/spinup/internal/vfs"
@@ -15,7 +19,7 @@ import (
 
 const navPath = "web/src/lib/nav.gen.ts"
 
-// PlanNav adds the generated navigation file for the resource page folders.
+// PlanNav adds navigation for resources and pages with a marker.
 // Removed contains paths that the caller will remove before it applies plan.
 func PlanNav(root string, plan vfs.Plan, removed []string) (vfs.Plan, error) {
 	web, err := hasWeb(root)
@@ -27,12 +31,52 @@ func PlanNav(root string, plan vfs.Plan, removed []string) (vfs.Plan, error) {
 		return vfs.Plan{}, err
 	}
 	items := make([]navItem, 0, len(files))
-	for route, names := range files {
-		if isResourceRoute(names) {
-			items = append(items, navItem{href: "/" + route, label: navLabel(route)})
-		}
+	hrefs := make(map[string]string)
+	routes := make([]string, 0, len(files))
+	for route := range files {
+		routes = append(routes, route)
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].href < items[j].href })
+	sort.Strings(routes)
+	for _, route := range routes {
+		file := files[route]
+		path := "web/src/routes/" + route + "/+page.svelte"
+		if route == "" {
+			path = "web/src/routes/+page.svelte"
+		}
+		marker, err := parseNavMarker(path, file.page)
+		if err != nil {
+			return vfs.Plan{}, err
+		}
+		resource := route != "" && !strings.Contains(route, "/") && isResourceRoute(file.names)
+		if marker == nil && !resource {
+			continue
+		}
+		item := navItem{href: "/" + route, label: navLabel(route), order: 100}
+		if marker != nil {
+			href, label, err := markedNavRoute(route)
+			if err != nil {
+				return vfs.Plan{}, fmt.Errorf("rebuild navigation: %s:%d: %w\nTry: remove the marker or use a fixed route outside /admin", path, marker.line, err)
+			}
+			item.href, item.order = href, marker.order
+			if !resource {
+				item.label = label
+			}
+			if marker.label != "" {
+				item.label = marker.label
+			}
+		}
+		if previous, ok := hrefs[item.href]; ok {
+			return vfs.Plan{}, fmt.Errorf("rebuild navigation: %s and %s give the same href %q\nTry: keep one entry for this address", previous, path, item.href)
+		}
+		hrefs[item.href] = path
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].order != items[j].order {
+			return items[i].order < items[j].order
+		}
+		return items[i].href < items[j].href
+	})
 	data := navSource(items)
 	if _, ok := plan.Get(navPath); ok {
 		return vfs.Plan{}, fmt.Errorf("rebuild navigation: %s is already planned\nTry: report this generator bug", navPath)
@@ -56,53 +100,170 @@ func isResourceRoute(names map[string]bool) bool {
 type navItem struct {
 	href  string
 	label string
+	order int
 }
 
-func navRouteFiles(root string, plan vfs.Plan, removed []string) (map[string]map[string]bool, error) {
+type navMarker struct {
+	label string
+	order int
+	line  int
+}
+
+var (
+	navStart = regexp.MustCompile(`^<!--\s*spinup:nav(?:\s|-->)`)
+	navPart  = regexp.MustCompile(`^(?:label\s*=\s*"([^"]*)"|order\s*=\s*([0-9]+))(?:\s+|$)`)
+)
+
+// parseNavMarker reads standalone marker lines and reports their source location.
+func parseNavMarker(path string, data []byte) (*navMarker, error) {
+	var marker *navMarker
+	for i, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !navStart.MatchString(line) {
+			continue
+		}
+		end := strings.Index(line, "-->")
+		if end >= 0 && end != len(line)-3 {
+			continue
+		}
+		fail := func(reason string) (*navMarker, error) {
+			return nil, fmt.Errorf("read navigation marker: %s:%d: %s\nTry: use one <!-- spinup:nav label=\"Call log\" order=20 --> line with a valid label and order", path, i+1, reason)
+		}
+		if end < 0 {
+			return fail("the marker has no closing -->")
+		}
+		if marker != nil {
+			return fail("the page has more than one marker")
+		}
+		marker = &navMarker{order: 100, line: i + 1}
+		body := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(line[:end], "<!--")), "spinup:nav"))
+		seen := make(map[string]bool)
+		for body != "" {
+			part := navPart.FindStringSubmatch(body)
+			if part == nil {
+				return fail("the marker has an unknown key or an invalid value")
+			}
+			key := "order"
+			if strings.HasPrefix(body, "label") {
+				key = "label"
+			}
+			if seen[key] {
+				return fail("the marker repeats " + key)
+			}
+			seen[key] = true
+			if key == "label" {
+				if utf8.RuneCountInString(part[1]) < 1 || utf8.RuneCountInString(part[1]) > 40 || strings.ContainsAny(part[1], "'\\<>\r\n") {
+					return fail("the label must have 1 to 40 characters and no quotes, backslashes, angle brackets, or line breaks")
+				}
+				marker.label = part[1]
+			} else {
+				order, err := strconv.Atoi(part[2])
+				if err != nil || order > 9999 {
+					return fail("the order must be an integer from 0 to 9999")
+				}
+				marker.order = order
+			}
+			body = body[len(part[0]):]
+		}
+	}
+	return marker, nil
+}
+
+func markedNavRoute(route string) (string, string, error) {
+	var parts []string
+	for _, part := range strings.Split(route, "/") {
+		if strings.Contains(part, "[") {
+			return "", "", fmt.Errorf("the route has a parameter and no fixed address")
+		}
+		if strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") {
+			continue
+		}
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	if len(parts) == 0 {
+		return "", "", fmt.Errorf("the root page redirects to home")
+	}
+	if parts[0] == "admin" {
+		return "", "", fmt.Errorf("the route is under /admin and requires an operator")
+	}
+	label := strings.ReplaceAll(parts[len(parts)-1], "-", " ")
+	runes := []rune(label)
+	runes[0] = unicode.ToUpper(runes[0])
+	return "/" + strings.Join(parts, "/"), string(runes), nil
+}
+
+type navRoute struct {
+	names map[string]bool
+	page  []byte
+}
+
+func navRouteFiles(root string, plan vfs.Plan, removed []string) (map[string]*navRoute, error) {
 	removedSet := make(map[string]bool, len(removed))
 	for _, path := range removed {
 		removedSet[path] = true
 	}
+	planned := make(map[string]vfs.File, len(plan.Files))
 	for _, file := range plan.Files {
+		planned[file.Path] = file
 		if file.Delete {
 			removedSet[file.Path] = true
 		}
 	}
-
-	routes := make(map[string]map[string]bool)
+	routes := make(map[string]*navRoute)
+	add := func(path string, data []byte) {
+		route, name, ok := navRoutePath(path)
+		if !ok {
+			return
+		}
+		if routes[route] == nil {
+			routes[route] = &navRoute{names: make(map[string]bool)}
+		}
+		routes[route].names[name] = true
+		if name == "+page.svelte" {
+			routes[route].page = data
+		}
+	}
 	routesDir := filepath.Join(root, "web", "src", "routes")
-	entries, err := os.ReadDir(routesDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return routes, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read web routes: %w\nTry: check the web route directory", err)
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	err := filepath.WalkDir(routesDir, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) && path == routesDir {
+			return nil
 		}
-		routeEntries, err := os.ReadDir(filepath.Join(routesDir, entry.Name()))
 		if err != nil {
-			return nil, fmt.Errorf("read web route %s: %w\nTry: check the web route directory", entry.Name(), err)
+			return err
 		}
-		for _, routeEntry := range routeEntries {
-			if routeEntry.IsDir() {
-				continue
-			}
-			path := "web/src/routes/" + entry.Name() + "/" + routeEntry.Name()
-			if !removedSet[path] {
-				addNavRouteFile(routes, entry.Name(), routeEntry.Name())
+		if entry.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if _, ok := planned[rel]; ok || removedSet[rel] {
+			return nil
+		}
+		_, name, ok := navRoutePath(rel)
+		if !ok {
+			return nil
+		}
+		var data []byte
+		if name == "+page.svelte" {
+			data, err = os.ReadFile(path)
+			if err != nil {
+				return err
 			}
 		}
+		add(rel, data)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read web routes: %w\nTry: check the web route directory and file permissions", err)
 	}
 	for _, file := range plan.Files {
-		if file.Delete || removedSet[file.Path] {
-			continue
-		}
-		route, name, ok := navRoutePath(file.Path)
-		if ok {
-			addNavRouteFile(routes, route, name)
+		if !file.Delete && !removedSet[file.Path] {
+			add(file.Path, file.Data)
 		}
 	}
 	return routes, nil
@@ -114,21 +275,16 @@ func navRoutePath(path string) (string, string, bool) {
 		return "", "", false
 	}
 	rest := strings.TrimPrefix(path, prefix)
-	route, name, ok := strings.Cut(rest, "/")
-	if !ok || strings.Contains(name, "/") || route == "" {
+	route, name := "", rest
+	if i := strings.LastIndex(rest, "/"); i >= 0 {
+		route, name = rest[:i], rest[i+1:]
+	}
+	switch name {
+	case "+page.svelte", "schema.ts", "form.ts", "fields.svelte":
+		return route, name, true
+	default:
 		return "", "", false
 	}
-	return route, name, true
-}
-
-func addNavRouteFile(routes map[string]map[string]bool, route, name string) {
-	if name != "+page.svelte" && name != "schema.ts" && name != "form.ts" && name != "fields.svelte" {
-		return
-	}
-	if routes[route] == nil {
-		routes[route] = make(map[string]bool)
-	}
-	routes[route][name] = true
 }
 
 func navLabel(route string) string {
@@ -149,13 +305,17 @@ func navSource(items []navItem) []byte {
 	b.WriteString("export type NavItem = { href: string; label: string };\n")
 	b.WriteString("export const nav: NavItem[] = [\n")
 	for _, item := range items {
-		fmt.Fprintf(&b, "\t{ href: '%s', label: '%s' },\n", item.href, item.label)
+		fmt.Fprintf(&b, "\t{ href: '%s', label: '%s' },\n", navString(item.href), navString(item.label))
 	}
 	b.WriteString("];\n")
 	home := "/"
 	if len(items) > 0 {
 		home = items[0].href
 	}
-	fmt.Fprintf(&b, "export const home: string = '%s';\n", home)
+	fmt.Fprintf(&b, "export const home: string = '%s';\n", navString(home))
 	return []byte(b.String())
+}
+
+func navString(value string) string {
+	return strings.NewReplacer("\\", "\\\\", "'", "\\'", "\r", "\\r", "\n", "\\n").Replace(value)
 }

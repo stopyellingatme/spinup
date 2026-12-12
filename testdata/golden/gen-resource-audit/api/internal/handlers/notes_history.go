@@ -18,14 +18,14 @@ import (
 // ListNoteHistory returns the events visible to the signed-in user.
 func (s *Server) ListNoteHistory(ctx context.Context, req gen.ListNoteHistoryRequestObject) (gen.ListNoteHistoryResponseObject, error) {
 	user, ok := auth.UserFrom(ctx)
-	if !ok {
-		return noteHistoryResponse{status: http.StatusUnauthorized, body: httpx.Problem{Type: "about:blank", Title: http.StatusText(http.StatusUnauthorized), Status: http.StatusUnauthorized, Detail: "A signed-in user is required. Try: sign in."}}, nil
+	if !ok || user.TenantID == 0 {
+		return noteHistoryResponse{status: http.StatusUnauthorized, body: httpx.Problem{Type: "about:blank", Title: http.StatusText(http.StatusUnauthorized), Status: http.StatusUnauthorized, Detail: "A signed-in user with an active tenant is required. Try: sign in."}}, nil
 	}
 	if !user.HasRole(roles.Manager) {
 		return noteHistoryResponse{status: http.StatusForbidden, body: httpx.Problem{Type: "about:blank", Title: http.StatusText(http.StatusForbidden), Status: http.StatusForbidden, Detail: "Your role cannot read history. Try: sign in with an allowed role."}}, nil
 	}
 	filter := audit.Filter{Table: "notes", RecordID: strconv.FormatInt(req.Id, 10), Limit: audit.DefaultLimit}
-	filter.OwnerID = user.ID
+	filter.TenantID = user.TenantID
 	if req.Params.Limit != nil {
 		filter.Limit = int(*req.Params.Limit)
 	}
@@ -46,6 +46,15 @@ func (s *Server) ListNoteHistory(ctx context.Context, req gen.ListNoteHistoryReq
 	if err != nil {
 		logx.FromContext(ctx).ErrorContext(ctx, "read resource history", "request_id", httpx.RequestIDFrom(ctx), "error", err)
 		return noteHistoryResponse{status: http.StatusInternalServerError, body: httpx.Problem{Type: "about:blank", Title: http.StatusText(http.StatusInternalServerError), Status: http.StatusInternalServerError, Detail: "Cannot read history. Try: check the database schema and retry."}}, nil
+	}
+	if len(events) == 0 && filter.Offset == 0 && filter.BeforeID == 0 {
+		var exists bool
+		if err := s.DB.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM notes WHERE id = $1 AND tenant_id = $2)", req.Id, user.TenantID).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			return noteHistoryResponse{status: http.StatusNotFound, body: httpx.Problem{Type: "about:blank", Title: http.StatusText(http.StatusNotFound), Status: http.StatusNotFound, Detail: "The note does not exist. Try: check the id."}}, nil
+		}
 	}
 	if events == nil {
 		events = []audit.Event{}

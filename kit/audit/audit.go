@@ -83,6 +83,10 @@ type Event struct {
 	RecordID string `json:"record_id"`
 	// OwnerID is the owner column value of the row, or 0 for none.
 	OwnerID int64 `json:"owner_id,omitempty"`
+	// TenantID is the tenant of the event, or 0 for none (ADR 0043 section 6).
+	// A row change takes it from the column tenant_id of the row. An event with
+	// no tenant is visible only to an operator.
+	TenantID int64 `json:"tenant_id,omitempty"`
 	// Changes holds the field changes: {"col": {"old": v, "new": v}}.
 	Changes json.RawMessage `json:"changes"`
 	// Actor is who made the change. For Record, a zero Kind means the actor of the context.
@@ -111,6 +115,9 @@ type Filter struct {
 	RecordID string
 	// OwnerID keeps only the events with this owner_id. 0 means no owner filter.
 	OwnerID int64
+	// TenantID keeps only the events of this tenant. 0 means no tenant filter:
+	// only an operator route and the operator command use that.
+	TenantID int64
 	// ActorEmail keeps only the events of this actor email.
 	ActorEmail string
 	// Action keeps only the events with this action.

@@ -6,6 +6,7 @@ import { z } from 'zod';
 export const ruleSchema = z.object({
 	key: z.string().min(1),
 	enabled: z.boolean().default(false),
+	operators: z.boolean().default(false),
 	roles: z.array(z.string()).default([]),
 	percentage: z.number().int('Use a whole number from 0 to 100.').min(0, 'Use a whole number from 0 to 100.').max(100, 'Use a whole number from 0 to 100.').default(0)
 });
@@ -23,7 +24,22 @@ export const clearSchema = z.object({
 	email: z.string().min(1)
 });
 
+/** tenantSchema checks a tenant rule. */
+export const tenantSchema = z.object({
+	key: z.string().min(1),
+	tenant_id: z.number().int('Enter the ID of a tenant.').positive('Enter the ID of a tenant.'),
+	enabled: z.boolean().default(true)
+});
+
+/** clearTenantSchema checks the removal of a tenant rule. */
+export const clearTenantSchema = z.object({
+	key: z.string().min(1),
+	tenant_id: z.number().int().positive()
+});
+
 /** RuleValues holds the values of a rule form. */
 export type RuleValues = z.infer<typeof ruleSchema>;
 /** UserValues holds the values of a user rule form. */
 export type UserValues = z.infer<typeof userSchema>;
+/** TenantValues holds the values of a tenant rule form. */
+export type TenantValues = z.infer<typeof tenantSchema>;

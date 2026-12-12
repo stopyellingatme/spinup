@@ -1,5 +1,5 @@
-# Embed mode holds auth, flags, live, apikeys, billing, audit, and mcp. Each module
-# renders browser pages and no SvelteKit server files (ADR 0039, section 11).
+# Embed mode holds auth, flags, live, apikeys, billing, audit, mcp, webhooks, connect, sms, and llm. Each module
+# renders browser pages and no SvelteKit server files (ADR 0039, section 11). The sms and llm modules have no page.
 # Tool shims keep the module verification offline.
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
 exec chmod +x tools/go tools/bun tools/bunx
@@ -15,6 +15,33 @@ exists a1/web/src/routes/settings/api-keys/+page.ts a1/web/src/routes/admin/apik
 exec spinup new a2 --modules auth,jobs,billing --module example.com/a2 --no-git --non-interactive
 exists a2/web/src/routes/pricing/+page.ts a2/web/src/routes/settings/billing/+page.ts a2/web/src/lib/billing.ts
 ! exists a2/web/src/routes/pricing/+page.server.ts a2/web/src/routes/settings/billing/+page.server.ts a2/web/src/lib/server/billing.ts
+
+# spinup new accepts webhooks with the browser operator page (ADR 0044 section 9.3).
+exec spinup new a6 --modules auth,jobs,webhooks --module example.com/a6 --no-git --non-interactive
+exists a6/web/src/routes/admin/webhooks/+page.ts a6/web/src/routes/admin/webhooks/+page.svelte a6/web/src/lib/webhooks-admin.ts
+! exists a6/web/src/routes/admin/webhooks/+page.server.ts a6/web/src/lib/server/webhooks.ts
+grep 'requireOperator\(user, url\)' a6/web/src/routes/admin/webhooks/+page.ts
+grep 'data\.user\??\.operator\) links\.push\(\{ href: ./admin/webhooks.' a6/web/src/routes/+layout.svelte
+
+# spinup new accepts connect with the browser connections page (ADR 0049 section 11.3).
+# Only a user with the admin role of the tenant sees its link.
+exec spinup new a7 --modules auth,connect --module example.com/a7 --no-git --non-interactive
+exists a7/web/src/routes/settings/connections/+page.ts a7/web/src/routes/settings/connections/+page.svelte a7/web/src/lib/connect.ts a7/web/src/lib/connect-role.ts
+! exists a7/web/src/routes/settings/connections/+page.server.ts a7/web/src/lib/server/connect.ts
+grep 'requireRole\(user, url, connectAdminRole\)' a7/web/src/routes/settings/connections/+page.ts
+grep 'canManageConnections\(data\.user\)\) links\.push\(\{ href: ./settings/connections.' a7/web/src/routes/+layout.svelte
+
+# spinup new accepts sms in embed mode. The module has no page and no link (ADR 0050 section 11.1).
+exec spinup new a8 --modules auth,jobs,webhooks,sms --module example.com/a8 --no-git --non-interactive
+exists a8/api/internal/sms/sms.go a8/api/db/kit/00021_sms.sql a8/web/src/routes/admin/webhooks/+page.ts
+! exists a8/web/src/routes/sms a8/web/src/lib/sms.ts
+! grep 'sms' a8/web/src/routes/+layout.svelte
+
+# spinup new accepts llm in embed mode. The module has no page and no link (ADR 0053 section 10.1).
+exec spinup new a9 --modules auth,jobs,llm --module example.com/a9 --no-git --non-interactive
+exists a9/api/internal/llm/llm.go a9/api/db/kit/00024_llm_usage.sql
+! exists a9/web/src/routes/llm a9/web/src/lib/llm.ts
+! grep 'llm' a9/web/src/routes/+layout.svelte
 
 # spinup new accepts audit. The generators write the browser history load.
 exec spinup new a3 --modules auth,audit --module example.com/a3 --no-git --non-interactive
@@ -49,6 +76,11 @@ grep 'handle /api/mcp' a5/deploy/Caddyfile
 exec spinup new full --modules auth,flags,live --module example.com/full --no-git --non-interactive
 exists full/web/src/routes/login/+page.ts full/web/src/routes/admin/flags/+page.ts full/web/src/lib/live.svelte.ts
 ! exists full/web/src/hooks.server.ts full/web/src/lib/server/auth.ts full/web/src/routes/login/+page.server.ts full/web/src/routes/admin/flags/+page.server.ts
+# The flags admin page uses the operator guard. The layout shows its link only to an operator (ADR 0043 section 14.3).
+grep 'requireOperator\(user, url\)' full/web/src/routes/admin/flags/+page.ts
+! grep 'adminRole' full/web/src/routes/admin/flags/+page.ts
+! grep 'adminRole' full/web/src/routes/+layout.svelte
+grep 'data\.user\??\.operator' full/web/src/routes/+layout.svelte
 
 # spinup module add renders the browser pages of each module on a review branch.
 # Each addition runs in its own copy of the demo app.

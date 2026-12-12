@@ -77,22 +77,25 @@ func TestNewSnapshotCopies(t *testing.T) {
 	declared := Declared{"a": {}}
 	roles := []string{"staff", "manager", "staff"}
 	users := map[int64]bool{1: true}
-	rules := map[string]Rule{"a": {Roles: roles, Users: users}}
+	tenants := map[int64]bool{5: true}
+	rules := map[string]Rule{"a": {Roles: roles, Users: users, Tenants: tenants, Operators: true}}
 	at := time.Date(2026, 11, 6, 0, 0, 0, 0, time.UTC)
 	s := NewSnapshot(declared, rules, at)
 
 	declared["b"] = Decl{}
 	roles[0] = "zzz"
 	users[1] = false
+	tenants[5] = false
 	rules["c"] = Rule{}
 
 	r, ok := s.Rule("a")
-	if !ok || !slices.Equal(r.Roles, []string{"manager", "staff"}) || !r.Users[1] {
+	if !ok || !slices.Equal(r.Roles, []string{"manager", "staff"}) || !r.Users[1] || !r.Tenants[5] || !r.Operators {
 		t.Fatalf("Rule = %+v, %v", r, ok)
 	}
 	r.Roles[0] = "changed"
 	r.Users[1] = false
-	if again, _ := s.Rule("a"); again.Roles[0] != "manager" || !again.Users[1] {
+	r.Tenants[5] = false
+	if again, _ := s.Rule("a"); again.Roles[0] != "manager" || !again.Users[1] || !again.Tenants[5] {
 		t.Fatal("Rule exposed the internal state")
 	}
 	if !slices.Equal(s.Keys(), []string{"a"}) {

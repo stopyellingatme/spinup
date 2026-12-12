@@ -6,9 +6,9 @@
 	import AppSidebar from '#lib/components/app/app-sidebar.svelte';
 	import TopBar from '#lib/components/app/top-bar.svelte';
 	import UserMenu from '#lib/components/app/user-menu.svelte';
+	import OperatorBanner from '#lib/components/app/operator-banner.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { adminRole as apikeysAdminRole } from '#lib/apikeys.gen.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { nav } from '#lib/nav.gen.js';
 	import { session } from '#lib/session.svelte.js';
@@ -29,12 +29,12 @@
 	// verified. Signed-out visitors get no sidebar. The sign-in pages stay centered.
 	const verified = $derived(!session.changingUser && data.sessionError === null);
 	const shell = $derived(verified && data.user !== null);
-
-	// The links under Account in the user menu. Admins get more.
+	// The links under Account in the user menu. An operator gets the admin links (ADR 0043 section 14.3).
 	const menuLinks = $derived.by(() => {
 		const links: { href: string; label: string }[] = [];
+		if (data.user?.operator) links.push({ href: '/admin/tenants', label: 'Tenants' });
 		links.push({ href: '/settings/api-keys', label: 'API keys' });
-		if (data.user?.role === apikeysAdminRole) links.push({ href: '/admin/apikeys', label: 'API plans' });
+		if (data.user?.operator) links.push({ href: '/admin/apikeys', label: 'API plans' });
 		return links;
 	});
 </script>
@@ -61,6 +61,9 @@
 				{/if}
 			{/snippet}
 		</TopBar>
+		{#if verified && session.data.entry}
+			<OperatorBanner />
+		{/if}
 		<div class="flex flex-1">
 			{#if shell}
 				<aside class="bg-sidebar text-sidebar-foreground border-sidebar-border hidden w-60 shrink-0 border-r md:block">

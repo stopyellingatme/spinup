@@ -44,9 +44,13 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | --- | --- |
 | Let users register and sign in | [Accounts and sign-in](../auth.md) |
 | Limit routes to admins or other roles | [Roles](roles.md) |
+| Add members to a team and invite people by email | [Teams](teams.md) |
 | Change the rate limits and the proxy settings | [Sign-in security](auth-security.md) |
 | Sign in with Google, Okta, or another provider | [Sign in with an identity provider](oidc.md) |
 | Record who changed what | [Audit trail](../audit.md) |
+| Inspect a tenant as an operator | [Operator entry](operator-entry.md) |
+| Delete or export the data of a tenant | [Tenant lifecycle](tenant-lifecycle.md) |
+| Remove old rows with a schedule | [Retention](retention.md) |
 
 ## More features
 
@@ -59,6 +63,7 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | Show changes on open pages with no reload | [Live data](live.md) |
 | Sell subscriptions and meter API calls with Stripe | [Billing with Stripe](billing.md) |
 | Run work after the response | [Background jobs](jobs.md) |
+| Build a setup flow that a person can leave and resume | [A flow with steps](multi-step-flows.md) |
 | Add a worker in Rust, Python, or Bun | [Sidecar services](../services.md) |
 | Make PDF files | [PDF reports](../pdf-reports.md) |
 | Show the API to other developers | [API reference page](../api-docs.md) |
@@ -66,5 +71,14 @@ Read these in order: accounts first, then roles, then the audit trail that recor
 | Use the heyapi client | [The API client](../web.md#the-api-client) |
 | Add commands or generators from outside | [Plugins](../plugins.md) and [Executable plugins](../plugins-exec.md) |
 | Help AI coding agents work in the app | [Agent guidance](agents.md) |
+| Call an outside HTTP service | [Outbound HTTP clients](http-clients.md) |
+| Receive signed events from a vendor | [Signed webhooks](webhooks.md) |
+| Limit routes that need no session | [Public routes](public-routes.md) |
+| Send a text to a person with consent | [Texts](texts.md) |
+| Get a short text from a language model for a tenant, with a daily token limit | [Language models](llm.md) |
+| Connect an outside account of a team with OAuth | [Connected accounts](connected-accounts.md) |
+| Keep a secret in a database column | [Encryption at rest](encryption.md) |
+| Answer phone calls with a voice agent | [Voice agents](voice.md) |
+| Run the app in dev with no vendor account | [Vendor fakes in dev](vendor-fakes.md) |
 
 To deploy the app, read [Deploy](../deploy/index.md). To run it in production, read [Operate](../operate/index.md).

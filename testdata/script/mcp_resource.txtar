@@ -8,6 +8,7 @@ grep '// spinup:mcp-tool registerNotesTools' api/internal/mcp/notes_tools.go
 grep 'registerNotesTools\(s, d\)' api/internal/mcp/tools_gen.go
 grep 'Name: "list_notes"' api/internal/mcp/notes_tools.go
 grep 'Name: "delete_note"' api/internal/mcp/notes_tools.go
+grep -count=5 '!ok \|\| user.TenantID == 0' api/internal/mcp/notes_tools.go
 # A second resource preserves the first registration.
 exec spinup g resource Task title:string --mcp --api-only --role manager
 grep 'registerNotesTools\(s, d\)' api/internal/mcp/tools_gen.go
@@ -16,6 +17,7 @@ exec cp $WORK/mcp_test.go api/internal/mcp/generated_test.go
 cd api
 exec go build ./...
 exec go test -race ./internal/mcp
+[env:DATABASE_URL] exec go test ./...
 cd $WORK
 exec spinup new plain --api-only --module example.com/plain --no-git --non-interactive
 cd plain

@@ -107,6 +107,8 @@ It applies the template changes, runs codemods, updates the Go and bun dependenc
 
 Before verification, it regenerates billing, API keys, flags, and roles from `spinup.toml` for the modules that your app has.
 It also rebuilds MCP registrations from the tool files in `api/internal/mcp/`.
+It rebuilds `api/internal/live/feeds_gen.go` from the feed files in `api/internal/live/`, so each live feed stays registered.
+An app with no live feed gets `feeds_gen.go` from the template. `spinup module add` does the same steps.
 The lock records these outputs, so `spinup check` accepts the generated files without a manual generation step.
 If a generator fails, the upgrade stops and names the generator command that helps you correct the inputs.
 
@@ -201,6 +203,13 @@ An app from before template `0.1.0-alpha.1207` can hold a web app from before th
 The upgrade runs the codemods `0007_remove_node` and `0008_remove_node_report` for such an app. They drop the old answers and move the server files to `web/node-removed/`.
 Then follow the guide [Remove Node](upgrade/remove-node.md).
 
+### Move an app to tenants
+
+An app with the `auth` module from before `migrate.TenancySince` keeps the rows of each user apart by `user_id`. spinup apps now keep them in tenants.
+The upgrade runs the codemods `0009_tenancy` and `0010_tenancy_report` for such an app. They need the resource list `spinup.resources.toml` from `spinup g tenancy`, confirmed and committed.
+The deploy of this release needs a maintenance stop, and no account is an operator after it.
+Follow the guide [Move to tenants](upgrade/tenancy.md).
+
 ### Update UI components
 
 The shadcn-svelte components are seed files, so a normal upgrade keeps them. Add `--ui` to merge new component versions:
@@ -259,6 +268,29 @@ Some modules ask questions, such as `--monitoring-profile`. In a script, pass th
 
 spinup has no `module remove`, because module files can hold your data. To drop a module, delete its files and remove its name from `modules` in `spinup.toml`.
 See [module](commands/module.md).
+
+## Add a new module to an existing app
+
+A new release of spinup can bring a module that did not exist when you made your app, such as `webhooks`.
+`spinup module add` reads the template version in `spinup.lock`, so upgrade the app first:
+
+1. Run `spinup upgrade --plan`, then `spinup upgrade --yes`. The app gets a template version and a kit version that hold the module.
+2. Run `spinup module add <name> --yes --non-interactive`, then merge the branch `spinup/module-<name>`.
+3. Review the files that hold the wiring of the module. For `webhooks`, these are `api/cmd/api/main.go` and `api/cmd/worker/main.go`.
+4. Run `spinup db migrate up` when the module has a migration.
+5. Run `spinup doctor`. For `webhooks`, the check `webhooks-wired` proves the wiring.
+
+The module can change a file that you already have, such as a `main.go` file. `module add` uses the rule of an upgrade for it:
+
+- If you did not edit the file, spinup writes it again from the new template, with the wiring of the module.
+- If you edited the file, spinup does a three-way merge. A clean merge adds the wiring next to your edits.
+- If the merge cannot join the two sides, the command stops with a conflict, and you resolve it.
+
+Step 3 is a review, not a paste. After a clean write or a clean merge, add nothing.
+After a conflict, or when your app keeps its wiring in another file, add only the missing lines.
+The `Next:` lines of `module add` show each line of the wiring. They come at the end of the output, after the `git merge` line.
+Do not paste a line that is already present.
+See [Signed webhooks](build/webhooks.md#add-webhooks-to-an-existing-app) for an example.
 
 ## Upgrade PostgreSQL
 

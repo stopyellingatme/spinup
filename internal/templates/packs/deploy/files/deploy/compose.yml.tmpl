@@ -33,7 +33,9 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    env_file: [app.env]
     environment:
+      SPINUP_API_REPLICAS: ${API_REPLICAS:-1}
       SPINUP_ENV: production
       SPINUP_BEHAVIOR_VERSION: ${SPINUP_BEHAVIOR_VERSION:-1}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?spinup deploy sets PUBLIC_ORIGIN}
@@ -82,11 +84,15 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    env_file: [app.env]
     environment:
       SPINUP_ENV: production
       SPINUP_BEHAVIOR_VERSION: ${SPINUP_BEHAVIOR_VERSION:-1}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?spinup deploy sets PUBLIC_ORIGIN}
       DATABASE_URL_FILE: /run/secrets/DATABASE_URL
+[[- if has "auth" .modules ]]
+      TENANT_DELETE_LIST: /run/deletions/tenants.jsonl
+[[- end ]]
 [[- if has "billing" .modules ]]
       STRIPE_SECRET_KEY_FILE: /run/secrets/STRIPE_SECRET_KEY
       STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/STRIPE_WEBHOOK_SECRET
@@ -98,6 +104,9 @@ services:
 [[- end ]]
     volumes:
       - /opt/[[ .app_name ]]/secrets:/run/secrets:ro
+[[- if has "auth" .modules ]]
+      - /opt/[[ .app_name ]]/deletions:/run/deletions
+[[- end ]]
     networks:
       app: {}
       db: {}
@@ -120,17 +129,24 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    env_file: [app.env]
     environment:
       SPINUP_ENV: production
       SPINUP_BEHAVIOR_VERSION: ${SPINUP_BEHAVIOR_VERSION:-1}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?spinup deploy sets PUBLIC_ORIGIN}
       DATABASE_URL_FILE: /run/secrets/DATABASE_URL
+[[- if has "auth" .modules ]]
+      TENANT_DELETE_LIST: /run/deletions/tenants.jsonl
+[[- end ]]
 [[- if has "billing" .modules ]]
       STRIPE_SECRET_KEY_FILE: /run/secrets/STRIPE_SECRET_KEY
       STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/STRIPE_WEBHOOK_SECRET
 [[- end ]]
     volumes:
       - /opt/[[ .app_name ]]/secrets:/run/secrets:ro
+[[- if has "auth" .modules ]]
+      - /opt/[[ .app_name ]]/deletions:/run/deletions
+[[- end ]]
     networks:
       db: {}
     restart: "no"

@@ -10,15 +10,17 @@ import (
 	"github.com/stopyellingatme/spinup/kit/audit"
 )
 
-const maxMinuteUsers = 100000
+const maxMinuteTenants = 100000
 
-type userDay struct {
-	userID int64
-	day    time.Time
+// tenantDay is the quota of one tenant on one UTC day. All keys of a tenant
+// share it (ADR 0043 section 9.6).
+type tenantDay struct {
+	tenantID int64
+	day      time.Time
 }
 type keyDay struct {
-	keyID, userID int64
-	day           time.Time
+	keyID, tenantID int64
+	day             time.Time
 }
 type dayUsage struct{ base, local int64 }
 
@@ -33,18 +35,18 @@ func midnightSeconds(now time.Time) int64 {
 }
 
 // takeMinute applies GCRA while quotaMu is held. Rejection does not change the bucket.
-func (s *Store) takeMinute(userID int64, limit int, now time.Time) time.Duration {
+func (s *Store) takeMinute(tenantID int64, limit int, now time.Time) time.Duration {
 	every := int64(time.Minute / time.Duration(limit))
 	ns := now.UnixNano()
-	tat := min(max(s.minute[userID], ns), ns+int64(limit)*every)
+	tat := min(max(s.minute[tenantID], ns), ns+int64(limit)*every)
 	wait := tat - ns - int64(limit-1)*every
 	if wait > 0 {
 		return time.Duration(wait)
 	}
-	if _, ok := s.minute[userID]; !ok && len(s.minute) >= maxMinuteUsers {
+	if _, ok := s.minute[tenantID]; !ok && len(s.minute) >= maxMinuteTenants {
 		s.evictMinute(ns)
 	}
-	s.minute[userID] = tat + every
+	s.minute[tenantID] = tat + every
 	return 0
 }
 
@@ -77,9 +79,9 @@ func (s *Store) sweep(now time.Time) {
 	}
 }
 
-const totalSQL = `SELECT COALESCE(sum(g.count),0)::bigint FROM api_key_usage g JOIN api_keys k ON k.id=g.key_id WHERE k.user_id=$1 AND g.day=$2::date`
+const totalSQL = `SELECT COALESCE(sum(g.count),0)::bigint FROM api_key_usage g JOIN api_keys k ON k.id=g.key_id WHERE k.tenant_id=$1 AND g.day=$2::date`
 
-func (s *Store) cachedUsed(who userDay) int64 {
+func (s *Store) cachedUsed(who tenantDay) int64 {
 	s.quotaMu.Lock()
 	defer s.quotaMu.Unlock()
 	if d := s.days[who]; d != nil {
@@ -96,11 +98,11 @@ func (s *Store) flush(ctx context.Context) error {
 	s.quotaMu.Lock()
 	pending := s.pending
 	s.pending = make(map[keyDay]int64)
-	userIDs := make([]int64, 0, len(s.days))
-	userDays := make([]time.Time, 0, len(s.days))
+	tenantIDs := make([]int64, 0, len(s.days))
+	tenantDays := make([]time.Time, 0, len(s.days))
 	for who := range s.days {
-		userIDs = append(userIDs, who.userID)
-		userDays = append(userDays, who.day)
+		tenantIDs = append(tenantIDs, who.tenantID)
+		tenantDays = append(tenantDays, who.day)
 	}
 	s.quotaMu.Unlock()
 	keyIDs := make([]int64, 0, len(pending))
@@ -111,7 +113,7 @@ func (s *Store) flush(ctx context.Context) error {
 		keyDays = append(keyDays, k.day)
 		counts = append(counts, count)
 	}
-	totals := make(map[userDay]int64, len(userIDs))
+	totals := make(map[tenantDay]int64, len(tenantIDs))
 	err := audit.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		// Empty arrays still check the schema at startup. The key order prevents
 		// concurrent replicas from locking the same usage rows in different orders.
@@ -124,19 +126,19 @@ func (s *Store) flush(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, `UPDATE api_keys SET last_used_at=now() WHERE id=ANY($1::bigint[])`, keyIDs); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT v.user_id,v.day,COALESCE(sum(g.count),0)::bigint
-   FROM unnest($1::bigint[],$2::date[]) AS v(user_id,day)
-   LEFT JOIN api_keys k ON k.user_id=v.user_id
+		rows, err := tx.Query(ctx, `SELECT v.tenant_id,v.day,COALESCE(sum(g.count),0)::bigint
+   FROM unnest($1::bigint[],$2::date[]) AS v(tenant_id,day)
+   LEFT JOIN api_keys k ON k.tenant_id=v.tenant_id
    LEFT JOIN api_key_usage g ON g.key_id=k.id AND g.day=v.day
-   GROUP BY v.user_id,v.day`, userIDs, userDays)
+   GROUP BY v.tenant_id,v.day`, tenantIDs, tenantDays)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var who userDay
+			var who tenantDay
 			var total int64
-			if err := rows.Scan(&who.userID, &who.day, &total); err != nil {
+			if err := rows.Scan(&who.tenantID, &who.day, &total); err != nil {
 				return err
 			}
 			who.day = utcDay(who.day)
@@ -152,7 +154,7 @@ func (s *Store) flush(ctx context.Context) error {
 		err = storeFailure("flush the usage", err)
 	} else {
 		for k, count := range pending {
-			who := userDay{k.userID, k.day}
+			who := tenantDay{k.tenantID, k.day}
 			if d := s.days[who]; d != nil {
 				d.local -= count
 			}

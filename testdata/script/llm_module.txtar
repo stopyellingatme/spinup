@@ -1,0 +1,68 @@
+# Generate the llm module, build the API and the worker, and apply its migration (ADR 0053 section 10).
+# The script sets no key and reads no .env file.
+env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
+env LLM_API_KEY=
+env LLM_MODEL=
+env LLM_API_BASE=
+env SPINUP_DEV_FAKES=
+exec spinup new demo --modules auth,jobs,llm --module example.com/demo --no-git --non-interactive
+cd demo
+grep '^modules = .*llm' spinup.toml
+
+# The files of ADR 10.1. The module has no page and no doctor check.
+exists api/db/kit/00024_llm_usage.sql
+exists api/internal/llm/llm.go
+grep 'func New\(pool \*pgxpool.Pool, cfg config.Base\) \(\*kitllm.Service, error\) \{' api/internal/llm/llm.go
+grep 'kitllm "github.com/stopyellingatme/spinup/kit/x/llm"' api/internal/llm/llm.go
+! grep 'llm' web/src/routes/+layout.svelte
+
+# The wiring of ADR 10.3 in the two main.go files.
+grep 'appllm "example.com/demo/api/internal/llm"' api/cmd/api/main.go
+grep 'llmSvc, err := appllm.New\(pool, cfg\)' api/cmd/api/main.go
+! grep 'llmSvc.Work' api/cmd/api/main.go
+grep 'appllm "example.com/demo/api/internal/llm"' api/cmd/worker/main.go
+grep 'llmSvc, err := appllm.New\(pool, cfg\)' api/cmd/worker/main.go
+grep 'llmSvc.Work\(w\)' api/cmd/worker/main.go
+
+# Docker needs a running daemon, so the docker check can fail. Each other check passes.
+exec sh -c 'spinup doctor --json > doctor.json || test "$?" -eq 1'
+! exec sh -c 'sed -e \'/"id": "docker"/,/^[[:space:]]*}/d\' doctor.json | grep \'"status": "fail"\''
+exec cat doctor.json
+! stdout 'llm-wired'
+
+cd api
+exec go build ./...
+exec go vet ./...
+cd $WORK/demo
+
+# The kit migration 00024 makes the two tables. With no key the API starts, logs one warning, and
+# runs a command.
+[env:DATABASE_URL] env SPINUP_ENV=dev
+[env:DATABASE_URL] exec spinup db migrate up
+[env:DATABASE_URL] stdout 'applied  kit 00024_llm_usage\.sql'
+[env:DATABASE_URL] exec psql $DATABASE_URL -tAc 'SELECT string_agg(table_name, '','' ORDER BY table_name) FROM information_schema.tables WHERE table_name IN (''llm_usage'', ''llm_reservations'')'
+[env:DATABASE_URL] stdout '^llm_reservations,llm_usage$'
+[env:DATABASE_URL] cd api
+[env:DATABASE_URL] exec go run ./cmd/api user list
+[env:DATABASE_URL] stderr 'LLM_API_KEY and LLM_MODEL are not set.*Try:'
+# A key with no model stops the start (ADR 0053 section 4.3).
+[env:DATABASE_URL] env LLM_API_KEY=not-a-real-key
+[env:DATABASE_URL] ! exec go run ./cmd/api user list
+[env:DATABASE_URL] stderr 'Try: set LLM_MODEL to a model name from the models page of the vendor\.'
+[env:DATABASE_URL] ! stderr 'not-a-real-key'
+env LLM_API_KEY=
+cd $WORK
+
+# An app with auth and jobs and no llm has no llm file and no line of the module.
+exec spinup new plain --modules auth,jobs --module example.com/plain --no-git --non-interactive
+cd plain
+! exists api/db/kit/00024_llm_usage.sql
+! exists api/internal/llm/llm.go
+! grep 'llm' api/cmd/api/main.go
+! grep 'llm' api/cmd/worker/main.go
+cd $WORK
+
+# The module requires jobs.
+! exec spinup new nojobs --modules auth,llm --module example.com/nojobs --no-git --non-interactive
+stderr 'pack "llm" requires missing pack "jobs"'
+stderr 'Try:'

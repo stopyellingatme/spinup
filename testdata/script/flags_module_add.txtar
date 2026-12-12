@@ -1,6 +1,6 @@
 # The flags migration lives in api/db/kit, so it clashes with no app migration (ADR 0028).
 env SPINUP_KIT_REPLACE=$SPINUP_REPO/kit
-exec chmod +x tools/go tools/bun
+exec chmod +x tools/go tools/bun tools/bunx
 env PATH=$WORK/tools:$PATH
 
 # An app with auth and its own migrations.
@@ -26,6 +26,7 @@ stdout 'app.WithMiddleware\(flagsProvider.Middleware\(\)\),'
 stdout 'Next: run spinup db migrate up before starting the new binary\.'
 stdout 'flags-drift and flags-wired'
 exists .spinup/upgrade/0.0.0-dev/api/db/kit/00008_feature_flags.sql
+exists .spinup/upgrade/0.0.0-dev/api/db/kit/00015_flags_tenant.sql
 ! exists .spinup/upgrade/0.0.0-dev/api/db/migrations/00008_feature_flags.sql
 grep '^modules = .*flags' .spinup/upgrade/0.0.0-dev/spinup.toml
 
@@ -33,6 +34,7 @@ grep '^modules = .*flags' .spinup/upgrade/0.0.0-dev/spinup.toml
 exec sh -c 'ls api/db/migrations > $WORK/after.txt'
 exec diff $WORK/before.txt $WORK/after.txt
 ! exists api/db/kit/00008_feature_flags.sql
+! exists api/db/kit/00015_flags_tenant.sql
 exec git status --porcelain
 ! stdout .
 
@@ -45,5 +47,8 @@ esac
 exit 0
 
 -- tools/bun --
+#!/bin/sh
+exit 0
+-- tools/bunx --
 #!/bin/sh
 exit 0

@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,11 +14,14 @@ import (
 	"github.com/stopyellingatme/spinup/kit/httpx"
 )
 
-// Routes registers the public and role-guarded flag routes. The routes need both middlewares.
+// Routes registers the public flag route and the admin routes. Each route under
+// /api/admin/ needs an operator (auth.Auth.RequireOperator). The routes need both
+// middlewares. The admin routes set the rule, the user overrides, and the tenant
+// overrides of a flag (ADR 0043 section 10.4).
 func (s *Store) Routes(a *auth.Auth) func(*http.ServeMux) {
 	return func(mux *http.ServeMux) {
 		roles := a.Roles()
-		guard := a.RequireRole(roles.Admin)
+		guard := a.RequireOperator
 		mux.HandleFunc("GET /api/flags", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			declared := s.flags.Declared()
@@ -54,11 +58,17 @@ func (s *Store) Routes(a *auth.Auth) func(*http.ServeMux) {
 				Enabled    bool     `json:"enabled"`
 				Roles      []string `json:"roles"`
 				Percentage int      `json:"percentage"`
+				Operators  *bool    `json:"operators"`
 			}
-			if !decodeFlagBody(w, r, &in, []string{"enabled", "roles", "percentage"}) {
+			// operators is optional: a body without it keeps the stored operator rule.
+			if !decodeFlagBody(w, r, &in, []string{"enabled", "roles", "percentage"}, "operators") {
 				return
 			}
-			err := s.SetRule(r.Context(), r.PathValue("key"), Rule{Enabled: in.Enabled, Roles: in.Roles, Percentage: in.Percentage})
+			rule := Rule{Enabled: in.Enabled, Roles: in.Roles, Percentage: in.Percentage}
+			if in.Operators != nil {
+				rule.Operators = *in.Operators
+			}
+			err := s.setRule(r.Context(), r.PathValue("key"), rule, in.Operators != nil)
 			if err != nil {
 				s.routeError(w, r, err, in.Roles)
 				return
@@ -86,17 +96,48 @@ func (s *Store) Routes(a *auth.Auth) func(*http.ServeMux) {
 			}
 			w.WriteHeader(http.StatusNoContent)
 		})
+		admin("PUT /api/admin/flags/{key}/tenants/{id}", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Enabled bool `json:"enabled"`
+			}
+			if !decodeFlagBody(w, r, &in, []string{"enabled"}) {
+				return
+			}
+			if err := s.SetTenant(r.Context(), r.PathValue("key"), tenantPathID(r), in.Enabled); err != nil {
+				s.routeError(w, r, err, nil)
+				return
+			}
+			s.writeEntry(w, r)
+		})
+		admin("DELETE /api/admin/flags/{key}/tenants/{id}", func(w http.ResponseWriter, r *http.Request) {
+			if err := s.ClearTenant(r.Context(), r.PathValue("key"), tenantPathID(r)); err != nil {
+				s.routeError(w, r, err, nil)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
 	}
 }
 
-func decodeFlagBody(w http.ResponseWriter, r *http.Request, dst any, fields []string) bool {
+// tenantPathID returns the tenant ID of the path. A value that is not a
+// positive number gives 0, which no tenant has.
+func tenantPathID(r *http.Request) int64 {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id
+}
+
+// decodeFlagBody decodes a JSON body with the required fields and the optional fields.
+func decodeFlagBody(w http.ResponseWriter, r *http.Request, dst any, fields []string, optional ...string) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
 		httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusUnsupportedMediaType, Detail: "The request body must be application/json."})
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	if err := httpx.CheckJSONBody(r, httpx.BodyRules{Required: fields, Known: fields}); err != nil {
+	if err := httpx.CheckJSONBody(r, httpx.BodyRules{Required: fields, Known: append(slices.Clone(fields), optional...)}); err != nil {
 		httpx.WriteProblem(w, r, httpx.ProblemFrom(err))
 		return false
 	}
@@ -140,6 +181,9 @@ func (s *Store) routeError(w http.ResponseWriter, r *http.Request, err error, ro
 		p.Errors = []httpx.FieldError{{Field: "percentage", Message: "Use a whole number from 0 to 100."}}
 	case errors.Is(err, ErrUserNotFound):
 		p.Errors = []httpx.FieldError{{Field: "email", Message: "No account has this email address."}}
+	case errors.Is(err, ErrTenantNotFound):
+		id := r.PathValue("id")
+		p = httpx.Problem{Status: http.StatusNotFound, Detail: fmt.Sprintf("The tenant %q does not exist. Try: use the ID of an existing tenant.", id)}
 	default:
 		s.logger.ErrorContext(r.Context(), "flags: route failed", "error", err, "request_id", httpx.RequestIDFrom(r.Context()))
 		p = httpx.Problem{Status: http.StatusInternalServerError}

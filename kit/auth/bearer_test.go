@@ -243,3 +243,20 @@ func TestBearerCookieFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestRecheckBearer(t *testing.T) {
+	f := newBearerFixture(t, WithBearer(fakeBearer(func(ctx context.Context, _ string) (context.Context, User, error) {
+		return ctx, User{ID: 42, TenantID: 7}, nil
+	})))
+	called := false
+	f.handler = f.auth.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		if err := f.auth.Recheck(r.Context(), r); err != nil {
+			t.Errorf("Recheck = %v, want nil", err)
+		}
+	}))
+	f.do(t, request{method: http.MethodGet, path: "/api/private", headers: map[string]string{"Authorization": "Bearer key_secret"}})
+	if !called {
+		t.Fatal("the handler was not called")
+	}
+}
