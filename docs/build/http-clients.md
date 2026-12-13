@@ -12,6 +12,11 @@ The client follows no redirect and writes no logs.
 `JSON` returns `*httpc.StatusError` for each status outside 2xx.
 Its error text excludes the response body and header values.
 
+The default transport checks each destination address at dial time.
+A loopback base permits only loopback addresses. Other bases require public unicast addresses.
+The default transport does not use a proxy. Supply a transport to use a proxy.
+A supplied transport has no destination guard.
+
 Create an API app for this example:
 
 ```console
