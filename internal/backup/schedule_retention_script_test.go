@@ -250,8 +250,11 @@ func TestScheduleScriptRetentionWithoutRelease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prune without a release: %v\n%s", err, result.Stderr)
 	}
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Fatalf("final old dump remains: %v", err)
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("final old dump missing: %v", err)
+	}
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(dir, "backups/pgdump")); err != nil {
 		t.Fatal(err)

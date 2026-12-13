@@ -112,7 +112,8 @@ It runs daily at 00:00 UTC and five minutes after startup.
 It shares the runner lock with backups. It does not need a new backup to apply retention.
 
 For `pgdump`, pruning removes dumps outside the count or at or before the `max_age` cutoff.
-Age expiry can remove the final dump. An omitted or empty `max_age` leaves only the count rule.
+Pruning always keeps the newest dump, even when it is older than the age cutoff.
+An omitted or empty `max_age` leaves only the count rule.
 The other backends retain their count policies. The default backend remains `pgbackrest`.
 Only `pgdump` supports `max_age`.
 
