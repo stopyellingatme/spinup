@@ -43,7 +43,9 @@ func (s source) Verify(req webhooks.Request) error {
 	// The text of a value can also hold a name: "Body=Start Doing it" has the
 	// same text as "Body=Start " with the name "Doing it". Each name on the page
 	// of the vendor matches namePattern, so the check refuses each other form of
-	// a name. It does not refuse a name only because it is unknown (ADR 0050 section 9.6).
+	// a name. A valid name can still divide a value and preserve the signature.
+	// ConfirmInbound checks the parsed fields against the record of the vendor.
+	// Verify permits unknown names (ADR 0050 section 9.6).
 	for name, values := range form {
 		if len(values) > 1 || !namePattern.MatchString(name) {
 			return webhooks.ErrSignature

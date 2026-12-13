@@ -155,8 +155,12 @@ func keywordOf(body string) Keyword {
 	return keywordWords[strings.ToUpper(strings.TrimSpace(body))]
 }
 
-// keywordFor returns the keyword of a text. A keyword that the adapter set wins over the body.
+// keywordFor accepts a keyword only when the body has one word.
+// A keyword that the adapter set wins over that word.
 func keywordFor(in Inbound) Keyword {
+	if len(strings.Fields(in.Body)) != 1 {
+		return KeywordNone
+	}
 	switch in.Keyword {
 	case KeywordStop, KeywordStart, KeywordHelp:
 		return in.Keyword

@@ -101,6 +101,7 @@ type Event struct {
 type Resolver func(ctx context.Context, tx pgx.Tx, ev Event) (tenantID int64, err error)
 
 // Handler works one event. It writes with tx. The commit of tx also marks the event as done.
+// Return ErrUnresolved to refuse an event permanently and cancel its job.
 // A handler query carries the tenant predicate with ev.TenantID. Events of one
 // source can arrive out of order, so write with an upsert, and never overwrite a
 // later state with an earlier one.

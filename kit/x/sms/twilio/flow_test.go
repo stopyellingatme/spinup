@@ -90,6 +90,11 @@ type flow struct {
 // newFlow builds the flow. handle can be nil.
 func newFlow(t *testing.T, handle sms.HandleInbound, opts ...webhooks.Option) *flow {
 	t.Helper()
+	return newFlowWithTransport(t, handle, nil, opts...)
+}
+
+func newFlowWithTransport(t *testing.T, handle sms.HandleInbound, wrap func(http.RoundTripper) http.RoundTripper, opts ...webhooks.Option) *flow {
+	t.Helper()
 	pool := flowDB(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -99,7 +104,11 @@ func newFlow(t *testing.T, handle sms.HandleInbound, opts ...webhooks.Option) *f
 		t.Fatal(err)
 	}
 	fl.fake = twiliofake.New(twiliofake.Options{AccountSID: testSID, AuthToken: testToken, Now: clock, Client: &http.Client{Transport: fl.target}})
-	p, err := twilio.New(configDev(), twilio.Env{AccountSID: testSID, AuthToken: testToken}, twilio.WithTransport(fl.fake.Transport()))
+	transport := fl.fake.Transport()
+	if wrap != nil {
+		transport = wrap(transport)
+	}
+	p, err := twilio.New(configDev(), twilio.Env{AccountSID: testSID, AuthToken: testToken}, twilio.WithTransport(transport))
 	if err != nil {
 		t.Fatal(err)
 	}

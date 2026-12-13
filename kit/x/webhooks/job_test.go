@@ -253,6 +253,31 @@ func TestResolverZeroKeepsNoTenant(t *testing.T) {
 	}
 }
 
+func TestHandlerUnresolvedCancelsJob(t *testing.T) {
+	t.Parallel()
+	pool := hooksDB(t)
+	exec(t, pool, notesTable)
+	f := newFixture(t, pool, webhooks.Binding{Default: func(ctx context.Context, tx pgx.Tx, ev webhooks.Event) error {
+		if err := writeNote(ctx, tx, ev); err != nil {
+			return err
+		}
+		return webhooks.Fail("inbound_refused", "the vendor refused confirmation", webhooks.ErrUnresolved)
+	}})
+	f.postOK(body("item_created", "evt_refused"))
+	id := onlyEvent(t, pool).ID
+	err := f.m.Process(t.Context(), id, 1)
+	var cancelled *rivertype.JobCancelError
+	if !errors.As(err, &cancelled) {
+		t.Fatalf("the handler refusal returned %v, want a job cancel", err)
+	}
+	if e := onlyEvent(t, pool); e.Status != "unresolved" || e.Attempts != 1 {
+		t.Fatalf("event = %+v, want a permanent refusal", e)
+	}
+	if count(t, pool, `SELECT count(*) FROM notes`) != 0 || f.run() != 0 {
+		t.Fatal("the refusal committed a write or retried the job")
+	}
+}
+
 func TestJobOfFinishedEventDoesNothing(t *testing.T) {
 	t.Parallel()
 	pool := hooksDB(t)

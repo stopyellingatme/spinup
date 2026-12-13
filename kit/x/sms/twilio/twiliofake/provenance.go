@@ -130,4 +130,9 @@ var Provenance = []devfakes.Fact{
 		Date: read, Status: "partly"},
 	{ID: "T33", Behavior: "`Trunk` is a method of the fake.",
 		Reason: "A test needs the result. It is no HTTP route.", Date: read, Status: "control"},
+	{ID: "T34", Behavior: "`GET /2010-04-01/Accounts/{AccountSid}/Messages/{Sid}.json` reads a message. " +
+		"The fields `direction`, `from`, `to`, and `body` describe the message. The direction is `inbound` for an incoming message.",
+		URL:    docs + "messaging/api/message-resource",
+		Reason: "The page states the call and the fields. The fake stores inbound texts before delivery. The 404 status is not verified.",
+		Date:   "2026-12-13", Status: "partly"},
 }

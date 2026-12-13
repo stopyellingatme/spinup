@@ -37,17 +37,27 @@ func (s *Service) Binding(handle HandleInbound) (webhooks.Binding, error) {
 }
 
 // parse reads the payload of an event. The text of the error holds no part of the payload.
-func (s *Service) parse(ev webhooks.Event) (Inbound, error) {
+func (s *Service) parse(ctx context.Context, ev webhooks.Event) (Inbound, error) {
 	in, err := s.receiver.ParseInbound(ev.Payload)
 	if err != nil {
 		return Inbound{}, webhooks.Fail("sms_parse", "the payload of the text does not parse", err)
+	}
+	if confirmer, ok := s.receiver.(InboundConfirmer); ok {
+		if err := confirmer.ConfirmInbound(ctx, in); err != nil {
+			if errors.Is(err, webhooks.ErrUnresolved) {
+				s.logger.WarnContext(ctx, "sms: the vendor did not confirm the inbound text",
+					"event_id", ev.ID, "code", "sms_inbound_refused")
+				return Inbound{}, webhooks.Fail("sms_inbound_refused", "the vendor did not confirm the inbound text", webhooks.ErrUnresolved)
+			}
+			return Inbound{}, webhooks.Fail("sms_inbound_confirm", "cannot confirm the inbound text with the vendor", err)
+		}
 	}
 	return in, nil
 }
 
 // resolve is the resolver of the binding (7.4).
 func (s *Service) resolve(ctx context.Context, tx pgx.Tx, ev webhooks.Event) (int64, error) {
-	in, err := s.parse(ev)
+	in, err := s.parse(ctx, ev)
 	if err != nil {
 		return 0, err
 	}
@@ -88,7 +98,7 @@ SELECT tenant_id FROM sms_numbers WHERE number = $1 AND created_at <= $2`, in.To
 // handler is the handler of the binding (6.4).
 func (s *Service) handler(handle HandleInbound) webhooks.Handler {
 	return func(ctx context.Context, tx pgx.Tx, ev webhooks.Event) error {
-		in, err := s.parse(ev)
+		in, err := s.parse(ctx, ev)
 		if err != nil {
 			return err
 		}

@@ -107,6 +107,7 @@ type Fake struct {
 	// offered is the list of Offer. Nil means the default numbers of ADR 0054 section 8.2.
 	offered  []string
 	messages []*Message
+	inbound  map[string]*Message
 	blocked  map[block]bool
 	requests []Request
 	failures []failure
@@ -126,7 +127,7 @@ func New(o Options) *Fake {
 	if o.Client == nil {
 		o.Client = &http.Client{Timeout: 10 * time.Second}
 	}
-	return &Fake{o: o, numbers: map[string]*numberEntry{}, blocked: map[block]bool{}}
+	return &Fake{o: o, numbers: map[string]*numberEntry{}, blocked: map[block]bool{}, inbound: map[string]*Message{}}
 }
 
 // route is one route of the fake. Each one has an entry in Provenance.
@@ -143,6 +144,7 @@ type route struct {
 var routes = []route{
 	{"POST " + messagesPath, "POST " + messagesPath, false, (*Fake).send},
 	{"POST " + messagePath, "POST /2010-04-01/Accounts/{AccountSid}/Messages/{file}", false, (*Fake).redact},
+	{"GET " + messagePath, "GET /2010-04-01/Accounts/{AccountSid}/Messages/{file}", false, (*Fake).getMessage},
 	{"POST /_fake/numbers", "POST /_fake/numbers", true, (*Fake).controlNumber},
 	{"POST /_fake/inbound", "POST /_fake/inbound", true, (*Fake).controlInbound},
 	{"GET /_fake/messages", "GET /_fake/messages", true, (*Fake).controlMessages},
@@ -314,10 +316,36 @@ func writeError(w http.ResponseWriter, status, code int, message string) {
 }
 
 func messageJSON(accountSID string, m *Message) map[string]any {
+	direction := "outbound-api"
+	if m.Status == "received" {
+		direction = "inbound"
+	}
 	return map[string]any{
 		"sid": m.SID, "account_sid": accountSID, "to": m.To, "from": m.From, "body": m.Body,
-		"status": m.Status, "direction": "outbound-api", "num_segments": "1", "api_version": "2010-04-01",
+		"status": m.Status, "direction": direction, "num_segments": "1", "api_version": "2010-04-01",
 	}
+}
+
+// T34.
+func (f *Fake) getMessage(w http.ResponseWriter, r *http.Request, _ []byte) {
+	sid, ok := strings.CutSuffix(r.PathValue("file"), ".json")
+	if !ok || sid == "" {
+		writeError(w, http.StatusNotFound, codeNotFound, "the fake has no such route")
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m := f.inbound[sid]; m != nil {
+		writeJSON(w, http.StatusOK, messageJSON(f.o.AccountSID, m))
+		return
+	}
+	for _, m := range f.messages {
+		if m.SID == sid {
+			writeJSON(w, http.StatusOK, messageJSON(f.o.AccountSID, m))
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, codeNotFound, "The requested resource was not found")
 }
 
 // T1, T4, T5, T7, T8, T9.
@@ -454,6 +482,7 @@ func (f *Fake) Inbound(ctx context.Context, in InboundInput) (messageSID string,
 		delete(f.blocked, block{in.To, in.From})
 	}
 	messageSID = f.nextSID()
+	f.inbound[messageSID] = &Message{SID: messageSID, From: in.From, To: in.To, Body: in.Body, Status: "received", At: f.o.Now()}
 	target := n.inbound
 	f.mu.Unlock()
 	if target == "" {
