@@ -155,20 +155,28 @@ func TestOpenLoopHTTP(t *testing.T) {
 }
 
 func TestOverloadStopsTheRun(t *testing.T) {
-	srv := startTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(100 * time.Millisecond)
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer srv.Close()
+	cfg := Config{URL: "http://stub/", Rate: 2000, Requests: 8000,
+		PoolStart: 2, PoolMax: 4, Expect: http.StatusOK, Timeout: 5 * time.Second}
+	// The fixture must leave only the pool cap rule possible.
+	if why := overloadReason(cfg.Requests, cfg.Rate); why != "" {
+		t.Fatalf("the fixture can trigger the backlog rule: %s", why)
+	}
+	// Keep each worker busy until cancellation, so the cap timer cannot reset.
+	factory := func(ctx context.Context) sender {
+		return func(int64) outcome {
+			<-ctx.Done()
+			return outcome{err: ctx.Err()}
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*capHold)
+	defer cancel()
 
-	began := time.Now()
-	res := Run(context.Background(), Config{URL: srv.URL, Rate: 2000, Duration: 20 * time.Second,
-		PoolStart: 2, PoolMax: 4, Expect: http.StatusOK, Timeout: 5 * time.Second})
+	res := execute(ctx, cfg.withDefaults(), factory, &connStats{})
 	if !res.Overload || !strings.Contains(res.OverloadReason, "cap of 4") {
 		t.Fatalf("overload = %v (%q), want the pool cap reason", res.Overload, res.OverloadReason)
 	}
-	if took := time.Since(began); took > 5*time.Second {
-		t.Errorf("the run took %v, want an early stop", took)
+	if err := ctx.Err(); err != nil {
+		t.Errorf("the run reached its deadline before overload stopped it: %v", err)
 	}
 	if res.Concurrency != 4 {
 		t.Errorf("workers = %d, want the cap 4", res.Concurrency)

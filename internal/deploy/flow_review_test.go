@@ -59,8 +59,13 @@ func TestUnlockProtected(t *testing.T) {
 	}
 }
 
+// heartbeatVM fakes the lock refresh. The heartbeat starts right after the
+// lock, so a refresh can come before the long step on a loaded machine. Only
+// a refresh after the step starts counts, and only that refresh can report a
+// lost owner.
 type heartbeatVM struct {
 	remote.Runner
+	stepping  atomic.Bool
 	refreshed atomic.Int32
 	lost      bool
 }
@@ -73,6 +78,9 @@ func (v *heartbeatVM) Upload(ctx context.Context, data []byte, path string, mode
 }
 func (v *heartbeatVM) Run(ctx context.Context, c remote.Cmd) (runexec.Result, error) {
 	if len(c.Argv) == 3 && strings.Contains(c.Argv[2], "/deploy.lock.refresh-") {
+		if !v.stepping.Load() {
+			return runexec.Result{}, nil
+		}
 		v.refreshed.Add(1)
 		if v.lost {
 			return runexec.Result{ExitCode: 4}, &runexec.ExitError{Code: 4, StderrTail: "owner changed"}
@@ -103,6 +111,7 @@ func TestFlowHeartbeatDuringLongStep(t *testing.T) {
 			stepErr := errors.New("long step finished")
 			x.d.PreDeploy = func() []Hook {
 				return []Hook{{Name: "slow", Run: func(ctx context.Context, _ *HookContext) error {
+					vm.stepping.Store(true)
 					timer := time.NewTimer(100 * time.Millisecond)
 					defer timer.Stop()
 					select {

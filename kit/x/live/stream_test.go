@@ -192,6 +192,9 @@ func points(t *testing.T, reader *sdkmetric.ManualReader, name, key, value strin
 			switch d := m.Data.(type) {
 			case metricdata.Sum[int64]:
 				for _, p := range d.DataPoints {
+					if name == "live.sync" {
+						t.Logf("live.sync data point: value=%d attributes=%v", p.Value, p.Attributes.ToSlice())
+					}
 					if v, ok := p.Attributes.Value(attribute.Key(key)); key == "" || ok && v.AsString() == value {
 						total += p.Value
 					}
@@ -423,7 +426,8 @@ func TestStreamSlowReader(t *testing.T) {
 	t.Parallel()
 	pool := streamDB(t)
 	opt, reader := meter(t)
-	h := livetest.Hub(t, pool, opt, live.WithRing(64, 8<<20), live.WithHeartbeat(time.Hour))
+	// Keep the write deadline beyond the test timeout. This test checks ring eviction.
+	h := livetest.Hub(t, pool, opt, live.WithRing(64, 8<<20), live.WithHeartbeat(time.Hour), live.WithWriteTimeout(time.Hour))
 	stream := h.Stream(shared("notes"))
 	s := livetest.Open(t, stream, "/api/live/notes/live")
 	next(t, s, "ready")
@@ -443,7 +447,11 @@ func TestStreamSlowReader(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	waitHead(t, stream, 2000)
+	// Wait for ingestion without another stream. A probe can also require a
+	// slow sync after the ring discards unread patches.
+	eventually(t, "the hub receives 2,000 patches", func() bool {
+		return points(t, reader, "live.patch.received", "live.feed", "notes") == 2000
+	})
 	var seqs []int64
 	for {
 		ev, p := func() (livetest.Event, payload) {
@@ -470,8 +478,8 @@ func TestStreamSlowReader(t *testing.T) {
 	if len(seqs) >= 2000 {
 		t.Fatalf("the slow reader got all %d patches", len(seqs))
 	}
-	if points(t, reader, "live.sync", "live.reason", "slow") != 1 {
-		t.Error("live.sync slow is not 1")
+	if got := points(t, reader, "live.sync", "live.reason", "slow"); got != 1 {
+		t.Errorf("live.sync slow = %d, want 1", got)
 	}
 }
 
@@ -785,6 +793,7 @@ func readLines(ctx context.Context, resp *http.Response, lines chan<- string) {
 // and WithDrain at shutdown.
 func TestStreamThroughApp(t *testing.T) {
 	t.Parallel()
+	const shutdownTimeout = 20 * time.Second
 	pool := streamDB(t)
 	h := livetest.Hub(t, pool)
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -796,7 +805,7 @@ func TestStreamThroughApp(t *testing.T) {
 	a := app.New(
 		app.WithAddr(addr),
 		app.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		app.WithConfig(config.Base{Env: "dev", ShutdownTimeout: 20 * time.Second}),
+		app.WithConfig(config.Base{Env: "dev", ShutdownTimeout: shutdownTimeout}),
 		app.WithRequestTimeout(150*time.Millisecond),
 		app.WithRequestTimeoutExempt(live.IsStream),
 		app.WithRoutes(func(mux *http.ServeMux) { mux.Handle("GET /api/live/notes/live", h.Stream(shared("notes"))) }),
@@ -843,22 +852,32 @@ func TestStreamThroughApp(t *testing.T) {
 		}
 	}
 
-	start := time.Now()
+	// Without the drain hook, Shutdown waits for the full shutdown timeout.
+	// Half that timeout leaves a wide margin for a loaded runner.
+	shutdownLimit := shutdownTimeout / 2
+	timer := time.NewTimer(shutdownLimit)
+	defer timer.Stop()
 	cancel()
 	var rest []string
-	for line := range lines {
-		rest = append(rest, line)
+readRest:
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				break readRest
+			}
+			rest = append(rest, line)
+		case <-timer.C:
+			t.Fatalf("the stream did not drain within %s", shutdownLimit)
+		}
 	}
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(wait):
-		t.Fatal("Run did not return")
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Fatalf("shutdown took %s with an open stream", d)
+	case <-timer.C:
+		t.Fatalf("Run did not return within %s with an open stream", shutdownLimit)
 	}
 	if text := strings.Join(rest, "\n"); !strings.Contains(text, "event: bye\ndata: {\"reason\":\"drain\"}") {
 		t.Fatalf("end of the stream %q", text)
