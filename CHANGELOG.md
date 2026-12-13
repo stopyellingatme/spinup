@@ -84,6 +84,7 @@ Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and 
 
 ### Fixed
 
+- `spinup secrets init` accepts the post-quantum `age1pq1` recipients that `age-keygen` 1.4 makes by default. sops 3.13.3 encrypts to them (#133).
 - Age expiry of the `pgdump` backend always keeps the newest dump, also when it is older than `max_age`. The CLI prune and the scheduled prune on the VM use the same rule (#131).
 - Ended session tokens retain empty rows until cleanup, so a slow request cannot restore an ended session ([Sign-in security](docs/build/auth-security.md)).
 - `spinup dev`: an edit of an OpenAPI file now rebuilds the API. Before, Air did not watch `api/internal/gen`, so the API kept the old generated types until the next Go edit.

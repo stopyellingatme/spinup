@@ -11,6 +11,9 @@ Use it for database passwords, API tokens, and anything else that must not appea
 
 Install `sops` and `age-keygen` first. The commands use them.
 
+Recipients can use the classic `age1` form or the post-quantum `age1pq1` form.
+Your `sops` installation must support the key form you select.
+
 ```console
 $ spinup new todo --api-only --module example.com/todo --no-git --non-interactive
 ...

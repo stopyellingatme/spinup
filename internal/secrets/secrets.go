@@ -18,7 +18,7 @@ var (
 	appPattern       = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 	envPattern       = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	namePattern      = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
-	recipientPattern = regexp.MustCompile(`^age1[023456789acdefghjklmnpqrstuvwxyz]+$`)
+	recipientPattern = regexp.MustCompile(`^age1(?:pq1)?[023456789acdefghjklmnpqrstuvwxyz]+$`)
 )
 
 // Options supplies project selection, recipients, streams, and confirmation flags.
