@@ -155,20 +155,28 @@ func TestOpenLoopHTTP(t *testing.T) {
 }
 
 func TestOverloadStopsTheRun(t *testing.T) {
-	srv := startTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(100 * time.Millisecond)
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer srv.Close()
+	cfg := Config{URL: "http://stub/", Rate: 2000, Requests: 8000,
+		PoolStart: 2, PoolMax: 4, Expect: http.StatusOK, Timeout: 5 * time.Second}
+	// The fixture must leave only the pool cap rule possible.
+	if why := overloadReason(cfg.Requests, cfg.Rate); why != "" {
+		t.Fatalf("the fixture can trigger the backlog rule: %s", why)
+	}
+	// Keep each worker busy until cancellation, so the cap timer cannot reset.
+	factory := func(ctx context.Context) sender {
+		return func(int64) outcome {
+			<-ctx.Done()
+			return outcome{err: ctx.Err()}
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*capHold)
+	defer cancel()
 
-	began := time.Now()
-	res := Run(context.Background(), Config{URL: srv.URL, Rate: 2000, Duration: 20 * time.Second,
-		PoolStart: 2, PoolMax: 4, Expect: http.StatusOK, Timeout: 5 * time.Second})
+	res := execute(ctx, cfg.withDefaults(), factory, &connStats{})
 	if !res.Overload || !strings.Contains(res.OverloadReason, "cap of 4") {
 		t.Fatalf("overload = %v (%q), want the pool cap reason", res.Overload, res.OverloadReason)
 	}
-	if took := time.Since(began); took > 5*time.Second {
-		t.Errorf("the run took %v, want an early stop", took)
+	if err := ctx.Err(); err != nil {
+		t.Errorf("the run reached its deadline before overload stopped it: %v", err)
 	}
 	if res.Concurrency != 4 {
 		t.Errorf("workers = %d, want the cap 4", res.Concurrency)
@@ -307,11 +315,16 @@ func TestConnectionCountersKeepAlive(t *testing.T) {
 
 	res := Run(context.Background(), Config{URL: srv.URL, Concurrency: 4, Requests: 400, Warmup: 50 * time.Millisecond,
 		Expect: http.StatusOK, Timeout: 5 * time.Second})
-	if res.Errors != 0 || res.WindowFailed || res.Conns.Redials != 0 || res.Conns.ServerClosed != 0 {
-		t.Fatalf("result = %+v, want a good window with no redial and no server close", res)
+	// Go 1.27.5's persistConn.wroteRequest waits only 50 ms for write completion after a response.
+	// A delayed writer can cause a client close even when the sender reads the body to EOF.
+	// TestConnectionCountersWriteCompletionTimeout reproduces one replacement without a server close.
+	// Each stall of more than 50 ms can cause one replacement. Allow three. A broken keep-alive
+	// dials for about each of the 400 requests, so the test still catches it. Keep the peak limit at four.
+	if res.Errors != 0 || res.WindowFailed || res.Conns.Redials > 3 || res.Conns.ServerClosed != 0 {
+		t.Fatalf("result = %+v, want a good window with at most three redials and no server close", res)
 	}
-	if res.Conns.PeakOpen < 1 || res.Conns.PeakOpen > 4 || res.Conns.Dials > 4 || res.Conns.ReusedRequests < 396 {
-		t.Errorf("connections = %+v, want at most 4 connections and about 400 reused requests", res.Conns)
+	if res.Conns.PeakOpen < 1 || res.Conns.PeakOpen > 4 || res.Conns.Dials > 7 || res.Conns.ReusedRequests < 393 {
+		t.Errorf("connections = %+v, want at most 4 open connections, 7 dials, and at least 393 reused requests", res.Conns)
 	}
 	if res.Framing.ContentLength != 400 || res.Framing.Chunked != 0 {
 		t.Errorf("framing = %+v, want 400 responses with a content length", res.Framing)

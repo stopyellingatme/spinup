@@ -59,10 +59,16 @@ func TestUnlockProtected(t *testing.T) {
 	}
 }
 
+// heartbeatVM fakes the lock refresh. The heartbeat starts right after the
+// lock, so a refresh can come before the long step on a loaded machine. Only
+// a refresh after the step starts counts, and only that refresh can report a
+// lost owner. Each counted refresh signals duringStep.
 type heartbeatVM struct {
 	remote.Runner
-	refreshed atomic.Int32
-	lost      bool
+	stepping   atomic.Bool
+	refreshed  atomic.Int32
+	duringStep chan struct{}
+	lost       bool
 }
 
 func (v *heartbeatVM) Upload(ctx context.Context, data []byte, path string, mode fs.FileMode) error {
@@ -73,7 +79,14 @@ func (v *heartbeatVM) Upload(ctx context.Context, data []byte, path string, mode
 }
 func (v *heartbeatVM) Run(ctx context.Context, c remote.Cmd) (runexec.Result, error) {
 	if len(c.Argv) == 3 && strings.Contains(c.Argv[2], "/deploy.lock.refresh-") {
+		if !v.stepping.Load() {
+			return runexec.Result{}, nil
+		}
 		v.refreshed.Add(1)
+		select {
+		case v.duringStep <- struct{}{}:
+		default:
+		}
 		if v.lost {
 			return runexec.Result{ExitCode: 4}, &runexec.ExitError{Code: 4, StderrTail: "owner changed"}
 		}
@@ -87,7 +100,7 @@ func TestFlowHeartbeatDuringLongStep(t *testing.T) {
 		t.Run(map[bool]string{false: "refresh", true: "owner changed"}[lost], func(t *testing.T) {
 			t.Parallel()
 			x := newFx(t, "")
-			vm := &heartbeatVM{Runner: x.vm, lost: lost}
+			vm := &heartbeatVM{Runner: x.vm, lost: lost, duringStep: make(chan struct{}, 1)}
 			x.d.Dial = func(context.Context, project.Env, bool) (remote.Runner, error) { return vm, nil }
 			x.o.LockTTL = 15 * time.Millisecond
 			x.expectLocalGit()
@@ -103,8 +116,22 @@ func TestFlowHeartbeatDuringLongStep(t *testing.T) {
 			stepErr := errors.New("long step finished")
 			x.d.PreDeploy = func() []Hook {
 				return []Hook{{Name: "slow", Run: func(ctx context.Context, _ *HookContext) error {
-					timer := time.NewTimer(100 * time.Millisecond)
+					// The step lasts until one refresh runs during it. With a lost
+					// owner, the step then waits for the heartbeat to stop the run.
+					// The timer only bounds a broken heartbeat.
+					vm.stepping.Store(true)
+					timer := time.NewTimer(30 * time.Second)
 					defer timer.Stop()
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-timer.C:
+						return stepErr
+					case <-vm.duringStep:
+					}
+					if !lost {
+						return stepErr
+					}
 					select {
 					case <-ctx.Done():
 						return ctx.Err()

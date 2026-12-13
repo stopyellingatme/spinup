@@ -3,10 +3,43 @@ package live
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
+
+// syncMetricWriter checks the metric before the response exposes a sync event.
+type syncMetricWriter struct {
+	*httptest.ResponseRecorder
+	beforeSync func()
+}
+
+func (w *syncMetricWriter) Write(p []byte) (int, error) {
+	if strings.HasPrefix(string(p), "event: sync\n") {
+		w.beforeSync()
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestStreamSyncMetricBeforeWrite(t *testing.T) {
+	for _, reason := range []string{reasonSlow, reasonReset} {
+		t.Run(reason, func(t *testing.T) {
+			h := newHub(t, lazyPool(t))
+			checked := false
+			w := &syncMetricWriter{ResponseRecorder: httptest.NewRecorder(), beforeSync: func() {
+				checked = true
+				if got := h.counter(t, "live.sync"); got != 1 {
+					t.Errorf("live.sync at the event write = %d, want 1", got)
+				}
+			}}
+			out := &streamWriter{w: w, rc: http.NewResponseController(w), timeout: time.Second}
+			if got := h.endSync(out, newFeed("notes", 64), reason); got != endSync || !checked {
+				t.Fatalf("end = %q, metric checked = %v", got, checked)
+			}
+		})
+	}
+}
 
 // nullWriter is a response writer that makes no allocation.
 type nullWriter struct {
