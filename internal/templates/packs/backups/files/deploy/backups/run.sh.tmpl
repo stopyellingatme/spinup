@@ -69,7 +69,7 @@ def prune():
         # Match CLI ordering. Age expiry uses labels, and count alone uses mtime.
         dumps.sort(key=lambda dump: (dump[1] if age else int(dump[2].st_mtime), dump[0]))
         expired = [dump for i, dump in enumerate(dumps)
-                   if i < len(dumps) - count or (age and dump[1] <= now - age)]
+                   if i < len(dumps) - 1 and (i < len(dumps) - count or (age and dump[1] <= now - age))]
         # Validate every candidate before deleting any file. Do not follow links.
         for name, _, original in expired:
             current = os.stat(name, dir_fd=fd, follow_symlinks=False)

@@ -62,8 +62,7 @@ An omitted or empty value disables age expiry.
 
 Pruning removes the union of dumps outside the newest count and dumps at or before the age cutoff.
 It reads creation times from validated UTC labels. Copying a dump or changing its modification time does not renew its age.
-With `max_age`, pruning can remove the final dump and leave an empty directory.
-Without `max_age`, the count rule keeps the newest dump.
+Pruning always keeps the newest dump, even when it is older than the age cutoff.
 
 Only `pgdump` supports `max_age`. Both `pgbackrest` and `walg` reject a non-empty value.
 The default backend remains `pgbackrest`. The `pgdump` backend has no point-in-time restore.

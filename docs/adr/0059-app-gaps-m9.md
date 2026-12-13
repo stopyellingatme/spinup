@@ -521,7 +521,7 @@ Expire the union of:
 
 Use the creation time in the validated UTC dump label. A copied file or changed mtime must not renew its age.
 
-The age rule may delete the final dump. An empty repository is an explicit consequence of this policy.
+Always keep the newest dump, even when it is older than the age cutoff.
 
 5.5 Add `PGDump.PlanExpire`. `spinup backup prune --plan` must identify the same candidates without deleting them.
 
