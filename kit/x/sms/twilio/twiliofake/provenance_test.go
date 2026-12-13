@@ -46,6 +46,7 @@ var adrTable = []struct{ id, page, status string }{
 	{"T31", docs + "usage/twilios-response", "partly"},
 	{"T32", docs + "sip-trunking/api/phonenumber-resource", "partly"},
 	{"T33", "", "control"},
+	{"T34", docs + "messaging/api/message-resource", "partly"},
 }
 
 func TestProvenance(t *testing.T) {
@@ -58,8 +59,12 @@ func TestProvenance(t *testing.T) {
 	}
 	for i, want := range adrTable {
 		got := Provenance[i]
-		if got.ID != want.id || got.URL != want.page || got.Status != want.status || got.Date != "2026-12-10" || got.Behavior == "" {
-			t.Errorf("entry %d = %+v, want the ID %s, the page %q, the status %s, and the date 2026-12-10", i, got, want.id, want.page, want.status)
+		date := "2026-12-10"
+		if want.id == "T34" {
+			date = "2026-12-13"
+		}
+		if got.ID != want.id || got.URL != want.page || got.Status != want.status || got.Date != date || got.Behavior == "" {
+			t.Errorf("entry %d = %+v, want the ID %s, the page %q, the status %s, and the date %s", i, got, want.id, want.page, want.status, date)
 		}
 		if got.Status != "verified" && got.Reason == "" {
 			t.Errorf("%s has no reason", got.ID)
@@ -68,6 +73,7 @@ func TestProvenance(t *testing.T) {
 	for route, id := range map[string]string{
 		"POST /2010-04-01/Accounts/{AccountSid}/Messages.json":       "T1",
 		"POST /2010-04-01/Accounts/{AccountSid}/Messages/{Sid}.json": "T14",
+		"GET /2010-04-01/Accounts/{AccountSid}/Messages/{Sid}.json":  "T34",
 		"POST /_fake/numbers": "T16",
 		"POST /_fake/inbound": "T17",
 		"GET /_fake/messages": "T18",
@@ -90,8 +96,8 @@ func TestProvenance(t *testing.T) {
 			t.Errorf("no entry names the route %s", route)
 		}
 	}
-	if len(routeNames()) != 10 {
-		t.Errorf("the fake has %d routes, want 10", len(routeNames()))
+	if len(routeNames()) != 11 {
+		t.Errorf("the fake has %d routes, want 11", len(routeNames()))
 	}
 	// A route that no entry names fails the check.
 	if err := devfakes.CheckFacts(Provenance, append(routeNames(), "GET /2010-04-01/Accounts/{AccountSid}/Messages.json")); err == nil {
