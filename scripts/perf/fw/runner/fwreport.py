@@ -314,6 +314,34 @@ def build(result: dict):
                  for core, c in sorted(fw.get("cores", {}).items(), key=lambda x: int(x[0]))
                  for workload, frozen in sorted(c.get("frozen", {}).items())]
     _table(out, ["Framework", "Cores", "Workload", "Frozen rates"], rate_rows)
+    source = (meta.get("rates") or {}).get("source")
+    if source:
+        nights = ", ".join(str(n) for n in source.get("nights", []))
+        reason = (meta.get("rates") or {}).get("source_stop_reason", "unknown reason")
+        out.extend([f"The rates come from the session that started on {md_cell(source.get('started'))} "
+                    f"(commit {md_cell(source.get('harness_sha', '')[:12])}), nights {md_cell(nights)}. "
+                    f"That session stopped at {md_cell(reason)}.", ""])
+    deferred = result.get("deferred", [])
+    entries = result.get("retry_book", {}).get("entries", [])
+    if deferred:
+        out.extend(["## Deferred units", ""])
+        _table(out, ["Phase", "Framework", "Cores", "Index", "Count", "Last reason"],
+               [[u["phase"], u["fid"], str(u["cores"]), str(u["index"]), str(u["count"]), u["reason"]] for u in deferred])
+        out.extend(["Deferred units run after their planned round.", ""])
+    pending = {(u["fid"], u["cores"], u["phase"], u["index"]) for u in deferred}
+    delayed = sum(bool(e.get("deferrals")) and tuple(e["key"]) not in pending for e in entries)
+    if delayed:
+        out.extend([f"{delayed} units ran after their round because of a deferral.", ""])
+    if entries:
+        counts = {}
+        for entry in entries:
+            fid, cores = entry["key"][:2]
+            row = counts.setdefault((fid, cores), [0, 0])
+            row[0] += entry.get("past_reruns", 0) + entry.get("reruns", 0)
+            row[1] += entry.get("deferrals", 0)
+        _table(out, ["Framework", "Cores", "Re-runs", "Deferrals"],
+               [[fid, str(cores), str(reruns), str(deferrals)]
+                for (fid, cores), (reruns, deferrals) in sorted(counts.items())])
     _headline(out, result, "W2")
     _headline(out, result, "W1")
     _signin(out, result)

@@ -38,7 +38,15 @@ IDLE_FAILURE = {"check": "gate", "class": "noise"}
 # The classes that rerun a step of a sustainable sweep in strict mode (main loop ruling).
 STEP_RERUN_CLASSES = ("noise", "harness", "window")
 # The classes whose rerun is a rerun of the whole repeat. Their budget is the repeat key (F18).
-REPEAT_CLASSES = ("noise", "memory", "app")
+REPEAT_CLASSES = ("memory", "app")
+
+
+class UnitDeferred(Exception):
+    """A unit exhausted its noise or harness budget. The session schedules it later."""
+
+    def __init__(self, key, reason):
+        super().__init__(reason)
+        self.key, self.reason = key, reason
 
 
 def spawn(docker, args):
@@ -180,7 +188,7 @@ class Protocol:
         """R1 for a container start outside the repeats (the sweep, the start series, W3).
 
         A timeout is a noise failure. In strict mode it reruns R1 through the RetryBook, and the
-        session stops after the limit. In quick mode the record keeps its mark. The record holds the
+        unit defers after the limit. In quick mode the record keeps its mark. The record holds the
         dropped attempts, so the refusals see every timeout.
         """
         key = (d["id"], cores, phase, "restore")
@@ -192,10 +200,14 @@ class Protocol:
             rec["gate"] = {"timed_out": True}
             self.event("idle", f"{d['id']} c{cores} {phase}: PostgreSQL was not idle after {IDLE_WAIT_S} s")
             action = self.book.on_failure(key, IDLE_FAILURE, self.p.strict)
+            if action == "rerun_window":
+                action = "rerun_repeat"  # R1 precedes the series, not an individual window.
+                self.book.entries[key]["action"] = action
             rec["action"] = action
-            if action == "stop_session":
-                raise SessionStopped(f"{d['id']} c{cores} {phase}: PostgreSQL was not idle after {self.book.limit} reruns",
-                                     "find the process that keeps PostgreSQL busy, then run the session again")
+            if action == "defer":
+                result.add_dropped(self.res, d["id"], cores, {"phase": phase, "index": "restore",
+                    "failure": dict(IDLE_FAILURE), "action": action, "restore": dict(rec, dropped=dropped)})
+                raise UnitDeferred(key, f"PostgreSQL was not idle after {self.book.limit} reruns")
             if not action.startswith("rerun"):
                 break
             dropped.append(rec)
@@ -434,15 +446,20 @@ class Protocol:
             rep["restore"]["gate"] = {"timed_out": True}
             self.event("idle", f"{fid} c{cores} {phase} r{index}: PostgreSQL was not idle after {IDLE_WAIT_S} s")
             action = self.book.on_failure(key, IDLE_FAILURE, p.strict)
+            if action == "rerun_window":
+                action = "rerun_repeat"  # R1 precedes every window.
+                self.book.entries[key]["action"] = action
             rep["restore"]["action"] = action
-            if action == "stop_session":
+            if action == "defer":
                 result.add_dropped(self.res, fid, cores, {"phase": phase, "index": index, "attempt": attempt,
                                                           "failure": dict(IDLE_FAILURE), "action": action,
                                                           "restore": rep["restore"]})
                 self.res["retry_book"] = self.book.to_json()
                 self.write()
-                raise SessionStopped(f"{fid} c{cores} {phase} r{index}: PostgreSQL was not idle after "
-                                     f"{self.book.limit} reruns", "find the process that keeps PostgreSQL busy, then run the session again")
+                reason = f"{fid} c{cores} {phase} r{index}: PostgreSQL was not idle after {self.book.limit} reruns"
+                if phase == "precheck":
+                    raise SessionStopped(reason)
+                raise UnitDeferred(key, reason)
             if action == "rerun_repeat":
                 result.add_dropped(self.res, fid, cores, {"phase": phase, "index": index, "attempt": attempt,
                                                           "failure": dict(IDLE_FAILURE), "action": action,
@@ -517,6 +534,9 @@ class Protocol:
         self.res["retry_book"] = self.book.to_json()
         self.write()
         self.last_repeat = rep
+        if status == "defer":
+            raise UnitDeferred(key, f"{rep['defer_window']}: {rep['failure']['check']} failed "
+                               f"after {self.book.limit} reruns ({rep['failure']['class']})")
         return status
 
     def now_ns(self):
@@ -565,6 +585,7 @@ class Protocol:
                         self.topo.restart_lg(self.layout)
                     attempt += 1
                     self.write()
+                    self.sleep(p.pause_s)
                     continue
                 if action == "rerun_repeat":
                     rep["windows"].append(rec)
@@ -578,6 +599,10 @@ class Protocol:
                     return "stop_framework"
                 result.add_dropped(self.res, d["id"], cores, attempt_rec)
                 self.write()
+                if action == "defer":
+                    rep["failure"] = rec["failure"]
+                    rep["defer_window"] = w["name"]
+                    return "defer"
                 raise SessionStopped(f"{d['id']} c{cores} {w['name']}: {rec['failure']['check']} failed "
                                      f"after {self.book.limit} reruns ({rec['failure']['class']})")
             self.write()
@@ -626,7 +651,7 @@ class Protocol:
 
         The latency rule alone judges a step: p99 under 100 ms, zero errors, and no overload. A
         noise, harness, or window failure goes through the RetryBook with the key of the step. In
-        strict mode the step runs again in the same container, and the session stops after the
+        strict mode the step runs again in the same container, and the unit defers after the
         limit. In quick mode the step keeps its mark, and the sweep goes on. Each step holds its
         full window record and its dropped attempts, so the refusals see every gate and noise mark.
         """
@@ -657,18 +682,20 @@ class Protocol:
                     if failure is not None and failure["class"] in STEP_RERUN_CLASSES:
                         action = self.book.on_failure(key, failure, self.p.strict)
                     rec["action"] = action
-                    if action.startswith("rerun") or action == "stop_session":
+                    if action.startswith("rerun") or action == "defer":
                         rec["status"] = "dropped"
                         dropped.append(rec)
                         self.res["retry_book"] = self.book.to_json()
-                        if action == "stop_session":
+                        if action == "defer":
                             steps.append(step_record(step, rec, False, dropped))
-                            raise SessionStopped(f"{d['id']} c{cores} {w['name']}: {failure['check']} failed "
-                                                 f"after {self.book.limit} reruns ({failure['class']})")
+                            result.add_dropped(self.res, d["id"], cores, {"phase": phase, "index": "sweep",
+                                "failure": failure, "action": action, "steps": steps})
+                            raise UnitDeferred(key, f"{w['name']}: {failure['check']} failed after {self.book.limit} reruns")
                         if failure["class"] == "harness":
                             self.topo.restart_lg(self.layout)
                         attempt += 1
                         self.write()
+                        self.sleep(self.p.pause_s)
                         continue
                     if action.startswith("keep_with_label:"):
                         label = action.split(":", 1)[1]
@@ -690,14 +717,25 @@ class Protocol:
     def starts(self, d, cores):
         """S14: a load gate, 1 warm-up start, and the samples of the start time. Returns the record."""
         rec = {"restore": self.checked_restore(d, cores, "starts")}
-        gate = {"waited_s": 0.0, "timed_out": False, "foreign": []}
-        try:  # design S14: the series starts after a load gate (F17)
-            gate["waited_s"] = round(fwlib.load_gate(self.sample, self.clock.monotonic, self.clock.sleep,
-                                                     quiet=self.p.gate_quiet_s, timeout=self.p.gate_timeout_s,
-                                                     os_name=self.os_name), 1)
-        except HarnessError:
-            gate["timed_out"] = True
-            self.event("gate", f"{d['id']} c{cores}: the load gate before the start series timed out")
+        key = (d["id"], cores, "starts", "gate")
+        while True:
+            gate = {"waited_s": 0.0, "timed_out": False, "foreign": []}
+            try:  # design S14: the series starts after a load gate (F17)
+                gate["waited_s"] = round(fwlib.load_gate(self.sample, self.clock.monotonic, self.clock.sleep,
+                                                       quiet=self.p.gate_quiet_s, timeout=self.p.gate_timeout_s,
+                                                       os_name=self.os_name), 1)
+                break
+            except HarnessError:
+                gate["timed_out"] = True
+                self.event("gate", f"{d['id']} c{cores}: the load gate before the start series timed out")
+            action = self.book.on_failure(key, IDLE_FAILURE, self.p.strict)
+            if action == "keep":
+                break
+            result.add_dropped(self.res, d["id"], cores, {"phase": "starts", "index": "series",
+                "failure": dict(IDLE_FAILURE), "action": action, "gate": gate})
+            if action == "defer":
+                raise UnitDeferred(key, "the load gate before the start series timed out")
+            self.sleep(self.p.pause_s)
         gate["foreign"] = foreign(self.topo.running(), self.allow)
         rec["gate"] = gate
         cpus = rules.app_cpus(self.layout.app, cores, 0)
@@ -755,8 +793,27 @@ class Protocol:
             self.cooldown()
             w = {"name": "w3_sat", "workload": "W3", "mode": "closed", "rate_name": None, "target_rate": None,
                  "capped": False, "length_s": self.p.sat_window_s, "connections": W3_CONNECTIONS, "body_file": body_file}
-            rec = self.window(d, cores, cpus, w, c["id"], None, None, 0, True)
-            out["log_tail"] = self.topo.stop_app()[-10:]
+            key, attempt = (d["id"], cores, "w3", index, w["name"]), 0
+            try:
+                while True:
+                    rec = self.window(d, cores, cpus, w, c["id"], None, None, attempt, True)
+                    failure = rec["failure"]
+                    action = (self.book.on_failure(key, failure, self.p.strict)
+                              if failure and failure["class"] in ("noise", "harness") else "keep")
+                    rec["action"] = action
+                    if action == "keep":
+                        break
+                    rec["status"] = "dropped"
+                    result.add_dropped(self.res, d["id"], cores, {"phase": "w3", "index": index,
+                        "failure": failure, "action": action, "window_record": rec})
+                    if action == "defer":
+                        raise UnitDeferred(key, f"W3: {failure['check']} failed after {self.book.limit} reruns")
+                    if failure["class"] == "harness":
+                        self.topo.restart_lg(self.layout)
+                    attempt += 1
+                    self.sleep(self.p.pause_s)
+            finally:
+                out["log_tail"] = self.topo.stop_app()[-10:]
             repeats.append(w3_repeat(index, rec, ok_status, w["length_s"]))
             self.write()
         out["run_b"] = w3_summary(repeats)
