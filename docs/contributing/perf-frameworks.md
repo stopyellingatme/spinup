@@ -587,7 +587,7 @@ Use a clean tree. The commit diff may contain only runner paths and documentatio
 
 <!-- doctest: skip -->
 ```console
-python3 -I -B scripts/perf/fw/runner/fwbench.py run --rates-from stopped.json --rate-a rate-a.json --out retry.json
+$ python3 -I -B scripts/perf/fw/runner/fwbench.py run --rates-from stopped.json --rate-a rate-a.json --out retry.json
 ```
 
 Do not combine `--rates-from` with `--resume`, `--quick`, or `--smoke`. The new session imports only the rate measurements.
