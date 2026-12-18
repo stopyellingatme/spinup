@@ -398,16 +398,17 @@ class StrictSessionTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    def test_noise_reruns_then_stops(self):
+    def test_noise_reruns_then_defers_and_pauses(self):
         noisy = lambda sample: fakes.StubNoise([50.0] * 10)  # noqa: E731
         s, st = make(self.tmp.name, quick=False, cores=(1,), noise=noisy,
                      params={"rate_repeats": 1, "repeats": 1, "calib_session_runs": 1, "calib_window_runs": 1})
         rc, _ = run_guarded(s)
-        self.assertIsInstance(rc, guard.SessionStopped)
+        self.assertEqual(rc, 4)
         res = json.loads(Path(s.out_path).read_text())
-        self.assertEqual(res["meta"]["status"], "stopped")
+        self.assertEqual(res["meta"]["status"], "paused")
+        self.assertEqual(res["deferred"][0]["count"], 2)
         dropped = res["frameworks"]["fakeapp"]["cores"]["1"]["dropped"]
-        self.assertEqual(len(dropped), 1 + 3)  # the first window and the three reruns of RetryBook
+        self.assertEqual(len(dropped), 2 * (1 + 3))
         self.assertTrue(all(d["failure"]["class"] == "noise" for d in dropped))
         self.assertIn("a window failed a noise check", rules.refusals(res))
         self.assertEqual(st["containers"], {})
@@ -739,7 +740,8 @@ class RefusalTest(MultiNightBase):
         noisy = lambda sample: fakes.StubNoise([50.0] * 10)  # noqa: E731
         strict = {"rate_repeats": 1, "repeats": 1, "calib_session_runs": 1, "calib_window_runs": 1}
         s, st = make(self.tmp.name, quick=False, cores=(1,), noise=noisy, params=strict)
-        rc, _ = run_guarded(s)
+        with mock.patch.object(rules, "MAX_DEFERRALS", 2):
+            rc, _ = run_guarded(s)
         self.assertIsInstance(rc, guard.SessionStopped)
         res = load(s)
         self.assertEqual(res["meta"]["status"], "stopped")
@@ -1203,7 +1205,8 @@ class PauseContainerTest(unittest.TestCase):
         strict = {"rate_repeats": 1, "repeats": 1, "calib_session_runs": 1, "calib_window_runs": 1}
         s, st = make(self.tmp.name, quick=False, cores=(1,), noise=noisy, params=strict, pause=["otherdb"])
         self.other(st)
-        rc, _ = run_guarded(s)
+        with mock.patch.object(rules, "MAX_DEFERRALS", 2):
+            rc, _ = run_guarded(s)
         self.assertIsInstance(rc, guard.SessionStopped)
         self.assertEqual(self.verbs(st, "start"), [["start", "otherdb"]])
         self.assertTrue(st["containers"]["otherdb"]["running"])

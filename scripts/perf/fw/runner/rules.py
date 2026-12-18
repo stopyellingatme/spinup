@@ -257,6 +257,9 @@ def scaling(sat1: float | None, sat2: float | None) -> dict:
             "flag": efficiency < 1.5 if efficiency is not None else None}
 
 
+MAX_DEFERRALS = 4
+
+
 class RetryBook:
     def __init__(self, limit: int = 3):
         self.limit = limit
@@ -274,9 +277,9 @@ class RetryBook:
             action = "keep"
         elif entry["reruns"] < self.limit:
             entry["reruns"] += 1
-            action = "rerun_window" if failure["class"] in ("harness", "window") else "rerun_repeat"
+            action = "rerun_window" if failure["class"] in ("noise", "harness", "window") else "rerun_repeat"
         elif failure["class"] in ("noise", "harness"):
-            action = "stop_session"
+            action = "defer"
         elif failure["class"] == "app":
             action = "stop_framework"
         else:
@@ -286,6 +289,31 @@ class RetryBook:
             action = "keep_with_label:" + label
         entry["action"] = action
         return action
+
+    def unit_entries(self, key):
+        fid, cores, phase, index = key
+        for token, entry in self.entries.items():
+            if token[:2] != (fid, cores):
+                continue
+            if phase in ("rate", "measured", "anchor"):
+                matches = token[:4] == key
+            elif phase == "w3":
+                matches = token[2] == "w3" or str(token[2]).startswith("w3-r")
+            else:
+                matches = token[2] == {"sustainable": "sustain"}.get(phase, phase)
+            if matches or token == key:
+                yield entry
+
+    def reset_unit(self, key):
+        """Restore only this unit's budget. Retain its history and cumulative reruns."""
+        for entry in self.unit_entries(key):
+            entry["past_reruns"] = entry.get("past_reruns", 0) + entry["reruns"]
+            entry["reruns"] = 0
+
+    def defer_unit(self, key):
+        entry = self.entries.setdefault(key, {"key": list(key), "failures": [], "reruns": 0, "labels": []})
+        entry["deferrals"] = entry.get("deferrals", 0) + 1
+        return entry["deferrals"]
 
     def to_json(self):
         import copy

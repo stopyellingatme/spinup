@@ -572,3 +572,22 @@ $ go test ./scripts/perf/fw/...
 
 - [Performance loop](performance.md)
 - ADR 0042, the benchmark contract (`docs/adr/0042-framework-comparison.md`)
+
+## Deferred units and reused rates
+
+Noise and harness failures defer a unit after its reruns end. The runner retains dropped records and publishes no partial unit.
+At the phase end, the runner retries deferred units once with fresh budgets. A resume also refreshes only deferred budgets.
+The fourth deferral stops the session. Four consecutive deferrals pause the night with exit 4.
+
+Pending deferrals also pause the night at its end. The report lists deferred units and their reasons.
+
+Use `--rates-from` for a new full session with compatible frozen rates from an unfinished session.
+The runner checks the machine, descriptors, dataset, rate settings, app pool, and commit diff.
+Use a clean tree. The commit diff may contain only runner paths and documentation paths.
+
+<!-- doctest: skip -->
+```console
+python3 -I -B scripts/perf/fw/runner/fwbench.py run --rates-from stopped.json --rate-a rate-a.json --out retry.json
+```
+
+Do not combine `--rates-from` with `--resume`, `--quick`, or `--smoke`. The new session imports only the rate measurements.

@@ -283,25 +283,27 @@ class ReviewFixTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         steps = s.res["frameworks"]["fakeapp"]["cores"]["1"]["sustainable"]["steps"]
         self.assertEqual(len(steps[0]["dropped"]), 2)
-        self.assertTrue(all(d["action"] == "rerun_repeat" and d["status"] == "dropped" for d in steps[0]["dropped"]))
+        self.assertTrue(all(d["action"] == "rerun_window" and d["status"] == "dropped" for d in steps[0]["dropped"]))
         self.assertIsNone(steps[0]["failure"])
         self.assertEqual(steps[0]["window"]["attempt"], 2)
         keys = [e["key"] for e in s.res["retry_book"]["entries"]]
         self.assertIn(["fakeapp", 1, "sustain", steps[0]["pct"]], keys)
 
-    def test_f4_the_session_stops_after_the_step_limit_and_keeps_the_steps(self):
+    def test_f4_the_session_defers_the_sweep_and_keeps_dropped_steps(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         s, st = make(tmp.name, quick=False, cores=(1,), skip=["starts", "w3"], params=STRICT)
         after_base(s, mark_noise(100))
         rc, _ = run_guarded(s)
-        self.assertIsInstance(rc, guard.SessionStopped)
+        self.assertEqual(rc, 4)
         res = json.loads(Path(s.out_path).read_text())
-        sus = res["frameworks"]["fakeapp"]["cores"]["1"]["sustainable"]
-        self.assertEqual(sus["status"], "stopped")
+        self.assertFalse(result.sustain_done(res, "fakeapp", 1))
+        self.assertEqual(res["deferred"][0]["count"], 2)
+        dropped = res["frameworks"]["fakeapp"]["cores"]["1"]["dropped"]
+        sus = [d for d in dropped if d.get("phase") == "sustain"][-1]
         self.assertEqual(len(sus["steps"]), 1)
         self.assertEqual(len(sus["steps"][0]["dropped"]), 1 + 3)
-        self.assertEqual(sus["steps"][0]["action"], "stop_session")
+        self.assertEqual(sus["steps"][0]["action"], "defer")
         self.assertEqual(st["containers"], {})
 
     def test_f6_a_gate_failure_in_a_sustain_step_is_a_refusal(self):

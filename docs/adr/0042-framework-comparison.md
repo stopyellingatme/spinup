@@ -798,3 +798,51 @@ These items are runner work. They change no rule of this ADR. Items 1 to 3 are d
 - The 5 percent calibration tolerance stays (C.6, item 1).
 - Amendment A stays as it is (Proposed). Amendment B stays as it is (Accepted).
 - The framework list of the full run is spinup, the Tier 1 frameworks (Django, Rails, Laravel, Phoenix), and the controls (Go control, Corten). The owner chose it on 2026-12-11.
+
+## Amendment D: deferred units and reused rates (Proposed)
+
+### D.1 Context
+
+The full session ran from 2026-12-15 to 2026-12-18. Night 3 froze the rates and started the measured phase.
+Then `spinup_cacheoff c2 w2_open_a` failed calibration after three reruns. One noisy unit stopped a session of 208 units.
+A resume could not reuse the frozen rates or the first 76 units. These observations are preliminary.
+
+A measured repeat has six windows. A rate repeat has two windows.
+The observed failure rate per window was 5 to 25 percent. Most measured repeats therefore failed at least one window.
+The window `w2_open_a` lasts 120 seconds. Single vCPU calibration drifts reached 5 to 8 percent.
+
+Short bursts of host noise also caused failures.
+
+### D.2 Rules
+
+1. A noise failure reruns only the failed window in the same container. The runner waits the normal pause before each rerun.
+   Memory and app failures still rerun the repeat. A PostgreSQL idle failure before the windows stays at the repeat level.
+   A sustainable sweep reruns only the failed step for noise or harness failures. Dropped records remain in the result.
+2. After three reruns, noise and harness failures defer the unit. A unit is one repeat, sweep, start series, W3 run, or anchor repeat.
+   The runner publishes no partial unit. It records the phase, framework, cores, index, night, reason, and deferral count.
+3. At the end of each phase, the runner tries its deferred units once in deferral order.
+   Each attempt receives a fresh rerun budget. The retry book retains the failure history and the deferral count.
+   Success removes the deferred record. Failure retains it. The report shows deferred units, deferral counts, and changes of order.
+4. A resume tries deferred units in their normal plan positions. Only deferred units receive fresh rerun budgets on resume.
+   This rule changes B.2 item 7 for deferred units only. The fourth deferral of a unit stops the session.
+5. Four consecutive deferrals pause the night with exit 4. A successful unit resets this count.
+   Pending units also pause the night with exit 4. The session remains resumable.
+   The runner pauses before freezing incomplete rate units.
+   The runner calls `finish()` only when no deferred unit remains.
+6. A new full session can use `--rates-from FILE`. It cannot combine this option with `--resume`, `--quick`, or `--smoke`.
+   The source must have frozen rates and status `stopped`, `paused`, or `interrupted`.
+7. The source and destination must match the CPU, OS, vCPU count, app pool, framework set, descriptor hashes, and dataset digests.
+   Rate A, knobs mode, sweep winners, rate parameters, rate cap, and rate rounds must match.
+   The current tree must be clean. The source commit must precede or equal the current commit.
+   The commit diff may contain only runner paths and documentation paths.
+8. The new session uses the source seed. It imports rate repeats, frozen rates, suggestions, and dropped rate records.
+   It retains the source night numbers. It imports no other measurements, calibrations, or retry book.
+   The result records the source basename, file hash, commit, start date, and rate nights. The report names the source.
+
+### D.3 What this amendment does not change
+
+- The workloads and the fairness rules stay the same.
+- The noise checks and their thresholds stay the same. A window that fails a noise check is never published.
+- The five repeats stay the same. Deferrals change their order only.
+- The night calibration and the middle and end drift checks keep their rules.
+- Infrastructure failures, the cool-down timeout, conformance failures, and app and memory outcomes keep their rules.

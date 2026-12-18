@@ -92,6 +92,7 @@ def parser():
     r.add_argument("--repeats", type=int)
     r.add_argument("--rate-repeats", type=int)
     r.add_argument("--rate-a")
+    r.add_argument("--rates-from", metavar="FILE", help="reuse frozen rates from an unfinished full session")
     r.add_argument("--ceilings")
     r.add_argument("--reference-expect")
     r.add_argument("--out")
@@ -231,6 +232,7 @@ def merge_resume(a, argv):
     first.pause_container = a.pause_container
     first.out = a.resume
     first.resume, first.deadline = a.resume, a.deadline
+    first.rates_from = None  # the imported rates already belong to this session
     return first
 
 
@@ -255,6 +257,9 @@ def start_caffeinate():
 
 
 def cmd_run(a, argv):
+    if a.rates_from and (a.resume or a.quick or a.smoke):
+        raise HarnessError("--rates-from requires a new full session", "it cannot accompany --resume, --quick, or --smoke",
+                           "start a new full session with --rates-from FILE")
     deadline = deadline_epoch(a.deadline, time.time()) if a.deadline else None
     if a.resume:
         a = merge_resume(a, argv)
@@ -265,7 +270,7 @@ def cmd_run(a, argv):
                         reference_expect=a.reference_expect, out=str(out.resolve()), work=a.work,
                         relaxed=a.relaxed or a.quick or a.smoke, allow=a.allow_container, skip=a.skip, jobs=a.jobs,
                         lg_max_rate=a.lg_max_rate, vm_process=a.vm_process, smoke=a.smoke, argv=argv,
-                        deadline=deadline, resume=a.resume, anchors=a.anchors, pause_containers=a.pause_container,
+                        deadline=deadline, resume=a.resume, rates_from=a.rates_from, anchors=a.anchors, pause_containers=a.pause_container,
                         default_knobs=a.default_knobs)
     docker, host = fwlib.Docker(), host_cmd()
     s = session.Session(args, docker, host, RealClock())

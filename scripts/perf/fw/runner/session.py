@@ -79,6 +79,7 @@ class Args:
     argv: list = dataclasses.field(default_factory=list)
     deadline: float = None  # epoch seconds, or None for no deadline
     resume: str = None  # the partial result file of an earlier night
+    rates_from: str = None  # frozen rates of an earlier, unfinished session
     anchors: list = dataclasses.field(default_factory=list)  # frameworks that run on every night
     pause_containers: list = dataclasses.field(default_factory=list)  # containers to stop for the session
     step_rates: tuple = None  # sweep only: fixed rates for the sustain steps, ascending
@@ -147,6 +148,8 @@ class Session:
         self.prev = {}  # what a resume must remember before build() and preflight() change it
         self.paused_names = []  # containers that --pause-container stopped and nobody started again
         self.restart_failed = []
+        self.deferred_streak = 0
+        self.rate_source = None
 
     @property
     def is_macos(self):
@@ -222,6 +225,9 @@ class Session:
 
     def init(self):
         a = self.a
+        if a.rates_from and (a.resume or self.p.quick or self.p.smoke):
+            raise HarnessError("--rates-from requires a new full session", "it cannot accompany --resume, --quick, or --smoke",
+                               "start a new full session with --rates-from FILE")
         repo = lib.repo_info(self.repo)
         sha = repo.get("sha") or ""
         self._load_inputs(sha)
@@ -233,7 +239,9 @@ class Session:
         self.rate_a = load_rate_a(a.rate_a)
         self.ceilings = load_ceilings(a.ceilings)
         self.cap = int(self.ceilings.get("loadgen_open_max")) if self.ceilings and self.ceilings.get("loadgen_open_max") else a.lg_max_rate
-        seed = order.seed_hex(sha)
+        if a.rates_from:
+            self.load_rate_source(repo)
+        seed = self.rate_source["meta"]["order"]["seed"] if self.rate_source else order.seed_hex(sha)
         plan = order.build_plan(list(self.descs), a.cores, self.p, seed)
         notes = ["cross-check: not run (ADR 12.9, follow-up F2)"]
         if self.ceilings is None:
@@ -244,7 +252,7 @@ class Session:
                 "args": a.argv, "repo": repo, "machine": lib.machine_info(), "preflight": {},
                 "work": {"path": str(self.work)}, "toolchain": {}, "binaries": {}, "images": {}, "pg_settings": {},
                 "layout": None, "calibration": {}, "params": json.loads(json.dumps(dataclasses.asdict(self.p))),
-                "rates": {"A": self.rate_a, "A_source": a.rate_a and Path(a.rate_a).name, "A_suggestion": {}},
+                "rates": {"A": self.rate_a, "A_source": a.rate_a and Path(a.rate_a).name, "A_suggestion": {}, "cap": self.cap},
                 "ceilings": self.ceilings, "label_notes": notes, "allowed_containers": list(a.allow),
                 "skip": sorted(a.skip), "knobs": "default" if a.default_knobs else "winner", "w3_supported": None,
                 "anchors": {"ids": list(a.anchors), "windows": ["w1_sat", "w2_sat"]},
@@ -267,6 +275,131 @@ class Session:
                                f"the host has {ncpu} logical CPUs, and a smoke run with T2 needs at least "
                                f"{fwlib.SMOKE_T2_MIN_VCPUS}",
                                "run the smoke session with --cores 1")
+
+    def rates_refused(self, reason):
+        raise HarnessError("the rate source is refused", reason,
+                           "use a compatible unfinished full session, or omit --rates-from and measure new rates")
+
+    def load_rate_source(self, repo):
+        """Validate the immutable inputs before any build or measurement."""
+        if self.a.resume or self.p.quick or self.p.smoke:
+            self.rates_refused("--rates-from requires a new full session without --resume, --quick, or --smoke")
+        path = Path(self.a.rates_from)
+        # Hash and parse the same bytes, so the provenance describes exactly what we import.
+        try:
+            raw = path.read_bytes()
+            source = json.loads(raw)
+        except (OSError, ValueError) as err:
+            self.rates_refused(f"cannot read the source JSON: {err}")
+        if not isinstance(source, dict) or not isinstance(source.get("meta"), dict):
+            self.rates_refused("the source has no session metadata")
+        meta = source["meta"]
+        rates = meta.get("rates") or {}
+        if source.get("schema") != result.SCHEMA or source.get("kind") != "session":
+            self.rates_refused("the source must be a fwbench-result/1 session")
+        if meta.get("status") not in ("stopped", "paused", "interrupted"):
+            self.rates_refused(f"the source status is {meta.get('status')}. It must be stopped, paused, or interrupted")
+        if not rates.get("frozen"):
+            self.rates_refused("the source has no frozen rates")
+        if meta.get("quick") or meta.get("smoke"):
+            self.rates_refused("the source must use the full profile")
+        machine = lib.machine_info()
+        if any(machine.get(k) != (meta.get("machine") or {}).get(k) for k in ("cpu", "os")):
+            self.rates_refused("the CPU name or OS name differs from the source")
+        if self.topo.vm_cpus() != len((meta.get("layout") or {}).get("ms", {})):
+            self.rates_refused("the vCPU count differs from the source")
+        frameworks = source.get("frameworks") or {}
+        if set(frameworks) != set(self.descs):
+            self.rates_refused("the framework set differs from the source")
+        for fid, d in self.descs.items():
+            old = frameworks[fid].get("descriptor") or {}
+            if old.get("sha256") != d["_sha256"]:
+                self.rates_refused(f"the descriptor sha256 of {fid} differs from the source")
+            if (old.get("body") or {}).get("winner") != d.get("winner"):
+                self.rates_refused(f"the sweep winners of {fid} differ from the source")
+        if rates.get("A") != self.rate_a:
+            self.rates_refused("rate A differs from the source")
+        if meta.get("knobs") != ("default" if self.a.default_knobs else "winner"):
+            self.rates_refused("the knobs mode differs from the source")
+        # These parameters determine the rate windows and their preparation.
+        fields = ("rate_repeats", "sat_window_s", "lg_warmup_s", "warmup_chunk_s", "warmup_min_s",
+                  "warmup_compare_s", "warmup_step_s", "warmup_max_s", "pause_s", "calib_window_runs", "burn_s",
+                  "gate_quiet_s", "gate_timeout_s", "cool_min_s", "cool_max_s", "cool_tol", "calib_session_runs",
+                  "strict", "max_reruns", "relaxed", "roles_tolerance", "roles_retry_tolerance")
+        if any((meta.get("params") or {}).get(k) != getattr(self.p, k) for k in fields):
+            self.rates_refused("the rate profile parameters differ from the source")
+        old_cap = rates.get("cap") or (meta.get("ceilings") or {}).get("loadgen_open_max")
+        if not old_cap:
+            old_args = meta.get("args") or []
+            old_cap = LG_MAX_RATE
+            for i, arg in enumerate(old_args):
+                if arg == "--lg-max-rate" and i + 1 < len(old_args):
+                    old_cap = old_args[i + 1]
+                elif arg.startswith("--lg-max-rate="):
+                    old_cap = arg.split("=", 1)[1]
+        if int(old_cap) != self.cap:
+            self.rates_refused("the rate cap differs from the source")
+        seed = (meta.get("order") or {}).get("seed")
+        try:
+            plan = order.build_plan(list(self.descs), self.a.cores, self.p, seed or "")
+        except ValueError:
+            self.rates_refused("the source has no valid order seed")
+        rate_rounds = lambda p: next((x["rounds"] for x in p.get("phases", []) if x["name"] == "rate"), None)
+        if rate_rounds(plan) != rate_rounds(source.get("plan") or {}):
+            self.rates_refused("the rate rounds differ from the source plan")
+        for r, rnd in enumerate(rate_rounds(plan)):
+            for fid, cores in rnd:
+                if not result.has_repeat(source, fid, cores, "rate_repeats", r) or not result.core_of(source, fid, cores).get("frozen"):
+                    self.rates_refused(f"the source lacks complete rate units or frozen rates for {fid} c{cores}")
+        sha = (meta.get("repo") or {}).get("sha") or ""
+        if repo.get("dirty"):
+            self.rates_refused("the current tree is dirty")
+        git = fwlib.Cmd(["git", "-C", str(self.repo)])
+        if len(sha) not in (40, 64) or any(c not in "0123456789abcdef" for c in sha) \
+                or git("merge-base", "--is-ancestor", sha, "HEAD", check=False).returncode:
+            self.rates_refused("the source harness commit is not an ancestor of HEAD")
+        diff = git("diff", "--name-only", sha, "HEAD", check=False)
+        if diff.returncode or any(not p.startswith(("scripts/perf/fw/runner/", "docs/")) for p in diff.stdout.splitlines()):
+            self.rates_refused("the harness diff contains paths outside scripts/perf/fw/runner/ and docs/")
+        self.rate_source = source
+        self.rate_source_sha256 = hashlib.sha256(raw).hexdigest()
+
+    def check_rate_dataset(self):
+        if not self.rate_source:
+            return
+        for fid in self.descs:
+            old = self.rate_source["frameworks"][fid]
+            values = {n.get("seed_digests", {}).get(fid) for n in self.rate_source["meta"].get("nights", [])}
+            values.discard(None)
+            if not values:
+                values = {old.get("seed", {}).get("digest")}
+            now = self.res["frameworks"][fid].get("seed", {}).get("digest")
+            if not now or values != {now}:
+                self.rates_refused(f"the dataset digest of {fid} differs from the source")
+
+    def import_rates(self):
+        if not self.rate_source:
+            return
+        source = self.rate_source
+        old_meta = source["meta"]
+        for fid in self.descs:
+            for cores in self.a.cores:
+                old = result.core_of(source, fid, cores)
+                for rep in old["rate_repeats"]:
+                    result.add_repeat(self.res, fid, cores, "rate", rep)
+                result.set_frozen(self.res, fid, cores, old["frozen"])
+                for rec in old.get("dropped", []):
+                    if rec.get("phase") == "rate":
+                        result.add_dropped(self.res, fid, cores, rec)
+        rates = self.res["meta"]["rates"]
+        for field in ("frozen", "A_suggestion"):
+            rates[field] = copy.deepcopy(old_meta["rates"].get(field))
+        nights = sorted({rep["night"] for fw in source["frameworks"].values() for core in fw.get("cores", {}).values()
+                         for rep in core.get("rate_repeats", []) if isinstance(rep.get("night"), int)})
+        rates["source"] = {"file": Path(self.a.rates_from).name, "sha256": self.rate_source_sha256,
+                           "harness_sha": old_meta["repo"]["sha"], "started": old_meta.get("started"), "nights": nights}
+        rates["source_stop_reason"] = old_meta.get("stop_reason") or old_meta.get("status")
+        self.write()
 
     # nights (ADR 0042 Amendment B)
 
@@ -371,6 +504,8 @@ class Session:
         self.cap = (int(self.ceilings["loadgen_open_max"]) if self.ceilings and self.ceilings.get("loadgen_open_max")
                     else a.lg_max_rate)
         self.book = rules.RetryBook.from_json(res.get("retry_book"), self.p.max_reruns)
+        for unit in res.get("deferred", []):
+            self.book.reset_unit(self.unit_key(unit))
         self.night = len(meta["nights"]) + 1
         for fid, fw in res["frameworks"].items():
             if fw.get("status") != "ok":
@@ -530,6 +665,85 @@ class Session:
         """True when the result has this unit. A resume skips it."""
         return result.has_repeat(self.res, fid, cores, key, index)
 
+    @staticmethod
+    def unit_key(unit):
+        return (unit["fid"], unit["cores"], unit["phase"], unit["index"])
+
+    def execute_unit(self, phase, fid, cores, index):
+        """Run one complete unit. Keep dropped attempts, but publish no partial unit on deferral."""
+        d = self.descs[fid]
+        key = (fid, cores, phase, index)
+        label = f"r{index}" if phase in ("rate", "measured") else str(index)
+        what = f"{fid} c{cores} {phase} {label}"
+        windows = None
+        if phase in ("rate", "measured", "anchor"):
+            windows = rules.windows_for("measured" if phase == "measured" else "rate",
+                                        getattr(self, "frozen", {}).get((fid, cores)), self.workloads(d), self.p)
+            kind, static = f"{phase}:{len(windows)}", self.repeat_static(windows)
+        elif phase == "sustainable":
+            kind = phase
+            static = self.repeat_static([{"length_s": self.p.sweep_window_s}] * len(self.p.sweep_pcts))
+        elif phase == "starts":
+            kind, static = phase, REPEAT_FIXED_S + (self.p.start_warmups + self.p.start_samples) * START_S
+        else:
+            kind, static = phase, (1 + self.p.repeats) * self.repeat_static([{"length_s": self.p.sat_window_s}])
+        pending_exit = None
+        with self.slot(kind, static, what):
+            self.say(what)
+            try:
+                if windows is not None:
+                    status = self.run_repeat(d, cores, phase, index, windows)
+                    if status != "ok":
+                        if not self.live(fid):
+                            self.res["deferred"] = [u for u in self.res.get("deferred", []) if u["fid"] != fid]
+                        return
+                elif phase == "sustainable":
+                    own = (self.frozen.get((fid, cores)) or {}).get("W2", {}).get("own")
+                    result.set_sustainable(self.res, fid, cores, self.proto.sustain(d, cores, own))
+                elif phase == "starts":
+                    rec = self.proto.starts(d, cores)
+                    result.set_starts(self.res, fid, cores, rec.pop("samples_ms"), rec.pop("warmup_ms"), extra=rec)
+                else:
+                    rec = self.proto.w3(d, cores)
+                    self.proto.restore(d)
+                    self.res["w3"].update(status="run", reason=None)
+                    self.res["w3"].setdefault("frameworks", {}).setdefault(fid, {})[str(cores)] = rec
+            except protocol.UnitDeferred as deferred:
+                count = self.book.defer_unit(key)
+                units = self.res.setdefault("deferred", [])
+                existing = next((u for u in units if self.unit_key(u) == key), None)
+                rec = dict(phase=phase, fid=fid, cores=cores, index=index, night=self.night,
+                           reason=deferred.reason, count=count)
+                if existing is None:
+                    units.append(rec)
+                else:
+                    existing.update(rec)
+                self.res["retry_book"] = self.book.to_json()
+                self.write()
+                self.deferred_streak += 1
+                if count >= rules.MAX_DEFERRALS:
+                    pending_exit = SessionStopped(f"{what}: deferred {count} times (limit {rules.MAX_DEFERRALS})",
+                                                  "close other applications and start a new session")
+                elif self.deferred_streak >= 4:
+                    pending_exit = SessionPaused("noisy night: 4 units in a row were deferred")
+            else:
+                self.deferred_streak = 0
+                self.res["deferred"] = [u for u in self.res.get("deferred", []) if self.unit_key(u) != key]
+                self.res["retry_book"] = self.book.to_json()
+        if pending_exit is not None:
+            raise pending_exit
+
+    def retry_deferred(self, phase):
+        """Try each pending unit once, in deferral order, after the phase."""
+        for unit in list(self.res.get("deferred", [])):
+            if unit["phase"] != phase:
+                continue
+            if not self.live(unit["fid"]):
+                self.res["deferred"] = [u for u in self.res.get("deferred", []) if self.unit_key(u) != self.unit_key(unit)]
+                continue
+            self.book.reset_unit(self.unit_key(unit))
+            self.execute_unit(phase, unit["fid"], unit["cores"], unit["index"])
+
     def pause(self, reason):
         """The night ends at the deadline. The file is valid, the report shows what is done."""
         meta = self.res["meta"]
@@ -559,7 +773,7 @@ class Session:
         if not ids:
             return
         done, total = result.progress(self.res)
-        if done >= total:  # only finish is left
+        if done >= total and not any(u["phase"] == "anchor" for u in self.res.get("deferred", [])):
             return
         index = 2 * (self.night - 1)  # an even index gives placement A on every night. night = index // 2 + 1
         pairs = [[fid, cores] for fid in ids for cores in self.a.cores]
@@ -567,10 +781,8 @@ class Session:
             d = self.descs[fid]
             if not self.live(fid) or self.done(fid, cores, "anchors", index):
                 continue
-            windows = rules.windows_for("rate", None, self.workloads(d), self.p)
-            with self.slot(f"anchor:{len(windows)}", self.repeat_static(windows), f"{fid} c{cores} anchor night {self.night}"):
-                self.say(f"anchor night {self.night}: {fid} at {cores} cores")
-                self.run_repeat(d, cores, "anchor", index, windows)
+            self.execute_unit("anchor", fid, cores, index)
+        self.retry_deferred("anchor")
 
     # S2
 
@@ -928,10 +1140,8 @@ class Session:
                 d = self.descs[fid]
                 if not self.live(fid) or self.done(fid, cores, "rate_repeats", r):
                     continue
-                windows = rules.windows_for("rate", None, self.workloads(d), self.p)
-                with self.slot(f"rate:{len(windows)}", self.repeat_static(windows), f"{fid} c{cores} rate r{r}"):
-                    self.say(f"rate round {r + 1}: {fid} at {cores} cores")
-                    self.run_repeat(d, cores, "rate", r, windows)
+                self.execute_unit("rate", fid, cores, r)
+        self.retry_deferred("rate")
 
     def sat_values(self, fid, cores, phase_key="rate_repeats"):
         core = self.res["frameworks"][fid].get("cores", {}).get(str(cores), {})
@@ -1032,17 +1242,16 @@ class Session:
                 d = self.descs[fid]
                 if not self.live(fid) or self.done(fid, cores, "repeats", r):
                     continue
-                windows = rules.windows_for("measured", self.frozen.get((fid, cores)), self.workloads(d), self.p)
-                with self.slot(f"measured:{len(windows)}", self.repeat_static(windows), f"{fid} c{cores} measured r{r}"):
-                    self.say(f"measured round {r + 1}: {fid} at {cores} cores")
-                    self.run_repeat(d, cores, "measured", r, windows)
+                self.execute_unit("measured", fid, cores, r)
             if r + 1 == middle and "middle" in self.p.drift_points and len(rounds) > 1 \
                     and not self.res["meta"]["calibration"].get("middle"):
                 self.drift_unit("middle")
+        self.retry_deferred("measured")
 
     def drift_unit(self, point):
         with self.slot("drift", DRIFT_EST_S, f"drift {point}"):
             self.drift(point)
+            self.deferred_streak = 0
 
     def sustainable(self):
         if "sustainable" in self.a.skip:
@@ -1052,19 +1261,8 @@ class Session:
                 d = self.descs[fid]
                 if not self.live(fid) or "W2" not in d["workloads"] or result.sustain_done(self.res, fid, cores):
                     continue
-                static = self.repeat_static([{"length_s": self.p.sweep_window_s}] * len(self.p.sweep_pcts))
-                with self.slot("sustainable", static, f"{fid} c{cores} sustainable sweep"):
-                    self.say(f"sustainable sweep: {fid} at {cores} cores")
-                    own = (self.frozen.get((fid, cores)) or {}).get("W2", {}).get("own")
-                    self.proto.last_sustain = None
-                    try:
-                        sweep = self.proto.sustain(d, cores, own)
-                    except SessionStopped:  # keep the steps that ran, with their window records
-                        if self.proto.last_sustain is not None:
-                            result.set_sustainable(self.res, fid, cores, dict(self.proto.last_sustain, status="stopped"))
-                        raise
-                    result.set_sustainable(self.res, fid, cores, sweep)
-                    self.write()
+                self.execute_unit("sustainable", fid, cores, "sweep")
+        self.retry_deferred("sustainable")
 
     def starts(self):
         if "starts" in self.a.skip:
@@ -1073,12 +1271,8 @@ class Session:
             for fid, cores in rnd:
                 if not self.live(fid) or result.core_of(self.res, fid, cores).get("starts") is not None:
                     continue
-                static = REPEAT_FIXED_S + (self.p.start_warmups + self.p.start_samples) * START_S
-                with self.slot("starts", static, f"{fid} c{cores} start series"):
-                    self.say(f"start series: {fid} at {cores} cores")
-                    rec = self.proto.starts(self.descs[fid], cores)
-                    result.set_starts(self.res, fid, cores, rec.pop("samples_ms"), rec.pop("warmup_ms"), extra=rec)
-                    self.write()
+                self.execute_unit("starts", fid, cores, "series")
+        self.retry_deferred("starts")
 
     def w3(self):
         if "w3" in self.a.skip:
@@ -1088,20 +1282,14 @@ class Session:
             self.res["w3"] = {"status": "not run",
                               "reason": "the load generator has no -method and -body-file options (design risk R1)"}
             return
-        rows = copy.deepcopy((self.res.get("w3") or {}).get("frameworks") or {})  # the units of earlier nights
         for rnd in self.rounds("starts"):
             for fid, cores in rnd:
                 d = self.descs[fid]
-                if not self.live(fid) or "W3" not in d["workloads"] or str(cores) in rows.get(fid, {}):
+                if not self.live(fid) or "W3" not in d["workloads"] or result.w3_done(self.res, fid, cores):
                     continue
-                static = (1 + self.p.repeats) * self.repeat_static([{"length_s": self.p.sat_window_s}])
-                with self.slot("w3", static, f"{fid} c{cores} W3 sign-in"):
-                    self.say(f"W3 sign-in: {fid} at {cores} cores")
-                    rows.setdefault(fid, {})[str(cores)] = self.proto.w3(d, cores)
-                    self.proto.restore(d)  # each sign-in adds a session row (ADR 9.3.11)
-                    self.res["w3"] = {"status": "run", "reason": None, "frameworks": rows}
-                    self.write()
-        if not rows:
+                self.execute_unit("w3", fid, cores, "run")
+        self.retry_deferred("w3")
+        if not (self.res["w3"].get("frameworks") or {}) and not any(u["phase"] == "w3" for u in self.res.get("deferred", [])):
             self.res["w3"] = {"status": "not run", "reason": "no listed framework has W3"}
 
     def drift(self, point):
@@ -1132,6 +1320,13 @@ class Session:
         fwreport.main(self.out_path, self.out_path.with_suffix(".md"), echo=False)
 
     def sweep(self, time_box_s=7200):
+        # The tuning command has no night plan or resume path. Keep its existing rule stop.
+        try:
+            return self._sweep(time_box_s)
+        except protocol.UnitDeferred as deferred:
+            raise SessionStopped(deferred.reason) from None
+
+    def _sweep(self, time_box_s):
         """The tuning sweep of ADR 0042 section 16.
 
         Each point gets one W2 saturation window, then the sustainable steps of that saturation
@@ -1210,6 +1405,8 @@ class Session:
                                    "run --resume again. If it fails again, read the events of the result file")
 
     def _night(self):
+        if self.a.rates_from and (self.a.resume or self.p.quick or self.p.smoke):
+            self.rates_refused("--rates-from requires a new full session without --resume, --quick, or --smoke")
         self.check_deadline_start()
         resume = bool(self.a.resume)
         if resume:
@@ -1224,22 +1421,30 @@ class Session:
             self.night_calibrate()
         else:
             self.calibrate()
+            if self.rate_source and list(self.layout.app) != list((self.rate_source["meta"].get("layout") or {}).get("app") or []):
+                self.rates_refused("the app pool vCPUs differ from the source layout")
         self.base()
         self.proto.night = self.night
         t0 = self.clock.time()
         self.setup_all()
+        self.check_rate_dataset()
         self.precheck()
         if resume:
             self.check_night_frameworks()
         self.nrec()["setup_s"] = round(self.clock.time() - t0, 1)
         self.write()
+        self.import_rates()
         self.anchors()
         self.rate_round()
+        if any(u["phase"] == "rate" for u in self.res.get("deferred", [])):
+            raise SessionPaused("deferred units wait for the next night")
         self.freeze()
         self.measured()
         self.sustainable()
         self.starts()
         self.w3()
+        if self.res.get("deferred"):
+            raise SessionPaused("deferred units wait for the next night")
         if "end" in self.p.drift_points and not self.res["meta"]["calibration"].get("end"):
             self.drift_unit("end")
         self.finish()

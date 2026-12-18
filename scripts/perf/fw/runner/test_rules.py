@@ -116,10 +116,10 @@ class RulesTest(unittest.TestCase):
         self.assertNotIn("CPU bound", rules.row_labels(windows + [{"mode": "closed", "labels": []}], 5, [], [], [], False, False))
 
     def test_retries(self):
-        for cls, check, retry, last in [("noise", "noise", "rerun_repeat", "stop_session"),
+        for cls, check, retry, last in [("noise", "noise", "rerun_window", "defer"),
                 ("memory", "memory", "rerun_repeat", "keep_with_label:memory limit"),
                 ("app", "app_alive", "rerun_repeat", "stop_framework"),
-                ("harness", "harness", "rerun_window", "stop_session"),
+                ("harness", "harness", "rerun_window", "defer"),
                 ("window", "dial", "rerun_window", "keep_with_label:dial limit"),
                 ("window", "overload", "rerun_window", "keep_with_label:overload")]:
             book = rules.RetryBook()
@@ -219,9 +219,9 @@ class RetryBookJsonTest(unittest.TestCase):
     def test_a_resumed_book_keeps_the_reruns_that_were_spent(self):
         book = rules.RetryBook(1)
         key = ("fakeapp", 1, "measured", 0)
-        self.assertEqual(book.on_failure(key, {"class": "noise", "check": "noise"}, True), "rerun_repeat")
+        self.assertEqual(book.on_failure(key, {"class": "noise", "check": "noise"}, True), "rerun_window")
         again = rules.RetryBook.from_json(book.to_json())
-        self.assertEqual(again.on_failure(key, {"class": "noise", "check": "noise"}, True), "stop_session")
+        self.assertEqual(again.on_failure(key, {"class": "noise", "check": "noise"}, True), "defer")
 
     def test_no_data_gives_an_empty_book(self):
         for data in (None, {}):

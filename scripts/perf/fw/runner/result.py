@@ -29,7 +29,7 @@ def new_result(meta: dict, plan: dict):
     meta.setdefault("order", {"seed": plan["seed"], "digest": order.plan_digest(plan)})
     return {"schema": SCHEMA, "kind": "session", "meta": meta, "plan": copy.deepcopy(plan),
             "frameworks": {}, "w3": {"status": "not run", "reason": "W3 needs a POST body option in the load generator (follow-up F1)"},
-            "sweeps": {}, "events": [], "retry_book": {}}
+            "sweeps": {}, "events": [], "retry_book": {}, "deferred": []}
 
 
 def new_framework(descriptor: dict, sha256: str):
@@ -326,7 +326,7 @@ def progress(res):
     """Returns (done, total): the units of the plan for the frameworks that are still ok.
 
     A unit is one repeat, one sustainable sweep, one start series, one W3 run, or one drift check.
-    The anchors are not units of the plan. Each night adds its own.
+    The anchors are outside the plan. Pending deferred anchors count as unfinished units.
     """
     meta = res.get("meta", {})
     skip = set(meta.get("skip") or [])
@@ -365,6 +365,9 @@ def progress(res):
         count(calibration.get("middle") is not None)
     if "end" in drift_points:
         count(calibration.get("end") is not None)
+    for unit in res.get("deferred", []):
+        if unit["phase"] == "anchor" and live(unit["fid"]):
+            count(False)
     return done, total
 
 
