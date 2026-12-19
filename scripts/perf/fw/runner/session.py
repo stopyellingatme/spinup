@@ -915,6 +915,42 @@ class Session:
         names = self.topo.running()
         return [n for n in names if any(fnmatch.fnmatchcase(n, pat) for pat in self.a.allow)]
 
+    def calibrate_rate_source(self):
+        """Keep the source roles and measure all vCPUs for this session's baseline."""
+        layout = fwlib.Layout.from_json(self.rate_source["meta"]["layout"])
+        pool = layout.app + layout.pg + layout.lg
+        ncpu, runs = self.topo.vm_cpus(), self.p.calib_session_runs
+        self.say(f"calibration: {ncpu} vCPUs, {runs} runs each, one vCPU at a time")
+        t0, attempts = self.clock.time(), 0
+        while True:
+            attempts += 1
+            try:
+                now = self.topo.calibrate(ncpu, runs)
+            except BaseException:
+                self.topo.down()
+                raise
+            offenders = fwlib.calibration_offenders(layout.ms, now, pool, layout.tolerance)
+            if not offenders:
+                break
+            if self.clock.time() - t0 >= self.p.cool_max_s:
+                text = ", ".join(f"vCPU {v}: " + (f"{d:+.1f} percent" if d is not None else "no time") for v, d in offenders)
+                self.rates_refused(f"the pool calibration differs from the rate source: {text} after {attempts} attempts")
+            self.say(f"calibration: {len(offenders)} vCPUs differ from the rate source. Wait {CAL_RETRY_S} s and try again")
+            self.clock.sleep(CAL_RETRY_S)
+        max_diff = max((abs(now[v] - layout.ms[v]) / layout.ms[v] * 100 for v in pool), default=0.0)
+        layout = dataclasses.replace(layout, ms=now, median_ms=statistics.median(now.values()))
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.topo.layout_file.write_text(json.dumps({"vcpus": ncpu, "runs": runs, "smoke": layout.smoke,
+                                                     "layout": layout.to_json()}, indent=1))
+        self.topo.print_layout(layout)
+        for first, second in layout.shared:
+            self.say(f"warning: the roles {first} and {second} share a physical core (thread siblings). "
+                     "A headline run needs roles on whole physical cores")
+        self.event("calibration", f"the roles come from the rate source. Calibration passed after {attempts} "
+                   f"attempt{'s' if attempts != 1 else ''}. "
+                   f"The largest pool difference is {max_diff:.3f} percent")
+        return layout
+
     def calibrate(self):
         meta = self.res["meta"]
         # The guard stays disarmed until this check passed: before it, a fwbench- container can
@@ -923,11 +959,14 @@ class Session:
         if self.guard is not None:
             self.guard.armed = True
         try:
-            layout = self.topo.session_calibration(self.p.calib_session_runs, busy_check=False,
-                                                   tolerance=self.p.roles_tolerance, smoke=self.p.smoke,
-                                                   cores=max(self.a.cores))
+            if self.rate_source:
+                layout = self.calibrate_rate_source()
+            else:
+                layout = self.topo.session_calibration(self.p.calib_session_runs, busy_check=False,
+                                                       tolerance=self.p.roles_tolerance, smoke=self.p.smoke,
+                                                       cores=max(self.a.cores))
         except HarnessError as err:
-            if self.p.roles_retry_tolerance is None:
+            if self.rate_source or self.p.roles_retry_tolerance is None:
                 raise
             self.event("calibration", f"the roles failed at {self.p.roles_tolerance} ({err.what}). Retry at {self.p.roles_retry_tolerance}")
             layout = self.topo.session_calibration(self.p.calib_session_runs, busy_check=False,
@@ -1421,8 +1460,6 @@ class Session:
             self.night_calibrate()
         else:
             self.calibrate()
-            if self.rate_source and list(self.layout.app) != list((self.rate_source["meta"].get("layout") or {}).get("app") or []):
-                self.rates_refused("the app pool vCPUs differ from the source layout")
         self.base()
         self.proto.night = self.night
         t0 = self.clock.time()

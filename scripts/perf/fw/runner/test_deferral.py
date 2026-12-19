@@ -10,7 +10,7 @@ from unittest import mock
 
 import lib
 from fw.harness import fwlib
-from fw.runner import fwreport, guard, order, protocol, result, rules
+from fw.runner import fwreport, guard, order, protocol, result, rules, session
 from fw.runner.test_fwbench import run_main
 from fw.runner.test_protocol import FAST, STRICT, after_base, mark_noise
 from fw.runner.test_session import make, run_guarded
@@ -208,10 +208,16 @@ class DeferralTest(unittest.TestCase):
 
 
 class RatesFromTest(unittest.TestCase):
+    SOURCE_MS = {str(v): ms for v, ms in enumerate(
+        (759.93, 756.455, 756.246, 757.44, 761.229, 764.381, 754.748, 757.268, 760.314, 761.936))}
+    NEW_MS = {str(v): ms for v, ms in enumerate(
+        (761.0, 756.0, 757.1, 752.4, 752.2, 753.9, 754.9, 754.8, 751.5, 753.5))}
+
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        s, _ = make(cls.tmp.name, quick=False, cores=(1,), skip=FAST, params=STRICT)
+        s, _ = make(cls.tmp.name, quick=False, cores=(1,), skip=FAST, params=STRICT,
+                    state={"calib_ms": cls.SOURCE_MS.copy()})
         rc, _ = run_guarded(s)
         if rc != 0:
             raise AssertionError(rc)
@@ -234,9 +240,95 @@ class RatesFromTest(unittest.TestCase):
 
     def candidate(self):
         self.path.write_text(json.dumps(self.data))
-        s, _ = make(self.tmpdir, quick=False, cores=(1,), skip=FAST, params=STRICT)
+        s, _ = make(self.tmpdir, quick=False, cores=(1,), skip=FAST, params=STRICT,
+                    state={"calib_ms": self.SOURCE_MS.copy()})
         s.a.rates_from = str(self.path)
         return s
+
+    def test_new_calibration_keeps_source_roles_and_imports_rates(self):
+        s = self.candidate()
+        s.docker.state["calib_ms"] = self.NEW_MS.copy()
+        with mock.patch.object(lib, "repo_info", return_value=self.repo), \
+                mock.patch.object(fwlib, "assign_roles", side_effect=AssertionError("must keep the source roles")), \
+                mock.patch.object(s.topo, "calibrate", wraps=s.topo.calibrate) as calibrate:
+            rc, _ = run_guarded(s)
+        self.assertEqual(rc, 0, rc)
+        self.assertEqual(calibrate.call_args_list[0], mock.call(10, s.p.calib_session_runs))
+        self.assertEqual(s.layout.system, [0, 5])
+        self.assertEqual(s.layout.app, [1, 2])
+        self.assertEqual(s.layout.pg, [3, 4, 6])
+        self.assertEqual(s.layout.lg, [7, 8, 9])
+        meta = s.res["meta"]
+        self.assertAlmostEqual(meta["layout"]["median_ms"], 754.35)
+        expected = dict(self.data["meta"]["layout"], ms=self.NEW_MS, median_ms=meta["layout"]["median_ms"])
+        self.assertEqual(meta["layout"], expected)
+        self.assertEqual(s.proto.layout.to_json(), expected)
+        self.assertEqual(json.loads(s.topo.layout_file.read_text())["layout"], expected)
+        self.assertEqual(meta["tolerance"], expected["tolerance"])
+        self.assertEqual(meta["calibration"]["start"], self.NEW_MS)
+        self.assertEqual(meta["calibration"]["runs"], s.p.calib_session_runs)
+        self.assertFalse(meta["calibration"]["drift_flag"])
+        old = result.core_of(self.data, "fakeapp", 1)
+        core = result.core_of(s.res, "fakeapp", 1)
+        self.assertEqual(core["rate_repeats"], old["rate_repeats"])
+        self.assertEqual(core["frozen"], old["frozen"])
+        details = [e["detail"] for e in s.res["events"] if e["kind"] == "calibration"]
+        self.assertTrue(any("roles come from the rate source" in d and "1 attempt" in d
+                            and "1.186 percent" in d for d in details), details)
+        public = json.dumps(result.public(s.res, s.repo, Path.home(), ""))
+        self.assertNotIn(str(self.path), public)
+
+    def test_persistent_pool_differences_refuse_after_retries(self):
+        self.data["meta"]["layout"]["tolerance"] = .03
+        s = self.candidate()
+        s.docker.state["calib_ms"].update({"1": self.SOURCE_MS["1"] * 1.04,
+                                         "2": self.SOURCE_MS["2"] * .92})
+        before = s.clock.time()
+        with mock.patch.object(lib, "repo_info", return_value=self.repo), \
+                mock.patch.object(s.topo, "calibrate", wraps=s.topo.calibrate) as calibrate:
+            rc, _ = run_guarded(s)
+        self.assertIsInstance(rc, fwlib.HarnessError)
+        self.assertIn("the rate source is refused", str(rc))
+        self.assertIn("vCPU 1: +4.0 percent", str(rc))
+        self.assertIn("vCPU 2: -8.0 percent", str(rc))
+        self.assertGreater(calibrate.call_count, 1)
+        self.assertIn(f"after {calibrate.call_count} attempts", str(rc))
+        self.assertGreaterEqual(s.clock.time() - before, s.p.cool_max_s)
+        self.assertNotIn("source", s.res["meta"]["rates"])
+        self.assertEqual(s.res["meta"]["status"], "stopped")
+
+    def test_pool_calibration_recovers_on_second_attempt(self):
+        s = self.candidate()
+        s.docker.state["calib_ms"]["1"] = self.SOURCE_MS["1"] * 1.08
+        sleep = s.clock.sleep
+        waits = []
+
+        def recover(seconds):
+            if seconds == session.CAL_RETRY_S:
+                waits.append(seconds)
+                s.docker.state["calib_ms"] = self.NEW_MS.copy()
+            sleep(seconds)
+
+        s.clock.sleep = recover
+        with mock.patch.object(lib, "repo_info", return_value=self.repo):
+            rc, _ = run_guarded(s)
+        self.assertEqual(rc, 0, rc)
+        self.assertTrue(waits)
+        self.assertEqual(s.res["meta"]["calibration"]["start"], self.NEW_MS)
+        self.assertTrue(any(e["kind"] == "calibration" and "rate source" in e["detail"]
+                            and "2 attempts" in e["detail"] for e in s.res["events"]))
+
+    def test_new_session_without_rate_source_assigns_roles(self):
+        s, _ = make(self.tmpdir, quick=False, cores=(1,), skip=FAST, params=STRICT,
+                    state={"calib_ms": self.NEW_MS.copy()})
+        rc, _ = run_guarded(s)
+        self.assertEqual(rc, 0, rc)
+        self.assertEqual(s.layout.system, [0, 2])
+        self.assertEqual(s.layout.app, [1, 3])
+        self.assertEqual(s.layout.pg, [4, 5, 6])
+        self.assertEqual(s.layout.lg, [7, 8, 9])
+        self.assertEqual(s.res["meta"]["calibration"]["start"], self.NEW_MS)
+        self.assertNotIn("source", s.res["meta"]["rates"])
 
     def test_imported_rate_units_skip_rate_measurement(self):
         self.data["meta"]["order"]["seed"] = "12345678"
@@ -316,19 +408,13 @@ class RatesFromTest(unittest.TestCase):
                     with self.assertRaisesRegex(fwlib.HarnessError, expected):
                         s.init()
 
-    def test_dataset_and_app_pool_are_checked_after_calibration(self):
-        for field in ("dataset", "app pool"):
-            with self.subTest(field=field):
-                self.data = copy.deepcopy(self.source)
-                if field == "dataset":
-                    self.data["meta"]["nights"][0]["seed_digests"]["fakeapp"] = "different"
-                else:
-                    self.data["meta"]["layout"]["app"] = [3, 4]
-                s = self.candidate()
-                with mock.patch.object(lib, "repo_info", return_value=self.repo):
-                    rc, _ = run_guarded(s)
-                self.assertIsInstance(rc, fwlib.HarnessError)
-                self.assertIn(field, str(rc))
+    def test_dataset_is_checked_after_calibration(self):
+        self.data["meta"]["nights"][0]["seed_digests"]["fakeapp"] = "different"
+        s = self.candidate()
+        with mock.patch.object(lib, "repo_info", return_value=self.repo):
+            rc, _ = run_guarded(s)
+        self.assertIsInstance(rc, fwlib.HarnessError)
+        self.assertIn("dataset", str(rc))
 
     def test_invalid_flag_combinations_have_hints_before_services_start(self):
         for flag in ("--resume", "--quick", "--smoke"):

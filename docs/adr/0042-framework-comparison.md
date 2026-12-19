@@ -831,10 +831,14 @@ Short bursts of host noise also caused failures.
    The runner calls `finish()` only when no deferred unit remains.
 6. A new full session can use `--rates-from FILE`. It cannot combine this option with `--resume`, `--quick`, or `--smoke`.
    The source must have frozen rates and status `stopped`, `paused`, or `interrupted`.
-7. The source and destination must match the CPU, OS, vCPU count, app pool, framework set, descriptor hashes, and dataset digests.
+7. The source and destination must match the CPU, OS, vCPU count, framework set, descriptor hashes, and dataset digests.
    Rate A, knobs mode, sweep winners, rate parameters, rate cap, and rate rounds must match.
    The current tree must be clean. The source commit must precede or equal the current commit.
    The commit diff may contain only runner paths and documentation paths.
+
+   The new session keeps the vCPU roles of the source session. It calibrates all vCPUs again.
+   If a pool vCPU moves beyond the source tolerance, the runner retries as for a resume night.
+   If the difference persists after these retries, the runner refuses the night.
 8. The new session uses the source seed. It imports rate repeats, frozen rates, suggestions, and dropped rate records.
    It retains the source night numbers. It imports no other measurements, calibrations, or retry book.
    The result records the source basename, file hash, commit, start date, and rate nights. The report names the source.
