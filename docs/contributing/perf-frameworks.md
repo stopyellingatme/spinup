@@ -582,7 +582,9 @@ The fourth deferral stops the session. Four consecutive deferrals pause the nigh
 Pending deferrals also pause the night at its end. The report lists deferred units and their reasons.
 
 Use `--rates-from` for a new full session with compatible frozen rates from an unfinished session.
-The runner checks the machine, descriptors, dataset, rate settings, app pool, and commit diff.
+The runner checks the machine, descriptors, dataset, rate settings, and commit diff.
+The new session keeps the vCPU roles of the source session and calibrates all vCPUs again.
+If a pool vCPU remains beyond the source tolerance after the same retries as a resume night, the runner refuses the night.
 Use a clean tree. The commit diff may contain only runner paths and documentation paths.
 
 <!-- doctest: skip -->
