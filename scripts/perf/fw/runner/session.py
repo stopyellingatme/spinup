@@ -45,7 +45,7 @@ RESUMABLE = ("paused", "interrupted", "running")  # a stopped or complete sessio
 
 
 class SessionPaused(Exception):
-    """The next unit does not fit before the deadline. It is not a BaseException on purpose.
+    """A deadline or host noise pauses the night. It is not a BaseException on purpose.
 
     The signal path (guard.Stop) stays separate, and protocol.py catches only HarnessError.
     """
@@ -722,8 +722,7 @@ class Session:
                 self.write()
                 self.deferred_streak += 1
                 if count >= rules.MAX_DEFERRALS:
-                    pending_exit = SessionStopped(f"{what}: deferred {count} times (limit {rules.MAX_DEFERRALS})",
-                                                  "close other applications and start a new session")
+                    pending_exit = SessionPaused(f"{what}: deferred {count} times (limit {rules.MAX_DEFERRALS})")
                 elif self.deferred_streak >= 4:
                     pending_exit = SessionPaused("noisy night: 4 units in a row were deferred")
             else:
@@ -1123,7 +1122,10 @@ class Session:
             attempt = 0
             while True:  # F26: a transient start failure reruns the pre-check (design risk R8)
                 self.proto.last_repeat = None
-                status = self.proto.repeat(d, cores, "precheck", 0, [], attempt=attempt, record=False)
+                try:
+                    status = self.proto.repeat(d, cores, "precheck", 0, [], attempt=attempt, record=False)
+                except protocol.UnitDeferred as deferred:
+                    raise SessionPaused(deferred.reason) from None
                 if status != "rerun_repeat":
                     break
                 attempt += 1
@@ -1364,6 +1366,8 @@ class Session:
             return self._sweep(time_box_s)
         except protocol.UnitDeferred as deferred:
             raise SessionStopped(deferred.reason) from None
+        except SessionPaused as paused:  # the pre-check pauses a night, and a sweep has no night
+            raise SessionStopped(paused.reason) from None
 
     def _sweep(self, time_box_s):
         """The tuning sweep of ADR 0042 section 16.

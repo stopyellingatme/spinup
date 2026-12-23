@@ -421,10 +421,10 @@ $ python3 -I -B scripts/perf/fw/runner/fwbench.py sweep --framework <id> --step-
 - The runner removes containers only after the busy check passed. Before that check, an error or Ctrl-C removes only the containers that this session made. The containers of another session stay.
 - The latency rule alone judges a sustainable step: p99 under 100 ms, zero errors, and no overload.
 - If a sustainable step gets a noise, gate, harness, or window mark in a quick session, the step keeps its mark. The sweep goes on.
-- If a sustainable step gets such a mark in a full session, the step runs again. After 3 reruns, the session stops.
+- If a sustainable step gets such a mark in a full session, the step runs again. After 3 reruns, the unit defers. The standalone sweep command retains its rule stop.
 - Each step keeps its full window record and its dropped attempts. The refusals of `check` see every mark.
 - An R1 idle wait that times out is a noise failure. It follows the same rules as a noise mark.
-- Noise, memory, and app failures share one rerun budget for each repeat. A harness or window failure has a budget for each window.
+- Memory and app failures use the repeat budget. Noise, harness, and window failures use the window budget.
 - A failed cache-off build refuses the `spinup_cacheoff` variant. The session goes on without it.
 - A failed setup also stops each framework that seeds from it (`seed_from`).
 
@@ -577,7 +577,13 @@ $ go test ./scripts/perf/fw/...
 
 Noise and harness failures defer a unit after its reruns end. The runner retains dropped records and publishes no partial unit.
 At the phase end, the runner retries deferred units once with fresh budgets. A resume also refreshes only deferred budgets.
-The fourth deferral stops the session. Four consecutive deferrals pause the night with exit 4.
+The fourth deferral pauses the night with exit 4. A resume can retry the unit after this limit.
+Four consecutive deferrals also pause the night with exit 4.
+
+Precheck skips the cool-down and retains conformance. Each measured cool-down remembers recovery separately for each pool vCPU.
+Later passes calibrate only unrecovered vCPUs. A strict timeout immediately defers the unit and retains the partial data as dropped.
+A PostgreSQL idle timeout during precheck pauses the night after its reruns end. Quick mode continues after a cool-down timeout.
+The report shows the cool-down seconds, passes, and timeouts.
 
 Pending deferrals also pause the night at its end. The report lists deferred units and their reasons.
 
