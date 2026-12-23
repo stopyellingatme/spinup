@@ -128,15 +128,29 @@ class DeferralTest(unittest.TestCase):
         self.assertEqual(rc, 0, rc)
         self.assertEqual(again.res["deferred"], [])
 
-    def test_four_deferrals_of_one_unit_stop_across_nights(self):
+    def test_four_deferrals_pause_and_resume_runs_the_unit(self):
         s, st = self.pending()
         again, _ = self.make(cores=(1,), skip=FAST, shared=(st, s.clock), resume=True)
         self.fail_repeats(again, {0: 2}, [])
         rc, _ = run_guarded(again)
-        self.assertIsInstance(rc, guard.SessionStopped)
-        self.assertIn("fakeapp c1 measured r0: deferred 4 times", str(rc))
-        self.assertEqual(again.res["meta"]["status"], "stopped")
+        self.assertEqual(rc, 4)
+        self.assertIn("fakeapp c1 measured r0: deferred 4 times", again.res["meta"]["stop_reason"])
+        self.assertEqual(again.res["meta"]["status"], "paused")
         self.assertEqual(again.res["deferred"][0]["count"], rules.MAX_DEFERRALS)
+        noisy, _ = self.make(cores=(1,), skip=FAST, shared=(st, s.clock), resume=True)
+        attempts = []
+        self.fail_repeats(noisy, {0: 1}, attempts)
+        rc, _ = run_guarded(noisy)
+        self.assertEqual(rc, 4)
+        self.assertEqual(attempts, [0])
+        self.assertEqual(noisy.res["deferred"][0]["count"], rules.MAX_DEFERRALS + 1)
+        resumed, _ = self.make(cores=(1,), skip=FAST, shared=(st, s.clock), resume=True)
+        seen = []
+        self.fail_repeats(resumed, {}, seen)
+        rc, _ = run_guarded(resumed)
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen, [0])
+        self.assertEqual(resumed.res["deferred"], [])
 
     def test_four_consecutive_units_pause_a_noisy_night(self):
         s, _ = self.make(cores=(1,), skip=FAST, params={"repeats": 4})
@@ -159,6 +173,13 @@ class DeferralTest(unittest.TestCase):
             with self.assertRaisesRegex(guard.SessionStopped, "noise"):
                 s.sweep()
 
+    def test_tuning_sweep_stops_when_the_precheck_pauses(self):
+        s, _ = self.make(cores=(1,))
+        after_base(s, lambda proto: setattr(proto, "repeat", mock.Mock(
+            side_effect=protocol.UnitDeferred(("fakeapp", 1, "precheck", 0), "PostgreSQL is not idle"))))
+        with self.assertRaisesRegex(guard.SessionStopped, "PostgreSQL is not idle"):
+            s.sweep()
+
     def test_w3_noise_defers_the_whole_run_and_cleans_the_container(self):
         s, st = self.make(cores=(1,), skip=["sustainable", "starts"])
         after_base(s, mark_noise(100, prefix="w3_sat"))
@@ -167,6 +188,9 @@ class DeferralTest(unittest.TestCase):
         self.assertFalse(result.w3_done(s.res, "fakeapp", 1))
         self.assertEqual(s.res["deferred"][0]["phase"], "w3")
         self.assertEqual(s.res["deferred"][0]["count"], 2)
+        dropped = [r for r in result.core_of(s.res, "fakeapp", 1)["dropped"] if r["phase"] == "w3"]
+        self.assertEqual([len(r["cooldowns"]) for r in dropped if r["action"] == "defer"], [1, 1])
+        self.assertFalse([r for r in dropped if r["action"] != "defer" and "cooldowns" in r])
         self.assertEqual(st["containers"], {})
 
     def test_starts_restore_defers_the_series_without_a_done_record(self):

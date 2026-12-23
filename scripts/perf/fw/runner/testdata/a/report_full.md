@@ -25,6 +25,13 @@ This result measures cost on this setup. It cannot rank frameworks in general.
 | spinup_cacheoff | 2 | W1 | {"B": 12000, "B_capped": false, "own": 24000} |
 | spinup_cacheoff | 2 | W2 | {"A": 4000, "A_capped": false, "B": 6000, "B_capped": false, "C": 9600, "C_capped": false, "below_A": false, "own": 12000} |
 
+| Framework | Cores | Cool-down seconds | Passes | Timeouts |
+|---|---|---|---|---|
+| spinup | 1 | 300 | 0 | 0 |
+| spinup | 2 | 300 | 0 | 0 |
+| spinup_cacheoff | 1 | 300 | 0 | 0 |
+| spinup_cacheoff | 2 | 300 | 0 | 0 |
+
 ## W2: authenticated list
 
 | Framework | Data path | 1 core req/s | 2 core req/s | Scaling | App CPU/request us (1c / 2c) | Sustainable rate, p99 < 100 ms (1c / 2c) | p99 at rate A ms (1c / 2c) | p99 at rate B ms (1c / 2c) | Idle / warm memory MiB (1c / 2c) | Start time ms (1c / 2c) | Statements/request | Writes/request (WAL bytes) | Repeats | Label |

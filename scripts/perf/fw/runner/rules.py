@@ -265,7 +265,7 @@ class RetryBook:
         self.limit = limit
         self.entries = {}
 
-    def on_failure(self, key: tuple, failure: dict | None, strict: bool):
+    def on_failure(self, key: tuple, failure: dict | None, strict: bool, *, immediate_defer=False):
         if failure is None:
             return "keep"
         token = tuple(key)
@@ -275,6 +275,8 @@ class RetryBook:
             action = "stop_framework"
         elif not strict:
             action = "keep"
+        elif immediate_defer:
+            action = "defer"
         elif entry["reruns"] < self.limit:
             entry["reruns"] += 1
             action = "rerun_window" if failure["class"] in ("noise", "harness", "window") else "rerun_repeat"

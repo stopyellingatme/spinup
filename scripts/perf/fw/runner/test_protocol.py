@@ -351,7 +351,7 @@ class ReviewFixTest(unittest.TestCase):
         self.assertTrue(idle[0]["restore"]["timed_out"])
         self.assertIn("a load gate failed", rules.refusals(s.res))
 
-    def test_f24_a_restore_that_never_settles_stops_the_session(self):
+    def test_f24_a_restore_that_never_settles_pauses_the_night(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         s, st = make(tmp.name, quick=False, cores=(1,), skip=FAST, params=STRICT)
@@ -362,8 +362,8 @@ class ReviewFixTest(unittest.TestCase):
 
         after_base(s, change)
         rc, _ = run_guarded(s)
-        self.assertIsInstance(rc, guard.SessionStopped)
-        self.assertIn("not idle", str(rc))
+        self.assertEqual(rc, 4)
+        self.assertIn("not idle", s.res["meta"]["stop_reason"])
         self.assertEqual(st["containers"], {})
 
     def test_f26_a_transient_start_failure_reruns_the_precheck(self):
