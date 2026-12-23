@@ -737,17 +737,16 @@ class RefusalTest(MultiNightBase):
         self.assertIn("descriptor", message)
 
     def test_a_stopped_session_cannot_resume(self):
-        noisy = lambda sample: fakes.StubNoise([50.0] * 10)  # noqa: E731
         strict = {"rate_repeats": 1, "repeats": 1, "calib_session_runs": 1, "calib_window_runs": 1}
-        s, st = make(self.tmp.name, quick=False, cores=(1,), noise=noisy, params=strict)
-        with mock.patch.object(rules, "MAX_DEFERRALS", 2):
+        s, st = make(self.tmp.name, quick=False, cores=(1,), params=strict)
+        with mock.patch.object(s, "precheck", side_effect=guard.SessionStopped("injected conformance stop")):
             rc, _ = run_guarded(s)
         self.assertIsInstance(rc, guard.SessionStopped)
         res = load(s)
         self.assertEqual(res["meta"]["status"], "stopped")
         self.assertEqual(res["meta"]["nights"][0]["status"], "stopped")
         before = Path(s.out_path).read_bytes()
-        s2, _ = make(self.tmp.name, quick=False, cores=(1,), noise=noisy, params=strict, shared=(st, s.clock), resume=True)
+        s2, _ = make(self.tmp.name, quick=False, cores=(1,), params=strict, shared=(st, s.clock), resume=True)
         rc, _ = run_guarded(s2)
         self.assertIsInstance(rc, HarnessError)
         self.assertIn("ended with stopped", str(rc))
@@ -1201,11 +1200,10 @@ class PauseContainerTest(unittest.TestCase):
         self.assertTrue(st["containers"]["otherdb"]["running"])
 
     def test_the_container_starts_again_after_a_rule_stop(self):
-        noisy = lambda sample: fakes.StubNoise([50.0] * 10)  # noqa: E731
         strict = {"rate_repeats": 1, "repeats": 1, "calib_session_runs": 1, "calib_window_runs": 1}
-        s, st = make(self.tmp.name, quick=False, cores=(1,), noise=noisy, params=strict, pause=["otherdb"])
+        s, st = make(self.tmp.name, quick=False, cores=(1,), params=strict, pause=["otherdb"])
         self.other(st)
-        with mock.patch.object(rules, "MAX_DEFERRALS", 2):
+        with mock.patch.object(s, "precheck", side_effect=guard.SessionStopped("injected conformance stop")):
             rc, _ = run_guarded(s)
         self.assertIsInstance(rc, guard.SessionStopped)
         self.assertEqual(self.verbs(st, "start"), [["start", "otherdb"]])

@@ -282,19 +282,34 @@ class Protocol:
         return passed, conf_rec, conf, f"{DATA_MOUNT}/{d['id']}/expect-{tag}.txt"
 
     def cooldown(self):
-        """R5. Returns {seconds, ok}."""
+        """R5: latch each recovered vCPU for this cool-down."""
         t0 = self.clock.time()
         self.sleep(self.p.cool_min_s)
-        pool = self.layout.app + self.layout.pg + self.layout.lg
+        pending = list(self.layout.app + self.layout.pg + self.layout.lg)
+        passes = []
         while True:
-            _, now = self.topo.window_calibration(self.layout, self.p.calib_window_runs)
-            offenders = fwlib.calibration_offenders(self.layout.ms, now, pool, tolerance=self.p.cool_tol)
+            now = self.topo.calibrate(0, self.p.calib_window_runs, cpus=pending)
+            offenders = fwlib.calibration_offenders(self.layout.ms, now, pending, tolerance=self.p.cool_tol)
+            passes.append([[vcpu, percent] for vcpu, percent in offenders])
+            pending = [vcpu for vcpu, _ in offenders]
             elapsed = self.clock.time() - t0
-            if not offenders:
-                return {"seconds": round(elapsed, 1), "ok": True}
-            if elapsed >= self.p.cool_max_s:
-                return {"seconds": round(elapsed, 1), "ok": False, "offenders": offenders}
+            if not pending or elapsed >= self.p.cool_max_s:
+                return {"seconds": round(elapsed, 1), "ok": not pending,
+                        "passes": len(passes), "offenders": passes}
             self.sleep(5)
+
+    def check_cooldown(self, d, cores, key, rec):
+        """Drop a strict timeout immediately. Keep the partial record for diagnosis."""
+        if rec["cooldown"]["ok"] or not self.p.strict:
+            return
+        rec["log_tail"] = self.topo.stop_app()
+        failure = {"check": "cooldown", "class": "noise"}
+        self.book.on_failure(key, failure, self.p.strict, immediate_defer=True)
+        rec.update(failure=failure, action="defer")
+        result.add_dropped(self.res, d["id"], cores, rec)
+        self.res["retry_book"] = self.book.to_json()
+        self.write()
+        raise UnitDeferred(key, f"the cool-down did not end in {self.p.cool_max_s} s")
 
     def warmup(self, d, cookie, expect):
         """R6. Returns {chunks_rps, seconds, status}."""
@@ -457,8 +472,6 @@ class Protocol:
                 self.res["retry_book"] = self.book.to_json()
                 self.write()
                 reason = f"{fid} c{cores} {phase} r{index}: PostgreSQL was not idle after {self.book.limit} reruns"
-                if phase == "precheck":
-                    raise SessionStopped(reason)
                 raise UnitDeferred(key, reason)
             if action == "rerun_repeat":
                 result.add_dropped(self.res, fid, cores, {"phase": phase, "index": index, "attempt": attempt,
@@ -497,13 +510,11 @@ class Protocol:
         if pre.get("expect_sha256") and pre["expect_sha256"] != conf_rec["expect_sha256"]:
             conf_rec["flags"]["expect_changed"] = True
         writes = conf_rec["flags"]["writes_each_request"]
-        rep["cooldown"] = self.cooldown()  # R5
+        rep["cooldown"] = (self.cooldown() if windows else
+                           {"skipped": True, "ok": True, "seconds": 0, "passes": 0, "offenders": []})
         if not rep["cooldown"]["ok"]:
             rep["labels"].append("cool-down timeout")
-            if p.strict:
-                rep["log_tail"] = self.topo.stop_app()
-                raise SessionStopped(f"{fid} c{cores} {phase} r{index}: the cool-down did not end in {p.cool_max_s} s",
-                                     "let the machine cool down, close other applications, and run the session again")
+        self.check_cooldown(d, cores, key, rep)
         cookie = f"{DATA_MOUNT}/{self.seed_id(d)}/cookies.txt"
         status = "ok"
         if windows:
@@ -603,6 +614,10 @@ class Protocol:
                     rep["failure"] = rec["failure"]
                     rep["defer_window"] = w["name"]
                     return "defer"
+                if rec["failure"]["class"] in ("noise", "harness"):
+                    rep["failure"] = rec["failure"]
+                    rep["defer_window"] = w["name"]
+                    return "defer"
                 raise SessionStopped(f"{d['id']} c{cores} {w['name']}: {rec['failure']['check']} failed "
                                      f"after {self.book.limit} reruns ({rec['failure']['class']})")
             self.write()
@@ -639,7 +654,10 @@ class Protocol:
             self.event("conformance", f"{d['id']} c{cores}: {conf_rec['error']}")
             ready["error"] = f"conformance: {conf_rec['error']}"
             return None
+        ready.update(cpus=cpus, container=c, conformance=conf_rec)
         ready["cooldown"] = self.cooldown()
+        self.check_cooldown(d, cores, (d["id"], cores, phase, index),
+                            dict(ready, phase=phase, index=index))
         cookie = f"{DATA_MOUNT}/{self.seed_id(d)}/cookies.txt"
         ready["warmup"] = self.warmup(d, cookie, expect)
         ready.update(cpus=cpus, container=c, cookie=cookie, expect=expect,
@@ -790,7 +808,11 @@ class Protocol:
                 continue
             if index == 0:
                 out["run_a"] = self.w3_run_a(url, m, body_file)
-            self.cooldown()
+            cooldown = self.cooldown()
+            out.setdefault("cooldowns", []).append(cooldown)
+            self.check_cooldown(d, cores, (d["id"], cores, "w3", index),
+                                dict(out, phase="w3", index=index, cooldown=cooldown,
+                                     cooldowns=out["cooldowns"][:-1], repeats=list(repeats)))
             w = {"name": "w3_sat", "workload": "W3", "mode": "closed", "rate_name": None, "target_rate": None,
                  "capped": False, "length_s": self.p.sat_window_s, "connections": W3_CONNECTIONS, "body_file": body_file}
             key, attempt = (d["id"], cores, "w3", index, w["name"]), 0
@@ -804,8 +826,10 @@ class Protocol:
                     if action == "keep":
                         break
                     rec["status"] = "dropped"
-                    result.add_dropped(self.res, d["id"], cores, {"phase": "w3", "index": index,
-                        "failure": failure, "action": action, "window_record": rec})
+                    lost = {"phase": "w3", "index": index, "failure": failure, "action": action, "window_record": rec}
+                    if action == "defer":  # the whole W3 run is lost, so keep its cool-down records here
+                        lost["cooldowns"] = out["cooldowns"]
+                    result.add_dropped(self.res, d["id"], cores, lost)
                     if action == "defer":
                         raise UnitDeferred(key, f"W3: {failure['check']} failed after {self.book.limit} reruns")
                     if failure["class"] == "harness":

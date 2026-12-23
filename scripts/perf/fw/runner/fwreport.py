@@ -342,6 +342,34 @@ def build(result: dict):
         _table(out, ["Framework", "Cores", "Re-runs", "Deferrals"],
                [[fid, str(cores), str(reruns), str(deferrals)]
                 for (fid, cores), (reruns, deferrals) in sorted(counts.items())])
+    cooldowns = {}
+    def collect_cooldowns(value, fid, cores):
+        if isinstance(value, dict):
+            cool = value.get("cooldown")
+            records = ([cool] if isinstance(cool, dict) else []) + value.get("cooldowns", [])
+            for rec in records:
+                if rec.get("skipped") or not rec:
+                    continue
+                row = cooldowns.setdefault((fid, cores), [0, 0, 0])
+                row[0] += rec.get("seconds", 0)
+                row[1] += rec.get("passes", 0)
+                row[2] += int(rec.get("ok") is False)
+            for key, child in value.items():
+                if key not in ("cooldown", "cooldowns"):
+                    collect_cooldowns(child, fid, cores)
+        elif isinstance(value, list):
+            for child in value:
+                collect_cooldowns(child, fid, cores)
+    for fid, fw in _frameworks(result):
+        for cores, core in fw.get("cores", {}).items():
+            collect_cooldowns(core, fid, cores)
+    for fid, cores in result.get("w3", {}).get("frameworks", {}).items():
+        for core, rec in cores.items():
+            collect_cooldowns(rec, fid, core)
+    if cooldowns:
+        _table(out, ["Framework", "Cores", "Cool-down seconds", "Passes", "Timeouts"],
+               [[fid, str(cores), _number(seconds), str(passes), str(timeouts)]
+                for (fid, cores), (seconds, passes, timeouts) in sorted(cooldowns.items())])
     _headline(out, result, "W2")
     _headline(out, result, "W1")
     _signin(out, result)

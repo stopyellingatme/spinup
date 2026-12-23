@@ -850,3 +850,42 @@ Short bursts of host noise also caused failures.
 - The five repeats stay the same. Deferrals change their order only.
 - The night calibration and the middle and end drift checks keep their rules.
 - Infrastructure failures, the cool-down timeout, conformance failures, and app and memory outcomes keep their rules.
+
+## Amendment E: the cool-down on a shared machine (Proposed)
+
+### E.1 Context
+
+The full session stopped seven times because a cool-down exceeded 600 seconds. Five of these stops were in the precheck, which has no measurement windows.
+A busy core can lower the cluster clock by about 3 percent. Short spikes affected one to four pool vCPUs per pass.
+The affected vCPUs changed between passes. During quiet periods, each vCPU failed about 18 percent of passes.
+These numbers are preliminary. Requiring all eight vCPUs to pass together rejects short host noise.
+An idle core only cools. After recovery, a later miss indicates host noise rather than heat.
+
+### E.2 Rules
+
+1. This amendment changes section 6 item 8. Each cool-down records recovery separately for each pool vCPU.
+   A vCPU recovers when its median calibration meets the tolerance in one pass.
+   Later passes calibrate only unrecovered vCPUs. A vCPU without a time remains an offender.
+   The cool-down ends when all pool vCPUs recover. Sustained offsets still cause a timeout.
+2. Precheck skips the cool-down in every profile because it has no windows. The conformance check stays.
+3. In strict mode, a cool-down timeout immediately defers the unit as noise. The runner does not perform three repeat reruns first.
+   This rule covers repeats, prepared series, sustainable sweeps, and W3.
+   The runner stops the app and records the partial data as dropped. The retry book records the timeout.
+   In quick mode, the runner retains the timeout label and continues.
+4. This amendment changes D.2 item 4. The fourth deferral pauses the night with exit 4 and retains the deferred unit.
+   A resume can retry that unit even when its count already meets the limit.
+   The runner checks the limit after the attempt. Each phase retries each deferred unit at most once per night.
+5. This amendment extends D.2 item 5. A PostgreSQL idle timeout during precheck pauses the night after its rerun budget ends.
+   Four consecutive deferrals still pause the night. A successful unit still resets the consecutive count.
+   A pause retains the session and its frozen rates for resume. The standalone sweep command retains its rule stop.
+6. The result retains elapsed seconds, the pass count, and the offenders of every pass, including successful cool-downs.
+   The report shows elapsed seconds, passes, and timeouts. Older results remain valid and resumable.
+
+### E.3 What this amendment does not change
+
+- The 3 percent tolerance, 60 s minimum, and 10 minute maximum stay the same.
+- The 5 percent window calibration and the host noise gate stay the same.
+- The calibration baseline and the median stay the same.
+- The workloads, fairness rules, and conformance checks stay the same.
+- Infrastructure and configuration failures retain their stops. App and memory outcomes retain their rules.
+- The night calibration and the drift checks retain their rules.
