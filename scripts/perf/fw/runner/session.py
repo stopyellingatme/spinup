@@ -41,6 +41,10 @@ START_S = 60  # one start sample
 DRIFT_EST_S = 300  # one drift calibration
 UNIT_MARGIN = 1.25  # the estimate of a unit is this factor times the longest time seen
 CAL_RETRY_S = 60  # the wait between two night calibrations (ADR 6.8)
+# A resume with --runner-change accepts a commit that differs from night 1 only in these files, runner tests, and docs/.
+# window.py, protocol.py, tools.py, the harness, the descriptors, and the product code are not in the list.
+RUNNER = "scripts/perf/fw/runner/"
+RUNNER_CHANGE_FILES = tuple(RUNNER + n for n in ("rules.py", "session.py", "spinupimg.py", "fwbench.py", "fwreport.py"))
 RESUMABLE = ("paused", "interrupted", "running")  # a stopped or complete session cannot resume
 
 
@@ -79,6 +83,7 @@ class Args:
     argv: list = dataclasses.field(default_factory=list)
     deadline: float = None  # epoch seconds, or None for no deadline
     resume: str = None  # the partial result file of an earlier night
+    runner_change: bool = False  # a resume accepts a later commit that changes only retry and report code
     rates_from: str = None  # frozen rates of an earlier, unfinished session
     anchors: list = dataclasses.field(default_factory=list)  # frameworks that run on every night
     pause_containers: list = dataclasses.field(default_factory=list)  # containers to stop for the session
@@ -145,6 +150,7 @@ class Session:
         self.night = 1
         self.night_units = 0
         self.resuming = bool(args.resume)
+        self.image_commit = None  # set when a resume uses another runner commit than night 1
         self.prev = {}  # what a resume must remember before build() and preflight() change it
         self.paused_names = []  # containers that --pause-container stopped and nobody started again
         self.restart_failed = []
@@ -423,6 +429,25 @@ class Session:
         if nights and nights[-1].get("status") == "running":
             nights[-1].update(status=status, reason=reason, ended=lib.now_iso())
 
+    def runner_change_problems(self, base, prior, sha, dirty):
+        """Why the commit `sha` cannot continue a session of `base`. `prior` is the commit of the last night."""
+        git = fwlib.Cmd(["git", "-C", str(self.repo)])
+        out = []
+        if dirty:
+            out.append("the tree is dirty")
+        for old in dict.fromkeys((base, prior)):
+            if len(old) not in (40, 64) or any(c not in "0123456789abcdef" for c in old) \
+                    or git("merge-base", "--is-ancestor", old, sha, check=False).returncode:
+                out.append(f"the session commit {old[:12]} is not an ancestor of {sha[:12]}")
+        diff = git("diff", "--name-only", "--no-renames", base, sha, check=False)
+        bad = [p for p in diff.stdout.splitlines()
+               if p not in RUNNER_CHANGE_FILES and not p.startswith((RUNNER + "test_", "docs/"))]
+        if diff.returncode:
+            out.append("git cannot compare the commits")
+        elif bad:
+            out.append("the commits also differ in " + ", ".join(bad[:5]))
+        return out
+
     def resume_init(self):
         """Replaces init on a resume. It changes nothing on disk until night_calibrate passes (held)."""
         a = self.a
@@ -457,13 +482,20 @@ class Session:
             refuse()
         repo = lib.repo_info(self.repo)
         sha, old = repo.get("sha") or "", meta.get("repo") or {}
-        if sha != old.get("sha"):
-            bad(f"the harness commit is {sha[:12]} and the session started on {(old.get('sha') or '')[:12]}",
-                f"run 'git checkout {old.get('sha')}' and keep the tree clean")
+        base = old.get("sha") or ""
+        prior = (meta.get("runner_commits") or [{"sha": base}])[-1]["sha"]
+        changed = sha != prior
+        if changed and not a.runner_change:
+            bad(f"the harness commit is {sha[:12]} and the session {'continued' if prior != base else 'started'} on {prior[:12]}",
+                f"run 'git checkout {prior}' and keep the tree clean")
+        elif changed or sha != base:
+            for text in self.runner_change_problems(base, prior, sha, bool(repo.get("dirty"))):
+                bad(f"--runner-change: {text}", f"run 'git checkout {prior}' and keep the tree clean")
+            self.image_commit = base
         if bool(repo.get("dirty")) != bool(old.get("dirty")):
             bad(f"the tree is {'dirty' if repo.get('dirty') else 'clean'} and it was {'dirty' if old.get('dirty') else 'clean'} on night 1",
                 "commit or discard the changes so that the tree matches night 1")
-        self._load_inputs(sha)
+        self._load_inputs(base or sha)
         if set(self.descs) != set(res["frameworks"]):
             bad("the frameworks differ from the session", "use the frameworks of night 1")
         for fid, d in self.descs.items():
@@ -507,6 +539,9 @@ class Session:
         for unit in res.get("deferred", []):
             self.book.reset_unit(self.unit_key(unit))
         self.night = len(meta["nights"]) + 1
+        if changed:
+            meta.setdefault("runner_commits", [{"night": 1, "sha": base}]).append({"night": self.night, "sha": sha})
+            self.event("runner", f"night {self.night}: the runner commit changed from {prior[:12]} to {sha[:12]}")
         for fid, fw in res["frameworks"].items():
             if fw.get("status") != "ok":
                 self.proto_stop(fid)
@@ -790,7 +825,7 @@ class Session:
         builds = {d["image"].get("build") for d in self.descs.values()}
         if builds & set(dsc.BUILDS):
             b = self.builder or spinupimg.Builder(self.repo, self.work, self.docker, jobs=self.a.jobs, out=self.out,
-                                                  platform=self.topo.platform)
+                                                  platform=self.topo.platform, commit=self.image_commit)
             recs = b.build(cacheoff="spinup-cacheoff" in builds)
             for d in self.descs.values():
                 build = d["image"].get("build")

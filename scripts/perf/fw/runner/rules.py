@@ -261,15 +261,33 @@ MAX_DEFERRALS = 4
 
 
 class RetryBook:
+    """The reruns of each key. Noise and rule failures have separate budgets (ADR 0042 Amendment F).
+
+    The group "noise" holds the classes noise and harness. The group "rule" holds every other class.
+    """
+
+    NOISE_CLASSES = ("noise", "harness")
+
     def __init__(self, limit: int = 3):
         self.limit = limit
         self.entries = {}
+
+    @classmethod
+    def spent(cls, entry):
+        """The reruns of the current attempt for each group. An older book has only the total."""
+        if "spent" not in entry:
+            last = entry["failures"][-entry["reruns"]:] if entry["reruns"] else []
+            noise = sum(f.get("class") in cls.NOISE_CLASSES for f in last)
+            entry["spent"] = {"noise": noise, "rule": entry["reruns"] - noise}
+        return entry["spent"]
 
     def on_failure(self, key: tuple, failure: dict | None, strict: bool, *, immediate_defer=False):
         if failure is None:
             return "keep"
         token = tuple(key)
         entry = self.entries.setdefault(token, {"key": list(key), "failures": [], "reruns": 0, "labels": []})
+        spent = self.spent(entry)
+        group = "noise" if failure["class"] in self.NOISE_CLASSES else "rule"
         entry["failures"].append(dict(failure))
         if failure["class"] == "conformance":
             action = "stop_framework"
@@ -277,7 +295,8 @@ class RetryBook:
             action = "keep"
         elif immediate_defer:
             action = "defer"
-        elif entry["reruns"] < self.limit:
+        elif spent[group] < self.limit:
+            spent[group] += 1
             entry["reruns"] += 1
             action = "rerun_window" if failure["class"] in ("noise", "harness", "window") else "rerun_repeat"
         elif failure["class"] in ("noise", "harness"):
@@ -310,7 +329,7 @@ class RetryBook:
         """Restore only this unit's budget. Retain its history and cumulative reruns."""
         for entry in self.unit_entries(key):
             entry["past_reruns"] = entry.get("past_reruns", 0) + entry["reruns"]
-            entry["reruns"] = 0
+            entry["reruns"], entry["spent"] = 0, {"noise": 0, "rule": 0}
 
     def defer_unit(self, key):
         entry = self.entries.setdefault(key, {"key": list(key), "failures": [], "reruns": 0, "labels": []})
