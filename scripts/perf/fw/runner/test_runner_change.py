@@ -55,6 +55,12 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(self.feed(book, DIAL, NOISE, NOISE, NOISE),
                          ["rerun_window"] * 3 + ["defer"])
 
+    def test_an_older_book_does_not_count_a_label_as_a_rerun(self):
+        old = {"limit": 3, "entries": [{"key": list(KEY), "failures": [NOISE, DIAL, DIAL, DIAL], "reruns": 3,
+                                        "labels": ["dial limit"], "action": "keep_with_label:dial limit"}]}
+        book = rules.RetryBook.from_json(old)
+        self.assertEqual(book.spent(book.entries[KEY]), {"noise": 1, "rule": 2})
+
     def test_an_older_book_with_a_reset_unit_has_full_budgets(self):
         old = {"limit": 3, "entries": [{"key": list(KEY), "failures": [DIAL] * 3 + [NOISE], "reruns": 0, "past_reruns": 3,
                                         "labels": [], "action": "defer"}]}
@@ -140,10 +146,17 @@ class ResumeTest(unittest.TestCase):
         self.assertIsInstance(rc, HarnessError)
         self.assertIn("differ in x", str(rc))
         self.assertEqual(Path(s.out_path).read_bytes(), before, "a refused resume must not change the file")
-        s2, _, rc, check = self.night(new, True, shared=(st, s.clock))
+        real, builds = fakes.FakeHost.__call__, []
+
+        def host(me, *argv, **kw):
+            builds.extend([argv] if argv[:2] == ("go", "build") else [])
+            return real(me, *argv, **kw)
+        with mock.patch.object(fakes.FakeHost, "__call__", host):
+            s2, _, rc, check = self.night(new, True, shared=(st, s.clock))
         self.assertEqual(rc, 0, rc)
         check.assert_called_once_with(old, old, new, False)
         self.assertEqual(s2.image_commit, old)
+        self.assertEqual(builds, [], "the resume must keep the tool binaries of night 1")
         res = load(s2)
         self.assertEqual(res["meta"]["repo"]["sha"], old)
         self.assertEqual([c["sha"] for c in res["meta"]["runner_commits"]], [old, new])

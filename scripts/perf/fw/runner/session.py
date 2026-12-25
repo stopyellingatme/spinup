@@ -43,6 +43,7 @@ UNIT_MARGIN = 1.25  # the estimate of a unit is this factor times the longest ti
 CAL_RETRY_S = 60  # the wait between two night calibrations (ADR 6.8)
 # A resume with --runner-change accepts a commit that differs from night 1 only in these files, runner tests, and docs/.
 # window.py, protocol.py, tools.py, the harness, the descriptors, and the product code are not in the list.
+# rules.py and session.py also hold measurement values, so a review of the diff must confirm that no such value changed.
 RUNNER = "scripts/perf/fw/runner/"
 RUNNER_CHANGE_FILES = tuple(RUNNER + n for n in ("rules.py", "session.py", "spinupimg.py", "fwbench.py", "fwreport.py"))
 RESUMABLE = ("paused", "interrupted", "running")  # a stopped or complete session cannot resume
@@ -843,8 +844,11 @@ class Session:
             if d["image"].get("ref"):
                 d["_image"], d["_binary"] = d["image"]["ref"], None
                 meta["images"][d["id"]] = {"tag": d["image"]["ref"]}
-        self.say(f"tools: building calib, monitor, and loadgen (GOFLAGS -p={self.a.jobs})")
-        self.topo.build_tools(force=True, jobs=self.a.jobs)
+        if self.image_commit:  # Go stamps the commit into a binary, so a new build has another digest
+            self.say(f"tools: using the calib, monitor, and loadgen binaries of {self.image_commit[:12]}")
+        else:
+            self.say(f"tools: building calib, monitor, and loadgen (GOFLAGS -p={self.a.jobs})")
+        self.topo.build_tools(force=not self.image_commit, jobs=self.a.jobs)
         meta["binaries"] = {n: sha256_file(self.topo.bindir / n) for n in ("loadgen", "monitor", "calib")}
         self.write()
 

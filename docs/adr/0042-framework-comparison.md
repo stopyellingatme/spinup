@@ -904,12 +904,17 @@ A resume refuses another harness commit, so a correction of the runner needed a 
 
 1. Each window or repeat has two rerun budgets of three. The classes `noise` and `harness` use the first budget. All other failures use the second budget.
    This rule corrects the runner to the table of section 6. A label still needs a fourth failure of its own budget. A deferral still needs a fourth noise or harness failure.
+   A cool-down timeout still defers the unit immediately (Amendment E item 3).
 2. A result file of an older runner has only the total of the reruns. The runner derives the two budgets from the recorded failures.
 3. This amendment changes Amendment B item 4. A resume with `--runner-change` accepts a later harness commit under these conditions:
    - The tree is clean.
    - The commit of night 1 and the commit of the last night are ancestors of the new commit.
    - The new commit differs from night 1 only in `rules.py`, `session.py`, `spinupimg.py`, `fwbench.py`, `fwreport.py`, the runner tests, and `docs/`.
-4. The session keeps the spinup images of night 1. If an image is missing or changed, the resume stops. It does not build an image.
+
+   The file list is a limit and not a proof, because `rules.py` and `session.py` also hold measurement values.
+   A review of the complete diff must confirm that no window, rate, threshold, or CPU placement changed.
+4. The session keeps the spinup images and the tool binaries of night 1. Go stamps the commit into a binary, so a new build has another digest.
+   If an image or a binary is missing or changed, the resume stops. It does not replace an image or a changed binary.
 5. The result file records each runner commit with its night. The report shows the list.
 6. A later night on the same new commit needs no flag. The runner checks the conditions of item 3 again. A return to an earlier commit is refused.
 

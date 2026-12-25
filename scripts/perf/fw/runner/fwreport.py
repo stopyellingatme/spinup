@@ -303,8 +303,8 @@ def build(result: dict):
     commits = meta.get("runner_commits") or []
     if len(commits) > 1:
         out.append("- Runner commits: " + ", ".join(f"night {c['night']}: {md_cell(c['sha'][:12])}" for c in commits)
-                   + ". Only retry and report code changed. The images and the measurement tools stay the same "
-                   "(ADR 0042 Amendment F).")
+                   + ". The images and the measurement tools are those of night 1. The commits differ only in "
+                   "runner files that ADR 0042 Amendment F lists.")
     out.extend("- " + md_cell(note) for note in meta.get("label_notes", []))
     if night_count > 1:
         out.append(f"- this result spans {night_count} nights")
