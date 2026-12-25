@@ -276,7 +276,9 @@ class RetryBook:
     def spent(cls, entry):
         """The reruns of the current attempt for each group. An older book has only the total."""
         if "spent" not in entry:
-            last = entry["failures"][-entry["reruns"]:] if entry["reruns"] else []
+            kept = 0 if str(entry.get("action", "")).startswith("rerun") else 1  # a label or a deferral used no rerun
+            end = len(entry["failures"]) - kept
+            last = entry["failures"][max(0, end - entry["reruns"]):end]
             noise = sum(f.get("class") in cls.NOISE_CLASSES for f in last)
             entry["spent"] = {"noise": noise, "rule": entry["reruns"] - noise}
         return entry["spent"]
