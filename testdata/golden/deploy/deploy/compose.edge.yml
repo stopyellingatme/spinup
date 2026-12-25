@@ -73,7 +73,7 @@ services:
 
   postgres:
     # Dockerfile.postgres adds pgBackRest. The tag changes when the pins change.
-    image: todo-postgres:18.6-trixie-pgbackrest2.59.3
+    image: todo-postgres:18.6-trixie-pgbackrest2.60.2
     build:
       context: .
       dockerfile: Dockerfile.postgres

@@ -23,4 +23,7 @@ If pgBackRest has no release in 90 days, make `pgdump` plus WAL-G the primary ba
   from the repository. Treat that claim as unverified.
 - Packaging: the generated `Dockerfile.postgres` installs `pgbackrest` 2.59.3 from apt.postgresql.org
   into `postgres:18.6-trixie` (package `2.59.3-1.pgdg13+1`). Pin the Debian variant explicitly.
+- Update (2026-12-25): the pin is now 2.60.2 (package `2.60.2-1.pgdg13+1`). apt.postgresql.org removed 2.59.3, and
+  the image did not build. From 2.60.0, restore stops at an invalid page checksum, and expire refuses if the oldest
+  retained backup has one. spinup keeps these defaults.
 - Re-run this check before each minor release. `spinup doctor` can surface the backend version.
