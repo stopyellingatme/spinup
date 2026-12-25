@@ -757,7 +757,7 @@ class Session:
                 self.res["retry_book"] = self.book.to_json()
                 self.write()
                 self.deferred_streak += 1
-                if count >= rules.MAX_DEFERRALS:
+                if count >= rules.MAX_DEFERRALS and phase in ("rate", "anchor"):
                     pending_exit = SessionPaused(f"{what}: deferred {count} times (limit {rules.MAX_DEFERRALS})")
                 elif self.deferred_streak >= 4:
                     pending_exit = SessionPaused("noisy night: 4 units in a row were deferred")
@@ -768,9 +768,14 @@ class Session:
         if pending_exit is not None:
             raise pending_exit
 
+    def waits(self, phase, fid, cores, index):
+        """Amendment G: a unit at the deferral limit runs only at the end of its phase, after all other units."""
+        return any(self.unit_key(u) == (fid, cores, phase, index) and u["count"] >= rules.MAX_DEFERRALS
+                   for u in self.res.get("deferred", []))
+
     def retry_deferred(self, phase):
-        """Try each pending unit once, in deferral order, after the phase."""
-        for unit in list(self.res.get("deferred", [])):
+        """Try each pending unit once after the phase. Fewest deferrals first, so that a pause starves no unit."""
+        for unit in sorted(self.res.get("deferred", []), key=lambda u: u["count"]):
             if unit["phase"] != phase:
                 continue
             if not self.live(unit["fid"]):
@@ -1322,7 +1327,8 @@ class Session:
                 d = self.descs[fid]
                 if not self.live(fid) or self.done(fid, cores, "repeats", r):
                     continue
-                self.execute_unit("measured", fid, cores, r)
+                if not self.waits("measured", fid, cores, r):
+                    self.execute_unit("measured", fid, cores, r)
             if r + 1 == middle and "middle" in self.p.drift_points and len(rounds) > 1 \
                     and not self.res["meta"]["calibration"].get("middle"):
                 self.drift_unit("middle")
@@ -1341,7 +1347,8 @@ class Session:
                 d = self.descs[fid]
                 if not self.live(fid) or "W2" not in d["workloads"] or result.sustain_done(self.res, fid, cores):
                     continue
-                self.execute_unit("sustainable", fid, cores, "sweep")
+                if not self.waits("sustainable", fid, cores, "sweep"):
+                    self.execute_unit("sustainable", fid, cores, "sweep")
         self.retry_deferred("sustainable")
 
     def starts(self):
@@ -1351,7 +1358,8 @@ class Session:
             for fid, cores in rnd:
                 if not self.live(fid) or result.core_of(self.res, fid, cores).get("starts") is not None:
                     continue
-                self.execute_unit("starts", fid, cores, "series")
+                if not self.waits("starts", fid, cores, "series"):
+                    self.execute_unit("starts", fid, cores, "series")
         self.retry_deferred("starts")
 
     def w3(self):
@@ -1367,7 +1375,8 @@ class Session:
                 d = self.descs[fid]
                 if not self.live(fid) or "W3" not in d["workloads"] or result.w3_done(self.res, fid, cores):
                     continue
-                self.execute_unit("w3", fid, cores, "run")
+                if not self.waits("w3", fid, cores, "run"):
+                    self.execute_unit("w3", fid, cores, "run")
         self.retry_deferred("w3")
         if not (self.res["w3"].get("frameworks") or {}) and not any(u["phase"] == "w3" for u in self.res.get("deferred", [])):
             self.res["w3"] = {"status": "not run", "reason": "no listed framework has W3"}

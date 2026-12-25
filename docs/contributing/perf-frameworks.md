@@ -577,7 +577,9 @@ $ go test ./scripts/perf/fw/...
 
 Noise and harness failures defer a unit after its reruns end. The runner retains dropped records and publishes no partial unit.
 At the phase end, the runner retries deferred units once with fresh budgets. A resume also refreshes only deferred budgets.
-The fourth deferral pauses the night with exit 4. A resume can retry the unit after this limit.
+After the fourth deferral, a measured, sustainable, starts, or W3 unit runs only at the end of its phase, one time for each night.
+In the rate phase and for the anchors, the fourth deferral pauses the night with exit 4. A resume can retry the unit after this limit.
+The dial failures of all attempts of a unit count for the label `dial limit`. A deferral does not set this count back.
 Four consecutive deferrals also pause the night with exit 4.
 
 Precheck skips the cool-down and retains conformance. Each measured cool-down remembers recovery separately for each pool vCPU.

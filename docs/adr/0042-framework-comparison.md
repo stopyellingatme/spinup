@@ -925,3 +925,33 @@ A resume refuses another harness commit, so a correction of the runner needed a 
 - The workloads, the plan, the seed, the frozen rates, and the five repeats stay the same.
 - Units that were complete before the change stay valid. The old budget was more strict, so it only deferred more units.
 - The limit of four deferrals and the pause rules of Amendment E stay the same.
+
+## Amendment G: proved dial limits and units at the deferral limit (Proposed)
+
+### G.1 Context
+
+Amendment F did not complete the Rails unit on one core. The cause is not host noise that only Rails has.
+In this session, 28 percent of the Rails windows failed the calibration. The values for two other frameworks were 26 and 25 percent. These numbers are preliminary.
+A window that breaks the dial rule needs four runs without a noise failure before it gets the label `dial limit`. A normal window needs one.
+Each deferral set the dial count back to zero. One Rails window had 8 recorded dial failures and still had to prove the limit again.
+The fourth deferral then paused the night. Each resume tried the same unit first, so no other unit could run.
+
+### G.2 Rules
+
+1. This amendment changes F.2 item 1 for the dial rule only. The runner counts the dial failures of all attempts of one unit for each window.
+   After three recorded dial failures, the next one gives the label. A deferral no longer sets this count back.
+   A different repeat, framework, core count, or window has its own count. All other budgets start again after a deferral, as before.
+   In one attempt, the dial rule still shares its budget with the other rule failures (Amendment F).
+2. A window with the label must still pass every noise check. The noise checks come before the dial rule. The runner never publishes a window that failed one.
+3. This amendment changes E.2 item 4 for the phases measured, sustainable, starts, and W3. The fourth deferral no longer pauses the night.
+   A unit at the limit runs only at the end of its phase, one time for each night. The other units of the phase run first.
+   Four consecutive deferrals still pause the night. A session with a pending unit still pauses and never finishes.
+4. At the end of a phase, the unit with the fewest deferrals runs first. This changes D.2 item 3. A pause can then not block the same unit each night.
+5. The rate phase and the anchors keep the pause at the fourth deferral.
+
+### G.3 What this amendment does not change
+
+- The noise checks, the dial rule, and all thresholds stay the same. No measured value was a reason for these rules.
+- The windows, the workloads, the frozen rates, the CPU placement, and the five repeats stay the same.
+- The runner publishes the first clean window after the proof. It does not choose between windows.
+- Units that were complete before the change stay valid.
