@@ -145,7 +145,7 @@ class Builder:
     """Builds the spinup images. `run` is lib.run or a fake with the same signature."""
 
     def __init__(self, repo, work, docker, jobs=2, run=None, out=print, gen_app=None, resources=None,
-                 platform=None):
+                 platform=None, commit=None):
         self.repo = Path(repo)
         self.work = Path(work)
         self.docker = docker
@@ -155,6 +155,7 @@ class Builder:
         self.gen_app = gen_app or lib.gen_app
         self.resources = resources
         self.platform = platform  # None: read the engine platform at the first build
+        self.commit = commit  # a resume with another runner commit uses the images of this commit, and builds none
         self.key = None
 
     def engine(self):
@@ -183,7 +184,16 @@ class Builder:
 
     def build(self, cacheoff=False):
         """Builds the images when the cache misses. Returns {"spinup": rec, "spinup_cacheoff": rec or absent}."""
-        self.key = cache_key(self.repo, self._git, self.engine().goarch)
+        if self.commit:
+            self.key = f"{self.commit[:12]}-{self.engine().goarch}"
+            for variant in ("spinup", "spinup_cacheoff")[:2 if cacheoff else 1]:
+                tag = self.tag("cacheoff" if variant == "spinup_cacheoff" else None)
+                if not self._cached(variant, tag):
+                    raise ImageError("image", f"the image {tag} of night 1 is missing or changed",
+                                     "a resume with another runner commit does not build images",
+                                     f"resume with the commit {self.commit[:12]}, or start a new session")
+        else:
+            self.key = cache_key(self.repo, self._git, self.engine().goarch)
         env = build_env(self.repo, self.jobs)
         out = {"spinup": self._cacheon(env)}
         if cacheoff:

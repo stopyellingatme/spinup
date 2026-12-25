@@ -300,6 +300,11 @@ def build(result: dict):
            f"- Frozen rates: {md_cell(_json({k: v for k, v in meta.get('rates', {}).items() if k != 'frozen'}))}.",
            "- Mode: " + ("quick" if meta.get("quick") else "full") + ". Host checks: "
            + ("relaxed" if meta.get("relaxed") or meta.get("preflight", {}).get("relaxed") or meta.get("layout_relaxed") else "strict") + "."]
+    commits = meta.get("runner_commits") or []
+    if len(commits) > 1:
+        out.append("- Runner commits: " + ", ".join(f"night {c['night']}: {md_cell(c['sha'][:12])}" for c in commits)
+                   + ". The images and the measurement tools are those of night 1. The commits differ only in "
+                   "runner files that ADR 0042 Amendment F lists.")
     out.extend("- " + md_cell(note) for note in meta.get("label_notes", []))
     if night_count > 1:
         out.append(f"- this result spans {night_count} nights")

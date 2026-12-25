@@ -34,7 +34,7 @@ REPO = fwlib.REPO
 SKIPS = ("sustainable", "starts", "winner", "w3")
 # The options that a resume can set again. Every other option is the option of night 1.
 RESUME_FLAGS = ("--resume", "--deadline", "--work", "--apps-dir", "--jobs", "--vm-process", "--allow-container",
-                "--pause-container", "--default-knobs")
+                "--pause-container", "--default-knobs", "--runner-change")
 
 
 def ids(text):
@@ -117,6 +117,9 @@ def parser():
                    help="continue the session of a partial result file (status paused, interrupted, or running). "
                         "Only --deadline, --work, --apps-dir, --jobs, --vm-process, --allow-container, "
                         "and --pause-container can go with it. --default-knobs must match night 1")
+    r.add_argument("--runner-change", action="store_true",
+                   help="only with --resume: accept a later harness commit that changes only the retry and report "
+                        "code of the runner (ADR 0042 Amendment F). The images stay those of night 1")
     r.add_argument("--anchors", type=ids, default=[],
                    help="frameworks that run one closed-window repeat on every night, to show the night effect "
                         "(for example spinup,django). Set it on night 1")
@@ -231,7 +234,7 @@ def merge_resume(a, argv):
     first.work = first.work or (meta.get("work") or {}).get("path")
     first.pause_container = a.pause_container
     first.out = a.resume
-    first.resume, first.deadline = a.resume, a.deadline
+    first.resume, first.deadline, first.runner_change = a.resume, a.deadline, a.runner_change
     first.rates_from = None  # the imported rates already belong to this session
     return first
 
@@ -261,6 +264,9 @@ def cmd_run(a, argv):
         raise HarnessError("--rates-from requires a new full session", "it cannot accompany --resume, --quick, or --smoke",
                            "start a new full session with --rates-from FILE")
     deadline = deadline_epoch(a.deadline, time.time()) if a.deadline else None
+    if a.runner_change and not a.resume:
+        raise HarnessError("--runner-change requires --resume", "a new session has no earlier harness commit",
+                           "remove --runner-change")
     if a.resume:
         a = merge_resume(a, argv)
     frameworks = a.frameworks or (["spinup"] if a.quick else ["spinup", "spinup_cacheoff"])
@@ -271,7 +277,7 @@ def cmd_run(a, argv):
                         relaxed=a.relaxed or a.quick or a.smoke, allow=a.allow_container, skip=a.skip, jobs=a.jobs,
                         lg_max_rate=a.lg_max_rate, vm_process=a.vm_process, smoke=a.smoke, argv=argv,
                         deadline=deadline, resume=a.resume, rates_from=a.rates_from, anchors=a.anchors, pause_containers=a.pause_container,
-                        default_knobs=a.default_knobs)
+                        default_knobs=a.default_knobs, runner_change=a.runner_change)
     docker, host = fwlib.Docker(), host_cmd()
     s = session.Session(args, docker, host, RealClock())
     rc = 1

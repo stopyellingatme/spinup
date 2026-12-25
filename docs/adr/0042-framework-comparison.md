@@ -889,3 +889,39 @@ An idle core only cools. After recovery, a later miss indicates host noise rathe
 - The workloads, fairness rules, and conformance checks stay the same.
 - Infrastructure and configuration failures retain their stops. App and memory outcomes retain their rules.
 - The night calibration and the drift checks retain their rules.
+
+## Amendment F: separate rerun budgets and a runner change during a session (Proposed)
+
+### F.1 Context
+
+The table of section 6 gives each failure type its own limit of three reruns. The runner used one budget of three reruns for all types together.
+Puma closes each connection after 999 requests. The dial rule therefore fails several Rails windows on every try, and the label `dial limit` is the correct result.
+These failures used the whole budget. One later noise failure in the same window then deferred the complete unit.
+On one core, five of five attempts of the Rails unit ended in this way. The session had 111 of 208 units at that time.
+A resume refuses another harness commit, so a correction of the runner needed a new session. A new session loses all measured units.
+
+### F.2 Rules
+
+1. Each window or repeat has two rerun budgets of three. The classes `noise` and `harness` use the first budget. All other failures use the second budget.
+   This rule corrects the runner to the table of section 6. A label still needs a fourth failure of its own budget. A deferral still needs a fourth noise or harness failure.
+   A cool-down timeout still defers the unit immediately (Amendment E item 3).
+2. A result file of an older runner has only the total of the reruns. The runner derives the two budgets from the recorded failures.
+3. This amendment changes Amendment B item 4. A resume with `--runner-change` accepts a later harness commit under these conditions:
+   - The tree is clean.
+   - The commit of night 1 and the commit of the last night are ancestors of the new commit.
+   - The new commit differs from night 1 only in `rules.py`, `session.py`, `spinupimg.py`, `fwbench.py`, `fwreport.py`, the runner tests, and `docs/`.
+
+   The file list is a limit and not a proof, because `rules.py` and `session.py` also hold measurement values.
+   A review of the complete diff must confirm that no window, rate, threshold, or CPU placement changed.
+4. The session keeps the spinup images and the tool binaries of night 1. Go stamps the commit into a binary, so a new build has another digest.
+   If an image or a binary is missing or changed, the resume stops. It does not replace an image or a changed binary.
+5. The result file records each runner commit with its night. The report shows the list.
+6. A later night on the same new commit needs no flag. The runner checks the conditions of item 3 again. A return to an earlier commit is refused.
+
+### F.3 What this amendment does not change
+
+- The load generator, the windows, the protocol, the descriptors, and the measurement tools stay the same. A resume still compares their digests.
+- The noise checks, the dial rule, and all thresholds stay the same. The labels stay the same.
+- The workloads, the plan, the seed, the frozen rates, and the five repeats stay the same.
+- Units that were complete before the change stay valid. The old budget was more strict, so it only deferred more units.
+- The limit of four deferrals and the pause rules of Amendment E stay the same.
