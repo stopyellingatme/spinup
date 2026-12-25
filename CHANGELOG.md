@@ -84,6 +84,7 @@ Node mode and pnpm are removed (ADR 0041). Embed mode is the only web mode, and 
 
 ### Fixed
 
+- pgBackRest moves from 2.59.3 to 2.60.2, because apt.postgresql.org removed 2.59.3 and a first deploy failed at the Postgres image. An existing app gets the new version with `spinup upgrade`, and its next deploy restarts PostgreSQL one time. A restore now stops at an invalid page checksum ([Restore a backup](docs/commands/backup-restore.md#troubleshooting)).
 - `spinup secrets init` accepts the post-quantum `age1pq1` recipients that `age-keygen` 1.4 makes by default. sops 3.13.3 encrypts to them (#133).
 - Age expiry of the `pgdump` backend always keeps the newest dump, also when it is older than `max_age`. The CLI prune and the scheduled prune on the VM use the same rule (#131).
 - Ended session tokens retain empty rows until cleanup, so a slow request cannot restore an ended session ([Sign-in security](docs/build/auth-security.md)).

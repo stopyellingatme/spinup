@@ -155,7 +155,7 @@ bun_packages:   # the bun service template (ADR 0039 section 12); templates/bun/
   "@types/bun": "1.4.2"
 
 apt:
-  pgbackrest: "2.59.3"   # from apt.postgresql.org into the postgres:18.6-trixie image (2.59.3-1.pgdg13+1)
+  pgbackrest: "2.60.2"   # from apt.postgresql.org into the postgres:18.6-trixie image (2.60.2-1.pgdg13+1)
 
 binaries:   # `spinup tools install` verifies these sha256 values; they are compiled into the CLI
   sops:

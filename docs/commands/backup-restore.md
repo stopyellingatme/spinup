@@ -265,6 +265,7 @@ Backups remaining:
 | The command refuses to run | It is outside the maintenance window. | Wait for the window, or add `--now`. |
 | Exit code 5 | A deploy holds the deploy lock. | Wait for the deploy, then run again. |
 | pgBackRest error 051 on the safety backup | A replacement VM has a new database cluster that the repository does not know. | Inspect the live database. If you accept a restore without an undo point, add `--no-safety-backup`. spinup never skips the safety backup for you. |
+| pgBackRest stops because of an invalid page checksum | The backup holds a damaged page. pgBackRest 2.60 and later stop, and earlier versions only warned. | Restore an earlier backup with `--label`. Before you prune, examine the live database for the same damage. |
 | `$PGDATA.spinup-before-restore` exists | An earlier WAL-G in-place restore kept the old data there. | Inspect it, then remove it on the VM. |
 | `<db>_old_<label>` exists | An earlier `pgdump` in-place restore of the same label kept the old database. | Inspect it, then drop it on the VM. |
 | `--time` fails with pgdump | A dump has no point-in-time data. | Use `--label` from `backup list`. |
