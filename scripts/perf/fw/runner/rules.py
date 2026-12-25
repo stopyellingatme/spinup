@@ -290,6 +290,8 @@ class RetryBook:
         entry = self.entries.setdefault(token, {"key": list(key), "failures": [], "reruns": 0, "labels": []})
         spent = self.spent(entry)
         group = "noise" if failure["class"] in self.NOISE_CLASSES else "rule"
+        # Amendment G: the dial failures of earlier attempts of the unit count, so a deferral does not delay the label.
+        proved = failure["check"] == "dial" and sum(f.get("check") == "dial" for f in entry["failures"]) >= self.limit
         entry["failures"].append(dict(failure))
         if failure["class"] == "conformance":
             action = "stop_framework"
@@ -297,7 +299,7 @@ class RetryBook:
             action = "keep"
         elif immediate_defer:
             action = "defer"
-        elif spent[group] < self.limit:
+        elif spent[group] < self.limit and not proved:
             spent[group] += 1
             entry["reruns"] += 1
             action = "rerun_window" if failure["class"] in ("noise", "harness", "window") else "rerun_repeat"

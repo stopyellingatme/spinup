@@ -128,13 +128,35 @@ class DeferralTest(unittest.TestCase):
         self.assertEqual(rc, 0, rc)
         self.assertEqual(again.res["deferred"], [])
 
+    def test_a_unit_at_the_limit_runs_after_the_other_units_of_its_phase(self):
+        s, st = self.make(cores=(1,), skip=FAST, params={"repeats": 3})
+        seen = []
+        self.fail_repeats(s, {0: 2, 1: 2}, seen)
+        rc, _ = run_guarded(s)
+        self.assertEqual((rc, seen), (4, [0, 1, 2, 0, 1]))
+        s.res["deferred"][0]["count"] = rules.MAX_DEFERRALS
+        s.write()
+        again, _ = self.make(cores=(1,), skip=FAST, params={"repeats": 3}, shared=(st, s.clock), resume=True)
+        seen = []
+        self.fail_repeats(again, {}, seen)
+        rc, _ = run_guarded(again)
+        self.assertEqual((rc, seen), (0, [1, 0]))
+
+    def test_the_phase_end_tries_the_unit_with_the_fewest_deferrals_first(self):
+        s, _ = self.make(cores=(1,), skip=FAST)
+        units = [{"fid": "fakeapp", "cores": 1, "phase": "measured", "index": i, "count": c} for i, c in enumerate((6, 5, 6, 4))]
+        s.res, s.book = {"deferred": units}, rules.RetryBook(3)
+        with mock.patch.object(s, "live", return_value=True), mock.patch.object(s, "execute_unit") as run:
+            s.retry_deferred("measured")
+        self.assertEqual([c.args[3] for c in run.call_args_list], [3, 1, 0, 2])
+
     def test_four_deferrals_pause_and_resume_runs_the_unit(self):
         s, st = self.pending()
         again, _ = self.make(cores=(1,), skip=FAST, shared=(st, s.clock), resume=True)
         self.fail_repeats(again, {0: 2}, [])
         rc, _ = run_guarded(again)
         self.assertEqual(rc, 4)
-        self.assertIn("fakeapp c1 measured r0: deferred 4 times", again.res["meta"]["stop_reason"])
+        self.assertEqual(again.res["meta"]["stop_reason"], "deferred units wait for the next night")
         self.assertEqual(again.res["meta"]["status"], "paused")
         self.assertEqual(again.res["deferred"][0]["count"], rules.MAX_DEFERRALS)
         noisy, _ = self.make(cores=(1,), skip=FAST, shared=(st, s.clock), resume=True)

@@ -41,12 +41,27 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(self.feed(rules.RetryBook(3), NOISE, harness, NOISE, harness)[-1], "defer")
 
     def test_a_reset_restores_both_budgets(self):
+        overload = {"class": "window", "check": "overload"}
         book = rules.RetryBook(3)
-        self.feed(book, DIAL, DIAL, DIAL, NOISE, NOISE, NOISE, NOISE)
+        self.feed(book, overload, overload, overload, NOISE, NOISE, NOISE, NOISE)
         book.reset_unit(KEY[:4])
         entry = book.entries[KEY]
         self.assertEqual((entry["reruns"], entry["past_reruns"], entry["spent"]), (0, 6, {"noise": 0, "rule": 0}))
-        self.assertEqual(self.feed(book, DIAL, NOISE), ["rerun_window"] * 2)
+        self.assertEqual(self.feed(book, overload, NOISE), ["rerun_window"] * 2)
+
+    def test_dial_failures_of_earlier_attempts_count_for_the_label(self):
+        book = rules.RetryBook(3)
+        self.feed(book, DIAL, NOISE, DIAL, NOISE, NOISE, NOISE)
+        book.reset_unit(KEY[:4])
+        self.assertEqual(self.feed(book, NOISE, DIAL, DIAL), ["rerun_window"] * 2 + ["keep_with_label:dial limit"])
+
+    def test_noise_and_other_rule_failures_of_earlier_attempts_do_not_count(self):
+        overload = {"class": "window", "check": "overload"}
+        book = rules.RetryBook(3)
+        self.feed(book, DIAL, DIAL, DIAL, NOISE, NOISE, NOISE, NOISE)
+        book.reset_unit(KEY[:4])
+        self.assertEqual(self.feed(book, NOISE, NOISE, NOISE, overload), ["rerun_window"] * 4)
+        self.assertEqual(self.feed(book, NOISE), ["defer"])
 
     def test_an_older_book_keeps_the_spent_reruns_by_class(self):
         old = {"limit": 3, "entries": [
