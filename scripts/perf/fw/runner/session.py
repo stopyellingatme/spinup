@@ -830,7 +830,7 @@ class Session:
         The tolerances stay. The layout of night 1 stays in the result, and the drift checks still use it.
         """
         pool = self.layout.app + self.layout.pg + self.layout.lg
-        reps = [rep for fw in self.res["frameworks"].values() for core in fw["cores"].values()
+        reps = [rep for fw in self.res["frameworks"].values() for core in (fw.get("cores") or {}).values()
                 for rep in core.get("anchors", []) if rep.get("night") == self.night]
         ref = rules.night_reference(reps, self.layout.ms, pool)
         self.nrec()["reference"] = ref

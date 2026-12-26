@@ -972,9 +972,9 @@ Section C.6 item 1 described the same effect in the pilot: the calibration befor
 1. This amendment changes 6.7, 6.8, and B.2 item 2 for the windows after the anchors. The anchors of a night give the reference of that night.
    The reference of a pool vCPU is the median of its calibrations before and after every accepted anchor window of the night.
 2. The tolerances stay: 5 percent for a window and 3 percent for the cool-down.
-3. The runner compares the night calibration, the anchors, and the drift checks with night 1, as before. The anchors must pass at 5 percent, so the new reference is never more than 5 percent from night 1. If the anchors cannot pass, the night pauses.
+3. The runner compares the night calibration, the anchors, and the drift checks with night 1, as before. The anchors must pass at 5 percent, so the new reference is never more than 5 percent from night 1. If an anchor stays deferred, the other anchors of the night give the reference. The rules for deferred units (E.2 and G.2) decide when the night pauses.
 4. If a vCPU has fewer than 8 readings, the night keeps the calibration of night 1.
-5. The night record keeps the reference and its largest difference to night 1. The report shows both. The baseline command refuses a reference that differs by more than the tolerance.
+5. The night record keeps the reference and its largest difference to night 1. The Nights table of the report shows the difference for a session over several nights. The baseline command refuses a reference that differs by more than the tolerance.
 6. The rule is the same for every framework, and it applies only to windows after the change. Accepted windows stay accepted, and rejected windows stay rejected.
 
 ### H.3 What was known at the time of the change
