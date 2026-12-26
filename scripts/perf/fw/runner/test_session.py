@@ -1332,5 +1332,42 @@ class PauseContainerTest(unittest.TestCase):
         self.assertEqual(len(self.verbs(st, "start")), 1)
 
 
+class WriteFastTest(unittest.TestCase):
+    """write_fast changes only the layout of the session file."""
+
+    RES = {"z": {"b": [1, 2.5, None, True], "a": {"10": "x", "9": "\u00e9 \u2028"}}, "deferred": [], "meta": {"nights": [{"units": 6}]}}
+
+    def test_same_data_as_write_atomic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, res in enumerate((self.RES, {})):
+                fast, slow = Path(tmp) / f"{i}.fast.json", Path(tmp) / f"{i}.slow.json"
+                session.write_fast(fast, res)
+                result.write_atomic(slow, res)
+                self.assertEqual(json.loads(fast.read_text(encoding="utf-8")), res)
+                # The same bytes after one more round trip, so key order, numbers, and text are equal too.
+                self.assertEqual(json.dumps(json.loads(fast.read_text(encoding="utf-8"))),
+                                 json.dumps(json.loads(slow.read_text(encoding="utf-8"))))
+
+    def test_one_line_for_each_top_level_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.json"
+            session.write_fast(path, self.RES)
+            lines = path.read_text(encoding="utf-8").split("\n")
+            self.assertEqual([x.split(":")[0] for x in lines[1:-2]], ['  "deferred"', '  "meta"', '  "z"'])
+
+    def test_a_failed_write_keeps_the_old_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.json"
+            session.write_fast(path, self.RES)
+            old = path.read_bytes()
+            with self.assertRaises(lib.Failure):
+                session.write_fast(path, {"a": 1, "b": float("nan")})
+            with mock.patch.object(session.os, "replace", side_effect=OSError("fixture")):
+                with self.assertRaises(lib.Failure):
+                    session.write_fast(path, {"a": 1})
+            self.assertEqual(path.read_bytes(), old)
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+
 if __name__ == "__main__":
     unittest.main()

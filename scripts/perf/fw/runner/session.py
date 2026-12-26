@@ -15,6 +15,7 @@ import math
 import os
 import shutil
 import statistics
+import tempfile
 from pathlib import Path
 
 import lib
@@ -47,6 +48,35 @@ CAL_RETRY_S = 60  # the wait between two night calibrations (ADR 6.8)
 RUNNER = "scripts/perf/fw/runner/"
 RUNNER_CHANGE_FILES = tuple(RUNNER + n for n in ("rules.py", "session.py", "spinupimg.py", "fwbench.py", "fwreport.py"))
 RESUMABLE = ("paused", "interrupted", "running")  # a stopped or complete session cannot resume
+
+
+def write_fast(path, res):
+    """Writes the same data as result.write_atomic, but with one line for each top-level key.
+
+    A session of a full run has more than 800 MB, and the runner waits for each write. An indent makes
+    json use its slow Python encoder. The layout is the only difference: a reader gets the same values.
+    It is here and not in result.py, because a resume accepts a change of this file (RUNNER_CHANGE_FILES).
+    """
+    path = Path(path)
+    temporary = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=path.name + ".", delete=False) as stream:
+            temporary = Path(stream.name)
+            before = "{\n  "
+            for key in sorted(res):
+                stream.write(f"{before}{json.dumps(key)}: ")
+                stream.write(json.dumps(res[key], sort_keys=True, allow_nan=False))
+                before = ",\n  "
+            stream.write("\n}\n" if res else "{}\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except (OSError, ValueError, TypeError) as exc:
+        raise lib.Failure(f"result write failed because {exc}", "check the result directory and the JSON values") from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 class SessionPaused(Exception):
@@ -167,7 +197,7 @@ class Session:
 
     def write(self):
         if self.res is not None and not self.held:  # a refused resume leaves the file as it was
-            result.write_atomic(self.out_path, self.res)
+            write_fast(self.out_path, self.res)
 
     def write_final(self, status, error=None):
         """The guard calls this when the session did not end normally."""
