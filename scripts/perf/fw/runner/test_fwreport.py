@@ -169,9 +169,9 @@ class MultiNightReportTest(unittest.TestCase):
     def test_the_nights_table_lists_each_night(self):
         text = fwreport.build(add_nights(make_result(True)))
         self.assertIn("## Nights", text)
-        self.assertIn("| Night | Started | Ended | Status | Units | Deadline | Calibration against night 1 | Setup minutes | Paused containers | Reason |", text)
-        self.assertRegex(text, r"\| 1 \| 2026-12-01T22:00:00Z \| 2026-12-02T07:00:00Z \| complete \| 5 \| .* \| start of session \| 10\.0 \| none \| none \|")
-        self.assertRegex(text, r"\| 2 \| .* \| complete \| 6 \| .* \| largest difference 1\.20 percent, attempts 1 \| 10\.0 \| 1 container \| none \|")
+        self.assertIn("| Night | Started | Ended | Status | Units | Deadline | Calibration against night 1 | Window reference | Setup minutes | Paused containers | Reason |", text)
+        self.assertRegex(text, r"\| 1 \| 2026-12-01T22:00:00Z \| 2026-12-02T07:00:00Z \| complete \| 5 \| .* \| start of session \| night 1 \| 10\.0 \| none \| none \|")
+        self.assertRegex(text, r"\| 2 \| .* \| complete \| 6 \| .* \| largest difference 1\.20 percent, attempts 1 \| night 1 \| 10\.0 \| 1 container \| none \|")
         self.assertIn("this result spans 2 nights", text)
         self.assertIn("one session over 2 nights", text)
         self.assertNotIn("other-app", text)

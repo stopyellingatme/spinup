@@ -324,6 +324,21 @@ class NightRefusalTest(unittest.TestCase):
         self.assertTrue(any("did not pass the calibration against night 1" in t for t in self.texts(res)))
         res["meta"]["nights"][1]["calibration"] = {"max_diff_pct": 2.9, "offenders": []}
         self.assertFalse(any("calibration" in t for t in self.texts(res)))
+        res["meta"]["nights"][1]["reference"] = {"ms": {}, "readings": 16, "max_diff_pct": 5.2}
+        self.assertTrue(any("reference of night 2" in t for t in self.texts(res)))
+        res["meta"]["nights"][1]["reference"] = {"ms": {}, "readings": 16, "max_diff_pct": 2.3}
+        self.assertFalse(any("reference" in t for t in self.texts(res)))
+
+    def test_the_night_reference_is_the_median_of_the_anchor_calibrations(self):
+        def rep(*pairs):
+            return {"windows": [{"calib_before": {"ms": {"1": a, "2": 100}}, "calib_after": {"ms": {"1": b, "2": 100}}} for a, b in pairs]}
+
+        reps = [rep((101, 103), (102, 104)), rep((102, 103), (150, 102))]
+        self.assertEqual(rules.night_reference(reps, {1: 100, 2: 100}, [1, 2]),
+                         {"ms": {"1": 102.5, "2": 100}, "readings": 8, "max_diff_pct": 2.5})
+        self.assertIsNone(rules.night_reference(reps[:1], {1: 100, 2: 100}, [1, 2]))
+        self.assertIsNone(rules.night_reference(reps, {1: 100, 2: 100, 3: 100}, [1, 2, 3]))
+        self.assertIsNone(rules.night_reference([], {1: 100}, [1]))
 
     def test_a_changed_dataset_digest_or_expect_hash_is_refused(self):
         for key, text in (("seed_digests", "the dataset digest of fakeapp differs between nights"),

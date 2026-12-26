@@ -824,6 +824,25 @@ class Session:
             self.execute_unit("anchor", fid, cores, index)
         self.retry_deferred("anchor")
 
+    def night_reference(self):
+        """The anchors of this night give the reference of its later windows (Amendment H).
+
+        The tolerances stay. The layout of night 1 stays in the result, and the drift checks still use it.
+        """
+        pool = self.layout.app + self.layout.pg + self.layout.lg
+        reps = [rep for fw in self.res["frameworks"].values() for core in (fw.get("cores") or {}).values()
+                for rep in core.get("anchors", []) if rep.get("night") == self.night]
+        ref = rules.night_reference(reps, self.layout.ms, pool)
+        self.nrec()["reference"] = ref
+        if ref is None:
+            self.event("calibration", f"night {self.night}: no anchor reference. The windows use the calibration of night 1")
+        else:
+            ms = {**self.layout.ms, **{int(v): t for v, t in ref["ms"].items()}}
+            self.proto.layout = dataclasses.replace(self.layout, ms=ms)
+            self.event("calibration", f"night {self.night}: the anchors give the reference. "
+                       f"The largest difference to night 1 is {ref['max_diff_pct']:.1f} percent")
+        self.write()
+
     # S2
 
     def build(self):
@@ -1524,6 +1543,7 @@ class Session:
         self.write()
         self.import_rates()
         self.anchors()
+        self.night_reference()
         self.rate_round()
         if any(u["phase"] == "rate" for u in self.res.get("deferred", [])):
             raise SessionPaused("deferred units wait for the next night")

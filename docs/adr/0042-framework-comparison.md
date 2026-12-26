@@ -955,3 +955,30 @@ The fourth deferral then paused the night. Each resume tried the same unit first
 - The windows, the workloads, the frozen rates, the CPU placement, and the five repeats stay the same.
 - The runner publishes the first clean window after the proof. It does not choose between windows.
 - Units that were complete before the change stay valid.
+
+## Amendment H: the calibration reference of each night
+
+The owner approved the new reference for each round on 2026-12-26, during the full run.
+
+### H.1 Context
+
+The window check of 6.7 compares every window with the calibration of night 1. That calibration ran one time, on an idle virtual machine, before the containers started.
+In the full run, the window calibrations moved slowly away from it. The median shift was 0.6 percent on night 1 and about 2 percent three days later. The variation from window to window stayed about the same.
+In the last round before this change, more than half of the windows failed the check. The anchors showed no loss of throughput. The host noise check seldom failed.
+Section C.6 item 1 described the same effect in the pilot: the calibration before and after a window agrees well, but the session start calibration has an offset.
+
+### H.2 Rules
+
+1. This amendment changes 6.7, 6.8, and B.2 item 2 for the windows after the anchors. The anchors of a night give the reference of that night.
+   The reference of a pool vCPU is the median of its calibrations before and after every accepted anchor window of the night.
+2. The tolerances stay: 5 percent for a window and 3 percent for the cool-down.
+3. The runner compares the night calibration, the anchors, and the drift checks with night 1, as before. The anchors must pass at 5 percent, so the new reference is never more than 5 percent from night 1. If an anchor stays deferred, the other anchors of the night give the reference. The rules for deferred units (E.2 and G.2) decide when the night pauses.
+4. If a vCPU has fewer than 8 readings, the night keeps the calibration of night 1.
+5. The night record keeps the reference and its largest difference to night 1. The Nights table of the report shows the difference for a session over several nights. The baseline command refuses a reference that differs by more than the tolerance.
+6. The rule is the same for every framework, and it applies only to windows after the change. Accepted windows stay accepted, and rejected windows stay rejected.
+
+### H.3 What was known at the time of the change
+
+This is a change of a noise rule during a run, after the failure rate was known. The report must state it.
+The reason is the offset of the reference, and not the result of a framework. A recalculation of the 613 recorded windows after the anchors gave 62 failures and not 185.
+The first idea was to use the calibration at the start of the night. It was not used, because it also runs on an idle virtual machine and has the same offset. On the recorded windows it removed almost no failures.

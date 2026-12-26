@@ -407,6 +407,31 @@ def anchor_table(result: dict):
     return out
 
 
+REFERENCE_MIN_READINGS = 8  # a vCPU needs this many calibrations for the reference of a night (Amendment H)
+
+
+def night_reference(anchors, base: dict, pool):
+    """The calibration reference of one night (Amendment H), or None when a pool vCPU has too few readings.
+
+    `anchors` are the accepted anchor repeats of the night. `base` maps each vCPU to its time of night 1.
+    The reference of a vCPU is the median of its calibrations before and after each anchor window.
+    """
+    readings = {v: [] for v in pool}
+    for rep in anchors:
+        for w in rep.get("windows", []):
+            for side in ("calib_before", "calib_after"):
+                ms = (w.get(side) or {}).get("ms") or {}
+                for v in pool:
+                    if ms.get(str(v)):
+                        readings[v].append(ms[str(v)])
+    if not readings or min(len(found) for found in readings.values()) < REFERENCE_MIN_READINGS:
+        return None
+    ms = {v: statistics.median(found) for v, found in readings.items()}
+    diffs = [abs(ms[v] - base[v]) / base[v] * 100 for v in pool]
+    return {"ms": {str(v): t for v, t in ms.items()}, "readings": min(len(found) for found in readings.values()),
+            "max_diff_pct": round(max(diffs), 3)}
+
+
 def _records(value):
     if isinstance(value, dict):
         yield value
@@ -461,6 +486,9 @@ def _night_refusals(result: dict):
             out.append(f"night {n.get('n')} has no calibration against night 1")
         elif cal.get("offenders") or (cal.get("max_diff_pct") or 0) > limit:
             out.append(f"night {n.get('n')} did not pass the calibration against night 1")
+    for n in nights:
+        if ((n.get("reference") or {}).get("max_diff_pct") or 0) > limit:
+            out.append(f"the calibration reference of night {n.get('n')} differs too much from night 1")
     for key, what in (("seed_digests", "the dataset digest"), ("expect_sha256", "the expect hash")):
         for fw_id in sorted({f for n in nights for f in (n.get(key) or {})}):
             if len({(n.get(key) or {}).get(fw_id) for n in nights if (n.get(key) or {}).get(fw_id)}) > 1:

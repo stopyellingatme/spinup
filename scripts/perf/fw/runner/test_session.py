@@ -888,6 +888,61 @@ class NightCalibrationTest(MultiNightBase):
         self.assertEqual(done["meta"]["nights"][1]["calibration"]["attempts"], 2)
         self.assertTrue(any(e["kind"] == "calibration" and "attempt 2" in e["detail"] for e in done["events"]))
 
+    def shifted_night(self, later, anchors=("fakeapp",)):
+        """Night 2: the anchors run 4 percent above night 1. The later windows run at the factor `later`."""
+        s, st, _ = self.night1(units=6, anchors=list(anchors))
+        self.scale(s, st, 1.04)
+        s2, _ = make(self.tmp.name, params=P, shared=(st, s.clock), resume=True, anchors=list(anchors))
+        orig = s2.night_reference
+
+        def reference():
+            orig()
+            self.scale(s, st, later)
+
+        s2.night_reference = reference
+        rc, _ = run_guarded(s2)
+        return s, s2, rc
+
+    def calibration_checks(self, res, *lists):
+        """The calibration check of every window of night 2 in the lists."""
+        return {w["checks"]["calibration"] for core in res["frameworks"]["fakeapp"]["cores"].values() for key in lists
+                for rep in core[key] if rep["night"] == 2 for w in rep["windows"]}
+
+    def test_the_anchors_give_the_reference_of_the_later_windows(self):
+        s, s2, rc = self.shifted_night(1.07)  # 7 percent above night 1, 2.9 percent above the anchors
+        self.assertEqual(rc, 0, str(rc))
+        done = load(s2)
+        self.assertEqual(self.calibration_checks(done, "anchors"), {True})
+        self.assertEqual(self.calibration_checks(done, "repeats"), {True})
+        ref = done["meta"]["nights"][1]["reference"]
+        self.assertAlmostEqual(ref["max_diff_pct"], 4.0, places=2)
+        self.assertEqual(ref["readings"], 8)
+        self.assertEqual(set(ref["ms"]), {str(v) for v in self.pool(s)})
+        # the calibration of night 1 stays in the result, and the drift check still compares with it
+        self.assertEqual(done["meta"]["layout"], s.layout.to_json())
+        self.assertEqual(s2.layout.ms, s.layout.ms)
+        self.assertTrue(done["meta"]["calibration"]["drift_flag"])
+        for v in self.pool(s):
+            self.assertAlmostEqual(s2.proto.layout.ms[v], 1.04 * s.layout.ms[v], places=2)
+        self.assertEqual((s2.proto.layout.app, s2.proto.layout.pg, s2.proto.layout.lg), (s.layout.app, s.layout.pg, s.layout.lg))
+
+    def test_the_tolerance_stays_for_the_new_reference(self):
+        s, s2, rc = self.shifted_night(.98)  # 2 percent from night 1, but 5.8 percent from the anchors
+        self.assertEqual(rc, 0, str(rc))
+        done = load(s2)
+        self.assertEqual(self.calibration_checks(done, "anchors"), {True})
+        self.assertEqual(self.calibration_checks(done, "repeats"), {False})
+
+    def test_without_anchors_the_windows_use_night_1(self):
+        s, st, _ = self.night1(units=6)
+        self.scale(s, st, 1.025)
+        s2, rc = self.resume(s, st)
+        self.assertEqual(rc, 0, str(rc))
+        done = load(s2)
+        self.assertIsNone(done["meta"]["nights"][1]["reference"])
+        self.assertTrue(any("no anchor reference" in e["detail"] for e in done["events"]))
+        self.assertEqual(s2.proto.layout.ms, s.layout.ms)
+
     def test_every_window_of_a_later_night_is_compared_with_night_1(self):
         s, st, _ = self.night1(units=6)
         s2, rc = self.resume(s, st)

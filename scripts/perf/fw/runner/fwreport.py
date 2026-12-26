@@ -235,12 +235,14 @@ def _nights(out, result):
         cal = n.get("calibration")
         cal_text = ("start of session" if cal is None else
                     f"largest difference {_number(cal.get('max_diff_pct'))} percent, attempts {cal.get('attempts', 'no data')}")
+        ref = n.get("reference")
+        ref_text = "night 1" if ref is None else f"anchors, largest difference {_number(ref.get('max_diff_pct'))} percent"
         rows.append([str(n.get("n", "no data")), n.get("started") or "no data", n.get("ended") or "not ended",
-                     n.get("status", "no data"), str(n.get("units", 0)), n.get("deadline") or "none", cal_text,
+                     n.get("status", "no data"), str(n.get("units", 0)), n.get("deadline") or "none", cal_text, ref_text,
                      _number(round(n["setup_s"] / 60, 1)) if n.get("setup_s") is not None else "no data",
                      _paused(n.get("paused_containers")), n.get("reason") or "none"])
     out.extend(["## Nights", ""])
-    _table(out, ["Night", "Started", "Ended", "Status", "Units", "Deadline", "Calibration against night 1",
+    _table(out, ["Night", "Started", "Ended", "Status", "Units", "Deadline", "Calibration against night 1", "Window reference",
                  "Setup minutes", "Paused containers", "Reason"], rows)
 
 
