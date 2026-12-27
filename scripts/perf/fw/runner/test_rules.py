@@ -206,6 +206,50 @@ class BoundaryRulesTest(unittest.TestCase):
                 self.assertTrue(w["capped"])
 
 
+class EarlyOverloadTest(unittest.TestCase):
+    """ADR 0042 Amendment I: the overload flag stops a window early, and that is not noise."""
+
+    SHORT = "the host noise sampler took too few samples: 12 samples, and the window needs at least 15"
+
+    def record(self, **lg):
+        facts = {"app_cores": .99, "pg_cores": .17, "lg_cores": .07, "non_app_share": 0, "app_cpuset_seen": ["1"],
+                 "samples": 18, "first_after_start_s": .9, "last_before_end_s": .6, "gap_min_s": .99, "gap_max_s": 1.01}
+        checks = {k: True for k in rules.CHECK_CLASSES} | {"noise": False, "placement": False, "overload": False}
+        return {"mode": "open", "length_s": 30, "lg": {"overload": True, "duration_s": 18.5} | lg, "facts": facts,
+                "burn": {"nproc": 1, "cpuset": "1", "cores_used": 1.0}, "checks": checks,
+                "noise": {"error": self.SHORT, "values": [4.0] * 12}, "failure": {"check": "noise", "class": "noise"}}
+
+    def test_an_early_stop_is_an_overload_and_not_noise(self):
+        rec = rules.early_overload(self.record(), "1")
+        self.assertEqual(rec["failure"], {"check": "overload", "class": "window"})
+        self.assertTrue(rec["checks"]["noise"] and rec["checks"]["placement"])
+        self.assertEqual(rec["early_overload"], {"duration_s": 18.5})
+
+    def test_real_noise_and_lost_evidence_still_fail(self):
+        changes = [("noise", lambda r: r["noise"].update(values=[4.0] * 9 + [11.0] * 3)),
+                   ("noise", lambda r: r["noise"].update(values=[4.0] * 8)),
+                   ("noise", lambda r: r["noise"].update(error="the host noise sampler failed: OSError")),
+                   ("placement", lambda r: r["facts"].update(samples=14)),
+                   ("placement", lambda r: r["facts"].update(gap_max_s=2.6)),
+                   ("placement", lambda r: r["facts"].update(app_cores=1.06)),
+                   ("placement", lambda r: r["facts"].update(app_cpuset_seen=["1", "2"])),
+                   ("placement", lambda r: r["facts"].update(pg_cores=None)),
+                   ("placement", lambda r: r["burn"].update(cores_used=.9))]
+        for check, change in changes:
+            with self.subTest(check=check, change=changes.index((check, change))):
+                rec = self.record()
+                change(rec)
+                self.assertEqual(rules.early_overload(rec, "1")["failure"], {"check": check, "class": "noise"})
+
+    def test_every_other_window_stays_as_it_is(self):
+        for lg in ({"overload": False}, {"duration_s": 30.0}, {"duration_s": 0}):
+            with self.subTest(lg=lg):
+                rec = self.record(**lg)
+                self.assertEqual(rules.early_overload(rec, "1"), self.record(**lg))
+        closed = self.record() | {"mode": "closed"}
+        self.assertEqual(rules.early_overload(closed, "1")["failure"], {"check": "noise", "class": "noise"})
+
+
 class RetryBookJsonTest(unittest.TestCase):
     def test_a_book_survives_a_round_trip(self):
         book = rules.RetryBook(2)

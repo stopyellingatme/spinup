@@ -3,6 +3,8 @@ import dataclasses
 import math
 import statistics
 
+from fw.harness import fwlib
+
 LABELS = ("CPU bound", "pool or I/O limited", "limited by load generator or PostgreSQL",
           "custom topology", "preliminary", "memory limit", "non-app share",
           "PostgreSQL backend limit", "dial limit", "overload", "writes on each request",
@@ -214,6 +216,36 @@ def first_failure(checks: dict) -> dict | None:
             if category == cls and checks.get(check) is False:
                 return {"check": check, "class": cls}
     return None
+
+
+def early_overload(rec: dict, cpuset: str) -> dict:
+    """Judge the noise and placement evidence of a window that the overload flag stopped early.
+
+    The load generator stops an open-loop window when it sets the overload flag (ADR 0042 section 13). The
+    sampler and the monitor then have fewer samples than a full window needs. That is not noise, so
+    this function applies the same two checks to the time that the window really ran (Amendment I).
+    Every other window stays as it is. The function returns the same record.
+    """
+    lg, facts, burn = rec.get("lg") or {}, rec.get("facts") or {}, rec.get("burn") or {}
+    ran, checks = lg.get("duration_s") or 0, rec["checks"]
+    if rec.get("mode") != "open" or not lg.get("overload") or not 0 < ran < rec["length_s"]:
+        return rec
+    noise = rec["noise"]
+    if noise["error"] is None or "took too few samples" in noise["error"]:
+        checks["noise"] = (len(noise["values"]) >= max(1, int(ran) // 2)
+                           and not fwlib.noise_violation(noise["values"]))
+    n = len(fwlib.parse_cpuset(cpuset))
+    shares = [facts.get(k) for k in ("app_cores", "pg_cores", "lg_cores", "non_app_share")]
+    times = [facts.get(k) for k in ("first_after_start_s", "last_before_end_s", "gap_min_s", "gap_max_s")]
+    if not checks["placement"] and None not in shares + times:
+        first, last, low, high = times
+        checks["placement"] = bool(
+            burn.get("nproc") == n and burn.get("cpuset") == cpuset and .95 * n <= burn.get("cores_used", -1) <= 1.05 * n
+            and facts.get("app_cpuset_seen") == [cpuset] and facts["app_cores"] <= 1.05 * n
+            and facts["samples"] >= max(2, .8 * ran) and first <= 1.5 and last <= 1.5 and .5 <= low <= high <= 2.5)
+    rec["early_overload"] = {"duration_s": ran}
+    rec["failure"] = first_failure(checks)
+    return rec
 
 
 def window_labels(facts: dict, checks: dict, mode: str, ceiling: float | None) -> list[str]:
