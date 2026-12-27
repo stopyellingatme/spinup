@@ -85,8 +85,8 @@ class EarlyOverloadProtocol(protocol.Protocol):
     It is here and not in protocol.py, because a resume accepts a change of this file (RUNNER_CHANGE_FILES).
     """
 
-    def window(self, d, cores, cpus, *args):
-        return rules.early_overload(super().window(d, cores, cpus, *args), fwlib.cpuset_str(cpus))
+    def window(self, d, cores, cpus, *args, **kwargs):
+        return rules.early_overload(super().window(d, cores, cpus, *args, **kwargs), fwlib.cpuset_str(cpus))
 
 
 class SessionPaused(Exception):
