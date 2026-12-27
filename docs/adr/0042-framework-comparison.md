@@ -983,13 +983,16 @@ This is a change of a noise rule during a run, after the failure rate was known.
 The reason is the offset of the reference, and not the result of a framework. A recalculation of the 613 recorded windows after the anchors gave 62 failures and not 185.
 The first idea was to use the calibration at the start of the night. It was not used, because it also runs on an idle virtual machine and has the same offset. On the recorded windows it removed almost no failures.
 
-## Amendment I: a window that the overload flag stopped early (Proposed)
+## Amendment I: a window that the overload flag stopped early (Accepted)
+
+The owner approved this amendment and the new measurement of I.4 on 2026-12-27, during the full run.
 
 ### I.1 Context
 
 Section 13 item 4 says that the load generator stops an open-loop window when it sets the overload flag. The noise check and the placement check of the runner still expected the samples of a full window.
 A window that stopped before about half of its length therefore failed these two checks. The runner reported noise and not overload. It ran the window again, and then it deferred the unit.
-A deferral removes all steps of a sustainable load sweep. An application that overloads fast fails in the same way at each new attempt, so its sweep can never be complete.
+A deferral removes all steps of a sustainable load sweep. An application that passes 100 percent and overloads fast at 110 percent fails in the same way at each new attempt.
+Its sweep is complete only if a later attempt does worse and stops at 100 percent or lower. So the defect also selects the lower result.
 
 ### I.2 Rules
 
@@ -1003,3 +1006,15 @@ A deferral removes all steps of a sustainable load sweep. An application that ov
 
 This is a correction during a run, after one sweep failed in this way (Laravel on one core, at 110 percent of its saturation). The report must state it.
 The reason is the conflict between section 13 item 4 and the two checks. It does not depend on the result of a framework. The highest rate that a sweep reports comes only from steps that passed, and this rule cannot add one.
+
+### I.4 One sweep is measured again
+
+Laravel on two cores had two attempts before the runner used this amendment.
+The first attempt passed 100 percent (522 requests per second, p99 88 ms), and the early stop at 110 percent deferred it.
+The second attempt missed the limit at 100 percent (p99 223 ms), so the runner kept 90 percent (469 requests per second).
+
+1. The runner measures this sweep again with the rule of I.2. The new sweep gives the row of the report, also if it is lower.
+2. The kept record moves to the discarded attempts with the action `remeasure`. The session file keeps all its steps.
+3. The report names both results and the reason.
+4. The decision came after both results were known. The report must state it.
+5. No other sweep is measured again. The other complete sweeps had no deferred attempt with an early stop.
