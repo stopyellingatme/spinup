@@ -79,6 +79,16 @@ def write_fast(path, res):
             temporary.unlink(missing_ok=True)
 
 
+class EarlyOverloadProtocol(protocol.Protocol):
+    """The protocol with rules.early_overload on every window (ADR 0042 Amendment I).
+
+    It is here and not in protocol.py, because a resume accepts a change of this file (RUNNER_CHANGE_FILES).
+    """
+
+    def window(self, d, cores, cpus, *args):
+        return rules.early_overload(super().window(d, cores, cpus, *args), fwlib.cpuset_str(cpus))
+
+
 class SessionPaused(Exception):
     """A deadline or host noise pauses the night. It is not a BaseException on purpose.
 
@@ -1079,11 +1089,11 @@ class Session:
         self.pg.setup()
         meta["pg_settings"] = self.pg.settings()
         self.tools = tools.Tools(self.docker, self.repo, self.work, self.layout.system)
-        self.proto = protocol.Protocol(self.docker, self.host, self.topo, self.pg, self.tools, self.clock, self.p,
-                                       self.layout, self.res, self.book, out=self.out, allow=self.a.allow,
-                                       noise_factory=self.noise_factory, ceilings=self.ceilings, write=self.write,
-                                       vm_re=self.a.vm_process, guard=self.guard, os_name=self.topo.os_name,
-                                       step_rates=self.a.step_rates)
+        self.proto = EarlyOverloadProtocol(self.docker, self.host, self.topo, self.pg, self.tools, self.clock, self.p,
+                                           self.layout, self.res, self.book, out=self.out, allow=self.a.allow,
+                                           noise_factory=self.noise_factory, ceilings=self.ceilings, write=self.write,
+                                           vm_re=self.a.vm_process, guard=self.guard, os_name=self.topo.os_name,
+                                           step_rates=self.a.step_rates)
         self.proto.stopped |= self.stopped()
         if self.res["kind"] == "session":
             for fid, d in self.descs.items():

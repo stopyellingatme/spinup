@@ -982,3 +982,24 @@ Section C.6 item 1 described the same effect in the pilot: the calibration befor
 This is a change of a noise rule during a run, after the failure rate was known. The report must state it.
 The reason is the offset of the reference, and not the result of a framework. A recalculation of the 613 recorded windows after the anchors gave 62 failures and not 185.
 The first idea was to use the calibration at the start of the night. It was not used, because it also runs on an idle virtual machine and has the same offset. On the recorded windows it removed almost no failures.
+
+## Amendment I: a window that the overload flag stopped early (Proposed)
+
+### I.1 Context
+
+Section 13 item 4 says that the load generator stops an open-loop window when it sets the overload flag. The noise check and the placement check of the runner still expected the samples of a full window.
+A window that stopped before about half of its length therefore failed these two checks. The runner reported noise and not overload. It ran the window again, and then it deferred the unit.
+A deferral removes all steps of a sustainable load sweep. An application that overloads fast fails in the same way at each new attempt, so its sweep can never be complete.
+
+### I.2 Rules
+
+1. If an open-loop window has the overload flag and stopped before its planned length, the runner applies the noise check and the placement check to the time that the window ran.
+2. The limits stay the same: three noise samples in a row above 10 percent, one noise sample for each two seconds, 80 percent of the monitor samples, and the same limits for gaps and CPU use.
+3. A window that passes these checks has the failure `overload`. The overload rule of section 15 item 4 applies: the runner runs it again, at most 3 times, and then it keeps the label `overload`. In a sweep, the step does not pass, and the sweep stops there.
+4. A window with real noise, a failed sampler, or lost monitor samples still fails its noise check.
+5. The rule applies to every framework. It never changes a window that ran for its full length, and it can never make a step pass.
+
+### I.3 What was known at the time of the change
+
+This is a correction during a run, after one sweep failed in this way (Laravel on one core, at 110 percent of its saturation). The report must state it.
+The reason is the conflict between section 13 item 4 and the two checks. It does not depend on the result of a framework. The highest rate that a sweep reports comes only from steps that passed, and this rule cannot add one.
