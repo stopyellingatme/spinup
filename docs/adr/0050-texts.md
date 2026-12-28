@@ -830,6 +830,42 @@ Four tests of the binding guard the consent rules. A `handle` that fails each ti
 - ADR 0054 section 1.6 amends purchased numbers, allocation times, and cleanup.
 - ADR 0056 section 2.6 refuses sends for inactive tenants.
 
+## Amendment 2026-12-13
+
+The status stays Accepted.
+The signature joins each form name and value without a separator.
+A sender can put a field sequence into the body and preserve the signature while changing the parsed fields.
+The signature check alone cannot authorize an inbound text.
+
+The optional `sms.InboundConfirmer` interface checks the parsed text before step 2 of resolution.
+The service confirms before it records the inbound key or reads a tenant row.
+The adapter reads `GET /2010-04-01/Accounts/{AccountSid}/Messages/{Sid}.json` with the client and credentials of `Send`.
+The message must exist with `direction` equal to `inbound`.
+Its `from`, `to`, and `body` must match the parsed text exactly.
+The adapter keeps the response size limit of `kit/httpc`.
+
+A missing message or a mismatch causes a permanent refusal through `webhooks.Fail` with `webhooks.ErrUnresolved`.
+The worker marks the event `unresolved` and cancels its job.
+This rule applies to the resolver and the handler.
+The service logs a warning with `code=sms_inbound_refused` and the event ID.
+The warning contains no body or number.
+
+A network failure, a 429 response, or a 5xx response causes a temporary failure through `webhooks.Fail`.
+The worker keeps the event pending and retries the job within its attempt limit.
+Other read failures also permit a retry, including invalid JSON and a refusal of the credentials.
+Neither an error nor a log contains a body, a number, or a credential.
+
+Confirmation adds one extra read for each inbound text before resolution.
+The handler confirms again because the binding passes the raw payload without a confirmed value.
+Thus a normal event uses two reads.
+A replay with an assigned tenant still confirms in the handler.
+The binding opens the event transaction before either call, so each read occurs within that transaction.
+
+After confirmation, the service accepts a keyword only when the trimmed body has one word.
+It removes the keyword from each other text and passes that text as a normal reply.
+The fake stores inbound texts before delivery and serves the message read for inbound and sent texts.
+Entry T34 of `twiliofake.Provenance` cites the [Messages resource page](https://www.twilio.com/docs/messaging/api/message-resource) for the read fields.
+
 ## Appendix A: Verification of the claims
 
 | Claim | Evidence |

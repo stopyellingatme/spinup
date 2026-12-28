@@ -14,6 +14,12 @@ The adapter is Twilio. The package `kit/x/sms` holds no vendor word, so a later 
 The module covers a text with words.
 It covers no picture, no group text, and no short code setup.
 
+The service confirms each inbound text against the message record at the vendor before it uses the fields.
+A missing message or a mismatch causes a permanent refusal.
+A network failure, a 429 response, or a 5xx response causes a retry.
+Confirmation adds a read before resolution and another before the handler.
+Only a body with one word can change consent through a keyword.
+
 ## The parts
 
 | Part | Where |

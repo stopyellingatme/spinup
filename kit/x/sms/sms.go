@@ -116,6 +116,14 @@ type Receiver interface {
 	ParseInbound(payload []byte) (Inbound, error)
 }
 
+// InboundConfirmer checks an inbound text against the record of the vendor.
+// A receiver can implement it to require confirmation before resolution and handling.
+// Return an error that wraps webhooks.ErrUnresolved for a permanent refusal.
+// Each other error permits a retry of the webhook job.
+type InboundConfirmer interface {
+	ConfirmInbound(ctx context.Context, in Inbound) error
+}
+
 // Execer runs a statement. It is audit.Execer: a *pgxpool.Pool, a *pgx.Conn, and a pgx.Tx satisfy it.
 type Execer = audit.Execer
 

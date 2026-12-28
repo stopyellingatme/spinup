@@ -155,6 +155,10 @@ FROM webhook_events WHERE id = $1 FOR UPDATE`, id).Scan(&ev.Source, &ev.Type, &e
 		ev.TenantID = resolved
 	}
 	if err := callHandler(ctx, h, tx, ev); err != nil {
+		var pe *panicError
+		if errors.Is(err, ErrUnresolved) && !errors.As(err, &pe) {
+			return m.unresolved(ctx, tx, ev, queued)
+		}
 		return m.failTry(ctx, tx, ev, queued, codeHandler, err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE webhook_events SET status = 'done', processed_at = $2, attempts = attempts + 1,

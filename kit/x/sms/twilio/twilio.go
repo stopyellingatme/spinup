@@ -111,7 +111,7 @@ func withNetwork(t http.RoundTripper) Option { return func(o *options) { o.netwo
 func withBackoff(b httpc.Backoff) Option { return func(o *options) { o.backoff = b } }
 
 // Provider is the Twilio adapter. It implements sms.Sender, sms.Receiver,
-// sms.NumberProvider, sms.PurchaseGuard, and sms.CallRouter.
+// sms.InboundConfirmer, sms.NumberProvider, sms.PurchaseGuard, and sms.CallRouter.
 type Provider struct {
 	accountSID string
 	token      string
