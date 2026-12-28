@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -30,7 +32,8 @@ type Options struct {
 	MaxResponseBytes int64
 	// Header is sent with each request, for example Authorization.
 	Header http.Header
-	// Transport replaces the network. Zero means a clone of http.DefaultTransport. A test passes its fake here.
+	// Transport replaces the network. Zero means a guarded clone of http.DefaultTransport.
+	// To use a proxy, supply a transport. The destination guard does not apply to it.
 	Transport http.RoundTripper
 }
 
@@ -64,7 +67,11 @@ func New(o Options) (*Client, error) {
 	}
 	transport := o.Transport
 	if transport == nil {
-		transport = http.DefaultTransport.(*http.Transport).Clone()
+		defaultTransport := http.DefaultTransport.(*http.Transport).Clone()
+		defaultTransport.Proxy = nil
+		dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: dialControl(base)}
+		defaultTransport.DialContext = dialer.DialContext
+		transport = defaultTransport
 	}
 	transport = otelhttp.NewTransport(transport,
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method + " " + o.Name }),
@@ -124,6 +131,10 @@ func (c *Client) Do(ctx context.Context, req Request) (*Response, error) {
 	}
 	res, err := c.http.Do(r)
 	if err != nil {
+		var refused *destinationError
+		if errors.As(err, &refused) {
+			return nil, c.failure(req, refused, "check the service address")
+		}
 		return nil, c.failure(req, err, "check the connection and the request deadline")
 	}
 	defer func() { _ = res.Body.Close() }()
@@ -218,10 +229,64 @@ func parseBase(value string) (*url.URL, error) {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		return nil, errors.New("the base URL needs a host and must have no credentials, query, or fragment")
 	}
-	ip := net.ParseIP(u.Hostname())
-	loopback := u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
+	loopback := loopbackHost(u.Hostname())
 	if u.Scheme != "https" && (u.Scheme != "http" || !loopback) {
 		return nil, errors.New("the base URL requires HTTPS except for a loopback host")
 	}
 	return u, nil
 }
+
+func loopbackHost(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+type destinationError struct{ address string }
+
+func (e *destinationError) Error() string { return fmt.Sprintf("address %s is not public", e.address) }
+
+func dialControl(base *url.URL) func(string, string, syscall.RawConn) error {
+	loopback := loopbackHost(base.Hostname())
+	return func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return &destinationError{address: address}
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil {
+			return &destinationError{address: host}
+		}
+		ip = ip.Unmap()
+		if (loopback && ip.IsLoopback()) || (!loopback && publicAddress(ip)) {
+			return nil
+		}
+		return &destinationError{address: host}
+	}
+}
+
+func publicAddress(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		return false
+	}
+	for _, prefix := range reservedPrefixes {
+		if prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// reservedPrefixes are ranges that are not public, beyond the netip checks.
+// The IPv6 translation ranges (NAT64, 6to4, Teredo) can carry a private IPv4 address.
+var reservedPrefixes = func() []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range []string{
+		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15",
+		"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
+		"64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/32", "2001:db8::/32", "2002::/16", "fec0::/10",
+	} {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return out
+}()

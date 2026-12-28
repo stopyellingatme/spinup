@@ -224,3 +224,13 @@ The package reads no variable. Each adapter reads its own `<VENDOR>_API_BASE` an
 ## Appendix B: Units
 
 - M2c-2: the package new: `kit/httpc/` and its docs page. It depends on no other unit of this step.
+
+## Amendment 2026-12-13
+
+The default transport checks each resolved address at dial time.
+A loopback base permits only loopback addresses. Other bases require public unicast addresses.
+The guard refuses private, reserved, link-local, multicast, and documentation addresses.
+The guard checks each new connection, including each address in a DNS answer.
+The default transport does not use a proxy. A caller can supply a transport to use a proxy.
+The guard does not apply to a supplied transport.
+A refused address is not retried by `Retry`.

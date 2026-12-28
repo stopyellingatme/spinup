@@ -11,6 +11,9 @@
 // Send credentials in headers, never in a path or a query.
 // A span holds no header value or body, but its URL can include the query.
 //
+// The default transport checks each destination address at dial time.
+// A loopback base permits only loopback addresses. Other bases require public unicast addresses.
+// The default transport does not use a proxy. A caller transport has no destination guard.
 // The default transport is a clone of http.DefaultTransport.
 // After a failure on a reused connection, its rules are:
 //

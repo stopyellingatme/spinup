@@ -2,6 +2,7 @@ package httpc
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -76,6 +77,7 @@ func Sleep(ctx context.Context, d time.Duration) error {
 
 // Retry calls fn up to attempts times. fn reports whether a new try is correct.
 // Between two tries Retry sleeps for b.Wait. It returns the last error of fn.
+// Retry does not repeat a call when the destination guard refuses an address.
 func Retry(ctx context.Context, attempts int, b Backoff, fn func(ctx context.Context, attempt int) (again bool, err error)) error {
 	var last error
 	for attempt := 1; attempt <= attempts; attempt++ {
@@ -84,7 +86,8 @@ func Retry(ctx context.Context, attempts int, b Backoff, fn func(ctx context.Con
 		}
 		again, err := fn(ctx, attempt)
 		last = err
-		if !again || attempt == attempts {
+		var refused *destinationError
+		if !again || errors.As(err, &refused) || attempt == attempts {
 			return last
 		}
 		if err := Sleep(ctx, b.Wait(attempt)); err != nil {
